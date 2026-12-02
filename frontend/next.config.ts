@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import type { NextConfig } from "next";
 
 function parseCSV(value?: string): string[] {
@@ -8,12 +9,50 @@ function parseCSV(value?: string): string[] {
     .filter(Boolean);
 }
 
+function normalizeDevOriginHost(entry: string): string {
+  const trimmed = entry.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("://")) {
+    try {
+      return new URL(trimmed).hostname.replace(/^\[|\]$/g, "");
+    } catch {
+      return "";
+    }
+  }
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    return closeIdx > 1 ? trimmed.slice(1, closeIdx) : "";
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx !== -1 && trimmed.indexOf(":", colonIdx + 1) === -1) {
+    return trimmed.slice(0, colonIdx);
+  }
+  return trimmed;
+}
+
+function getLocalDevHosts(): string[] {
+  const hosts: string[] = [];
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === "IPv4" && !entry.internal && entry.address) {
+        hosts.push(entry.address);
+      }
+    }
+  }
+  return hosts;
+}
+
 const SERVER_API_BASE =
   process.env.NEXT_SERVER_API_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://127.0.0.1:8080";
 
-const allowedDevOrigins = parseCSV(process.env.NEXT_DEV_ALLOWED_ORIGINS);
+const envDevOrigins = [
+  ...parseCSV(process.env.NEXT_DEV_ALLOWED_ORIGINS),
+  ...parseCSV(process.env.ALLOWED_ORIGINS),
+]
+  .map(normalizeDevOriginHost)
+  .filter(Boolean);
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -24,7 +63,7 @@ const nextConfig: NextConfig = {
     proxyTimeout: 120_000,
   },
   allowedDevOrigins: Array.from(
-    new Set(["127.0.0.1", "localhost", ...allowedDevOrigins])
+    new Set(["127.0.0.1", "localhost", ...getLocalDevHosts(), ...envDevOrigins])
   ),
   output: "standalone",
   turbopack: {
@@ -35,29 +74,6 @@ const nextConfig: NextConfig = {
       {
         source: "/api/:path*",
         destination: `${SERVER_API_BASE}/api/:path*`,
-      },
-    ];
-  },
-  async headers() {
-    return [
-      {
-        source: "/foliate/built/:version/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=31536000, immutable",
-          },
-        ],
-      },
-      {
-        source: "/foliate/vendor/:path*",
-        has: [{ type: "query", key: "v" }],
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=31536000, immutable",
-          },
-        ],
       },
     ];
   },

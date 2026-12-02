@@ -1,0 +1,1018 @@
+package bookrender
+
+import (
+	"bytes"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+type SanitizeOptions struct {
+	DocumentPath    string
+	ExtraCSS        []string
+	ResolveResource func(basePath, rawRef string) string
+	ResolveHref     func(basePath, rawHref string) string
+	LoadStylesheet  func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
+}
+
+var (
+	droppedTags = map[string]bool{
+		"script": true, "noscript": true, "iframe": true, "frame": true,
+		"frameset": true, "object": true, "embed": true, "applet": true,
+		"form": true, "input": true, "button": true, "select": true,
+		"textarea": true, "meta": true, "base": true, "link": true,
+		"title": true, "head": true, "style": true, "audio": true,
+		"video": true, "source": true, "track": true, "canvas": true,
+	}
+
+	allowedHTMLTags = map[string]bool{
+		"div": true, "section": true, "article": true, "aside": true,
+		"header": true, "footer": true, "main": true, "nav": true,
+		"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+		"hgroup": true, "p": true, "blockquote": true, "pre": true, "code": true,
+		"kbd": true, "samp": true, "ul": true, "ol": true, "li": true,
+		"dl": true, "dt": true, "dd": true, "figure": true, "figcaption": true,
+		"table": true, "thead": true, "tbody": true, "tfoot": true,
+		"tr": true, "th": true, "td": true, "caption": true,
+		"colgroup": true, "col": true, "hr": true, "br": true, "wbr": true,
+		"span": true, "a": true, "em": true, "strong": true, "b": true,
+		"i": true, "u": true, "s": true, "del": true, "ins": true,
+		"mark": true, "small": true, "sub": true, "sup": true, "q": true,
+		"cite": true, "abbr": true, "dfn": true, "time": true,
+		"ruby": true, "rt": true, "rp": true, "bdi": true, "bdo": true,
+		"details": true, "summary": true, "img": true, "center": true,
+	}
+
+	allowedSVGTags = map[string]bool{
+		"svg": true, "g": true, "path": true, "rect": true, "circle": true,
+		"ellipse": true, "line": true, "polyline": true, "polygon": true,
+		"text": true, "tspan": true, "defs": true, "clippath": true,
+		"use": true, "image": true, "desc": true,
+	}
+
+	leafBlockTags = map[string]bool{
+		"p": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+		"li": true, "blockquote": true, "pre": true, "figcaption": true,
+		"dt": true, "dd": true, "tr": true, "hr": true, "figure": true,
+	}
+
+	containerBlockTags = map[string]bool{
+		"div": true, "section": true, "article": true, "aside": true,
+		"header": true, "footer": true, "main": true, "nav": true,
+		"center": true, "details": true, "summary": true,
+	}
+
+	voidHTMLTags = map[string]bool{
+		"area": true, "base": true, "br": true, "col": true, "embed": true,
+		"hr": true, "img": true, "input": true, "link": true, "meta": true,
+		"param": true, "source": true, "track": true, "wbr": true,
+	}
+
+	allowedGlobalAttrs = map[string]bool{
+		"id": true, "class": true, "lang": true, "dir": true,
+		"role": true, "title": true, "align": true, "hidden": true,
+		"aria-hidden": true, "aria-label": true,
+	}
+
+	allowedTagAttrs = map[string]map[string]bool{
+		"img":      {"alt": true, "width": true, "height": true, "loading": true},
+		"td":       {"colspan": true, "rowspan": true, "valign": true},
+		"th":       {"colspan": true, "rowspan": true, "scope": true, "valign": true},
+		"col":      {"span": true},
+		"colgroup": {"span": true},
+		"ol":       {"start": true, "type": true, "reversed": true},
+		"li":       {"value": true},
+		"details":  {"open": true},
+		"time":     {"datetime": true},
+	}
+
+	allowedSVGAttrs = map[string]bool{
+		"viewbox": true, "preserveaspectratio": true, "width": true, "height": true,
+		"d": true, "fill": true, "stroke": true, "stroke-width": true,
+		"stroke-linecap": true, "stroke-linejoin": true, "opacity": true,
+		"transform": true, "points": true, "x": true, "y": true,
+		"x1": true, "y1": true, "x2": true, "y2": true,
+		"cx": true, "cy": true, "r": true, "rx": true, "ry": true,
+		"text-anchor": true, "dominant-baseline": true,
+	}
+
+	allowedCSSProperties = map[string]bool{
+		"text-align": true, "text-indent": true, "text-decoration": true,
+		"text-decoration-line": true, "text-decoration-style": true,
+		"text-transform": true, "letter-spacing": true, "word-spacing": true,
+		"font-weight": true, "font-style": true, "font-variant": true,
+		"font-variant-caps": true, "vertical-align": true, "white-space": true,
+		"margin": true, "margin-top": true, "margin-bottom": true,
+		"margin-left": true, "margin-right": true,
+		"margin-block": true, "margin-block-start": true, "margin-block-end": true,
+		"margin-inline": true, "margin-inline-start": true, "margin-inline-end": true,
+		"padding": true, "padding-top": true, "padding-bottom": true,
+		"padding-left": true, "padding-right": true,
+		"padding-block": true, "padding-block-start": true, "padding-block-end": true,
+		"padding-inline": true, "padding-inline-start": true, "padding-inline-end": true,
+		"border": true, "border-top": true, "border-bottom": true,
+		"border-left": true, "border-right": true, "border-width": true,
+		"border-style": true, "border-radius": true, "border-collapse": true,
+		"border-spacing": true, "width": true, "max-width": true,
+		"min-width": true, "height": true, "max-height": true,
+		"display": true, "float": true, "clear": true,
+		"list-style": true, "list-style-type": true, "list-style-position": true,
+		"break-inside": true, "page-break-inside": true,
+		"break-after": true, "page-break-after": true,
+		"break-before": true, "page-break-before": true,
+		"writing-mode": true, "text-orientation": true,
+		"table-layout": true, "caption-side": true, "empty-cells": true,
+		"column-span": true, "box-sizing": true, "overflow-wrap": true,
+		"word-break": true, "hyphens": true, "opacity": true,
+		"justify-content": true, "align-items": true, "gap": true,
+	}
+
+	selfClosingTagRe   = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?/\s*>`)
+	cssCommentRe       = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+	cssImportRe        = regexp.MustCompile(`(?i)@import\s+(?:url\(\s*)?['"]?([^'"\)\s;]+)['"]?\s*\)?[^;]*;`)
+	cssURLRe           = regexp.MustCompile(`(?i)url\(\s*['"]?([^'"\)]*?)['"]?\s*\)`)
+	cssUnsafeValueRe   = regexp.MustCompile(`(?i)(expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding)`)
+	cssColorTokenRe    = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b(?:black|white|red|blue|green|gray|grey|silver|maroon|navy|teal|olive|purple|fuchsia|lime|aqua|yellow|orange|brown|ivory|beige|linen|wheat|cornsilk)\b)`)
+	cssHardFontSizeTag = regexp.MustCompile(`(?i)\b(html|body)\b`)
+	xmlDeclRe          = regexp.MustCompile(`(?i)^\s*<\?xml[^>]*\?>`)
+)
+
+func normalizeXHTMLSelfClosingTags(raw string) string {
+	raw = xmlDeclRe.ReplaceAllString(raw, "")
+	return selfClosingTagRe.ReplaceAllStringFunc(raw, func(match string) string {
+		sub := selfClosingTagRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		tag := strings.ToLower(sub[1])
+		if voidHTMLTags[tag] || allowedSVGTags[tag] {
+			return match
+		}
+		attrs := sub[2]
+		return "<" + sub[1] + attrs + "></" + sub[1] + ">"
+	})
+}
+
+// SanitizeAndIndexChapter cleans raw book HTML + stylesheets, rewrites resource/internal links,
+// stamps deterministic data-zr-block markers, and extracts plain text blocks for search.
+func SanitizeAndIndexChapter(
+	sectionIndex int,
+	rawHTML string,
+	opts SanitizeOptions,
+) (*SectionCachePayload, error) {
+	normalized := normalizeXHTMLSelfClosingTags(rawHTML)
+	doc, err := html.Parse(strings.NewReader(normalized))
+	if err != nil {
+		return nil, err
+	}
+
+	var cssChunks []string
+	visitedCSS := make(map[string]bool)
+	collectDocumentStyles(doc, opts, visitedCSS, &cssChunks)
+	for _, extra := range opts.ExtraCSS {
+		if cleaned := SanitizeStylesheet(extra, opts.DocumentPath, opts, visitedCSS, 0); cleaned != "" {
+			cssChunks = append(cssChunks, cleaned)
+		}
+	}
+
+	body := findElement(doc, "body")
+	if body == nil {
+		body = doc
+	}
+
+	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
+	for child := body.FirstChild; child != nil; child = child.NextSibling {
+		sanitizeInto(container, child, false, opts)
+	}
+
+	wrapStrayTopLevelInline(container)
+
+	anchors := make(map[string]int)
+	var blocks []PlainBlock
+	stampBlocksAndCollect(container, anchors, &blocks)
+
+	// Ensure even an image-only or empty section still produces clean HTML.
+	var out bytes.Buffer
+	for child := container.FirstChild; child != nil; child = child.NextSibling {
+		if err := html.Render(&out, child); err != nil {
+			return nil, err
+		}
+	}
+
+	charCount := 0
+	for _, blk := range blocks {
+		charCount += UTF16Len(blk.Text)
+	}
+
+	return &SectionCachePayload{
+		Section: RenderedSection{
+			Index:      sectionIndex,
+			HTML:       strings.TrimSpace(out.String()),
+			CSS:        strings.Join(cssChunks, "\n"),
+			BlockCount: len(blocks),
+			CharCount:  charCount,
+			Anchors:    anchors,
+		},
+		Blocks: blocks,
+	}, nil
+}
+
+func collectDocumentStyles(
+	node *html.Node,
+	opts SanitizeOptions,
+	visited map[string]bool,
+	out *[]string,
+) {
+	if node == nil {
+		return
+	}
+	if node.Type == html.ElementNode {
+		tag := strings.ToLower(node.Data)
+		switch tag {
+		case "style":
+			var b strings.Builder
+			for c := node.FirstChild; c != nil; c = c.NextSibling {
+				if c.Type == html.TextNode {
+					b.WriteString(c.Data)
+				}
+			}
+			if cleaned := SanitizeStylesheet(b.String(), opts.DocumentPath, opts, visited, 0); cleaned != "" {
+				*out = append(*out, cleaned)
+			}
+			return
+		case "link":
+			rel := strings.ToLower(getAttr(node, "rel"))
+			href := strings.TrimSpace(getAttr(node, "href"))
+			if strings.Contains(rel, "stylesheet") && href != "" && opts.LoadStylesheet != nil {
+				if cssText, resolvedBase, ok := opts.LoadStylesheet(opts.DocumentPath, href); ok {
+					if !visited[resolvedBase] {
+						visited[resolvedBase] = true
+						if cleaned := SanitizeStylesheet(cssText, resolvedBase, opts, visited, 1); cleaned != "" {
+							*out = append(*out, cleaned)
+						}
+					}
+				}
+			}
+			return
+		}
+	}
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		collectDocumentStyles(c, opts, visited, out)
+	}
+}
+
+func findElement(node *html.Node, name string) *html.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Type == html.ElementNode && strings.EqualFold(node.Data, name) {
+		return node
+	}
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if found := findElement(c, name); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func getAttr(node *html.Node, name string) string {
+	for _, a := range node.Attr {
+		if strings.EqualFold(a.Key, name) {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func sanitizeInto(parent, src *html.Node, inSVG bool, opts SanitizeOptions) {
+	switch src.Type {
+	case html.TextNode:
+		parent.AppendChild(&html.Node{
+			Type: html.TextNode,
+			Data: src.Data,
+		})
+	case html.ElementNode:
+		tag := strings.ToLower(src.Data)
+		if droppedTags[tag] {
+			return
+		}
+		if tag == "svg" {
+			inSVG = true
+		}
+		allowed := (inSVG && allowedSVGTags[tag]) || allowedHTMLTags[tag]
+		if !allowed {
+			// Unwrap unknown/container tags (e.g. mbp:frameset) while keeping inner content.
+			for c := src.FirstChild; c != nil; c = c.NextSibling {
+				sanitizeInto(parent, c, inSVG, opts)
+			}
+			return
+		}
+
+		dst := &html.Node{
+			Type:      html.ElementNode,
+			Data:      tag,
+			DataAtom:  atom.Lookup([]byte(tag)),
+			Namespace: src.Namespace,
+		}
+		dst.Attr = sanitizeAttributes(tag, src.Attr, inSVG, opts)
+
+		for c := src.FirstChild; c != nil; c = c.NextSibling {
+			sanitizeInto(dst, c, inSVG, opts)
+		}
+		parent.AppendChild(dst)
+	case html.DocumentNode:
+		for c := src.FirstChild; c != nil; c = c.NextSibling {
+			sanitizeInto(parent, c, inSVG, opts)
+		}
+	}
+}
+
+func sanitizeAttributes(
+	tag string,
+	attrs []html.Attribute,
+	inSVG bool,
+	opts SanitizeOptions,
+) []html.Attribute {
+	var out []html.Attribute
+	hasID := false
+	nameFallback := ""
+
+	for _, attr := range attrs {
+		key := strings.ToLower(strings.TrimSpace(attr.Key))
+		val := strings.TrimSpace(attr.Val)
+		if key == "" || strings.HasPrefix(key, "on") {
+			continue
+		}
+
+		switch {
+		case key == "id":
+			if val != "" {
+				hasID = true
+				out = append(out, html.Attribute{Key: "id", Val: val})
+			}
+		case key == "name":
+			if val != "" {
+				nameFallback = val
+			}
+		case key == "xml:lang":
+			if val != "" {
+				out = append(out, html.Attribute{Key: "lang", Val: val})
+			}
+		case key == "epub:type" || (attr.Namespace == "http://www.idpf.org/2007/ops" && key == "type"):
+			if val != "" {
+				out = append(out, html.Attribute{Key: "data-epub-type", Val: val})
+			}
+		case key == "ssml:ph" || (attr.Namespace == "http://www.w3.org/2001/10/synthesis" && key == "ph"):
+			if val != "" {
+				out = append(out, html.Attribute{Key: "data-ssml-ph", Val: val})
+			}
+		case key == "ssml:alphabet" || (attr.Namespace == "http://www.w3.org/2001/10/synthesis" && key == "alphabet"):
+			if val != "" {
+				out = append(out, html.Attribute{Key: "data-ssml-alphabet", Val: val})
+			}
+		case key == "style":
+			if cleaned := sanitizeInlineStyle(val, opts.DocumentPath, opts); cleaned != "" {
+				out = append(out, html.Attribute{Key: "style", Val: cleaned})
+			}
+		case tag == "a" && key == "href":
+			out = append(out, sanitizeLinkAttrs(val, opts)...)
+		case tag == "img" && key == "src":
+			if resolved := resolveSafeResource(val, opts.DocumentPath, opts); resolved != "" {
+				out = append(out, html.Attribute{Key: "src", Val: resolved})
+			}
+		case tag == "img" && key == "srcset":
+			if rewritten := rewriteSrcset(val, opts.DocumentPath, opts); rewritten != "" {
+				out = append(out, html.Attribute{Key: "srcset", Val: rewritten})
+			}
+		case inSVG && tag == "image" && (key == "href" || key == "xlink:href"):
+			if resolved := resolveSafeResource(val, opts.DocumentPath, opts); resolved != "" {
+				out = append(out, html.Attribute{Key: "href", Val: resolved})
+			}
+		case inSVG && tag == "use" && (key == "href" || key == "xlink:href"):
+			if strings.HasPrefix(val, "#") {
+				out = append(out, html.Attribute{Key: "href", Val: val})
+			}
+		case allowedGlobalAttrs[key]:
+			out = append(out, html.Attribute{Key: key, Val: val})
+		case allowedTagAttrs[tag][key]:
+			out = append(out, html.Attribute{Key: key, Val: val})
+		case inSVG && allowedSVGAttrs[key]:
+			out = append(out, html.Attribute{Key: attr.Key, Val: val})
+		}
+	}
+
+	if !hasID && nameFallback != "" {
+		out = append(out, html.Attribute{Key: "id", Val: nameFallback})
+	}
+	if tag == "img" {
+		hasLoading := false
+		for _, a := range out {
+			if a.Key == "loading" {
+				hasLoading = true
+				break
+			}
+		}
+		if !hasLoading {
+			out = append(out, html.Attribute{Key: "loading", Val: "lazy"})
+		}
+	}
+	return out
+}
+
+func sanitizeLinkAttrs(rawHref string, opts SanitizeOptions) []html.Attribute {
+	href := strings.TrimSpace(rawHref)
+	if href == "" {
+		return nil
+	}
+	lower := strings.ToLower(href)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
+		return nil
+	}
+	if isExternalHTTPOrMailto(href) {
+		return []html.Attribute{
+			{Key: "href", Val: href},
+			{Key: "target", Val: "_blank"},
+			{Key: "rel", Val: "noopener noreferrer"},
+		}
+	}
+	if opts.ResolveHref != nil {
+		if resolved := strings.TrimSpace(opts.ResolveHref(opts.DocumentPath, href)); resolved != "" {
+			return []html.Attribute{
+				{Key: "href", Val: "#zr-link"},
+				{Key: "data-zr-href", Val: resolved},
+			}
+		}
+	}
+	return nil
+}
+
+func isExternalHTTPOrMailto(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "mailto":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveSafeResource(rawRef, basePath string, opts SanitizeOptions) string {
+	ref := strings.TrimSpace(rawRef)
+	if ref == "" {
+		return ""
+	}
+	lower := strings.ToLower(ref)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") {
+		return ""
+	}
+	if strings.HasPrefix(lower, "data:") {
+		if strings.HasPrefix(lower, "data:image/png;") ||
+			strings.HasPrefix(lower, "data:image/jpeg;") ||
+			strings.HasPrefix(lower, "data:image/jpg;") ||
+			strings.HasPrefix(lower, "data:image/gif;") ||
+			strings.HasPrefix(lower, "data:image/webp;") {
+			return ref
+		}
+		return ""
+	}
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return ""
+	}
+	if opts.ResolveResource != nil {
+		return opts.ResolveResource(basePath, ref)
+	}
+	return ""
+}
+
+func rewriteSrcset(raw, basePath string, opts SanitizeOptions) string {
+	parts := strings.Split(raw, ",")
+	var kept []string
+	for _, part := range parts {
+		fields := strings.Fields(strings.TrimSpace(part))
+		if len(fields) == 0 {
+			continue
+		}
+		resolved := resolveSafeResource(fields[0], basePath, opts)
+		if resolved == "" {
+			continue
+		}
+		if len(fields) > 1 {
+			kept = append(kept, resolved+" "+strings.Join(fields[1:], " "))
+		} else {
+			kept = append(kept, resolved)
+		}
+	}
+	return strings.Join(kept, ", ")
+}
+
+// SanitizeStylesheet strips unsafe/theme-breaking CSS while keeping structural book formatting.
+func SanitizeStylesheet(
+	rawCSS string,
+	basePath string,
+	opts SanitizeOptions,
+	visited map[string]bool,
+	depth int,
+) string {
+	if strings.TrimSpace(rawCSS) == "" || depth > 2 {
+		return ""
+	}
+	css := cssCommentRe.ReplaceAllString(rawCSS, "")
+
+	var imported []string
+	css = cssImportRe.ReplaceAllStringFunc(css, func(match string) string {
+		if opts.LoadStylesheet == nil || depth >= 2 {
+			return ""
+		}
+		sub := cssImportRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return ""
+		}
+		if nextCSS, nextBase, ok := opts.LoadStylesheet(basePath, sub[1]); ok && !visited[nextBase] {
+			visited[nextBase] = true
+			if cleaned := SanitizeStylesheet(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
+				imported = append(imported, cleaned)
+			}
+		}
+		return ""
+	})
+
+	var rules []string
+	rules = append(rules, imported...)
+	pos := 0
+	n := len(css)
+	for pos < n {
+		for pos < n && unicode.IsSpace(rune(css[pos])) {
+			pos++
+		}
+		if pos >= n {
+			break
+		}
+		if css[pos] == '@' {
+			atEnd := findCSSAtRuleEnd(css, pos)
+			atRule := strings.TrimSpace(css[pos:atEnd])
+			pos = atEnd
+			lower := strings.ToLower(atRule)
+			if strings.HasPrefix(lower, "@media") {
+				braceIdx := strings.IndexByte(atRule, '{')
+				if braceIdx > 0 && strings.HasSuffix(atRule, "}") {
+					header := strings.TrimSpace(atRule[:braceIdx])
+					inner := atRule[braceIdx+1 : len(atRule)-1]
+					cleanedInner := SanitizeStylesheet(inner, basePath, opts, visited, depth+1)
+					if cleanedInner != "" {
+						rules = append(rules, header+" {\n"+cleanedInner+"\n}")
+					}
+				}
+			}
+			// Drop @font-face, @keyframes, @page, @charset, @namespace, etc.
+			continue
+		}
+
+		braceIdx := strings.IndexByte(css[pos:], '{')
+		if braceIdx < 0 {
+			break
+		}
+		selectorRaw := strings.TrimSpace(css[pos : pos+braceIdx])
+		blockStart := pos + braceIdx + 1
+		blockEnd := findMatchingBrace(css, blockStart)
+		if blockEnd < 0 {
+			break
+		}
+		declsRaw := css[blockStart:blockEnd]
+		pos = blockEnd + 1
+
+		selector := sanitizeCSSSelector(selectorRaw)
+		if selector == "" {
+			continue
+		}
+		decls := sanitizeCSSDeclarations(declsRaw, basePath, opts)
+		if decls == "" {
+			continue
+		}
+		rules = append(rules, selector+" { "+decls+" }")
+	}
+
+	return strings.Join(rules, "\n")
+}
+
+func findCSSAtRuleEnd(css string, start int) int {
+	n := len(css)
+	for i := start; i < n; i++ {
+		switch css[i] {
+		case ';':
+			return i + 1
+		case '{':
+			end := findMatchingBrace(css, i+1)
+			if end < 0 {
+				return n
+			}
+			return end + 1
+		}
+	}
+	return n
+}
+
+func findMatchingBrace(css string, start int) int {
+	depth := 1
+	inQuote := byte(0)
+	for i := start; i < len(css); i++ {
+		ch := css[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < len(css) {
+				i++
+				continue
+			}
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			inQuote = ch
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func sanitizeCSSSelector(raw string) string {
+	parts := strings.Split(raw, ",")
+	var kept []string
+	for _, part := range parts {
+		sel := strings.TrimSpace(part)
+		if sel == "" || strings.ContainsAny(sel, "@{}") {
+			continue
+		}
+		sel = cssHardFontSizeTag.ReplaceAllString(sel, ".zr-chapter-body")
+		kept = append(kept, sel)
+	}
+	return strings.Join(kept, ", ")
+}
+
+func sanitizeInlineStyle(raw, basePath string, opts SanitizeOptions) string {
+	return sanitizeCSSDeclarations(raw, basePath, opts)
+}
+
+func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string {
+	var kept []string
+	for _, decl := range strings.Split(raw, ";") {
+		decl = strings.TrimSpace(decl)
+		if decl == "" {
+			continue
+		}
+		colon := strings.IndexByte(decl, ':')
+		if colon <= 0 {
+			continue
+		}
+		prop := strings.ToLower(strings.TrimSpace(decl[:colon]))
+		val := strings.TrimSpace(decl[colon+1:])
+		if !allowedCSSProperties[prop] || val == "" || cssUnsafeValueRe.MatchString(val) {
+			continue
+		}
+
+		// Drop !important so reader theme preferences always win cleanly.
+		val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(val, "!important"), "!IMPORTANT"))
+		if val == "" {
+			continue
+		}
+
+		// Rewrite url(...) inside safe properties (e.g. list-style-image / border-image) or reject unsafe ones.
+		if strings.Contains(strings.ToLower(val), "url(") {
+			valid := true
+			val = cssURLRe.ReplaceAllStringFunc(val, func(match string) string {
+				sub := cssURLRe.FindStringSubmatch(match)
+				if len(sub) < 2 {
+					valid = false
+					return ""
+				}
+				resolved := resolveSafeResource(sub[1], basePath, opts)
+				if resolved == "" {
+					valid = false
+					return ""
+				}
+				return `url("` + resolved + `")`
+			})
+			if !valid {
+				continue
+			}
+		}
+
+		// Replace hardcoded border colors with currentColor so dark/sepia themes stay readable.
+		if strings.HasPrefix(prop, "border") {
+			val = cssColorTokenRe.ReplaceAllString(val, "currentColor")
+		}
+
+		// Prevent display:none from accidentally hiding structural roots, keep safe display values.
+		if prop == "display" {
+			lv := strings.ToLower(val)
+			switch lv {
+			case "block", "inline", "inline-block", "flex", "inline-flex", "grid",
+				"table", "table-row", "table-cell", "table-caption", "list-item", "none":
+			default:
+				continue
+			}
+		}
+
+		kept = append(kept, prop+": "+val)
+	}
+	return strings.Join(kept, "; ")
+}
+
+func wrapStrayTopLevelInline(container *html.Node) {
+	var run []*html.Node
+	flushRun := func(before *html.Node) {
+		if len(run) == 0 {
+			return
+		}
+		hasMeaningful := false
+		for _, n := range run {
+			if n.Type == html.ElementNode || strings.TrimSpace(n.Data) != "" {
+				hasMeaningful = true
+				break
+			}
+		}
+		if hasMeaningful {
+			p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
+			container.InsertBefore(p, before)
+			for _, n := range run {
+				container.RemoveChild(n)
+				p.AppendChild(n)
+			}
+		}
+		run = nil
+	}
+
+	for c := container.FirstChild; c != nil; {
+		next := c.NextSibling
+		isBlock := c.Type == html.ElementNode &&
+			(leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
+				c.Data == "ul" || c.Data == "ol" || c.Data == "dl" ||
+				c.Data == "table" || c.Data == "svg")
+		if isBlock {
+			flushRun(c)
+		} else {
+			run = append(run, c)
+		}
+		c = next
+	}
+	flushRun(nil)
+}
+
+func hasDescendantBlock(node *html.Node) bool {
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.ElementNode {
+			continue
+		}
+		if leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
+			c.Data == "ul" || c.Data == "ol" || c.Data == "dl" || c.Data == "table" {
+			return true
+		}
+		if hasDescendantBlock(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDirectContent(node *html.Node) bool {
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" {
+			return true
+		}
+		if c.Type == html.ElementNode && !leafBlockTags[c.Data] && !containerBlockTags[c.Data] &&
+			c.Data != "ul" && c.Data != "ol" && c.Data != "dl" && c.Data != "table" {
+			return true
+		}
+	}
+	return false
+}
+
+func stampBlocksAndCollect(
+	node *html.Node,
+	anchors map[string]int,
+	blocks *[]PlainBlock,
+) {
+	if node == nil {
+		return
+	}
+
+	if node.Type == html.ElementNode {
+		tag := node.Data
+		isLeafCandidate := leafBlockTags[tag] && !hasDescendantBlock(node)
+		isContainerLeaf := (containerBlockTags[tag] || tag == "svg") &&
+			(!hasDescendantBlock(node) && (hasDirectContent(node) || tag == "svg"))
+
+		if isLeafCandidate || isContainerLeaf {
+			blockIdx := len(*blocks)
+			node.Attr = append(node.Attr, html.Attribute{
+				Key: "data-zr-block",
+				Val: strconv.Itoa(blockIdx),
+			})
+			collectIDs(node, blockIdx, anchors)
+			*blocks = append(*blocks, PlainBlock{
+				Index: blockIdx,
+				Text:  extractNodeText(node),
+			})
+			return
+		}
+
+		// Record anchor on wrapper container pointing to the upcoming block index.
+		if id := getAttr(node, "id"); id != "" {
+			if _, exists := anchors[id]; !exists {
+				anchors[id] = len(*blocks)
+			}
+		}
+	}
+
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		stampBlocksAndCollect(c, anchors, blocks)
+	}
+}
+
+func collectIDs(node *html.Node, blockIdx int, anchors map[string]int) {
+	if node == nil {
+		return
+	}
+	if node.Type == html.ElementNode {
+		if id := getAttr(node, "id"); id != "" {
+			if _, exists := anchors[id]; !exists {
+				anchors[id] = blockIdx
+			}
+		}
+	}
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		collectIDs(c, blockIdx, anchors)
+	}
+}
+
+func extractNodeText(node *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n == nil {
+			return
+		}
+		if n.Type == html.TextNode {
+			b.WriteString(n.Data)
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "br" {
+			b.WriteByte('\n')
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(node)
+	return b.String()
+}
+
+// UTF16Len returns the length of s in UTF-16 code units, matching JavaScript String.length.
+func UTF16Len(s string) int {
+	total := 0
+	for _, r := range s {
+		if utf16.RuneLen(r) == 2 {
+			total += 2
+		} else {
+			total++
+		}
+	}
+	return total
+}
+
+type textMatch struct {
+	StartByte  int
+	EndByte    int
+	StartUTF16 int
+	EndUTF16   int
+}
+
+// FindCaseInsensitiveMatches finds non-overlapping case-insensitive matches of query in text,
+// returning both UTF-8 byte bounds and exact UTF-16 code-unit offsets.
+func FindCaseInsensitiveMatches(text, query string) []textMatch {
+	queryRunes := []rune(strings.ToLower(strings.TrimSpace(query)))
+	if len(queryRunes) == 0 || text == "" {
+		return nil
+	}
+
+	type runePos struct {
+		r        rune
+		lower    rune
+		byteOff  int
+		utf16Off int
+	}
+
+	runes := make([]runePos, 0, len(text))
+	utf16Pos := 0
+	for byteOff, r := range text {
+		runes = append(runes, runePos{
+			r:        r,
+			lower:    unicode.ToLower(r),
+			byteOff:  byteOff,
+			utf16Off: utf16Pos,
+		})
+		if utf16.RuneLen(r) == 2 {
+			utf16Pos += 2
+		} else {
+			utf16Pos++
+		}
+	}
+
+	qLen := len(queryRunes)
+	if len(runes) < qLen {
+		return nil
+	}
+
+	var matches []textMatch
+	for i := 0; i <= len(runes)-qLen; {
+		matched := true
+		for j := 0; j < qLen; j++ {
+			if runes[i+j].lower != queryRunes[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			endIdx := i + qLen
+			endByte := len(text)
+			endUTF16 := utf16Pos
+			if endIdx < len(runes) {
+				endByte = runes[endIdx].byteOff
+				endUTF16 = runes[endIdx].utf16Off
+			}
+			matches = append(matches, textMatch{
+				StartByte:  runes[i].byteOff,
+				EndByte:    endByte,
+				StartUTF16: runes[i].utf16Off,
+				EndUTF16:   endUTF16,
+			})
+			i += qLen
+			continue
+		}
+		i++
+	}
+	return matches
+}
+
+func buildSearchExcerpt(text string, startByte, endByte int) SearchExcerpt {
+	const preRunesMax = 28
+	const postRunesMax = 36
+
+	preRaw := text[:startByte]
+	matchRaw := text[startByte:endByte]
+	postRaw := text[endByte:]
+
+	preRunes := []rune(preRaw)
+	preEllipsis := ""
+	if len(preRunes) > preRunesMax {
+		preRunes = preRunes[len(preRunes)-preRunesMax:]
+		preEllipsis = "…"
+	}
+	postRunes := []rune(postRaw)
+	postEllipsis := ""
+	if len(postRunes) > postRunesMax {
+		postRunes = postRunes[:postRunesMax]
+		postEllipsis = "…"
+	}
+
+	return SearchExcerpt{
+		Pre:   preEllipsis + collapseInlineWhitespace(string(preRunes)),
+		Match: collapseInlineWhitespace(matchRaw),
+		Post:  collapseInlineWhitespace(string(postRunes)) + postEllipsis,
+	}
+}
+
+func collapseInlineWhitespace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inSpace := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if !inSpace {
+				b.WriteByte(' ')
+				inSpace = true
+			}
+			continue
+		}
+		inSpace = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}

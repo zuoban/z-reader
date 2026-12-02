@@ -19,10 +19,10 @@ import { useWakeLock } from '@/hooks/useWakeLock';
 import type { TTSMark, TTSSettings, TTSState } from '@/lib/tts';
 import type { TTSAudioChunk } from '@/lib/tts-batch';
 import type { TTSVisibleStatus } from '@/lib/tts-helpers';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseTTSOptions {
-  viewRef: React.RefObject<FoliateView | null>;
+  viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId?: string;
   voicesEnabled?: boolean;
 }
@@ -125,7 +125,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       }
       if (!content || generation !== generationRef.current ||
           mark !== currentMarkRef.current || document.visibilityState !== 'visible') return;
-      const range = anchor(content.doc);
+      const range = anchor(content.doc, content.root);
+      if (!range) return;
       mark.range = range;
       lastHighlightCFIRef.current = cfi;
       view.renderer?.scrollToAnchor?.(range, true);
@@ -169,6 +170,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     currentMarkRef.current = null;
     setCurrentMark(null);
     window.getSelection()?.removeAllRanges();
+    viewRef.current?.renderer?.clearHighlight?.();
     viewRef.current?.renderer?.getContents?.().forEach(({ doc }) => {
       doc.getSelection?.()?.removeAllRanges();
     });

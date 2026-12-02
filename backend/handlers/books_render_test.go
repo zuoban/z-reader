@@ -1,0 +1,351 @@
+package handlers
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"z-reader/backend/bookrender"
+	"z-reader/backend/config"
+	"z-reader/backend/models"
+	"z-reader/backend/storage"
+)
+
+func buildRenderHandlerTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func buildRenderHandlerTestEPUB(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name string, data []byte) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	add("mimetype", []byte("application/epub+zip"))
+	add("META-INF/container.xml", []byte(`<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`))
+	add("OEBPS/content.opf", []byte(`<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Handler Test EPUB</dc:title>
+    <dc:creator>Handler Author</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="pic.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`))
+	add("OEBPS/ch1.xhtml", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter One</h1><p>Render API searchable phrase.</p><img src="pic.png"/></body></html>`))
+	add("OEBPS/pic.png", buildRenderHandlerTestPNG(t))
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func buildRenderHandlerTestPDF(t *testing.T) []byte {
+	t.Helper()
+	stream := "BT /F1 18 Tf 72 700 Td (PDF Handler Test Text) Tj ET"
+	objects := []string{
+		`<< /Type /Catalog /Pages 2 0 R >>`,
+		`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+		`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+		`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`,
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+	}
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return buf.Bytes()
+}
+
+func newRenderTestRouter(t *testing.T) (*gin.Engine, *BooksHandler, *storage.DB, string, string) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	tmp := t.TempDir()
+	uploadDir := filepath.Join(tmp, "uploads")
+	cacheDir := filepath.Join(tmp, "render-cache")
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		t.Fatalf("mkdir uploadDir: %v", err)
+	}
+	db, err := storage.Open(filepath.Join(tmp, "data.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	cfg := &config.Config{
+		UploadDir:           uploadDir,
+		RenderCacheDir:      cacheDir,
+		RenderCacheMaxBytes: 64 * 1024 * 1024,
+	}
+	h := NewBooksHandler(cfg, db)
+	t.Cleanup(func() { _ = h.Close(t.Context()) })
+
+	r := gin.New()
+	r.GET("/api/books/:id/manifest", h.GetManifest)
+	r.GET("/api/books/:id/sections/:index", h.GetSection)
+	r.GET("/api/books/:id/resources/*filepath", h.GetResource)
+	r.GET("/api/books/:id/pages/:page/image", h.GetPDFPageImage)
+	r.GET("/api/books/:id/pages/:page/text", h.GetPDFPageText)
+	r.GET("/api/books/:id/content-search", h.SearchBookContent)
+	r.DELETE("/api/books/:id", h.Delete)
+
+	return r, h, db, uploadDir, cacheDir
+}
+
+func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
+	r, _, db, uploadDir, cacheDir := newRenderTestRouter(t)
+
+	epubData := buildRenderHandlerTestEPUB(t)
+	if err := os.WriteFile(filepath.Join(uploadDir, "b1.epub"), epubData, 0600); err != nil {
+		t.Fatalf("write epub: %v", err)
+	}
+	if err := db.CreateBook(&models.Book{
+		ID:          "b1",
+		UserID:      storage.PersonalLibrary,
+		Title:       "Book 1",
+		Filename:    "b1.epub",
+		Format:      "epub",
+		Size:        int64(len(epubData)),
+		ContentHash: hashBytes(epubData),
+		CreatedAt:   time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("create epub book: %v", err)
+	}
+
+	pdfData := buildRenderHandlerTestPDF(t)
+	if err := os.WriteFile(filepath.Join(uploadDir, "p1.pdf"), pdfData, 0600); err != nil {
+		t.Fatalf("write pdf: %v", err)
+	}
+	if err := db.CreateBook(&models.Book{
+		ID:          "p1",
+		UserID:      storage.PersonalLibrary,
+		Title:       "PDF 1",
+		Filename:    "p1.pdf",
+		Format:      "pdf",
+		Size:        int64(len(pdfData)),
+		ContentHash: hashBytes(pdfData),
+		CreatedAt:   time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("create pdf book: %v", err)
+	}
+
+	// Missing-file book for 404 file path test.
+	if err := db.CreateBook(&models.Book{
+		ID:        "missing",
+		UserID:    storage.PersonalLibrary,
+		Title:     "Missing",
+		Filename:  "nope.epub",
+		Format:    "epub",
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("create missing book: %v", err)
+	}
+
+	// 1. Manifest + 304 ETag
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/b1/manifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET manifest status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag header on manifest")
+	}
+	var manifest bookrender.BookManifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	if manifest.Mode != bookrender.ModeReflow || len(manifest.Sections) != 1 {
+		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+
+	rec304 := httptest.NewRecorder()
+	req304 := httptest.NewRequest(http.MethodGet, "/api/books/b1/manifest", nil)
+	req304.Header.Set("If-None-Match", etag)
+	r.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for matching ETag, got %d", rec304.Code)
+	}
+
+	// 2. Section + 304 + invalid/missing indices
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/b1/sections/0", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET section 0 status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	secETag := rec.Header().Get("ETag")
+	var sec bookrender.RenderedSection
+	if err := json.Unmarshal(rec.Body.Bytes(), &sec); err != nil {
+		t.Fatalf("unmarshal section: %v", err)
+	}
+	if !strings.Contains(sec.HTML, "Render API searchable phrase.") {
+		t.Fatalf("unexpected section HTML: %s", sec.HTML)
+	}
+
+	reqSec304 := httptest.NewRequest(http.MethodGet, "/api/books/b1/sections/0", nil)
+	reqSec304.Header.Set("If-None-Match", secETag)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqSec304)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for section ETag, got %d", rec.Code)
+	}
+
+	for _, tc := range []struct {
+		url  string
+		want int
+	}{
+		{"/api/books/b1/sections/abc", http.StatusBadRequest},
+		{"/api/books/b1/sections/-1", http.StatusBadRequest},
+		{"/api/books/b1/sections/99", http.StatusNotFound},
+		{"/api/books/unknown/manifest", http.StatusNotFound},
+		{"/api/books/missing/manifest", http.StatusNotFound},
+		{"/api/books/b1/resources/missing.png", http.StatusNotFound},
+		{"/api/books/b1/pages/0/image", http.StatusBadRequest},
+		{"/api/books/b1/pages/0/text", http.StatusBadRequest},
+		{"/api/books/p1/sections/0", http.StatusBadRequest},
+		{"/api/books/p1/pages/bad/image", http.StatusBadRequest},
+		{"/api/books/p1/pages/0/image?w=bad", http.StatusBadRequest},
+		{"/api/books/p1/pages/bad/text", http.StatusBadRequest},
+		{"/api/books/p1/pages/99/image", http.StatusNotFound},
+		{"/api/books/p1/pages/99/text", http.StatusNotFound},
+		{"/api/books/b1/content-search", http.StatusBadRequest},
+		{"/api/books/b1/content-search?q=" + strings.Repeat("a", 205), http.StatusBadRequest},
+	} {
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.url, nil))
+		if rec.Code != tc.want {
+			t.Fatalf("GET %s status=%d, want %d (body=%s)", tc.url, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+
+	// 3. Resource + 304
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/b1/resources/OEBPS/pic.png", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET resource status=%d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	resETag := rec.Header().Get("ETag")
+	reqRes304 := httptest.NewRequest(http.MethodGet, "/api/books/b1/resources/OEBPS/pic.png", nil)
+	reqRes304.Header.Set("If-None-Match", resETag)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqRes304)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for resource, got %d", rec.Code)
+	}
+
+	// 4. Streaming NDJSON content search
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/b1/content-search?q=searchable", nil))
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/x-ndjson") {
+		t.Fatalf("GET content-search status=%d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(rec.Body.Bytes()))
+	var sawResults, sawDone bool
+	for scanner.Scan() {
+		var ev bookrender.ContentSearchEvent
+		if err := json.Unmarshal(scanner.Bytes(), &ev); err != nil {
+			t.Fatalf("invalid NDJSON line %q: %v", scanner.Text(), err)
+		}
+		if ev.Type == "results" && len(ev.Items) == 1 {
+			sawResults = true
+		}
+		if ev.Type == "done" {
+			sawDone = true
+		}
+	}
+	if !sawResults || !sawDone {
+		t.Fatalf("expected results and done NDJSON events, body=%s", rec.Body.String())
+	}
+
+	// 5. PDF image + text endpoints
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/p1/pages/0/image?w=1200", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET pdf page image status=%d ct=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	pdfImgETag := rec.Header().Get("ETag")
+	reqPdfImg304 := httptest.NewRequest(http.MethodGet, "/api/books/p1/pages/0/image?w=1200", nil)
+	reqPdfImg304.Header.Set("If-None-Match", pdfImgETag)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqPdfImg304)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for pdf image, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/books/p1/pages/0/text", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET pdf page text status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	pdfTextETag := rec.Header().Get("ETag")
+	var pageText bookrender.RenderedPDFPageText
+	if err := json.Unmarshal(rec.Body.Bytes(), &pageText); err != nil {
+		t.Fatalf("unmarshal pdf page text: %v", err)
+	}
+	if len(pageText.Spans) == 0 || !strings.Contains(pageText.Spans[0].Text, "PDF Handler Test Text") {
+		t.Fatalf("unexpected pdf page text: %+v", pageText)
+	}
+	reqPdfText304 := httptest.NewRequest(http.MethodGet, "/api/books/p1/pages/0/text", nil)
+	reqPdfText304.Header.Set("If-None-Match", pdfTextETag)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqPdfText304)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for pdf text, got %d", rec.Code)
+	}
+
+	// 6. Deleting book purges its render cache directory.
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/books/b1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE b1 status=%d", rec.Code)
+	}
+	entries, _ := os.ReadDir(cacheDir)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "b1-") {
+			t.Fatalf("expected b1 render cache to be purged, found %s", entry.Name())
+		}
+	}
+}

@@ -1,0 +1,114 @@
+package bookrender
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSanitizeAndIndexChapterStripsScriptsColorsAndStampsBlocks(t *testing.T) {
+	rawHTML := `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+  <title>Chapter 1</title>
+  <style>
+    body { color: #000000; background: #ffffff; font-size: 12pt; font-family: SimSun; text-align: left; }
+    .poem { text-align: center; text-indent: 0; border-left: 2px solid #333; color: red !important; }
+    @font-face { font-family: BadFont; src: url("fonts/a.ttf"); }
+  </style>
+  <link rel="stylesheet" href="styles/book.css" />
+</head>
+<body>
+  <script>alert('xss')</script>
+  <a id="top-anchor"/>
+  <h1 id="ch1" onclick="evil()">第一章 开篇</h1>
+  <p style="color: blue; text-indent: 2em; background-color: yellow;">
+    第一段正文包含 <a href="ch2.xhtml#sec2">内部链接</a> 和 <a href="https://example.com/ref">外链</a> 以及 <a href="javascript:alert(1)">危险链接</a>。
+  </p>
+  <p class="poem">静夜思<br/>床前明月光</p>
+  <figure><img src="../Images/pic.png" alt="插图" onerror="bad()" /><figcaption>图注</figcaption></figure>
+  <aside epub:type="footnote"><p>这是脚注</p></aside>
+</body>
+</html>`
+
+	payload, err := SanitizeAndIndexChapter(0, rawHTML, SanitizeOptions{
+		DocumentPath: "OEBPS/Text/ch1.xhtml",
+		ResolveResource: func(basePath, rawRef string) string {
+			if strings.HasSuffix(rawRef, "pic.png") {
+				return "/api/books/b1/resources/OEBPS/Images/pic.png?v=abc"
+			}
+			return ""
+		},
+		ResolveHref: func(basePath, rawHref string) string {
+			if rawHref == "ch2.xhtml#sec2" {
+				return "zr:v1:sec=1#sec2"
+			}
+			return ""
+		},
+		LoadStylesheet: func(basePath, rawHref string) (string, string, bool) {
+			if rawHref == "styles/book.css" {
+				return `.caption { font-style: italic; color: #555; }`, "OEBPS/Text/styles/book.css", true
+			}
+			return "", "", false
+		},
+	})
+	if err != nil {
+		t.Fatalf("SanitizeAndIndexChapter returned error: %v", err)
+	}
+
+	sec := payload.Section
+	if strings.Contains(sec.HTML, "<script") || strings.Contains(sec.HTML, "onclick") || strings.Contains(sec.HTML, "onerror") || strings.Contains(sec.HTML, "javascript:") {
+		t.Fatalf("sanitized HTML still contains unsafe markup: %s", sec.HTML)
+	}
+	if strings.Contains(sec.HTML, "color: blue") || strings.Contains(sec.HTML, "background-color") {
+		t.Fatalf("inline style did not strip colors: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `text-indent: 2em`) {
+		t.Fatalf("inline style should keep text-indent: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `data-zr-href="zr:v1:sec=1#sec2"`) {
+		t.Fatalf("internal link was not rewritten: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `href="https://example.com/ref"`) || !strings.Contains(sec.HTML, `target="_blank"`) {
+		t.Fatalf("external link attributes missing: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `src="/api/books/b1/resources/OEBPS/Images/pic.png?v=abc"`) {
+		t.Fatalf("image src was not rewritten: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `data-epub-type="footnote"`) {
+		t.Fatalf("epub:type should be preserved as data-epub-type: %s", sec.HTML)
+	}
+	if !strings.Contains(sec.HTML, `data-zr-block="0"`) {
+		t.Fatalf("deterministic data-zr-block missing: %s", sec.HTML)
+	}
+	if sec.Anchors["ch1"] != 1 && sec.Anchors["ch1"] != 0 {
+		t.Fatalf("unexpected anchor block index for ch1: %#v", sec.Anchors)
+	}
+	if strings.Contains(sec.CSS, "@font-face") || strings.Contains(sec.CSS, "SimSun") || strings.Contains(sec.CSS, "#000000") || strings.Contains(sec.CSS, "color: red") {
+		t.Fatalf("sanitized CSS still contains stripped rules: %s", sec.CSS)
+	}
+	if !strings.Contains(sec.CSS, ".zr-chapter-body") || !strings.Contains(sec.CSS, "text-align: center") || !strings.Contains(sec.CSS, "font-style: italic") || !strings.Contains(sec.CSS, "currentColor") {
+		t.Fatalf("sanitized CSS lost expected structural styles: %s", sec.CSS)
+	}
+	if sec.BlockCount != len(payload.Blocks) || sec.BlockCount < 4 {
+		t.Fatalf("expected >=4 blocks, got count=%d blocks=%#v", sec.BlockCount, payload.Blocks)
+	}
+}
+
+func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
+	// Include surrogate pair emoji (2 UTF-16 units) before target match.
+	text := "Hello 😀 世界 World world"
+	matches := FindCaseInsensitiveMatches(text, "WORLD")
+	if len(matches) != 2 {
+		t.Fatalf("expected 2 matches, got %d: %#v", len(matches), matches)
+	}
+	// "Hello " (6) + "😀" (2) + " 世界 " (4) = 12 UTF-16 units
+	if matches[0].StartUTF16 != 12 || matches[0].EndUTF16 != 17 {
+		t.Fatalf("first match UTF-16 bounds = [%d,%d), want [12,17)", matches[0].StartUTF16, matches[0].EndUTF16)
+	}
+	if got := text[matches[0].StartByte:matches[0].EndByte]; got != "World" {
+		t.Fatalf("first match text = %q, want %q", got, "World")
+	}
+	if matches[1].StartUTF16 != 18 || matches[1].EndUTF16 != 23 {
+		t.Fatalf("second match UTF-16 bounds = [%d,%d), want [18,23)", matches[1].StartUTF16, matches[1].EndUTF16)
+	}
+}

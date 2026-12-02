@@ -2,7 +2,7 @@
 
 import type { ChangeEvent } from 'react';
 import { Button } from '@mantine/core';
-import { AlertCircle, BookOpen, HardDrive, Loader2, WifiOff } from 'lucide-react';
+import { AlertCircle, BookOpen, Loader2, WifiOff } from 'lucide-react';
 import { AppScreen, LoadingSpinner } from '@/components/AppShell';
 import { EmptyState } from '@/components/EmptyState';
 import { FileUploadAction } from '@/components/FileUploadAction';
@@ -30,51 +30,38 @@ export function ShelfAuthLoadingView() {
 export interface ShelfOfflineStateProps {
   isRetryingAuth: boolean;
   onRetryConnection: () => void | Promise<void>;
-  onOpenOfflineBooks: () => void;
 }
 
 export function ShelfOfflineState({
   isRetryingAuth,
   onRetryConnection,
-  onOpenOfflineBooks,
 }: ShelfOfflineStateProps) {
   return (
     <div>
       <EmptyState
         icon={WifiOff}
         title="当前处于离线状态"
-        description="暂时无法连接服务器。你仍可阅读已保存到此设备的离线图书。"
+        description="暂时无法连接服务器，请检查网络连接后重试。"
         action={
-          <>
-            <Button
-              type="button"
-              variant="filled"
-              className="min-h-11 cursor-pointer rounded-lg"
-              disabled={isRetryingAuth}
-              aria-busy={isRetryingAuth || undefined}
-              leftSection={
-                isRetryingAuth ? (
-                  <Loader2
-                    className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                ) : undefined
-              }
-              onClick={() => void onRetryConnection()}
-            >
-              {isRetryingAuth ? '连接中…' : '重试连接'}
-            </Button>
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<HardDrive className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
-              className="min-h-11 cursor-pointer rounded-lg"
-              onClick={onOpenOfflineBooks}
-            >
-              打开离线图书
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="filled"
+            className="min-h-11 cursor-pointer rounded-lg"
+            disabled={isRetryingAuth}
+            aria-busy={isRetryingAuth || undefined}
+            leftSection={
+              isRetryingAuth ? (
+                <Loader2
+                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              ) : undefined
+            }
+            onClick={() => void onRetryConnection()}
+          >
+            {isRetryingAuth ? '连接中…' : '重试连接'}
+          </Button>
         }
       />
     </div>

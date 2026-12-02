@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   BOOKMARK_EXCERPT_MAX_LENGTH,
   clamp,
-  formatDownloadBytes,
-  formatOfflineDownloadLabel,
+  getBookmarkExcerpt,
   getNextImageZoomScale,
   getZoomedState,
   normalizeBookmarkExcerpt,
 } from '@/lib/reader-page';
+import type { ReaderViewHandle } from '@/lib/types';
 
 describe('reader-page helpers', () => {
   it('clamps values into range', () => {
@@ -16,32 +16,33 @@ describe('reader-page helpers', () => {
     expect(clamp(99, 0, 10)).toBe(10);
   });
 
-  it('formats download sizes', () => {
-    expect(formatDownloadBytes(512)).toBe('1 KB');
-    expect(formatDownloadBytes(2048)).toBe('2 KB');
-    expect(formatDownloadBytes(5 * 1024 * 1024)).toBe('5.0 MB');
-  });
+  it('extracts bookmark excerpts from ReaderViewHandle fallbacks', () => {
+    expect(getBookmarkExcerpt(null)).toBe('');
+    expect(
+      getBookmarkExcerpt({
+        mode: 'reflow',
+        lastLocation: { excerpt: '  第一段   摘要  ' },
+      } as ReaderViewHandle),
+    ).toBe('第一段 摘要');
+    expect(
+      getBookmarkExcerpt({
+        mode: 'paged',
+        getBookmarkExcerpt: () => '  PDF   第 1 页  ',
+      } as ReaderViewHandle),
+    ).toBe('PDF 第 1 页');
 
-  it('formats offline download labels', () => {
-    expect(formatOfflineDownloadLabel(null)).toBeUndefined();
+    const p = document.createElement('p');
+    p.textContent = 'Range text excerpt';
+    document.body.appendChild(p);
+    const range = document.createRange();
+    range.selectNodeContents(p);
     expect(
-      formatOfflineDownloadLabel({
-        downloadedBytes: 1024,
-        totalBytes: 2048,
-        percentage: 50,
-        bytesPerSecond: 0,
-        resumed: false,
-      })
-    ).toBe('保存 50%');
-    expect(
-      formatOfflineDownloadLabel({
-        downloadedBytes: 2048,
-        totalBytes: null,
-        percentage: null,
-        bytesPerSecond: 0,
-        resumed: false,
-      })
-    ).toBe('保存 2 KB');
+      getBookmarkExcerpt({
+        mode: 'reflow',
+        lastLocation: { range },
+      } as ReaderViewHandle),
+    ).toBe('Range text excerpt');
+    p.remove();
   });
 
   it('normalizes bookmark excerpts and trims long text', () => {

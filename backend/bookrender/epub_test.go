@@ -1,0 +1,189 @@
+package bookrender
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"z-reader/backend/models"
+)
+
+func buildTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.RGBA{R: 20, G: 80, B: 160, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func buildTestEPUBFile(t *testing.T) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	addFile := func(name string, data []byte) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+
+	addFile("mimetype", []byte("application/epub+zip"))
+	addFile("META-INF/container.xml", []byte(`<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`))
+	addFile("OEBPS/content.opf", []byte(`<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>测试电子书</dc:title>
+    <dc:creator>测试作者</dc:creator>
+    <dc:language>zh-CN</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="Styles/main.css" media-type="text/css"/>
+    <item id="img1" href="Images/fig.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+    <itemref idref="ch2"/>
+  </spine>
+</package>`))
+	addFile("OEBPS/nav.xhtml", []byte(`<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<body>
+  <nav epub:type="toc">
+    <ol>
+      <li><a href="Text/ch1.xhtml">第一章 开篇</a></li>
+      <li><a href="Text/ch2.xhtml#sec-two">第二章 续篇</a></li>
+    </ol>
+  </nav>
+</body>
+</html>`))
+	addFile("OEBPS/Styles/main.css", []byte(`.lead { text-align: center; color: #123456; }`))
+	addFile("OEBPS/Text/ch1.xhtml", []byte(`<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><link rel="stylesheet" href="../Styles/main.css"/></head>
+<body>
+  <h1>第一章 开篇</h1>
+  <p class="lead">Hello Z Reader. 这是第一章正文。</p>
+  <p><img src="../Images/fig.png" alt="fig"/></p>
+  <p><a href="ch2.xhtml#sec-two">跳转到第二章</a></p>
+</body>
+</html>`))
+	addFile("OEBPS/Text/ch2.xhtml", []byte(`<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<body>
+  <h1 id="sec-two">第二章 续篇</h1>
+  <p>这里是样例书第二章的独特段落内容。</p>
+</body>
+</html>`))
+	addFile("OEBPS/Images/fig.png", buildTestPNG(t))
+
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+
+	p := filepath.Join(t.TempDir(), "sample.epub")
+	if err := os.WriteFile(p, buf.Bytes(), 0600); err != nil {
+		t.Fatalf("write epub: %v", err)
+	}
+	return p
+}
+
+func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
+	epubPath := buildTestEPUBFile(t)
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+
+	file, err := os.Open(epubPath)
+	if err != nil {
+		t.Fatalf("open epub: %v", err)
+	}
+	defer file.Close()
+
+	book := &models.Book{
+		ID:          "epub-1",
+		Title:       "Fallback Title",
+		Author:      "Fallback Author",
+		Format:      "epub",
+		ContentHash: "epubhash1234567890",
+	}
+
+	manifest, err := engine.GetManifest(book, file)
+	if err != nil {
+		t.Fatalf("GetManifest: %v", err)
+	}
+	if manifest.Mode != ModeReflow || manifest.Title != "测试电子书" || manifest.Author != "测试作者" {
+		t.Fatalf("unexpected manifest metadata: %+v", manifest)
+	}
+	if len(manifest.Sections) != 2 {
+		t.Fatalf("expected 2 sections, got %d", len(manifest.Sections))
+	}
+	if len(manifest.TOC) != 2 || manifest.TOC[1].Href != "zr:v1:sec=1#sec-two" {
+		t.Fatalf("unexpected TOC: %+v", manifest.TOC)
+	}
+
+	sec0, err := engine.GetSection(book, file, 0)
+	if err != nil {
+		t.Fatalf("GetSection(0): %v", err)
+	}
+	if !strings.Contains(sec0.HTML, "Hello Z Reader.") {
+		t.Fatalf("section 0 missing text: %s", sec0.HTML)
+	}
+	if !strings.Contains(sec0.HTML, `/api/books/epub-1/resources/OEBPS/Images/fig.png`) {
+		t.Fatalf("section 0 missing rewritten image url: %s", sec0.HTML)
+	}
+	if !strings.Contains(sec0.HTML, `data-zr-href="zr:v1:sec=1#sec-two"`) {
+		t.Fatalf("section 0 missing rewritten internal href: %s", sec0.HTML)
+	}
+	if !strings.Contains(sec0.CSS, "text-align: center") || strings.Contains(sec0.CSS, "#123456") {
+		t.Fatalf("unexpected section 0 CSS: %s", sec0.CSS)
+	}
+
+	res, err := engine.GetResource(book, file, "OEBPS/Images/fig.png")
+	if err != nil {
+		t.Fatalf("GetResource: %v", err)
+	}
+	if res.ContentType != "image/png" || len(res.Data) == 0 {
+		t.Fatalf("unexpected resource: type=%s len=%d", res.ContentType, len(res.Data))
+	}
+
+	var events []ContentSearchEvent
+	if err := engine.SearchContent(context.Background(), book, file, "样例书第二章", func(ev ContentSearchEvent) error {
+		events = append(events, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("SearchContent: %v", err)
+	}
+	foundMatch := false
+	for _, ev := range events {
+		if ev.Type == "results" && len(ev.Items) == 1 && strings.HasPrefix(ev.Items[0].CFI, "zr:v1:sec=1&blk=") {
+			foundMatch = true
+			if ev.Items[0].Excerpt.Match != "样例书第二章" {
+				t.Fatalf("unexpected match excerpt: %+v", ev.Items[0].Excerpt)
+			}
+		}
+	}
+	if !foundMatch {
+		t.Fatalf("expected search result in section 1, got events=%+v", events)
+	}
+}

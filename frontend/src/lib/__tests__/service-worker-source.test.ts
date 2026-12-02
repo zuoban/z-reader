@@ -36,30 +36,29 @@ describe('service worker privacy policy', () => {
     expect(serviceWorkerSource).toContain("url.pathname.startsWith('/shelf/')");
   });
 
-  it('uses cache-first for immutable Next.js static chunks', () => {
+  it('uses cache-first for immutable Next.js static chunks without legacy foliate rules', async () => {
     expect(serviceWorkerSource).toContain("url.pathname.startsWith('/_next/static/')");
-  });
+    expect(serviceWorkerSource).not.toContain('/foliate/');
 
-  it('lets HTTP revalidate standalone Foliate files and caches the versioned reader', async () => {
     type FetchHandler = (event: {
       request: Request;
       respondWith: (response: Promise<Response>) => void;
     }) => void;
     const handlers = new Map<string, FetchHandler>();
     const origin = 'https://reader.test';
-    const cachedReader = new Response('versioned reader');
+    const cachedChunk = new Response('static chunk');
     runInNewContext(serviceWorkerSource, {
       URL,
       self: { location: { origin }, addEventListener: handlers.set.bind(handlers) },
-      caches: { match: async () => cachedReader },
+      caches: { match: async () => cachedChunk },
     });
 
     const respondWith = vi.fn<(response: Promise<Response>) => void>();
     const fetchHandler = handlers.get('fetch')!;
-    fetchHandler({ request: new Request(`${origin}/foliate/view.js`), respondWith });
+    fetchHandler({ request: new Request(`${origin}/api/books/1/manifest`), respondWith });
     expect(respondWith).not.toHaveBeenCalled();
-    fetchHandler({ request: new Request(`${origin}/foliate/built/abc/view.js`), respondWith });
-    await expect(respondWith.mock.calls[0]?.[0]).resolves.toBe(cachedReader);
+    fetchHandler({ request: new Request(`${origin}/_next/static/chunks/reader.js`), respondWith });
+    await expect(respondWith.mock.calls[0]?.[0]).resolves.toBe(cachedChunk);
   });
 
   it('ignores cross-origin requests in the fetch handler', () => {

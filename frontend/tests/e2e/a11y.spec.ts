@@ -90,7 +90,7 @@ test.describe('accessibility', () => {
     // default, which is what we want for app chrome.
     await expectNoSeriousA11yViolations(page, {
       // Reader page surface can host ephemeral custom elements from foliate.
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
   });
 
@@ -117,7 +117,7 @@ test.describe('accessibility', () => {
 
     await expectNoSeriousA11yViolations(page, {
       include: ['[role="dialog"]'],
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
 
     // Also scan TOC drawer with the jump-back button visible after scrubbing
@@ -127,7 +127,7 @@ test.describe('accessibility', () => {
     });
     await expectNoSeriousA11yViolations(page, {
       include: ['[role="dialog"]'],
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
   });
 
@@ -157,7 +157,7 @@ test.describe('accessibility', () => {
 
     await expectNoSeriousA11yViolations(page, {
       include: ['[role="dialog"]'],
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
   });
 
@@ -194,7 +194,7 @@ test.describe('accessibility', () => {
 
     await expectNoSeriousA11yViolations(page, {
       include: ['[role="dialog"]'],
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
 
     await dialog.getByRole('button', { name: /^编辑书签备注：/ }).first().click();
@@ -202,7 +202,7 @@ test.describe('accessibility', () => {
 
     await expectNoSeriousA11yViolations(page, {
       include: ['[role="dialog"]'],
-      exclude: ['foliate-view', '.reader-page-surface'],
+      exclude: ['[data-zr-reader]', '.reader-page-surface'],
     });
   });
 
@@ -288,7 +288,7 @@ test.describe('accessibility', () => {
       await expect(page.getByRole('button', { name: '忽略返回原位' })).toBeVisible();
 
       await expectNoSeriousA11yViolations(page, {
-        exclude: ['foliate-view', '.reader-page-surface'],
+        exclude: ['[data-zr-reader]', '.reader-page-surface'],
       });
     });
   }

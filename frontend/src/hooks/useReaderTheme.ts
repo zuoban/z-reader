@@ -260,23 +260,52 @@ export function useReaderTheme() {
         ? ""
         : getReaderFontFaces(document, BUNDLED_FONT_FAMILIES[theme.fontFamily]);
 
+    const bodyPaddingRules =
+      theme.flow === "scrolled"
+        ? `
+        padding-top: ${theme.pagePaddingY}px !important;
+        padding-bottom: calc(${theme.pagePaddingY}px + 2.25rem) !important;
+        padding-inline: ${theme.pagePaddingX}px !important;
+      `
+        : "";
+    const mobileBodyPaddingRules =
+      theme.flow === "scrolled"
+        ? `
+      @media (max-width: 640px) {
+        body, .zr-chapter-body {
+          padding-top: ${theme.pagePaddingY}px !important;
+          padding-bottom: calc(${theme.pagePaddingY}px + 2.5rem) !important;
+          padding-inline: ${Math.max(8, theme.pagePaddingX - 8)}px !important;
+        }
+      }
+      `
+        : "";
+    const preWrapRules =
+      theme.flow === "paginated"
+        ? `
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow-x: hidden;
+      `
+        : `
+        overflow-x: auto;
+      `;
+
     return `
       ${fontFaces}
-      html {
+      html, :host {
         color-scheme: ${isDark ? "dark" : "light"};
         background: ${preset.bg} !important;
         color: ${preset.fg} !important;
         scrollbar-width: thin;
         scrollbar-color: ${scrollbarThumb} transparent;
       }
-      body {
+      body, .zr-chapter-body {
         background: ${preset.bg} !important;
         color: ${preset.fg} !important;
         font-size: ${theme.fontSize}px !important;
         line-height: ${theme.lineHeight} !important;
-        padding-top: ${theme.pagePaddingY}px !important;
-        padding-bottom: calc(${theme.pagePaddingY}px + 2.25rem) !important;
-        padding-inline: ${theme.pagePaddingX}px !important;
+        ${bodyPaddingRules}
         font-family: ${fontStack} !important;
         box-sizing: border-box;
         text-rendering: optimizeLegibility;
@@ -286,13 +315,7 @@ export function useReaderTheme() {
         word-break: break-word;
         overflow-wrap: anywhere;
       }
-      @media (max-width: 640px) {
-        body {
-          padding-top: ${theme.pagePaddingY}px !important;
-          padding-bottom: calc(${theme.pagePaddingY}px + 2.5rem) !important;
-          padding-inline: ${Math.max(8, theme.pagePaddingX - 8)}px !important;
-        }
-      }
+      ${mobileBodyPaddingRules}
       * {
         scrollbar-width: thin;
         scrollbar-color: ${scrollbarThumb} transparent;
@@ -428,6 +451,8 @@ export function useReaderTheme() {
       table {
         border-collapse: collapse;
         width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
         margin: 1.1em 0 !important;
         font-size: 0.95em;
       }
@@ -460,7 +485,9 @@ export function useReaderTheme() {
         padding: 0.85em 1em !important;
         border-radius: 0.65rem;
         line-height: 1.6;
-        overflow-x: auto;
+        max-width: 100%;
+        box-sizing: border-box;
+        ${preWrapRules}
         margin: 1.1em 0 !important;
         border: 1px solid ${withOpacity(preset.fg, isDark ? 0.1 : 0.06)};
         break-inside: avoid;

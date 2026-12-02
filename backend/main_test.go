@@ -150,6 +150,51 @@ func TestRouterCORSMiddlewareOrdering(t *testing.T) {
 			t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 		}
 	})
+
+	t.Run("same-origin request through trusted proxy X-Forwarded-Host is allowed", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/books", nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", "http://10.144.144.3:3000")
+		req.Header.Set("X-Forwarded-Host", "10.144.144.3:3000")
+		req.Header.Set("X-Forwarded-Proto", "http")
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://10.144.144.3:3000" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want http://10.144.144.3:3000", got)
+		}
+	})
+
+	t.Run("cross-origin request through trusted proxy is still rejected", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/client-errors", strings.NewReader(`{}`))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", "https://evil.example")
+		req.Header.Set("X-Forwarded-Host", "10.144.144.3:3000")
+		req.Header.Set("X-Forwarded-Proto", "http")
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+	})
+
+	t.Run("spoofed X-Forwarded-Host from untrusted peer is rejected", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/client-errors", strings.NewReader(`{}`))
+		req.RemoteAddr = "203.0.113.9:4321"
+		req.Header.Set("Origin", "http://evil.example:3000")
+		req.Header.Set("X-Forwarded-Host", "evil.example:3000")
+		req.Header.Set("X-Forwarded-Proto", "http")
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+	})
 }
 
 func TestRegisterPprofRoutesServesGoroutineProfile(t *testing.T) {

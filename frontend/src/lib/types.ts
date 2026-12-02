@@ -1,12 +1,66 @@
 export interface TOCItem {
   label: string;
   href: string;
+  section?: number;
+  anchor?: string;
   subitems?: TOCItem[];
+}
+
+export interface ManifestSection {
+  index: number;
+  id: string;
+  label?: string;
+  weight: number;
+  start_frac: number;
+  end_frac: number;
+  linear: boolean;
+  width?: number;
+  height?: number;
+}
+
+export interface BookManifest {
+  book_id: string;
+  content_hash?: string;
+  format: string;
+  mode: 'reflow' | 'paged';
+  title: string;
+  author: string;
+  dir?: 'ltr' | 'rtl';
+  language?: string;
+  total_weight: number;
+  toc: TOCItem[];
+  sections: ManifestSection[];
+}
+
+export interface RenderedSection {
+  index: number;
+  html: string;
+  css: string;
+  block_count: number;
+  char_count: number;
+  anchors?: Record<string, number>;
+}
+
+export interface PDFTextSpan {
+  index: number;
+  text: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface RenderedPDFPageText {
+  page: number;
+  width: number;
+  height: number;
+  spans: PDFTextSpan[];
 }
 
 export interface LastLocation {
   cfi: string;
-  range: Range;
+  range?: Range;
+  excerpt?: string;
   tocItem?: TOCItem;
   pageItem?: { label: string };
   location?: { current?: number };
@@ -17,12 +71,23 @@ export interface TTSSentence {
   text: string;
   cfi: string;
   sectionIndex: number;
-  /** UTF-16 offsets into text, materialized while the source document is available. */
+  /** UTF-16 offsets into text, materialized while the source section DOM is available. */
   textRanges?: Array<{ start: number; end: number; cfi: string }>;
   words: Array<{ text: string; cfi: string; start?: number; end?: number }>;
 }
 
-export interface FoliateView {
+export interface ReaderRendererHandle {
+  scrollToAnchor?: (range: Range, highlight?: boolean) => void;
+  clearHighlight?: () => void;
+  next?: () => Promise<void>;
+  prev?: () => Promise<void>;
+  getContents?: () => Array<{ doc: Document; root?: ParentNode; index: number }>;
+  page?: number;
+  pages?: number;
+}
+
+export interface ReaderViewHandle {
+  mode?: 'reflow' | 'paged';
   book?: {
     metadata?: {
       title?: string;
@@ -30,33 +95,15 @@ export interface FoliateView {
     };
     toc?: TOCItem[];
   };
-  tts?: {
-    doc?: Document;
-  };
-  renderer?: HTMLElement & {
-    scrollToAnchor?: (range: Range, highlight?: boolean) => void;
-    setStyles?: (css: string) => void;
-    next?: () => Promise<void>;
-    prev?: () => Promise<void>;
-    nextSection?: () => Promise<void>;
-    prevSection?: () => Promise<void>;
-    getContents?: () => Array<{ doc: Document; index: number }>;
-    page?: number;
-    pages?: number;
-  };
+  renderer?: ReaderRendererHandle;
   lastLocation?: LastLocation;
-  init?: (options?: { lastLocation?: string | null; showTextStart?: boolean }) => Promise<void>;
   getTTSSentences?: (cfi?: string) => AsyncIterable<TTSSentence>;
   getTTSPreviousCFI?: (cfi: string) => Promise<string | null>;
-  resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document) => Range };
+  resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document, root?: ParentNode) => Range | null };
   goTo?: (target: string | number) => Promise<void>;
   goToFraction?: (fraction: number) => Promise<void>;
   prev?: () => Promise<void>;
   next?: () => Promise<void>;
-  open?: (file: string | File | Blob) => Promise<void>;
   close?: () => void;
-  addEventListener?: (type: string, listener: (e: CustomEvent) => void) => void;
-  removeEventListener?: (type: string, listener: (e: CustomEvent) => void) => void;
-  parentNode: Node | null;
-  style: CSSStyleDeclaration;
+  getBookmarkExcerpt?: () => string;
 }

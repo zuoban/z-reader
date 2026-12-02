@@ -6,7 +6,7 @@ import type {
   BookSearchCallbacks,
   BookSearchOutcome,
   BookSearchResultItem,
-} from "@/hooks/useFoliateView";
+} from "@/hooks/useServerReader";
 import { PRESET_STYLES } from "@/hooks/useReaderTheme";
 import { deferred } from "@/test/deferred";
 

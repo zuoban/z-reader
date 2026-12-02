@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useProgress } from "@/hooks/useProgress";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
@@ -11,10 +12,9 @@ import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
 import { useReaderBookmarks } from "@/hooks/useReaderBookmarks";
 import { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
-import { useReaderOffline } from "@/hooks/useReaderOffline";
 import { useReaderSheets } from "@/hooks/useReaderSheets";
 import { useReaderTTSBridge } from "@/hooks/useReaderTTSBridge";
-import { useFoliateView } from "@/hooks/useFoliateView";
+import { useServerReader } from "@/hooks/useServerReader";
 import { ReaderJumpBackPill } from "@/components/reader/ReaderJumpBackPill";
 import { ReaderSearchSheet } from "@/components/reader/ReaderSearchSheet";
 import { ReaderStatusBar } from "@/components/reader/ReaderStatusBar";
@@ -30,10 +30,9 @@ import { ThemeSettings } from "@/components/ThemeSettings";
 import "../../styles/mantine-buttons.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
-import { getOfflineLibrary } from "@/lib/library-access";
 import type { ReaderThemePreset } from "@/lib/reader-theme-presets";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
-import type { FoliateView } from "@/lib/types";
+import type { ReaderViewHandle } from "@/lib/types";
 
 const PRESET_CYCLE: ReadonlyArray<{ key: ReaderThemePreset; label: string }> = [
   { key: "light", label: "净白纸面" },
@@ -76,7 +75,6 @@ export default function ReadPage() {
 
 function Reader({ bookId }: { bookId: string }) {
   const router = useRouter();
-  const [library] = useState(getOfflineLibrary);
   const {
     isLoading: authLoading,
     isAuthenticated,
@@ -93,13 +91,15 @@ function Reader({ bookId }: { bookId: string }) {
   const uiScheme = getUIScheme();
   useReaderThemeColorSync(theme.preset);
 
+  const [isRetryingAuth, setIsRetryingAuth] = useState(false);
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(
     null,
   );
   const pageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<FoliateView | null>(null);
+  const viewRef = useRef<ReaderViewHandle | null>(null);
   const cleanupReaderRef = useRef<() => void>(() => {});
+  const captureJumpBackRef = useRef<() => void>(() => {});
 
   const handlePageRef = useCallback((node: HTMLDivElement | null) => {
     pageRef.current = node;
@@ -107,7 +107,6 @@ function Reader({ bookId }: { bookId: string }) {
   }, []);
 
   const sheets = useReaderSheets();
-
   const chrome = useReaderChrome();
   const tts = useReaderTTSBridge({
     uiScheme,
@@ -116,14 +115,28 @@ function Reader({ bookId }: { bookId: string }) {
     ttsOpen: sheets.ttsOpen,
     onTtsOpenChange: sheets.setTtsOpen,
   });
-  const offline = useReaderOffline({
-    bookId,
-    library,
-    authLoading,
-    isAuthenticated,
-    isOffline,
-    checkAuth,
-  });
+
+  useEffect(() => {
+    if (!isOffline || isRetryingAuth) return;
+    const handleOnline = () => {
+      void checkAuth();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [checkAuth, isOffline, isRetryingAuth]);
+
+  const handleRetryConnection = useCallback(async () => {
+    if (isRetryingAuth) return;
+    setIsRetryingAuth(true);
+    try {
+      const status = await checkAuth();
+      if (status === "offline") {
+        toast.error("仍无法连接服务器，请检查网络后再试");
+      }
+    } finally {
+      setIsRetryingAuth(false);
+    }
+  }, [checkAuth, isRetryingAuth]);
 
   useEffect(() => {
     void import("@/components/reader/ReaderTOCSheet").catch(() => {});
@@ -138,15 +151,15 @@ function Reader({ bookId }: { bookId: string }) {
   }, [authLoading, isAuthenticated, isOffline, router]);
 
   const goTo = useCallback((href: string) => {
-    viewRef.current?.goTo?.(href);
+    void viewRef.current?.goTo?.(href);
   }, []);
 
   const handlePrev = useCallback(() => {
-    viewRef.current?.prev?.();
+    void viewRef.current?.prev?.();
   }, []);
 
   const handleNext = useCallback(() => {
-    viewRef.current?.next?.();
+    void viewRef.current?.next?.();
   }, []);
 
   const imageZoom = useReaderImageZoom(pageRef);
@@ -231,12 +244,15 @@ function Reader({ bookId }: { bookId: string }) {
     },
   });
 
-  const reader = useFoliateView({
+  const handleInternalJump = useCallback(() => {
+    captureJumpBackRef.current();
+  }, []);
+
+  const reader = useServerReader({
     bookId,
     containerRef,
     viewRef,
     isAuthenticated,
-    canLoadOffline: offline.hasLocalOfflineCopy,
     progressLoading,
     progress,
     theme,
@@ -244,6 +260,7 @@ function Reader({ bookId }: { bookId: string }) {
     updateProgress,
     bindReaderDocument: controls.bindReaderDocument,
     onImageOpen: imageZoom.handleImageOpen,
+    onInternalJump: handleInternalJump,
   });
 
   const {
@@ -264,8 +281,7 @@ function Reader({ bookId }: { bookId: string }) {
     onBookmarksOpenChange: sheets.setBookmarksOpen,
   });
 
-  const { saveBookOffline } = offline;
-  const { getLoadedBookFile, goToFraction, currentCFI, percentage } = reader;
+  const { goToFraction, currentCFI, percentage } = reader;
   const [jumpBackLocation, setJumpBackLocation] = useState<{
     cfi: string;
     percentage: number;
@@ -280,6 +296,10 @@ function Reader({ bookId }: { bookId: string }) {
       },
     );
   }, [currentCFI, percentage]);
+
+  useEffect(() => {
+    captureJumpBackRef.current = captureJumpBackLocation;
+  }, [captureJumpBackLocation]);
 
   const handleJumpToLocation = useCallback(
     (target: string) => {
@@ -316,11 +336,6 @@ function Reader({ bookId }: { bookId: string }) {
     setJumpBackLocation(null);
   }, []);
 
-  const handleSaveOffline = useCallback(
-    () => saveBookOffline(getLoadedBookFile()),
-    [getLoadedBookFile, saveBookOffline],
-  );
-
   useEffect(() => {
     cleanupReaderRef.current = reader.cleanupReader;
   }, [reader.cleanupReader]);
@@ -353,22 +368,18 @@ function Reader({ bookId }: { bookId: string }) {
     syncChromeState,
   ]);
 
-  if (
-    authLoading ||
-    (!isAuthenticated && !isOffline) ||
-    (isOffline && !offline.offlineCheckedForBook)
-  ) {
+  if (authLoading || (!isAuthenticated && !isOffline)) {
     return <ReaderAuthLoading uiScheme={uiScheme} />;
   }
 
-  if (offline.offlineMissingCopy) {
+  if (isOffline) {
     return (
       <ReaderErrorState
-        error="当前处于离线状态，本书尚未保存到离线缓存"
+        error="当前处于离线状态，无法连接服务器加载本书"
         uiScheme={uiScheme}
         onBack={handleBack}
-        onRetry={() => void offline.handleRetryConnection()}
-        isRetrying={offline.isRetryingAuth}
+        onRetry={() => void handleRetryConnection()}
+        isRetrying={isRetryingAuth}
       />
     );
   }
@@ -383,6 +394,7 @@ function Reader({ bookId }: { bookId: string }) {
     );
   }
 
+  const showTTS = isAuthenticated && reader.isTtsSupported;
   const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
   const isCurrentBookmarked = Boolean(
     reader.currentCFI && bookmarks.some((item) => item.cfi === reader.currentCFI),
@@ -399,7 +411,7 @@ function Reader({ bookId }: { bookId: string }) {
       }}
     >
       <div className="relative flex h-full min-h-0 flex-col">
-        {isAuthenticated && tts.ttsRequested && (
+        {showTTS && tts.ttsRequested && (
           <ReaderTTSRuntime
             viewRef={viewRef}
             bookId={bookId}
@@ -420,10 +432,6 @@ function Reader({ bookId }: { bookId: string }) {
           canCreateBookmark={isAuthenticated && Boolean(reader.currentCFI)}
           isSavingBookmark={isSavingBookmark}
           onCreateBookmark={handleCreateBookmark}
-          isSavingOffline={offline.isSavingOffline}
-          isOfflineSaved={offline.hasLocalOfflineCopy}
-          offlineDownloadLabel={offline.offlineDownloadLabel}
-          onSaveOffline={isAuthenticated ? handleSaveOffline : undefined}
           onBack={handleBack}
           uiScheme={uiScheme}
           activePreset={theme.preset}
@@ -441,7 +449,7 @@ function Reader({ bookId }: { bookId: string }) {
           onOpenSearch={sheets.openSearch}
           ttsOpen={tts.ttsOpen}
           ttsControls={
-            isAuthenticated ? (
+            showTTS ? (
               <ReaderTTSControlTrigger
                 slot="desktop-toolbar"
                 expanded={tts.ttsOpen}
@@ -453,7 +461,7 @@ function Reader({ bookId }: { bookId: string }) {
             ) : undefined
           }
           mobileTtsControls={
-            isAuthenticated ? (
+            showTTS ? (
               <ReaderTTSControlTrigger
                 slot="mobile-menu"
                 expanded={tts.ttsOpen}
@@ -532,7 +540,7 @@ function Reader({ bookId }: { bookId: string }) {
           />
         )}
 
-        {isAuthenticated && tts.ttsRequested && tts.drawerProps && (
+        {showTTS && tts.ttsRequested && tts.drawerProps && (
           <TTSControls {...tts.drawerProps} />
         )}
 
@@ -598,7 +606,7 @@ function Reader({ bookId }: { bookId: string }) {
               chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
             }
             compactTrailingAction={
-              isAuthenticated ? (
+              showTTS ? (
                 <ReaderTTSControlTrigger
                   slot="status-bar"
                   expanded={tts.ttsOpen}

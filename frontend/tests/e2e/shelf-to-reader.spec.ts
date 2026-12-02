@@ -38,7 +38,8 @@ test.describe('shelf to reader', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible({
       timeout: 45_000,
     });
-    expect(mock.fileHits).toBeGreaterThan(0);
+    expect(mock.fileHits).toBe(0);
+    expect(mock.manifestHits).toBeGreaterThan(0);
 
     // Toolbar may already be expanded after open.
     const collapse = page.getByRole('button', { name: '收起顶部操作栏' });

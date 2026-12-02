@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -14,6 +15,8 @@ type Config struct {
 	AppPort             string
 	UploadDir           string
 	DBPath              string
+	RenderCacheDir      string
+	RenderCacheMaxBytes int64
 	MaxUploadBytes      int64
 	MaxRequestBodyBytes int64
 	AllowedOrigins      []string
@@ -25,50 +28,50 @@ type Config struct {
 	BackupRetentionDays int
 }
 
-// getLocalIP 获取局域网 IP 地址
-// 优先返回 192.168.x.x 或 10.x.x.x 或 172.16-31.x.x 的 IP
-func getLocalIP() string {
+// getLocalIPs 获取本机所有非回环 IPv4 网卡地址（私网地址优先）
+func getLocalIPs() []string {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return "127.0.0.1"
+		return nil
 	}
 
-	var fallback string
+	var privateIPs []string
+	var otherIPs []string
 	for _, addr := range addrs {
 		ipNet, ok := addr.(*net.IPNet)
 		if !ok || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
 			continue
 		}
 		if ipNet.IP.IsPrivate() {
-			return ipNet.IP.String()
-		}
-		if fallback == "" {
-			fallback = ipNet.IP.String()
+			privateIPs = append(privateIPs, ipNet.IP.String())
+		} else {
+			otherIPs = append(otherIPs, ipNet.IP.String())
 		}
 	}
 
-	if fallback != "" {
-		return fallback
-	}
-	return "127.0.0.1"
+	return uniqueStrings(append(privateIPs, otherIPs...))
 }
 
 // getAllowedOrigins 获取允许的 CORS 来源
-func getAllowedOrigins() []string {
+func getAllowedOrigins(appPort string) []string {
 	if origins := os.Getenv("ALLOWED_ORIGINS"); origins != "" {
 		return splitCSV(origins)
 	}
 
-	// 默认允许本地开发和局域网访问
-	localIP := getLocalIP()
-	return uniqueStrings([]string{
+	// 默认允许本地开发与所有局域网/VPN 网卡 IP 访问
+	origins := []string{
 		"http://localhost:3000",
-		"http://localhost:8080",
+		"http://localhost:" + appPort,
 		"http://127.0.0.1:3000",
-		"http://127.0.0.1:8080",
-		"http://" + localIP + ":3000",
-		"http://" + localIP + ":8080",
-	})
+		"http://127.0.0.1:" + appPort,
+	}
+	for _, ip := range getLocalIPs() {
+		origins = append(origins,
+			"http://"+ip+":3000",
+			"http://"+ip+":"+appPort,
+		)
+	}
+	return uniqueStrings(origins)
 }
 
 func validateAllowedOrigins(origins []string) error {
@@ -98,15 +101,20 @@ func validateAllowedOrigins(origins []string) error {
 }
 
 func Load() (*Config, error) {
-	allowedOrigins := getAllowedOrigins()
+	appPort := getEnv("APP_PORT", "8080")
+	allowedOrigins := getAllowedOrigins(appPort)
 	if err := validateAllowedOrigins(allowedOrigins); err != nil {
 		return nil, err
 	}
+	dbPath := getEnv("DB_PATH", "./data.db")
+	defaultRenderCacheDir := filepath.Join(filepath.Dir(dbPath), "render-cache")
 	return &Config{
 		AccessPassword:      os.Getenv("ACCESS_PASSWORD"),
-		AppPort:             getEnv("APP_PORT", "8080"),
+		AppPort:             appPort,
 		UploadDir:           getEnv("UPLOAD_DIR", "./uploads"),
-		DBPath:              getEnv("DB_PATH", "./data.db"),
+		DBPath:              dbPath,
+		RenderCacheDir:      getEnv("RENDER_CACHE_DIR", defaultRenderCacheDir),
+		RenderCacheMaxBytes: getEnvInt64("RENDER_CACHE_MAX_BYTES", 512*1024*1024),
 		MaxUploadBytes:      getEnvInt64("MAX_UPLOAD_BYTES", 256*1024*1024),
 		MaxRequestBodyBytes: getEnvInt64("MAX_REQUEST_BODY_BYTES", 1024*1024),
 		AllowedOrigins:      allowedOrigins,

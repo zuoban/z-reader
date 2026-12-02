@@ -6,46 +6,23 @@ import {
   type ReaderFixtureFormat,
 } from './helpers/fixtures';
 
-type FoliateInspectResult = {
-  isFixedLayout: boolean;
-  mobiVersion: number | null;
-  sectionCount: number;
-  hasRenderedCanvas: boolean;
+type ServerReaderInspectResult = {
+  mode: string | null;
+  hasRenderedImage: boolean;
   textContent: string;
 };
 
-async function inspectFoliateView(page: Page): Promise<FoliateInspectResult> {
-  return page.locator('foliate-view').evaluate((element) => {
-    const view = element as HTMLElement & {
-      isFixedLayout?: boolean;
-      book?: {
-        sections?: unknown[];
-        mobi?: { headers?: { mobi?: { version?: number } } };
-      };
-      renderer?: { getContents(): Array<{ doc?: Document | null }> };
-    };
-    const contents = view.renderer?.getContents() ?? [];
-    let hasRenderedCanvas = false;
-    const texts: string[] = [];
-
-    for (const item of contents) {
-      const doc = item?.doc;
-      if (!doc) continue;
-      const canvas = doc.querySelector('canvas');
-      if (canvas && canvas.width > 0 && canvas.height > 0) {
-        hasRenderedCanvas = true;
-      }
-      const text = doc.body?.textContent?.trim();
-      if (text) texts.push(text);
+async function inspectServerReader(page: Page): Promise<ServerReaderInspectResult> {
+  return page.locator('[data-zr-reader]').evaluate((element) => {
+    const mode = element.getAttribute('data-zr-reader');
+    if (mode === 'paged') {
+      const img = element.querySelector('img');
+      const hasRenderedImage = Boolean(img && img.getAttribute('src')?.includes('/pages/'));
+      const text = element.querySelector('.zr-pdf-text-layer')?.textContent?.trim() ?? '';
+      return { mode, hasRenderedImage, textContent: text };
     }
-
-    return {
-      isFixedLayout: Boolean(view.isFixedLayout),
-      mobiVersion: view.book?.mobi?.headers?.mobi?.version ?? null,
-      sectionCount: view.book?.sections?.length ?? 0,
-      hasRenderedCanvas,
-      textContent: texts.join('\n'),
-    };
+    const text = element.shadowRoot?.querySelector('.zr-chapter-body')?.textContent?.trim() ?? '';
+    return { mode, hasRenderedImage: false, textContent: text };
   });
 }
 
@@ -85,9 +62,8 @@ test.describe('multi-format reader E2E', () => {
     filename: string;
     title: string;
     author: string;
-    expectFixedLayout: boolean;
-    expectCanvas: boolean;
-    expectMobiVersion: number | null;
+    expectMode: 'paged' | 'reflow';
+    expectRenderedImage: boolean;
     firstPageText: string;
     secondPageText: string;
   }> = [
@@ -97,9 +73,8 @@ test.describe('multi-format reader E2E', () => {
       filename: 'sample.pdf',
       title: 'E2E Sample PDF',
       author: 'PDF Author',
-      expectFixedLayout: true,
-      expectCanvas: true,
-      expectMobiVersion: null,
+      expectMode: 'paged',
+      expectRenderedImage: true,
       firstPageText: 'Hello PDF Page 1',
       secondPageText: 'Hello PDF Page 2',
     },
@@ -109,9 +84,8 @@ test.describe('multi-format reader E2E', () => {
       filename: 'sample.mobi',
       title: 'E2E Sample MOBI',
       author: 'MOBI Author',
-      expectFixedLayout: false,
-      expectCanvas: false,
-      expectMobiVersion: 6,
+      expectMode: 'reflow',
+      expectRenderedImage: false,
       firstPageText: 'Hello MOBI Reader',
       secondPageText: 'Second MOBI Section',
     },
@@ -121,9 +95,8 @@ test.describe('multi-format reader E2E', () => {
       filename: 'sample.azw3',
       title: 'E2E Sample AZW3',
       author: 'AZW3 Author',
-      expectFixedLayout: false,
-      expectCanvas: false,
-      expectMobiVersion: 8,
+      expectMode: 'reflow',
+      expectRenderedImage: false,
       firstPageText: 'Hello AZW3 Reader',
       secondPageText: 'Second AZW3 Section',
     },
@@ -148,15 +121,14 @@ test.describe('multi-format reader E2E', () => {
       await expect(page).toHaveURL(new RegExp(`/read/${tc.bookId}$`));
       await waitForFormatReaderReady(page, tc.title);
 
-      expect(mock.fileHits).toBeGreaterThan(0);
+      expect(mock.fileHits).toBe(0);
+      expect(mock.manifestHits).toBeGreaterThan(0);
 
       await expect
-        .poll(() => inspectFoliateView(page), { timeout: 20_000 })
+        .poll(() => inspectServerReader(page), { timeout: 20_000 })
         .toEqual({
-          isFixedLayout: tc.expectFixedLayout,
-          mobiVersion: tc.expectMobiVersion,
-          sectionCount: 2,
-          hasRenderedCanvas: tc.expectCanvas,
+          mode: tc.expectMode,
+          hasRenderedImage: tc.expectRenderedImage,
           textContent: expect.stringContaining(tc.firstPageText),
         });
 
@@ -168,12 +140,10 @@ test.describe('multi-format reader E2E', () => {
       await page.keyboard.press('ArrowRight');
 
       await expect
-        .poll(() => inspectFoliateView(page), { timeout: 15_000 })
+        .poll(() => inspectServerReader(page), { timeout: 15_000 })
         .toEqual({
-          isFixedLayout: tc.expectFixedLayout,
-          mobiVersion: tc.expectMobiVersion,
-          sectionCount: 2,
-          hasRenderedCanvas: tc.expectCanvas,
+          mode: tc.expectMode,
+          hasRenderedImage: tc.expectRenderedImage,
           textContent: expect.stringContaining(tc.secondPageText),
         });
 

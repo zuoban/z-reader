@@ -29,12 +29,12 @@ frontend/coverage
 frontend/playwright-report
 frontend/test-results
 frontend/performance-results
-frontend/public/foliate/built
-frontend/src/lib/foliate-assets.generated.json
 
 # Live and backup data
 data/
 uploads/
+render-cache/
+backend/render-cache/
 
 # IDE
 .idea

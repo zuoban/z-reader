@@ -1,0 +1,334 @@
+package bookrender
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"z-reader/backend/models"
+)
+
+func buildTestMOBI6(t *testing.T, imgBytes []byte) string {
+	t.Helper()
+	htmlBody := `<html><body><h1>MOBI Chapter 1</h1><p>Hello MOBI Reader</p><p><img recindex="1"/></p><mbp:pagebreak/><h2>MOBI Chapter 2</h2><p>Second MOBI Section</p></body></html>`
+
+	const mobiHeaderLen = 232
+	rec0 := make([]byte, 16+mobiHeaderLen)
+	binary.BigEndian.PutUint16(rec0[0:2], 1) // uncompressed
+	binary.BigEndian.PutUint16(rec0[8:10], 1)
+	binary.BigEndian.PutUint16(rec0[10:12], 4096)
+	copy(rec0[16:20], "MOBI")
+	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
+	binary.BigEndian.PutUint32(rec0[24:28], 2)
+	binary.BigEndian.PutUint32(rec0[28:32], 65001) // UTF-8
+	binary.BigEndian.PutUint32(rec0[36:40], 6)     // MOBI 6
+	binary.BigEndian.PutUint32(rec0[108:112], 2)   // firstImageIndex = record 2
+	binary.BigEndian.PutUint32(rec0[244:248], mobiNoIndex)
+
+	titleBytes := []byte("Sample MOBI Book")
+	fullNameOff := len(rec0)
+	binary.BigEndian.PutUint32(rec0[84:88], uint32(fullNameOff))
+	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
+	rec0 = append(rec0, titleBytes...)
+
+	records := [][]byte{rec0, []byte(htmlBody), imgBytes}
+	pdb := assembleTestPDB("SampleMOBI", records)
+	p := filepath.Join(t.TempDir(), "sample.mobi")
+	if err := os.WriteFile(p, pdb, 0600); err != nil {
+		t.Fatalf("write mobi: %v", err)
+	}
+	return p
+}
+
+func buildTestKF8INDX(tagDefs [][4]byte, numCtrl int, entries []struct {
+	name      string
+	ctrlBytes []byte
+	varlens   []int
+}, cncxStrings []string) [][]byte {
+	// Header record (INDX + TAGX)
+	hdr := make([]byte, 192)
+	copy(hdr[0:4], "INDX")
+	binary.BigEndian.PutUint32(hdr[4:8], 192)
+	binary.BigEndian.PutUint32(hdr[24:28], 1)     // 1 index data record
+	binary.BigEndian.PutUint32(hdr[28:32], 65001) // UTF-8
+	if len(cncxStrings) > 0 {
+		binary.BigEndian.PutUint32(hdr[52:56], 1) // 1 CNCX record
+	}
+	tagx := make([]byte, 12+len(tagDefs)*4)
+	copy(tagx[0:4], "TAGX")
+	binary.BigEndian.PutUint32(tagx[4:8], uint32(len(tagx)))
+	binary.BigEndian.PutUint32(tagx[8:12], uint32(numCtrl))
+	for i, td := range tagDefs {
+		copy(tagx[12+i*4:12+i*4+4], td[:])
+	}
+	hdr = append(hdr, tagx...)
+
+	// Data record
+	dataRec := make([]byte, 192)
+	copy(dataRec[0:4], "INDX")
+	binary.BigEndian.PutUint32(dataRec[4:8], 192)
+	binary.BigEndian.PutUint32(dataRec[24:28], uint32(len(entries)))
+
+	var entryOffsets []uint16
+	for _, e := range entries {
+		entryOffsets = append(entryOffsets, uint16(len(dataRec)))
+		dataRec = append(dataRec, byte(len(e.name)))
+		dataRec = append(dataRec, []byte(e.name)...)
+		dataRec = append(dataRec, e.ctrlBytes...)
+		for _, v := range e.varlens {
+			dataRec = append(dataRec, encodeTestVarLen(v)...)
+		}
+	}
+	idxtOff := len(dataRec)
+	binary.BigEndian.PutUint32(dataRec[20:24], uint32(idxtOff))
+	dataRec = append(dataRec, []byte("IDXT")...)
+	for _, off := range entryOffsets {
+		var b [2]byte
+		binary.BigEndian.PutUint16(b[:], off)
+		dataRec = append(dataRec, b[:]...)
+	}
+
+	out := [][]byte{hdr, dataRec}
+	if len(cncxStrings) > 0 {
+		var cncx []byte
+		for _, s := range cncxStrings {
+			cncx = append(cncx, encodeTestVarLen(len(s))...)
+			cncx = append(cncx, []byte(s)...)
+		}
+		out = append(out, cncx)
+	}
+	return out
+}
+
+func encodeTestVarLen(v int) []byte {
+	var parts []byte
+	for {
+		parts = append(parts, byte(v&0x7F))
+		v >>= 7
+		if v == 0 {
+			break
+		}
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	parts[len(parts)-1] |= 0x80
+	return parts
+}
+
+func buildTestAZW3(t *testing.T, imgBytes []byte) string {
+	t.Helper()
+	skel0 := `<html><body></body></html>`
+	frag0 := `<h1 aid="ch1">AZW3 Chapter 1</h1><p>Hello AZW3 Reader</p><img src="kindle:embed:0001"/>`
+	skel1 := `<html><body></body></html>`
+	frag1 := `<h2 aid="ch2">AZW3 Chapter 2</h2><p>Second AZW3 Section</p>`
+
+	// rawText layout: skel0 + frag0 + skel1 + frag1
+	skel0Off := 0
+	skel1Off := len(skel0) + len(frag0)
+	rawText := []byte(skel0 + frag0 + skel1 + frag1)
+
+	// SKEL INDX: tag 1 (numFrag, 1 value, mask 0x01), tag 6 (offset+len, 2 values, mask 0x02)
+	skelRecs := buildTestKF8INDX(
+		[][4]byte{{1, 1, 0x01, 0}, {6, 2, 0x02, 0}, {0, 0, 0, 1}},
+		1,
+		[]struct {
+			name      string
+			ctrlBytes []byte
+			varlens   []int
+		}{
+			{name: "SKEL000000", ctrlBytes: []byte{0x03}, varlens: []int{1, skel0Off, len(skel0)}},
+			{name: "SKEL000001", ctrlBytes: []byte{0x03}, varlens: []int{1, skel1Off, len(skel1)}},
+		},
+		nil,
+	)
+
+	// FRAG INDX: tag 2 (cncx selector, mask 0x01), tag 4 (index/fid, mask 0x02), tag 6 (offset+len, 2 values, mask 0x04)
+	fragRecs := buildTestKF8INDX(
+		[][4]byte{{2, 1, 0x01, 0}, {4, 1, 0x02, 0}, {6, 2, 0x04, 0}, {0, 0, 0, 1}},
+		1,
+		[]struct {
+			name      string
+			ctrlBytes []byte
+			varlens   []int
+		}{
+			// insertOffset inside skel0 right before </body> -> len("<html><body>") = 12
+			{name: "0000000012", ctrlBytes: []byte{0x07}, varlens: []int{0, 0, 0, len(frag0)}},
+			// insertOffset inside skel1 right before </body> -> skel1Off + 12
+			{name: formatDec10(skel1Off + 12), ctrlBytes: []byte{0x07}, varlens: []int{0, 1, 0, len(frag1)}},
+		},
+		[]string{""},
+	)
+
+	// Record layout:
+	// 0: rec0 (KF8 header)
+	// 1: rawText
+	// 2..3: skelRecs (2 records)
+	// 4..6: fragRecs (3 records)
+	// 7: imgBytes (resourceStart = 7)
+	skelIdx := uint32(2)
+	fragIdx := uint32(2 + len(skelRecs))
+	resStart := uint32(2 + len(skelRecs) + len(fragRecs))
+
+	const mobiHeaderLen = 248
+	rec0 := make([]byte, 16+mobiHeaderLen)
+	binary.BigEndian.PutUint16(rec0[0:2], 1)
+	binary.BigEndian.PutUint16(rec0[8:10], 1)
+	binary.BigEndian.PutUint16(rec0[10:12], 4096)
+	copy(rec0[16:20], "MOBI")
+	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
+	binary.BigEndian.PutUint32(rec0[24:28], 2)
+	binary.BigEndian.PutUint32(rec0[28:32], 65001)
+	binary.BigEndian.PutUint32(rec0[36:40], 8) // KF8
+	binary.BigEndian.PutUint32(rec0[108:112], resStart)
+	binary.BigEndian.PutUint32(rec0[192:196], mobiNoIndex) // no FDST
+	binary.BigEndian.PutUint32(rec0[244:248], mobiNoIndex) // no NCX
+	binary.BigEndian.PutUint32(rec0[248:252], fragIdx)
+	binary.BigEndian.PutUint32(rec0[252:256], skelIdx)
+	binary.BigEndian.PutUint32(rec0[260:264], mobiNoIndex)
+
+	titleBytes := []byte("Sample AZW3 Book")
+	binary.BigEndian.PutUint32(rec0[84:88], uint32(len(rec0)))
+	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
+	rec0 = append(rec0, titleBytes...)
+
+	records := [][]byte{rec0, rawText}
+	records = append(records, skelRecs...)
+	records = append(records, fragRecs...)
+	records = append(records, imgBytes)
+
+	pdb := assembleTestPDB("SampleAZW3", records)
+	p := filepath.Join(t.TempDir(), "sample.azw3")
+	if err := os.WriteFile(p, pdb, 0600); err != nil {
+		t.Fatalf("write azw3: %v", err)
+	}
+	return p
+}
+
+func formatDec10(n int) string {
+	var b [10]byte
+	for i := 9; i >= 0; i-- {
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[:])
+}
+
+func assembleTestPDB(name string, records [][]byte) []byte {
+	hdr := make([]byte, 78)
+	copy(hdr[:min(31, len(name))], name)
+	copy(hdr[60:68], "BOOKMOBI")
+	binary.BigEndian.PutUint16(hdr[76:78], uint16(len(records)))
+
+	table := make([]byte, len(records)*8)
+	off := 78 + len(table)
+	for i, rec := range records {
+		binary.BigEndian.PutUint32(table[i*8:i*8+4], uint32(off))
+		off += len(rec)
+	}
+	var out bytes.Buffer
+	out.Write(hdr)
+	out.Write(table)
+	for _, rec := range records {
+		out.Write(rec)
+	}
+	return out.Bytes()
+}
+
+func TestMOBI6AndAZW3Engines(t *testing.T) {
+	imgBytes := buildTestPNG(t)
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+
+	t.Run("MOBI6", func(t *testing.T) {
+		p := buildTestMOBI6(t, imgBytes)
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatalf("open mobi: %v", err)
+		}
+		defer f.Close()
+
+		book := &models.Book{ID: "mobi-1", Format: "mobi", ContentHash: "mobihash123456"}
+		m, err := engine.GetManifest(book, f)
+		if err != nil {
+			t.Fatalf("GetManifest: %v", err)
+		}
+		if m.Title != "Sample MOBI Book" || len(m.Sections) != 2 {
+			t.Fatalf("unexpected MOBI6 manifest: %+v", m)
+		}
+		sec0, err := engine.GetSection(book, f, 0)
+		if err != nil {
+			t.Fatalf("GetSection(0): %v", err)
+		}
+		if !strings.Contains(sec0.HTML, "Hello MOBI Reader") || !strings.Contains(sec0.HTML, `/api/books/mobi-1/resources/mobi-res/0`) {
+			t.Fatalf("unexpected MOBI6 sec0 HTML: %s", sec0.HTML)
+		}
+		sec1, err := engine.GetSection(book, f, 1)
+		if err != nil {
+			t.Fatalf("GetSection(1): %v", err)
+		}
+		if !strings.Contains(sec1.HTML, "Second MOBI Section") {
+			t.Fatalf("unexpected MOBI6 sec1 HTML: %s", sec1.HTML)
+		}
+		res, err := engine.GetResource(book, f, "mobi-res/0")
+		if err != nil || res.ContentType != "image/png" {
+			t.Fatalf("GetResource mobi-res/0 failed: res=%+v err=%v", res, err)
+		}
+	})
+
+	t.Run("AZW3_KF8", func(t *testing.T) {
+		p := buildTestAZW3(t, imgBytes)
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatalf("open azw3: %v", err)
+		}
+		defer f.Close()
+
+		book := &models.Book{ID: "azw3-1", Format: "azw3", ContentHash: "azw3hash123456"}
+		m, err := engine.GetManifest(book, f)
+		if err != nil {
+			t.Fatalf("GetManifest: %v", err)
+		}
+		if m.Title != "Sample AZW3 Book" || len(m.Sections) != 2 {
+			t.Fatalf("unexpected AZW3 manifest: %+v", m)
+		}
+		sec0, err := engine.GetSection(book, f, 0)
+		if err != nil {
+			t.Fatalf("GetSection(0): %v", err)
+		}
+		if !strings.Contains(sec0.HTML, "Hello AZW3 Reader") || !strings.Contains(sec0.HTML, `/api/books/azw3-1/resources/mobi-res/0`) {
+			t.Fatalf("unexpected AZW3 sec0 HTML: %s", sec0.HTML)
+		}
+		var found bool
+		if err := engine.SearchContent(context.Background(), book, f, "Second AZW3", func(ev ContentSearchEvent) error {
+			if ev.Type == "results" && len(ev.Items) == 1 && strings.HasPrefix(ev.Items[0].CFI, "zr:v1:sec=1&") {
+				found = true
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("SearchContent AZW3: %v", err)
+		}
+		if !found {
+			t.Fatalf("expected search hit in AZW3 section 1")
+		}
+	})
+}
+
+func TestDecompressPalmDOC(t *testing.T) {
+	// 'a', 'b', 'c', space+'d' (0x80|'d'), copy len 3 dist 3 (0x80|(3<<3)|0 -> 0x8018)
+	input := []byte{'a', 'b', 'c', 0x80 | 'd', 0x80, 0x18}
+	got, err := decompressPalmDOC(input)
+	if err != nil {
+		t.Fatalf("decompressPalmDOC: %v", err)
+	}
+	want := "abc d c "
+	// distance 3 from "abc d" (len 5) starts at index 2 ('c'), copies 3 bytes: "c d"
+	want = "abc dc d"
+	if string(got) != want {
+		t.Fatalf("decompressPalmDOC = %q, want %q", string(got), want)
+	}
+}

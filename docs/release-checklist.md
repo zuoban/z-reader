@@ -27,7 +27,6 @@ source of truth for the Docker image version and the GitHub Release.
   )
 
   node --test scripts/dev.test.mjs
-  node --test frontend/scripts/build-foliate.test.mjs
 
   (
     cd frontend

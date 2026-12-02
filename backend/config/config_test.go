@@ -33,12 +33,21 @@ func TestLoadReadsUploadLimit(t *testing.T) {
 	t.Setenv("APP_PORT", "")
 	t.Setenv("UPLOAD_DIR", "")
 	t.Setenv("DB_PATH", "")
+	t.Setenv("RENDER_CACHE_DIR", "")
+	t.Setenv("RENDER_CACHE_MAX_BYTES", "4096")
 	t.Setenv("ALLOWED_ORIGINS", "")
 	t.Setenv("PPROF_ENABLED", "true")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
+	}
+
+	if cfg.RenderCacheDir != "render-cache" {
+		t.Fatalf("expected RenderCacheDir=render-cache, got %q", cfg.RenderCacheDir)
+	}
+	if cfg.RenderCacheMaxBytes != 4096 {
+		t.Fatalf("expected RenderCacheMaxBytes=4096, got %d", cfg.RenderCacheMaxBytes)
 	}
 
 	if cfg.MaxUploadBytes != 1024 {

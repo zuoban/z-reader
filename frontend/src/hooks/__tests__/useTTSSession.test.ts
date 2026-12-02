@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTTSSession } from '@/hooks/useTTSSession';
 import { TTS_SESSION_TTL } from '@/lib/tts-helpers';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 import type { TTSMark } from '@/lib/tts';
 
 describe('speech session persistence', () => {
@@ -10,7 +10,7 @@ describe('speech session persistence', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
   function setup() {
     const currentMarkRef = { current: { name: '0', text: 'one', cfi: 'cfi-0' } as TTSMark };
-    const viewRef = { current: {} as FoliateView };
+    const viewRef = { current: {} as ReaderViewHandle };
     const getSettings = () => ({ rate: 0, voiceName: 'voice', highlightMode: 'word' as const });
     return { currentMarkRef, ...renderHook(() => useTTSSession({
       bookId: 'book', currentMarkRef, viewRef, getSettings,
@@ -91,7 +91,7 @@ describe('speech session persistence', () => {
       useTTSSession({
         bookId: 'book',
         currentMarkRef: { current: { name: '1', text: 'x', cfi: 'cfi-x' } as TTSMark },
-        viewRef: { current: {} as FoliateView },
+        viewRef: { current: {} as ReaderViewHandle },
         getSettings: () => ({ rate: 0, voiceName: 'voice', highlightMode: 'word' as const }),
       })
     );

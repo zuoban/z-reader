@@ -145,7 +145,7 @@ test('production mobile login has bounded font transfers and long tasks', async 
   expect(fontBytes).toBeLessThan(budgets.loginFontBytes);
 });
 
-test('real backend shelf, large EPUB worker, offline reuse and first audio', async ({ page, context }) => {
+test('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
   const login = await context.request.post('/api/login', {
     data: { password: 'Production-perf-12345' },
   });
@@ -183,38 +183,35 @@ test('real backend shelf, large EPUB worker, offline reuse and first audio', asy
     uploadThroughput: 750_000 / 8,
   });
   let fileRequests = 0;
-  page.on('request', request => { if (request.url().includes(`/api/books/${bookID}/file`)) fileRequests++; });
+  let manifestRequests = 0;
+  let sectionRequests = 0;
+  page.on('request', request => {
+    const url = request.url();
+    if (url.includes(`/api/books/${bookID}/file`)) fileRequests++;
+    if (url.includes(`/api/books/${bookID}/manifest`)) manifestRequests++;
+    if (url.includes(`/api/books/${bookID}/sections/`)) sectionRequests++;
+  });
   const readerStarted = Date.now();
   await page.goto(`/read/${bookID}`);
   await page.waitForFunction(() => {
-    const view = document.querySelector('foliate-view') as HTMLElement & {
-      renderer?: { getContents: () => Array<{ doc: Document }> };
-    };
-    return view?.renderer?.getContents().some(item =>
-      item.doc?.body?.textContent?.includes('首章正文已就绪'));
+    const host = document.querySelector('[data-zr-reader="reflow"]');
+    return Boolean(host?.shadowRoot?.textContent?.includes('首章正文已就绪'));
   });
   const readerMs = Date.now() - readerStarted;
   const initial = await metrics(page);
   expect(readerMs).toBeLessThan(budgets.largeReaderContentMs);
-  expect(initial.workers.some(url => url.includes('/zip-worker.js'))).toBeTruthy();
   expect(initial.longestTask).toBeLessThan(budgets.readerLongestTaskMs);
-  expect(fileRequests).toBe(1);
-  const expandBeforeSave = page.getByRole('button', { name: '展开操作栏' });
-  if (await expandBeforeSave.isVisible()) await expandBeforeSave.click();
-  await page.getByTitle('保存到此设备，退出登录后会自动清除').click();
-  await expect(page.getByText('图书已保存到此设备，可在断网时继续阅读')).toBeVisible();
-  expect(fileRequests).toBe(1);
+  expect(fileRequests).toBe(0);
+  expect(manifestRequests).toBeGreaterThanOrEqual(1);
+  expect(sectionRequests).toBeGreaterThanOrEqual(1);
   await page.reload();
   await page.waitForFunction(() => {
-    const view = document.querySelector('foliate-view') as HTMLElement & {
-      renderer?: { getContents: () => Array<{ doc: Document }> };
-    };
-    return view?.renderer?.getContents().some(item =>
-      item.doc?.body?.textContent?.includes('首章正文已就绪'));
+    const host = document.querySelector('[data-zr-reader="reflow"]');
+    return Boolean(host?.shadowRoot?.textContent?.includes('首章正文已就绪'));
   });
   await expect(page.getByRole('heading', { name: 'Performance Reader' })).toBeVisible();
-  expect(fileRequests).toBe(1);
-  // Only the external speech provider is deterministic; auth, upload, file and metadata use Go.
+  expect(fileRequests).toBe(0);
+  // Only the external speech provider is deterministic; auth, upload, rendering and metadata use Go.
   await page.route('**/api/voices', route => route.fulfill({ json: [] }));
   await page.route('**/api/ssml', route => route.fulfill({ contentType: 'audio/wav', body: wave() }));
   const expand = page.getByRole('button', { name: '展开操作栏' });
@@ -226,6 +223,6 @@ test('real backend shelf, large EPUB worker, offline reuse and first audio', asy
   const audioMs = (await metrics(page)).firstAudio - audioStarted;
   console.log('[production reader]', { shelfMs, shelfLcpMs: shelf.lcp, shelfCls: shelf.cls,
     shelfInteractionMs: shelf.interaction, readerMs, audioMs,
-    longestTaskMs: initial.longestTask, fileRequests, bytes: largeEpub().length });
+    longestTaskMs: initial.longestTask, fileRequests, manifestRequests, sectionRequests, bytes: largeEpub().length });
   expect(audioMs).toBeLessThan(budgets.firstAudioMs);
 });

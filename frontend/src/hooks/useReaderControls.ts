@@ -2,7 +2,6 @@
 
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FoliateView } from '@/lib/types';
 
 const PAGING_CONTROL_SELECTOR = [
   'a[href]',
@@ -40,14 +39,7 @@ function hasActiveOverlay(doc: Document | null | undefined): boolean {
   return false;
 }
 
-type SwipeView = Pick<FoliateView, 'renderer'>;
-
-function paginatorHandlesSwipe(event: TouchEvent, chapterView?: SwipeView): boolean {
-  const target = event.target as (Element & SwipeView) | null;
-  const view = chapterView ?? (target?.localName === 'foliate-view' ? target : undefined);
-  const renderer = view?.renderer;
-  return renderer?.localName === 'foliate-paginator' && renderer.getAttribute('flow') !== 'scrolled';
-}
+export type ReaderBindTarget = Document | ShadowRoot | HTMLElement;
 
 interface UseReaderControlsOptions {
   pageRef: RefObject<HTMLDivElement | null>;
@@ -103,7 +95,7 @@ export function useReaderControls({
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const boundDocsRef = useRef(new WeakSet<Document>());
+  const boundDocsRef = useRef(new WeakSet<ReaderBindTarget>());
   const optionsRef = useRef({
     onPrev,
     onNext,
@@ -374,8 +366,8 @@ export function useReaderControls({
   } | null>(null);
   const swipeThreshold = 50; // pixels
 
-  const handleTouchStart = useCallback((e: TouchEvent, chapterView?: SwipeView) => {
-    if (e.touches.length !== 1 || paginatorHandlesSwipe(e, chapterView)) {
+  const handleTouchStart = useCallback((e: TouchEvent) => {
+    if (e.touches.length !== 1) {
       swipeStartRef.current = null;
       return;
     }
@@ -391,17 +383,18 @@ export function useReaderControls({
 
   const handleTouchCancel = useCallback((e: TouchEvent) => clearSwipe(e.currentTarget), [clearSwipe]);
 
-  const handleTouchEnd = useCallback((e: TouchEvent, chapterView?: SwipeView) => {
+  const handleTouchEnd = useCallback((e: TouchEvent) => {
     const start = swipeStartRef.current;
     if (!start || start.source !== e.currentTarget) return;
     swipeStartRef.current = null;
-    if (e.defaultPrevented || e.touches.length !== 0 || e.changedTouches.length !== 1 ||
-        paginatorHandlesSwipe(e, chapterView)) return;
+    if (e.defaultPrevented || e.touches.length !== 0 || e.changedTouches.length !== 1) return;
     const touch = e.changedTouches[0];
     if (touch.identifier !== start.identifier) return;
 
-    // Check if the target is interactive (inputs, sliders, buttons, links, or marked elements)
-    const target = e.target as HTMLElement | null;
+    // Inspect composedPath()[0] so taps on interactive elements inside Shadow DOM aren't swallowed.
+    const rawTarget =
+      (typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target) ?? e.target;
+    const target = rawTarget instanceof Element ? rawTarget : null;
     if (target) {
       const interactive = target.closest(
         'a, button, input, select, textarea, [role="button"], [data-reader-interactive="true"]'
@@ -422,24 +415,26 @@ export function useReaderControls({
     }
   }, []);
 
-  const bindReaderDocument = useCallback((doc: Document, chapterView?: SwipeView) => {
-    if (boundDocsRef.current.has(doc)) return;
+  const bindReaderDocument = useCallback((target: ReaderBindTarget) => {
+    if (boundDocsRef.current.has(target)) return;
 
-    const onTouchStart = (event: TouchEvent) => handleTouchStart(event, chapterView);
-    const onTouchEnd = (event: TouchEvent) => handleTouchEnd(event, chapterView);
-    doc.addEventListener('keydown', keyboardHandler);
-    doc.addEventListener('touchstart', onTouchStart, { passive: true });
-    doc.addEventListener('touchend', onTouchEnd, { passive: true });
-    doc.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+    const onKeyDown = (event: Event) => keyboardHandler(event as KeyboardEvent);
+    const onTouchStart = (event: Event) => handleTouchStart(event as TouchEvent);
+    const onTouchEnd = (event: Event) => handleTouchEnd(event as TouchEvent);
+    const onTouchCancel = (event: Event) => handleTouchCancel(event as TouchEvent);
+    target.addEventListener('keydown', onKeyDown);
+    target.addEventListener('touchstart', onTouchStart, { passive: true });
+    target.addEventListener('touchend', onTouchEnd, { passive: true });
+    target.addEventListener('touchcancel', onTouchCancel, { passive: true });
     const boundDocs = boundDocsRef.current;
-    boundDocs.add(doc);
+    boundDocs.add(target);
     return () => {
-      doc.removeEventListener('keydown', keyboardHandler);
-      doc.removeEventListener('touchstart', onTouchStart);
-      doc.removeEventListener('touchend', onTouchEnd);
-      doc.removeEventListener('touchcancel', handleTouchCancel);
-      clearSwipe(doc);
-      boundDocs.delete(doc);
+      target.removeEventListener('keydown', onKeyDown);
+      target.removeEventListener('touchstart', onTouchStart);
+      target.removeEventListener('touchend', onTouchEnd);
+      target.removeEventListener('touchcancel', onTouchCancel);
+      clearSwipe(target);
+      boundDocs.delete(target);
     };
   }, [keyboardHandler, handleTouchStart, handleTouchEnd, handleTouchCancel, clearSwipe]);
 

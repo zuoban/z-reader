@@ -16,8 +16,8 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 - 自动解析 `EPUB`、`MOBI`、`AZW3`、`PDF` 书名与作者（`EPUB`、`MOBI`、`AZW3` 同时提取内嵌封面），支持单本/批量重新解析元数据
 - 支持书架管理、自定义封面上传/拖拽/移除、分类筛选、排序与搜索快捷键（`/`、`⌘/Ctrl + K`）
 - 支持目录进度条跳转与一键返回原位、书内全文搜索（`⌘/Ctrl + F`）、快捷抽屉（`T`/`B`/`S`）、书签备注编辑与 Markdown 导出/复制
-- 自动保存阅读进度，支持多设备续读
-- 可按需将当前图书保存为本机离线副本；退出登录时清除离线副本
+- 自动保存阅读进度，支持多设备续读与断网进度暂存回放
+- 服务端按需解析与渲染（纯 Go 解析 EPUB/MOBI/AZW3，WebAssembly PDFium 按页渲染 PDF），浏览器无需下载整本书即可秒开阅读
 - 个人书库，可通过环境变量设置全局访问密码
 - 移动端和桌面端都可用的阅读界面
 - 可选 TTS 能力
@@ -29,7 +29,7 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 | --- | --- |
 | 后端 | Go 1.26.11+, Gin, bbolt |
 | 前端 | Next.js 16, React 19, Tailwind CSS 4, Mantine |
-| 阅读引擎 | foliate-js |
+| 阅读引擎 | 服务端按需渲染（`backend/bookrender` + 前端轻量 Shadow DOM / 分页渲染器） |
 | 反向代理 | Caddy |
 
 ## 快速开始
@@ -93,6 +93,8 @@ make dev
 | `APP_PORT` | 后端端口 | `8080` |
 | `UPLOAD_DIR` | 图书存储目录 | `./uploads` |
 | `DB_PATH` | 数据库路径 | `./data.db` |
+| `RENDER_CACHE_DIR` | 服务端章节/页面渲染磁盘缓存目录 | `<DB_PATH 同目录>/render-cache` |
+| `RENDER_CACHE_MAX_BYTES` | 服务端渲染缓存最大字节数（LRU 淘汰） | `536870912` |
 | `MAX_UPLOAD_BYTES` | 单个上传文件最大字节数 | `268435456` |
 | `MAX_REQUEST_BODY_BYTES` | 非文件请求体最大字节数 | `1048576` |
 | `ALLOWED_ORIGINS` | 允许访问后端的前端来源，逗号分隔 | `http://localhost:3000,http://localhost:8080` |
@@ -216,6 +218,3 @@ z-reader/
 ## 许可证
 
 本项目使用 [MIT License](LICENSE)。
-
-仓库中 vendored 的第三方依赖保留其各自许可证，例如
-`frontend/public/foliate/` 下附带了上游许可证文件。

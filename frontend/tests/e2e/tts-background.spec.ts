@@ -55,11 +55,14 @@ test.describe('background TTS', () => {
     await gotoStable(page, '/read/book-1');
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
     const result = await page.evaluate(async () => {
-      const view = document.querySelector('foliate-view') as HTMLElement & {
-        getTTSSentences: () => AsyncIterable<{ text: string; cfi: string; sectionIndex: number }>;
-        getTTSPreviousCFI: (cfi: string) => Promise<string | null>;
-        renderer: { getContents: () => Array<{ index: number }> };
+      const host = document.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
+        __zrHandle: {
+          getTTSSentences: () => AsyncIterable<{ text: string; cfi: string; sectionIndex: number }>;
+          getTTSPreviousCFI: (cfi: string) => Promise<string | null>;
+          renderer: { getContents: () => Array<{ index: number }> };
+        };
       };
+      const view = host.__zrHandle;
       const before = view.renderer.getContents()[0].index;
       const sentences: Array<{ text: string; cfi: string; sectionIndex: number }> = [];
       for await (const sentence of view.getTTSSentences()) sentences.push(sentence);
@@ -70,7 +73,7 @@ test.describe('background TTS', () => {
     });
     expect(new Set(result.sentences.map(sentence => sentence.sectionIndex)).size).toBe(2);
     expect(result.sentences.some(sentence => sentence.text.includes('样例书第二章'))).toBe(true);
-    expect(result.sentences.every(sentence => sentence.cfi.startsWith('epubcfi('))).toBe(true);
+    expect(result.sentences.every(sentence => sentence.cfi.startsWith('zr:v1:'))).toBe(true);
     expect(result.after).toBe(result.before);
     expect(result.previous).toBe(result.expectedPrevious);
   });
@@ -104,11 +107,11 @@ test.describe('background TTS', () => {
     await page.waitForFunction(() =>
       (window as typeof window & { ttsPlays: number }).ttsPlays >= 1);
     await page.evaluate(() => {
-      const view = document.querySelector('foliate-view') as HTMLElement & {
-        renderer: { getContents: () => Array<{ index: number }> };
+      const host = document.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
+        __zrHandle: { renderer: { getContents: () => Array<{ index: number }> } };
       };
       (window as typeof window & { readerSectionBeforeHidden: number })
-        .readerSectionBeforeHidden = view.renderer.getContents()[0].index;
+        .readerSectionBeforeHidden = host.__zrHandle.renderer.getContents()[0].index;
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
       Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -119,11 +122,11 @@ test.describe('background TTS', () => {
       const state = window as typeof window & {
         ttsAudios: HTMLAudioElement[]; readerSectionBeforeHidden: number;
       };
-      const view = document.querySelector('foliate-view') as HTMLElement & {
-        renderer: { getContents: () => Array<{ index: number }> };
+      const host = document.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
+        __zrHandle: { renderer: { getContents: () => Array<{ index: number }> } };
       };
       return { audioCount: state.ttsAudios.length, playing: !state.ttsAudios[0].paused,
-        unchangedSection: view.renderer.getContents()[0].index === state.readerSectionBeforeHidden };
+        unchangedSection: host.__zrHandle.renderer.getContents()[0].index === state.readerSectionBeforeHidden };
     });
     expect(result).toEqual({ audioCount: 1, playing: true, unchangedSection: true });
   });

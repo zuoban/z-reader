@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { api, type Bookmark } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { getBookmarkExcerpt } from '@/lib/reader-page';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseReaderBookmarksOptions {
   bookId: string;
@@ -14,7 +14,7 @@ interface UseReaderBookmarksOptions {
   currentCFI: string;
   percentage: number;
   currentChapter: string;
-  viewRef: RefObject<FoliateView | null>;
+  viewRef: RefObject<ReaderViewHandle | null>;
   onBookmarksOpenChange: (open: boolean) => void;
 }
 

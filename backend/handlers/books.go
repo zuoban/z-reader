@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"z-reader/backend/bookrender"
 	"z-reader/backend/config"
 	"z-reader/backend/internal/singleflight"
 	"z-reader/backend/logger"
@@ -56,6 +57,7 @@ const (
 type BooksHandler struct {
 	cfg                  *config.Config
 	db                   *storage.DB
+	renderEngine         *bookrender.Engine
 	processor            *bookProcessor
 	legacyHashes         *legacyHashBackfill
 	coverThumbFlights    singleflight.Group[*models.Book]
@@ -75,9 +77,16 @@ type bookCursorPageResponse struct {
 }
 
 func NewBooksHandler(cfg *config.Config, db *storage.DB) *BooksHandler {
+	var cacheDir string
+	var cacheMax int64
+	if cfg != nil {
+		cacheDir = cfg.RenderCacheDir
+		cacheMax = cfg.RenderCacheMaxBytes
+	}
 	handler := &BooksHandler{
 		cfg:            cfg,
 		db:             db,
+		renderEngine:   bookrender.NewEngine(cacheDir, cacheMax),
 		coverCacheSem:  make(chan struct{}, coverCacheMaxConcurrency),
 		coverCacheStop: make(chan struct{}),
 	}
@@ -249,6 +258,7 @@ func (h *BooksHandler) Delete(c *gin.Context) {
 	}
 
 	h.removePublishedUploadFiles(book.Filename, book.CoverPath, book.CoverThumbPath)
+	_ = h.renderEngine.PurgeBook(book.ID)
 	c.JSON(http.StatusOK, gin.H{"message": "已删除"})
 }
 
@@ -270,6 +280,7 @@ func (h *BooksHandler) BatchDelete(c *gin.Context) {
 	deletedIDs := make([]string, 0, len(deletedBooks))
 	for _, book := range deletedBooks {
 		h.removePublishedUploadFiles(book.Filename, book.CoverPath, book.CoverThumbPath)
+		_ = h.renderEngine.PurgeBook(book.ID)
 		deletedIDs = append(deletedIDs, book.ID)
 	}
 

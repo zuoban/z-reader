@@ -3,9 +3,11 @@ import { estimateTTSDuration, TTSSpeechBuffer } from '@/lib/tts-batch';
 import { getTextFromSSML } from '@/lib/tts';
 import type { TTSSettings } from '@/lib/tts';
 import type { TTSSentence } from '@/lib/types';
-import { getTTSSentences } from '../../../public/foliate/tts.js';
-import { textWalker } from '../../../public/foliate/text-walker.js';
-import * as CFI from '../../../public/foliate/epubcfi.js';
+import {
+  extractSectionTTSSentences,
+  resolveDomRangeFromLocator,
+} from '@/hooks/reader/ttsSentences';
+import { parseReaderLocator } from '@/lib/reader-locator';
 
 const settings: TTSSettings = {
   rate: 0, voiceName: 'zh-CN-XiaoxiaoMultilingualNeural', highlightMode: 'word',
@@ -74,12 +76,14 @@ describe('TTS text buffer', () => {
   it('caps the first chunk inside a long indivisible token and preserves resumable ranges', async () => {
     const text = '汉'.repeat(300);
     const doc = document.implementation.createHTMLDocument();
-    doc.body.innerHTML = `<p><em>${text}</em></p>`;
+    doc.body.innerHTML = `<p data-zr-block="0"><em>${text}</em></p>`;
     async function* long() {
-      for (const item of getTTSSentences(doc, textWalker, CFI.fromRange, null)) {
-        yield { ...item, sectionIndex: 0, words: [
-          { text, cfi: item.cfi, start: 0, end: text.length },
-        ] };
+      for (const item of extractSectionTTSSentences(0, doc.body)) {
+        yield {
+          ...item,
+          ssml: `<speak><emphasis level="moderate">${text}</emphasis></speak>`,
+          words: [{ text, cfi: item.cfi, start: 0, end: text.length }],
+        };
       }
     }
     const buffer = new TTSSpeechBuffer(long());
@@ -99,11 +103,18 @@ describe('TTS text buffer', () => {
       expect(firstMark.cfi).toBeTruthy();
       expect(locations.has(firstMark.cfi!)).toBe(false);
       locations.add(firstMark.cfi!);
-      expect(CFI.toRange(doc, CFI.parse(firstMark.cfi!)).toString()).toBe(firstMark.text);
-      expect(CFI.toRange(doc, CFI.parse(firstMark.sentenceCfi!)).toString()).toBe(text);
-      const resume = CFI.toRange(doc, CFI.parse(firstMark.cfi!));
-      const [resumed] = [...getTTSSentences(doc, textWalker, CFI.fromRange, resume)];
-      expect(resumed.text).toBe(text.slice(recovered.length));
+      const parsedMark = parseReaderLocator(firstMark.cfi!);
+      const parsedSentence = parseReaderLocator(firstMark.sentenceCfi!);
+      expect(parsedMark?.kind).toBe('reflow');
+      expect(parsedSentence?.kind).toBe('reflow');
+      if (parsedMark?.kind === 'reflow') {
+        expect(resolveDomRangeFromLocator(doc.body, parsedMark)?.toString()).toBe(firstMark.text);
+        const [resumed] = extractSectionTTSSentences(0, doc.body, parsedMark);
+        expect(resumed.text).toBe(text.slice(recovered.length));
+      }
+      if (parsedSentence?.kind === 'reflow') {
+        expect(resolveDomRangeFromLocator(doc.body, parsedSentence)?.toString()).toBe(text);
+      }
       recovered += chunkText;
       index = chunk.endIndex + 1;
     }
@@ -134,14 +145,14 @@ describe('TTS text buffer', () => {
     expect(estimateTTSDuration('')).toBe(0);
   });
 
-  it('resolves UTF-16 slices through escaped CFI IDs and inline elements', async () => {
+  it('resolves UTF-16 slices through inline elements using zr:v1 locators', async () => {
     const doc = document.implementation.createHTMLDocument();
-    doc.body.innerHTML = '<p id="a,[b]">' + '汉😀'.repeat(15) + '<em>' +
+    doc.body.innerHTML = '<p id="a,[b]" data-zr-block="0">' + '汉😀'.repeat(15) + '<em>' +
       '字😀'.repeat(15) + '</em></p>';
     const text = doc.querySelector('p')!.textContent!;
     async function* mixed() {
-      for (const item of getTTSSentences(doc, textWalker, CFI.fromRange, null))
-        yield { ...item, sectionIndex: 0 };
+      for (const item of extractSectionTTSSentences(0, doc.body))
+        yield item;
     }
     const buffer = new TTSSpeechBuffer(mixed());
     let recovered = '';
@@ -152,7 +163,11 @@ describe('TTS text buffer', () => {
       const parsed = new DOMParser().parseFromString(chunk.ssml, 'application/xml');
       recovered += parsed.documentElement.textContent;
       for (const mark of chunk.marks) {
-        expect(CFI.toRange(doc, CFI.parse(mark.cfi!)).toString()).toBe(mark.text);
+        const parsedMark = parseReaderLocator(mark.cfi!);
+        expect(parsedMark?.kind).toBe('reflow');
+        if (parsedMark?.kind === 'reflow') {
+          expect(resolveDomRangeFromLocator(doc.body, parsedMark)?.toString()).toBe(mark.text);
+        }
       }
       index = chunk.endIndex + 1;
     }

@@ -774,11 +774,11 @@ export async function mockReaderBookOpenError(page: Page, bookId = 'book-1') {
       return;
     }
 
-    if (path.includes('/file')) {
+    if (path.includes('/manifest') || path.includes('/file')) {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ error: 'book file unavailable' }),
+        body: JSON.stringify({ error: 'book manifest unavailable' }),
       });
       return;
     }
@@ -823,6 +823,8 @@ export type ReaderHappyPathMock = {
   bookmarks: ReaderMockBookmark[];
   bookmarkUpdates: Array<{ id: string; note: string }>;
   fileHits: number;
+  manifestHits: number;
+  sectionHits: number;
 };
 
 export type ReaderFixtureFormat = 'epub' | 'pdf' | 'mobi' | 'azw3';
@@ -842,9 +844,77 @@ const READER_FIXTURE_CONTENT_TYPES: Record<string, string> = {
   azw3: 'application/vnd.amazon.ebook',
 };
 
+function buildMockReflowSections(format: ReaderFixtureFormat) {
+  if (format === 'mobi') {
+    return [
+      {
+        index: 0,
+        label: '第一章 开篇',
+        css: '',
+        blocks: ['第一章 开篇', 'Hello MOBI Reader. 这是用于端到端测试的 MOBI 正文内容。'],
+        html: '<h1 data-zr-block="0">第一章 开篇</h1><p data-zr-block="1">Hello MOBI Reader. 这是用于端到端测试的 MOBI 正文内容。</p>',
+      },
+      {
+        index: 1,
+        label: '第二章 续篇',
+        css: '',
+        blocks: ['第二章 续篇', 'Second MOBI Section. 继续阅读第二章内容。'],
+        html: '<h1 data-zr-block="0">第二章 续篇</h1><p data-zr-block="1">Second MOBI Section. 继续阅读第二章内容。</p>',
+      },
+    ];
+  }
+  if (format === 'azw3') {
+    return [
+      {
+        index: 0,
+        label: '第一章 开篇',
+        css: '',
+        blocks: ['第一章 开篇', 'Hello AZW3 Reader. 这是用于端到端测试的 AZW3 正文内容。'],
+        html: '<h1 data-zr-block="0">第一章 开篇</h1><p data-zr-block="1">Hello AZW3 Reader. 这是用于端到端测试的 AZW3 正文内容。</p>',
+      },
+      {
+        index: 1,
+        label: '第二章 续篇',
+        css: '',
+        blocks: ['第二章 续篇', 'Second AZW3 Section. 继续阅读第二章内容。'],
+        html: '<h1 data-zr-block="0">第二章 续篇</h1><p data-zr-block="1">Second AZW3 Section. 继续阅读第二章内容。</p>',
+      },
+    ];
+  }
+  return [
+    {
+      index: 0,
+      label: '第一章 开篇',
+      css: '.isolated-book-rule { color: rgb(12, 34, 56); }',
+      blocks: [
+        '第一章 开篇',
+        'Hello Z Reader. 这是第一章第一段用于端到端测试的中文正文内容，用来确保语音朗读在切分首个片段后仍有足够的后续文本可以连续预加载与播放。',
+        '第一章第二段继续补充用于背景朗读与跨句跳转验证的测试句子，确保前后台切换时音频队列持续衔接不断流。',
+      ],
+      html:
+        '<h1 id="ch1" data-zr-block="0">第一章 开篇</h1>' +
+        '<p class="isolated-book-rule" data-zr-block="1">Hello Z Reader. 这是第一章第一段用于端到端测试的中文正文内容，用来确保语音朗读在切分首个片段后仍有足够的后续文本可以连续预加载与播放。</p>' +
+        '<p data-zr-block="2">第一章第二段继续补充用于背景朗读与跨句跳转验证的测试句子，确保前后台切换时音频队列持续衔接不断流。<a href="#" data-zr-href="zr:v1:sec=1">跳转到第二章</a></p>',
+    },
+    {
+      index: 1,
+      label: '第二章 续篇',
+      css: '',
+      blocks: [
+        '第二章 续篇',
+        '样例书第二章。继续阅读第二章的内容，用于验证跨章节搜索定位、书签跳转、目录切换以及后台朗读无缝跨章衔接。',
+      ],
+      html:
+        '<h1 id="ch2" data-zr-block="0">第二章 续篇</h1>' +
+        '<p data-zr-block="1">样例书第二章。继续阅读第二章的内容，用于验证跨章节搜索定位、书签跳转、目录切换以及后台朗读无缝跨章衔接。</p>',
+    },
+  ];
+}
+
 /**
- * Reader happy-path APIs: real minimal fixture bytes + stateful progress/bookmarks.
- * Supports EPUB, PDF, MOBI, and AZW3 fixtures without a live backend.
+ * Reader happy-path APIs: mocked server-side manifest, sections, PDF pages,
+ * streaming content search, and stateful progress/bookmarks.
+ * Keeps /file tracking so tests can assert whole-book download stays at 0.
  */
 export async function mockReaderHappyPath(
   page: Page,
@@ -862,6 +932,21 @@ export async function mockReaderHappyPath(
   const fileBytes = readFileSync(
     path.join(process.cwd(), 'tests/e2e/fixtures', fixture.filename)
   );
+  const reflowSections = buildMockReflowSections(inferredFormat);
+  const pdfPages = [
+    {
+      page: 0,
+      width: 612,
+      height: 792,
+      spans: [{ index: 0, left: 0.1, top: 0.12, width: 0.5, height: 0.04, text: 'Hello PDF Page 1' }],
+    },
+    {
+      page: 1,
+      width: 612,
+      height: 792,
+      spans: [{ index: 0, left: 0.1, top: 0.12, width: 0.5, height: 0.04, text: 'Hello PDF Page 2' }],
+    },
+  ];
 
   const book = {
     ...(MOCK_BOOKS.find((item) => item.id === bookId) ?? MOCK_BOOKS[0]),
@@ -880,6 +965,8 @@ export async function mockReaderHappyPath(
     bookmarks: [],
     bookmarkUpdates: [],
     fileHits: 0,
+    manifestHits: 0,
+    sectionHits: 0,
   };
 
   let bookmarkSeq = 0;
@@ -980,6 +1067,175 @@ export async function mockReaderHappyPath(
         return;
       }
       await json(route, state.bookmarks);
+      return;
+    }
+
+    if (pathName.endsWith(`/books/${book.id}/manifest`)) {
+      state.manifestHits += 1;
+      if (inferredFormat === 'pdf') {
+        await json(route, {
+          book_id: book.id,
+          format: 'pdf',
+          mode: 'paged',
+          title: book.title,
+          author: book.author,
+          total_weight: pdfPages.length,
+          toc: pdfPages.map((p) => ({
+            label: `Page ${p.page + 1}`,
+            href: `zr:v1:page=${p.page}`,
+            section: p.page,
+          })),
+          sections: pdfPages.map((p, idx) => ({
+            index: idx,
+            id: `page-${idx}`,
+            label: `Page ${idx + 1}`,
+            weight: 1,
+            start_frac: idx / pdfPages.length,
+            end_frac: (idx + 1) / pdfPages.length,
+            linear: true,
+            width: p.width,
+            height: p.height,
+          })),
+        });
+        return;
+      }
+
+      await json(route, {
+        book_id: book.id,
+        format: inferredFormat,
+        mode: 'reflow',
+        title: book.title,
+        author: book.author,
+        dir: 'ltr',
+        language: 'zh-CN',
+        total_weight: reflowSections.length * 100,
+        toc: reflowSections.map((sec) => ({
+          label: sec.label,
+          href: `zr:v1:sec=${sec.index}`,
+          section: sec.index,
+        })),
+        sections: reflowSections.map((sec, idx) => ({
+          index: idx,
+          id: `sec-${idx}`,
+          label: sec.label,
+          weight: 100,
+          start_frac: idx / reflowSections.length,
+          end_frac: (idx + 1) / reflowSections.length,
+          linear: true,
+        })),
+      });
+      return;
+    }
+
+    const sectionMatch = pathName.match(/\/books\/[^/]+\/sections\/(\d+)$/);
+    if (sectionMatch) {
+      state.sectionHits += 1;
+      const idx = Number.parseInt(sectionMatch[1], 10);
+      const sec = reflowSections[idx];
+      if (!sec) {
+        await json(route, { error: 'section not found' }, 404);
+        return;
+      }
+      await json(route, {
+        index: sec.index,
+        html: sec.html,
+        css: sec.css,
+        block_count: sec.blocks.length,
+        char_count: sec.blocks.join('').length,
+      });
+      return;
+    }
+
+    const pdfImageMatch = pathName.match(/\/books\/[^/]+\/pages\/(\d+)\/image$/);
+    if (pdfImageMatch) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: TINY_PNG_BYTES,
+      });
+      return;
+    }
+
+    const pdfTextMatch = pathName.match(/\/books\/[^/]+\/pages\/(\d+)\/text$/);
+    if (pdfTextMatch) {
+      const pageIdx = Number.parseInt(pdfTextMatch[1], 10);
+      const pageData = pdfPages[pageIdx];
+      if (!pageData) {
+        await json(route, { error: 'page not found' }, 404);
+        return;
+      }
+      await json(route, pageData);
+      return;
+    }
+
+    if (pathName.endsWith(`/books/${book.id}/content-search`)) {
+      const q = (url.searchParams.get('q') ?? '').trim();
+      const qLower = q.toLowerCase();
+      const lines: string[] = [];
+      let total = 0;
+
+      if (inferredFormat === 'pdf') {
+        pdfPages.forEach((p, idx) => {
+          const items: Array<{ cfi: string; excerpt: { pre: string; match: string; post: string } }> = [];
+          for (const span of p.spans) {
+            const pos = span.text.toLowerCase().indexOf(qLower);
+            if (qLower && pos >= 0) {
+              items.push({
+                cfi: `zr:v1:page=${idx}&blk=${span.index}&off=${pos}&eoff=${pos + q.length}`,
+                excerpt: {
+                  pre: span.text.slice(0, pos),
+                  match: span.text.slice(pos, pos + q.length),
+                  post: span.text.slice(pos + q.length),
+                },
+              });
+            }
+          }
+          if (items.length > 0) {
+            total += items.length;
+            lines.push(JSON.stringify({
+              type: 'results',
+              section: idx,
+              section_label: `Page ${idx + 1}`,
+              items,
+            }));
+          }
+          lines.push(JSON.stringify({ type: 'progress', progress: (idx + 1) / pdfPages.length }));
+        });
+      } else {
+        reflowSections.forEach((sec, idx) => {
+          const items: Array<{ cfi: string; excerpt: { pre: string; match: string; post: string } }> = [];
+          sec.blocks.forEach((text, blkIdx) => {
+            const pos = text.toLowerCase().indexOf(qLower);
+            if (qLower && pos >= 0) {
+              items.push({
+                cfi: `zr:v1:sec=${idx}&blk=${blkIdx}&off=${pos}&eblk=${blkIdx}&eoff=${pos + q.length}`,
+                excerpt: {
+                  pre: text.slice(Math.max(0, pos - 20), pos),
+                  match: text.slice(pos, pos + q.length),
+                  post: text.slice(pos + q.length, pos + q.length + 40),
+                },
+              });
+            }
+          });
+          if (items.length > 0) {
+            total += items.length;
+            lines.push(JSON.stringify({
+              type: 'results',
+              section: idx,
+              section_label: sec.label,
+              items,
+            }));
+          }
+          lines.push(JSON.stringify({ type: 'progress', progress: (idx + 1) / reflowSections.length }));
+        });
+      }
+
+      lines.push(JSON.stringify({ type: 'done', total, truncated: false }));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/x-ndjson',
+        body: `${lines.join('\n')}\n`,
+      });
       return;
     }
 

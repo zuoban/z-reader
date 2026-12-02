@@ -268,6 +268,9 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	if h.renderEngine != nil {
+		_ = h.renderEngine.Close()
+	}
 	return nil
 }
 
@@ -293,6 +296,11 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 	startedAt := time.Now()
 	format := normalizeBookFormat(book.Format, book.Filename)
 	metadata, coverData, contentType, err := extractBookPreview(file, format)
+	if err == nil && h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" {
+		bookCopy := *book
+		bookCopy.Format = format
+		_, _ = h.renderEngine.GetManifest(&bookCopy, file)
+	}
 	file.Close()
 	telemetry.Observe("book_preview", time.Since(startedAt), 1)
 	if err != nil {

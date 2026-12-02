@@ -1,4 +1,4 @@
-/* Reader palettes, Foliate host, chrome, and responsive sheets. */
+/* Reader palettes, server-rendered host, chrome, and responsive sheets. */
 @reference "../globals.css";
 
 @layer components {
@@ -1129,18 +1129,8 @@
   }
 }
 
-foliate-view {
+[data-zr-reader] {
   display: block;
   height: 100%;
   width: 100%;
-}
-
-foliate-view::part(filter) {
-  filter: none;
-}
-
-@media (max-width: 640px) {
-  foliate-view {
-    padding: 0;
-  }
 }

@@ -3,10 +3,10 @@
 import { useEffect, useRef } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import type { TTSMark, TTSState } from '@/lib/tts';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseTTSMediaSessionOptions {
-  viewRef: RefObject<FoliateView | null>;
+  viewRef: RefObject<ReaderViewHandle | null>;
   state: TTSState;
   currentMark: TTSMark | null;
   normalizeMetadataText: (value: unknown) => string;

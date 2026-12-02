@@ -257,5 +257,6 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 		return nil, &reparseBookError{status: http.StatusInternalServerError, message: "保存书籍失败"}
 	}
 
+	_ = h.renderEngine.PurgeBook(book.ID)
 	return updated, nil
 }

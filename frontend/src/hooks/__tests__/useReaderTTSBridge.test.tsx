@@ -11,7 +11,7 @@ import { useReaderControls } from '@/hooks/useReaderControls';
 import { useReaderSheets } from '@/hooks/useReaderSheets';
 import { useReaderTTSBridge } from '@/hooks/useReaderTTSBridge';
 import { PRESET_STYLES } from '@/hooks/useReaderTheme';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 const uiScheme = PRESET_STYLES.light;
 
@@ -285,7 +285,7 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
 
     function RealRuntimeHarness() {
       const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(null);
-      const viewRef = useRef<FoliateView | null>(null);
+      const viewRef = useRef<ReaderViewHandle | null>(null);
       const [ttsOpen, setTtsOpen] = useState(false);
       const bridge = useReaderTTSBridge({
         uiScheme,

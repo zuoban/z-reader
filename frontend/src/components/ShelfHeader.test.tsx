@@ -8,7 +8,6 @@ describe('ShelfHeader', () => {
   });
   it('renders upload action and settings menu items when online', () => {
     const onToggleTheme = vi.fn();
-    const onManageOfflineBooks = vi.fn();
     const onLogout = vi.fn();
 
     render(
@@ -19,7 +18,6 @@ describe('ShelfHeader', () => {
         isDark={false}
         onUpload={vi.fn()}
         onToggleTheme={onToggleTheme}
-        onManageOfflineBooks={onManageOfflineBooks}
         onLogout={onLogout}
       />,
     );
@@ -27,16 +25,11 @@ describe('ShelfHeader', () => {
     expect(screen.getByRole('button', { name: '上传书籍' })).toBeInTheDocument();
     expect(screen.queryByText('离线模式')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
-    expect(screen.getByText('书架设置')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('menuitem', { name: '离线图书管理' }));
-    expect(onManageOfflineBooks).toHaveBeenCalledOnce();
-
     fireEvent.click(screen.getByRole('button', { name: '切换明暗外观' }));
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
+    expect(screen.getByText('书架设置')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: '暗色模式' }));
     expect(onToggleTheme).toHaveBeenCalledTimes(2);
 
@@ -54,7 +47,6 @@ describe('ShelfHeader', () => {
         isDark
         onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
-        onManageOfflineBooks={vi.fn()}
       />,
     );
 
@@ -82,7 +74,6 @@ describe('ShelfHeader', () => {
         onPrefetchResumeBook={onPrefetchResumeBook}
         onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
-        onManageOfflineBooks={vi.fn()}
       />,
     );
 
@@ -117,7 +108,6 @@ describe('ShelfHeader', () => {
         onPrefetchResumeBook={onPrefetchResumeBook}
         onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
-        onManageOfflineBooks={vi.fn()}
       />,
     );
 
@@ -137,7 +127,6 @@ describe('ShelfHeader', () => {
         isDark={false}
         onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
-        onManageOfflineBooks={vi.fn()}
       />,
     );
 

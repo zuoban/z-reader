@@ -2,12 +2,12 @@
 
 import { useEffect } from 'react';
 import { useTTS } from '@/hooks/useTTS';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 export type ReaderTTSRuntimeState = Omit<ReturnType<typeof useTTS>, 'currentMark'>;
 
 export interface ReaderTTSRuntimeProps {
-  viewRef: React.RefObject<FoliateView | null>;
+  viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId: string;
   onSync: (runtime: ReaderTTSRuntimeState | null) => void;
 }

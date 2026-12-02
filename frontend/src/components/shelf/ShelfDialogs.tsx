@@ -14,10 +14,6 @@ const ConfirmDialog = dynamic(
   () => import('@/components/ConfirmDialog').then((module) => module.ConfirmDialog),
   { ssr: false }
 );
-const OfflineBooksDialog = dynamic(
-  () => import('@/components/OfflineBooksDialog').then((module) => module.OfflineBooksDialog),
-  { ssr: false }
-);
 
 export interface ShelfDialogsProps {
   selectedCount: number;
@@ -34,8 +30,6 @@ export interface ShelfDialogsProps {
   categoryManagerOpen: boolean;
   onCategoryManagerOpenChange: (open: boolean) => void;
   onRenameCategory: (category: string, nextCategory: string | null) => Promise<void>;
-  offlineBooksOpen: boolean;
-  onOfflineBooksOpenChange: (open: boolean) => void;
 }
 
 export function ShelfDialogs({
@@ -53,8 +47,6 @@ export function ShelfDialogs({
   categoryManagerOpen,
   onCategoryManagerOpenChange,
   onRenameCategory,
-  offlineBooksOpen,
-  onOfflineBooksOpenChange,
 }: ShelfDialogsProps) {
   return (
     <>
@@ -98,9 +90,6 @@ export function ShelfDialogs({
           loading={isUpdatingManyCategories}
           onRenameCategory={onRenameCategory}
         />
-      )}
-      {offlineBooksOpen && (
-        <OfflineBooksDialog open onOpenChange={onOfflineBooksOpenChange} />
       )}
     </>
   );

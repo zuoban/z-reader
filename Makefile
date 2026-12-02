@@ -36,7 +36,7 @@ check-backend:
 	cd backend && go test ./... && go vet ./...
 
 check-scripts:
-	node --test scripts/dev.test.mjs frontend/scripts/build-foliate.test.mjs frontend/scripts/measure-tts-provider.test.mjs
+	node --test scripts/dev.test.mjs frontend/scripts/measure-tts-provider.test.mjs
 
 check-frontend:
 	cd frontend && npm run lint:strict && npm run test:unit && npm run build

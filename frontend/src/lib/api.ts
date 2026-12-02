@@ -6,14 +6,40 @@ import {
   isAbortLikeError,
   normalizeRequestError,
 } from '@/lib/config';
-import { getAccessGeneration, getOfflineLibrary, setAccessGeneration } from '@/lib/library-access';
+import { getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
-import { clearOfflineBooks, removeOfflineBook } from '@/lib/offline-books';
+import type {
+  BookManifest,
+  RenderedPDFPageText,
+  RenderedSection,
+} from '@/lib/types';
 
 export { PERSONAL_LIBRARY } from '@/lib/library-access';
 
 // Keep encoded UUID status paths below 4 KiB, leaving room for HTTP headers.
 const BOOK_STATUS_BATCH_SIZE = 100;
+const MANIFEST_PREFETCH_TTL_MS = 30_000;
+
+interface CachedManifestEntry {
+  generation: string | null;
+  expiresAt: number;
+  promise: Promise<BookManifest>;
+}
+
+const manifestPrefetchCache = new Map<string, CachedManifestEntry>();
+
+export interface ContentSearchStreamEvent {
+  type: 'progress' | 'results' | 'done';
+  progress?: number;
+  section?: number;
+  section_label?: string;
+  items?: Array<{
+    cfi: string;
+    excerpt: { pre: string; match: string; post: string };
+  }>;
+  total?: number;
+  truncated?: boolean;
+}
 
 export interface Book {
   id: string;
@@ -31,19 +57,6 @@ export interface Book {
   category?: string;
   created_at: string;
   last_read_at?: string;
-}
-
-export interface BookDownloadProgress {
-  downloadedBytes: number;
-  totalBytes: number | null;
-  percentage: number | null;
-  bytesPerSecond: number | null;
-  resumed: boolean;
-}
-
-export interface FetchBookOptions {
-  onProgress?: (progress: BookDownloadProgress) => void;
-  signal?: AbortSignal;
 }
 
 export interface BookPage {
@@ -119,7 +132,7 @@ function rotateAccess(generation: string | null, reason: 'expired' | 'login' | '
   } catch {
     // The current tab can still invalidate access when storage is blocked.
   }
-  void clearOfflineBooks(getOfflineLibrary(generation)).catch(() => {});
+  manifestPrefetchCache.clear();
   return true;
 }
 
@@ -421,19 +434,17 @@ export const api = {
   },
 
   deleteBook: async (id: string): Promise<void> => {
-    const library = getOfflineLibrary();
     await fetchApi(`/api/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    void removeOfflineBook(library, id);
+    manifestPrefetchCache.delete(id);
   },
 
   deleteBooks: async (ids: string[]): Promise<{ deleted_ids: string[] }> => {
-    const library = getOfflineLibrary();
     const result = await fetchApi<{ deleted_ids: string[] }>('/api/books/batch/delete', {
       method: 'POST',
       body: JSON.stringify({ ids }),
     });
     (result.deleted_ids ?? ids).forEach((id) => {
-      void removeOfflineBook(library, id);
+      manifestPrefetchCache.delete(id);
     });
     return result;
   },
@@ -449,30 +460,175 @@ export const api = {
   },
 
   reparseBook: async (id: string): Promise<Book> => {
+    manifestPrefetchCache.delete(id);
     return fetchApi<Book>(`/api/books/${encodeURIComponent(id)}/reparse`, {
       method: 'POST',
     });
   },
 
   batchReparseBooks: async (ids: string[]): Promise<BatchReparseBooksResponse> => {
+    ids.forEach((id) => manifestPrefetchCache.delete(id));
     return fetchApi<BatchReparseBooksResponse>('/api/books/batch/reparse', {
       method: 'POST',
       body: JSON.stringify({ ids }),
     });
   },
 
-  fetchBook: async (id: string, options: FetchBookOptions = {}): Promise<Blob> => {
+  getBookManifest: async (id: string, signal?: AbortSignal): Promise<BookManifest> => {
     const generation = getAccessGeneration();
-    const { fetchBook } = await import('@/lib/book-download');
-    assertCurrentAccess(generation);
-    return fetchBook(id, options, bookDownloadContext(generation));
+    const cached = manifestPrefetchCache.get(id);
+    if (
+      cached &&
+      cached.generation === generation &&
+      cached.expiresAt > Date.now()
+    ) {
+      manifestPrefetchCache.delete(id);
+      if (signal?.aborted) {
+        throw new DOMException('已取消加载目录', 'AbortError');
+      }
+      const manifest = await cached.promise;
+      if (signal?.aborted) {
+        throw new DOMException('已取消加载目录', 'AbortError');
+      }
+      assertCurrentAccess(generation);
+      return manifest;
+    }
+    return fetchApi<BookManifest>(
+      `/api/books/${encodeURIComponent(id)}/manifest`,
+      { signal },
+      DEFAULT_TIMEOUT,
+      { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
+    );
   },
 
-  createBookFile: async (id: string, options: FetchBookOptions = {}): Promise<File | Blob> => {
+  prefetchBookManifest: (id: string): void => {
+    if (!id) return;
     const generation = getAccessGeneration();
-    const { createBookFile } = await import('@/lib/book-download');
-    assertCurrentAccess(generation);
-    return createBookFile(id, options, bookDownloadContext(generation));
+    const existing = manifestPrefetchCache.get(id);
+    if (
+      existing &&
+      existing.generation === generation &&
+      existing.expiresAt > Date.now()
+    ) {
+      return;
+    }
+    const promise = fetchApi<BookManifest>(
+      `/api/books/${encodeURIComponent(id)}/manifest`,
+      {},
+      DEFAULT_TIMEOUT,
+      { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
+    );
+    manifestPrefetchCache.set(id, {
+      generation,
+      expiresAt: Date.now() + MANIFEST_PREFETCH_TTL_MS,
+      promise,
+    });
+    void promise.catch(() => {
+      const current = manifestPrefetchCache.get(id);
+      if (current?.promise === promise) {
+        manifestPrefetchCache.delete(id);
+      }
+    });
+  },
+
+  getBookSection: async (
+    id: string,
+    index: number,
+    signal?: AbortSignal,
+  ): Promise<RenderedSection> => {
+    return fetchApi<RenderedSection>(
+      `/api/books/${encodeURIComponent(id)}/sections/${index}`,
+      { signal },
+      DEFAULT_TIMEOUT,
+      { errorFallback: '加载章节失败', emptyError: '章节内容为空' },
+    );
+  },
+
+  getBookPDFPageText: async (
+    id: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<RenderedPDFPageText> => {
+    return fetchApi<RenderedPDFPageText>(
+      `/api/books/${encodeURIComponent(id)}/pages/${page}/text`,
+      { signal },
+      DEFAULT_TIMEOUT,
+      { errorFallback: '加载页面文本失败', emptyError: '页面文本响应为空' },
+    );
+  },
+
+  getBookPDFPageImageUrl: (id: string, page: number, width = 1200): string => {
+    const quantized = width > 1400 ? 2000 : 1200;
+    return `${API_BASE}/api/books/${encodeURIComponent(id)}/pages/${page}/image?w=${quantized}`;
+  },
+
+  streamBookContentSearch: async (
+    id: string,
+    query: string,
+    callbacks: { onEvent: (event: ContentSearchStreamEvent) => void },
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const generation = getAccessGeneration();
+    const params = new URLSearchParams({ q: query });
+    const res = await authedFetch(
+      `/api/books/${encodeURIComponent(id)}/content-search?${params.toString()}`,
+      { credentials: 'include', signal },
+      signal ? null : DEFAULT_TIMEOUT,
+    );
+    if (!res.ok) {
+      const error = await parseApiError(res, '书内搜索失败');
+      if (res.status !== 401) assertCurrentAccess(generation);
+      throw error;
+    }
+
+    const emitLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        callbacks.onEvent(JSON.parse(trimmed) as ContentSearchStreamEvent);
+      } catch {
+        // Ignore malformed partial line.
+      }
+    };
+
+    if (!res.body) {
+      const fullText = await res.text();
+      assertCurrentAccess(generation);
+      for (const line of fullText.split('\n')) {
+        if (signal?.aborted) break;
+        emitLine(line);
+      }
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        if (signal?.aborted) {
+          void reader.cancel().catch(() => {});
+          break;
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        assertCurrentAccess(generation);
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx >= 0) {
+          const line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          emitLine(line);
+          newlineIdx = buffer.indexOf('\n');
+        }
+      }
+      buffer += decoder.decode();
+      if (!signal?.aborted && buffer.trim()) {
+        emitLine(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
   },
 
   uploadCover: async (id: string, file: Blob, filename = 'cover.png'): Promise<Book> => {
@@ -608,16 +764,3 @@ export const api = {
     await fetchApi(`/api/books/${encodeURIComponent(bookId)}/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'DELETE' });
   },
 };
-
-const bookDownloadContext = (generation: string | null) => ({
-  library: getOfflineLibrary(generation),
-  generation: getAccessGeneration,
-  getBook: (id: string, signal?: AbortSignal) => api.getBook(id, signal),
-  fetchBook: (id: string, options: FetchBookOptions) => api.fetchBook(id, options),
-  requestFile: (path: string, options: RequestInit) => {
-    assertCurrentAccess(generation);
-    return authedFetch(path, options);
-  },
-  isApiError: (error: unknown) => error instanceof ApiError,
-  authChangedError,
-});

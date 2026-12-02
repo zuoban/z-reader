@@ -2,7 +2,7 @@
 
 import type { ChangeEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
-import { BookOpen, HardDrive, LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
+import { BookOpen, LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
 import { FileUploadAction } from '@/components/FileUploadAction';
 
@@ -24,7 +24,6 @@ interface ShelfHeaderProps {
   onPrefetchResumeBook?: (bookId: string) => void;
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
   onToggleTheme: () => void;
-  onManageOfflineBooks: () => void;
   onLogout?: () => void;
 }
 
@@ -40,7 +39,6 @@ export function ShelfHeader({
   onPrefetchResumeBook,
   onUpload,
   onToggleTheme,
-  onManageOfflineBooks,
   onLogout,
 }: ShelfHeaderProps) {
   const ThemeIcon = isDark ? Sun : Moon;
@@ -184,12 +182,6 @@ export function ShelfHeader({
                   <Menu.Divider role="separator" className="mx-1.5 my-1 border-border/70" />
                 </>
               )}
-              <Menu.Item
-                leftSection={<HardDrive aria-hidden="true" strokeWidth={1.5} />}
-                onClick={onManageOfflineBooks}
-              >
-                离线图书管理
-              </Menu.Item>
               <Menu.Item
                 leftSection={<ThemeIcon aria-hidden="true" strokeWidth={1.5} />}
                 onClick={onToggleTheme}

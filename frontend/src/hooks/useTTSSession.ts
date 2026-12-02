@@ -8,11 +8,11 @@ import {
 } from '@/lib/tts-helpers';
 import { accessStorageKey, getAccessGeneration } from '@/lib/library-access';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseTTSSessionOptions {
   bookId?: string;
-  viewRef: RefObject<FoliateView | null>;
+  viewRef: RefObject<ReaderViewHandle | null>;
   currentMarkRef: RefObject<TTSMark | null>;
   getSettings: () => TTSSettings;
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTTS } from '@/hooks/useTTS';
 import { backendTTS } from '@/lib/tts';
 import { audioResponse, flushMediaEvents, installTestAudio, TestAudio } from '@/test/tts-audio';
-import type { FoliateView, TTSSentence } from '@/lib/types';
+import type { ReaderViewHandle, TTSSentence } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
   requestWakeLock: vi.fn(async () => {}), releaseWakeLock: vi.fn(async () => {}),
@@ -24,8 +24,8 @@ function createView() {
     }
   });
   return { getTTSSentences, lastLocation: { cfi: 'cfi-start' },
-    renderer: { getContents: vi.fn(() => []), nextSection: vi.fn(), scrollToAnchor: vi.fn() },
-  } as unknown as FoliateView;
+    renderer: { getContents: vi.fn(() => []), next: vi.fn(), scrollToAnchor: vi.fn() },
+  } as unknown as ReaderViewHandle;
 }
 
 describe('continuous TTS session', () => {
@@ -65,7 +65,7 @@ describe('continuous TTS session', () => {
     });
     await waitFor(() => expect(audio.sources.length).toBe(sources + 1));
     expect(audio.paused).toBe(false);
-    expect(view.renderer?.nextSection).not.toHaveBeenCalled();
+    expect(view.renderer?.next).not.toHaveBeenCalled();
     expect(view.renderer?.scrollToAnchor).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem('z-reader-tts-session:book')!).cfi).toBe('cfi-1');
   });
@@ -362,7 +362,7 @@ describe('continuous TTS session', () => {
   });
 
   it('reports warning status when the reader view does not support TTS', async () => {
-    const viewRef = { current: null as FoliateView | null };
+    const viewRef = { current: null as ReaderViewHandle | null };
     const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
     await act(() => result.current.start());
     expect(result.current.state).toBe('stopped');
@@ -792,7 +792,7 @@ describe('continuous TTS session', () => {
         getTTSSentences,
         lastLocation: { cfi: 'cfi-start' },
         renderer: { getContents: vi.fn(() => []), nextSection: vi.fn(), scrollToAnchor: vi.fn() },
-      } as unknown as FoliateView;
+      } as unknown as ReaderViewHandle;
       const viewRef = { current: view };
       const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
 

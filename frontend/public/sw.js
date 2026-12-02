@@ -85,18 +85,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Keep the content-hashed reader bundles and their vendored resources available offline.
-  if (
-    url.pathname.startsWith('/foliate/built/') ||
-    url.pathname.startsWith('/foliate/vendor/') ||
-    url.pathname.startsWith('/_next/static/')
-  ) {
+  // Keep immutable Next.js static chunks available offline.
+  if (url.pathname.startsWith('/_next/static/')) {
     event.respondWith(cacheFirst(request));
     return;
   }
-
-  // Standalone Foliate entry points are unversioned and must be revalidated by HTTP.
-  if (url.pathname.startsWith('/foliate/')) return;
 
   // API responses and authenticated shelf views must skip shared Cache Storage
   // so revisiting always validates current library access.

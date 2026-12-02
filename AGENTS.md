@@ -8,7 +8,7 @@ Z Reader is an online e-book reader application for personal library management,
 
 - **Backend**: Go 1.26+ with Gin framework and bbolt (embedded KV database)
 - **Frontend**: Next.js 16, React 19, Tailwind CSS 4, and Mantine (`@mantine/core`)
-- **Reading Engine**: foliate-js (vendored in `frontend/public/foliate/`)
+- **Reading Engine**: Server-side parser/renderer in `backend/bookrender/` (pure-Go EPUB/MOBI/AZW3 + WebAssembly PDFium for PDF) paired with a lightweight Shadow DOM / paged reader in `frontend/src/hooks/reader/`
 - **Reverse Proxy**: Caddy
 
 ## Build Commands
@@ -238,6 +238,8 @@ Frontend connects to backend at `http://localhost:8080` by default. Override wit
 | `APP_PORT` | Backend port | `8080` |
 | `UPLOAD_DIR` | Book storage directory | `./uploads` |
 | `DB_PATH` | Database path | `./data.db` |
+| `RENDER_CACHE_DIR` | Bounded local disk cache for rendered book manifests/sections/pages | `<dir(DB_PATH)>/render-cache` |
+| `RENDER_CACHE_MAX_BYTES` | Maximum render cache size in bytes (LRU eviction) | `536870912` (512 MiB) |
 | `NEXT_SERVER_API_URL` | Next.js SSR proxy to backend | `http://127.0.0.1:8080` |
 | `NEXT_PUBLIC_API_URL` | Browser-side direct URL to backend | empty (uses `/api/*` same-origin) |
 
@@ -258,6 +260,7 @@ Frontend connects to backend at `http://localhost:8080` by default. Override wit
 z-reader/
 ├── backend/           # Go backend
 │   ├── main.go        # Entry point, route setup
+│   ├── bookrender/    # Server-side EPUB/MOBI/AZW3/PDF renderer & LRU cache
 │   ├── config/        # Environment config
 │   ├── handlers/      # HTTP handlers
 │   ├── middleware/    # Auth middleware
@@ -267,8 +270,8 @@ z-reader/
 │   └── src/
 │       ├── app/       # App router pages
 │       ├── components/# React components (reader/, shelf/, tts/)
-│       ├── hooks/     # Custom React hooks (foliate/, reader, shelf, TTS)
-│       └── lib/       # Utilities, API client
+│       ├── hooks/     # Custom React hooks (reader/, shelf, TTS)
+│       └── lib/       # Utilities, API client, zr:v1 locators
 ├── uploads/           # EPUB file storage
 ├── Makefile           # Build commands
 └── AGENTS.md          # This file

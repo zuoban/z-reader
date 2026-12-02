@@ -86,16 +86,15 @@ describe('ReaderToolbar', () => {
     await waitFor(() => expect(moreButton).toHaveFocus());
   });
 
-  it('blends the header into the paper background and keeps desktop actions icon-quiet until offline saving', () => {
+  it('blends the header into the paper background and keeps desktop actions icon-quiet', () => {
     const props = {
       ...baseToolbarProps,
       bookTitle: '中国近代史',
       bookAuthor: '徐中约',
-      onSaveOffline: vi.fn(),
       uiScheme: { ...uiScheme, bg: '#f8f7f4', cardBg: '#ffffff' },
     };
 
-    const { container, rerender } = render(<ReaderToolbar {...props} />);
+    const { container } = render(<ReaderToolbar {...props} />);
 
     const header = container.querySelector('header.reader-chrome') as HTMLElement;
     expect(header.style.getPropertyValue('--reader-chrome-bg')).toBe('#f8f7f4');
@@ -105,18 +104,8 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    expect(desktop.getByText('离线')).toHaveClass('sr-only');
-
-    rerender(
-      <ReaderToolbar
-        {...props}
-        isSavingOffline
-        offlineDownloadLabel="42%"
-      />,
-    );
-
-    expect(desktop.getByText('42%')).not.toHaveClass('sr-only');
-    expect(desktop.getByRole('button', { name: '42%' })).toHaveAttribute('aria-busy', 'true');
+    expect(desktop.getByText('设置')).toHaveClass('sr-only');
+    expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
 
   it('closes the mobile actions menu and makes the header inert when hidden', () => {
@@ -411,39 +400,6 @@ describe('ReaderToolbar', () => {
 
     expect(container.querySelector('[data-bookmark-count="120"]')).toHaveTextContent('99+');
     expect(desktop.getByTitle('添加当前位置为书签')).not.toHaveAttribute('data-bookmarked');
-  });
-
-  it('shows offline-saved status on desktop and mobile offline actions without changing accessible label', () => {
-    const props = {
-      ...baseToolbarProps,
-      onSaveOffline: vi.fn(),
-      isOfflineSaved: true,
-    };
-
-    const { container, rerender } = render(<ReaderToolbar {...props} />);
-    const desktop = within(
-      container.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
-    );
-
-    const desktopOfflineBtn = desktop.getByRole('button', { name: '离线' });
-    expect(desktopOfflineBtn).toHaveAttribute('data-offline-saved', 'true');
-    expect(desktopOfflineBtn).toHaveAttribute('title', '已缓存到此设备，点击更新离线副本');
-
-    fireEvent.click(screen.getByTitle('更多阅读操作'));
-    const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
-    expect(within(mobileActions).getByRole('button', { name: '更新离线副本' })).toBeInTheDocument();
-
-    rerender(
-      <ReaderToolbar
-        {...props}
-        isSavingOffline
-        offlineDownloadLabel="58%"
-      />,
-    );
-
-    const savingBtn = desktop.getByRole('button', { name: '58%' });
-    expect(savingBtn).not.toHaveAttribute('data-offline-saved');
-    expect(savingBtn).toHaveAttribute('aria-busy', 'true');
   });
 
   it('distinguishes playing, paused, and stopped TTS trigger labels and accent state', () => {

@@ -25,7 +25,7 @@ export function ErrorSuppressor() {
     const originalError = window.onerror;
 
     window.onerror = (message, source, lineno, colno, error) => {
-      // 忽略 foliate 相关的 documentElement / this.document 错误及浏览器良性 ResizeObserver 循环提示
+      // 忽略阅读器切换过程中的良性 DOM 卸载错误及浏览器 ResizeObserver 循环提示
       if (isIgnoredClientError(message, error)) {
         return true;
       }

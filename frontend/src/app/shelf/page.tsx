@@ -31,8 +31,7 @@ import {
 } from '@/components/shelf/constants';
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
-import type { Book } from '@/lib/api';
-import { prefetchFoliateEngine } from '@/lib/foliate-loader';
+import { api, type Book } from '@/lib/api';
 
 type ShelfViewMode = 'grid' | 'list';
 
@@ -104,7 +103,6 @@ export default function ShelfPage() {
   );
   const [readingStatus, setReadingStatus] = useState<ShelfReadingStatus>('all');
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
-  const [offlineBooksOpen, setOfflineBooksOpen] = useState(false);
   const [isRetryingAuth, setIsRetryingAuth] = useState(false);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
@@ -237,7 +235,7 @@ export default function ShelfPage() {
   } = useShelfSelection({
     filteredBookIds,
     isBatchBusy,
-    externalDialogOpen: categoryManagerOpen || offlineBooksOpen,
+    externalDialogOpen: categoryManagerOpen,
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
@@ -248,8 +246,7 @@ export default function ShelfPage() {
     !loadError &&
     !batchDeleteOpen &&
     !batchCategoryOpen &&
-    !categoryManagerOpen &&
-    !offlineBooksOpen;
+    !categoryManagerOpen;
 
   const {
     isDraggingBookFile,
@@ -281,7 +278,7 @@ export default function ShelfPage() {
 
   const handlePrefetchBook = useCallback(
     (bookId: string) => {
-      prefetchFoliateEngine();
+      api.prefetchBookManifest(bookId);
       if (prefetchedBookIdsRef.current.has(bookId)) return;
       prefetchedBookIdsRef.current.add(bookId);
       router.prefetch(`/read/${bookId}`);
@@ -406,7 +403,6 @@ export default function ShelfPage() {
         onPrefetchResumeBook={handlePrefetchBook}
         onUpload={handleUpload}
         onToggleTheme={toggleTheme}
-        onManageOfflineBooks={() => setOfflineBooksOpen(true)}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
       />
 
@@ -443,7 +439,6 @@ export default function ShelfPage() {
           <ShelfOfflineState
             isRetryingAuth={isRetryingAuth}
             onRetryConnection={handleRetryConnection}
-            onOpenOfflineBooks={() => setOfflineBooksOpen(true)}
           />
         ) : !isLoadingBooks && loadError ? (
           <ShelfLoadErrorState loadError={loadError} onRetry={refreshBooks} />
@@ -539,8 +534,6 @@ export default function ShelfPage() {
           categoryManagerOpen={categoryManagerOpen}
           onCategoryManagerOpenChange={setCategoryManagerOpen}
           onRenameCategory={saveManagedCategory}
-          offlineBooksOpen={offlineBooksOpen}
-          onOfflineBooksOpenChange={setOfflineBooksOpen}
         />
 
         <ShelfScrollToTop

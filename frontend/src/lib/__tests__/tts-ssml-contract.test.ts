@@ -1,20 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { getTTSSentences } from '../../../public/foliate/tts.js';
-import { textWalker } from '../../../public/foliate/text-walker.js';
+import { extractSectionTTSSentences } from '@/hooks/reader/ttsSentences';
 import { buildAzureSSML } from '@/lib/tts';
 import { TTSSpeechBuffer } from '@/lib/tts-batch';
 
 it('shares the actual background speech payload with the backend sanitizer regression', async () => {
   const chapter = new DOMParser().parseFromString(
     '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN"><head/><body>' +
-    '<p>第一句。</p><p xml:lang="en-US">Second sentence.</p></body></html>',
+    '<p data-zr-block="0">第一句。</p><p data-zr-block="1" xml:lang="en-US">Second sentence.</p></body></html>',
     'application/xhtml+xml',
   );
   async function* sentences() {
-    for (const sentence of getTTSSentences(chapter, textWalker, () => 'cfi', null)) {
-      yield { ...sentence, sectionIndex: 0 };
+    for (const sentence of extractSectionTTSSentences(0, chapter.body)) {
+      yield sentence;
     }
   }
   const chunk = await new TTSSpeechBuffer(sentences()).chunk(0, 90, {

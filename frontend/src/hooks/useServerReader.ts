@@ -1,0 +1,780 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { api } from '@/lib/api';
+import { isAbortLikeError } from '@/lib/config';
+import {
+  parseReaderLocator,
+  type ParsedPagedLocator,
+} from '@/lib/reader-locator';
+import { clamp } from '@/lib/reader-page';
+import type { ReaderTheme } from '@/hooks/useReaderTheme';
+import type { ReaderBindTarget } from '@/hooks/useReaderControls';
+import type {
+  BookManifest,
+  ReaderViewHandle,
+  RenderedPDFPageText,
+  RenderedSection,
+  TOCItem,
+  TTSSentence,
+} from '@/lib/types';
+import { PagedPDFStage } from './reader/pagedStage';
+import { ReflowReaderStage, type ReflowSectionMountOptions } from './reader/reflowStage';
+import { MAX_BOOK_SEARCH_RESULTS, searchBookContent } from './reader/search';
+import {
+  extractSectionTTSSentences,
+  resolveDomRangeFromLocator,
+} from './reader/ttsSentences';
+import type {
+  BookSearchCallbacks,
+  BookSearchExcerpt,
+  BookSearchOutcome,
+  BookSearchResultItem,
+  ReaderZoomImage,
+} from './reader/types';
+
+export {
+  MAX_BOOK_SEARCH_RESULTS,
+  type BookSearchCallbacks,
+  type BookSearchExcerpt,
+  type BookSearchOutcome,
+  type BookSearchResultItem,
+};
+
+const MAX_CACHED_SECTIONS = 8;
+const MAX_CACHED_PDF_TEXTS = 12;
+
+export interface UseServerReaderOptions {
+  bookId: string;
+  containerRef: RefObject<HTMLDivElement | null>;
+  viewRef: RefObject<ReaderViewHandle | null>;
+  isAuthenticated: boolean;
+  progressLoading: boolean;
+  progress: {
+    cfi?: string;
+    percentage: number;
+    updated_at?: string;
+    remote?: boolean;
+  } | null;
+  theme: ReaderTheme;
+  getStylesheet: () => string;
+  updateProgress: (cfi: string, percentage: number) => void;
+  bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
+  onImageOpen?: (image: ReaderZoomImage) => void;
+  onInternalJump?: () => void;
+}
+
+function waitUntil(check: () => boolean, timeoutMs: number): Promise<void> {
+  if (check()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (check() || Date.now() - started >= timeoutMs) {
+        window.clearInterval(timer);
+        resolve();
+      }
+    }, 25);
+  });
+}
+
+function findChapterForSection(
+  manifest: BookManifest,
+  sectionIndex: number,
+): { label: string; href: string } {
+  let matched: TOCItem | null = null;
+  const walk = (items: TOCItem[]) => {
+    for (const item of items) {
+      if (typeof item.section === 'number' && item.section <= sectionIndex) {
+        matched = item;
+      }
+      if (item.subitems?.length) walk(item.subitems);
+    }
+  };
+  walk(manifest.toc ?? []);
+  if (matched) {
+    const found = matched as TOCItem;
+    return { label: found.label, href: found.href };
+  }
+  const sec = manifest.sections[sectionIndex];
+  return {
+    label: sec?.label || manifest.title || '',
+    href: '',
+  };
+}
+
+function findSectionForFraction(
+  manifest: BookManifest,
+  fraction: number,
+): { index: number; intraFraction: number } {
+  const clamped = clamp(fraction, 0, 1);
+  const sections = manifest.sections;
+  if (sections.length === 0) return { index: 0, intraFraction: 0 };
+  for (let i = 0; i < sections.length; i += 1) {
+    const sec = sections[i];
+    if (clamped <= sec.end_frac || i === sections.length - 1) {
+      const span = sec.end_frac - sec.start_frac;
+      const intra = span > 0 ? clamp((clamped - sec.start_frac) / span, 0, 1) : 0;
+      return { index: i, intraFraction: intra };
+    }
+  }
+  return { index: sections.length - 1, intraFraction: 1 };
+}
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+    else break;
+  }
+}
+
+export function useServerReader({
+  bookId,
+  containerRef,
+  viewRef,
+  isAuthenticated,
+  progressLoading,
+  progress,
+  theme,
+  getStylesheet,
+  updateProgress,
+  bindReaderDocument,
+  onImageOpen,
+  onInternalJump,
+}: UseServerReaderOptions) {
+  const [toc, setToc] = useState<TOCItem[]>([]);
+  const [bookTitle, setBookTitle] = useState('');
+  const [bookAuthor, setBookAuthor] = useState('');
+  const [renderMode, setRenderMode] = useState<'reflow' | 'paged'>('reflow');
+  const [percentage, setPercentage] = useState(progress?.percentage || 0);
+  const [currentCFI, setCurrentCFI] = useState(progress?.cfi || '');
+  const [currentChapter, setCurrentChapter] = useState('');
+  const [currentChapterHref, setCurrentChapterHref] = useState('');
+  const [currentPageLabel, setCurrentPageLabel] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [readerReady, setReaderReady] = useState(false);
+  const [loadingMsg, setLoadingMsg] = useState('准备阅读环境…');
+  const [loadingDetail, setLoadingDetail] = useState('正在按需加载目录与当前章节');
+
+  const controllerRef = useRef<AbortController | null>(null);
+  const manifestRef = useRef<BookManifest | null>(null);
+  const reflowStageRef = useRef<ReflowReaderStage | null>(null);
+  const pagedStageRef = useRef<PagedPDFStage | null>(null);
+  const sectionCacheRef = useRef<Map<number, RenderedSection>>(new Map());
+  const sectionInFlightRef = useRef<Map<number, Promise<RenderedSection>>>(new Map());
+  const pdfTextCacheRef = useRef<Map<number, RenderedPDFPageText>>(new Map());
+  const navGenerationRef = useRef(0);
+
+  const progressRef = useRef(progress);
+  const progressLoadingRef = useRef(progressLoading);
+  const themeRef = useRef(theme);
+  const getStylesheetRef = useRef(getStylesheet);
+  const updateProgressRef = useRef(updateProgress);
+  const bindReaderDocumentRef = useRef(bindReaderDocument);
+  const onImageOpenRef = useRef(onImageOpen);
+  const onInternalJumpRef = useRef(onInternalJump);
+  const appliedRemoteProgressRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (currentCFI || !progress?.cfi) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setCurrentCFI(progress.cfi || '');
+      setPercentage(progress.percentage);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, progress, currentCFI]);
+
+  useEffect(() => {
+    progressRef.current = progress;
+    progressLoadingRef.current = progressLoading;
+    themeRef.current = theme;
+    getStylesheetRef.current = getStylesheet;
+    updateProgressRef.current = updateProgress;
+    bindReaderDocumentRef.current = bindReaderDocument;
+    onImageOpenRef.current = onImageOpen;
+    onInternalJumpRef.current = onInternalJump;
+  }, [
+    bindReaderDocument,
+    getStylesheet,
+    onImageOpen,
+    onInternalJump,
+    progress,
+    progressLoading,
+    theme,
+    updateProgress,
+  ]);
+
+  const cleanupReader = useCallback(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    navGenerationRef.current += 1;
+
+    reflowStageRef.current?.destroy();
+    reflowStageRef.current = null;
+    pagedStageRef.current?.destroy();
+    pagedStageRef.current = null;
+
+    manifestRef.current = null;
+    viewRef.current = null;
+    sectionCacheRef.current.clear();
+    sectionInFlightRef.current.clear();
+    pdfTextCacheRef.current.clear();
+  }, [viewRef]);
+
+  const fetchSection = useCallback(
+    async (index: number, signal?: AbortSignal): Promise<RenderedSection> => {
+      const cached = sectionCacheRef.current.get(index);
+      if (cached) return cached;
+
+      const inFlight = sectionInFlightRef.current.get(index);
+      if (inFlight) return inFlight;
+
+      const pending = api
+        .getBookSection(bookId, index, signal)
+        .then((section) => {
+          setBoundedMap(sectionCacheRef.current, index, section, MAX_CACHED_SECTIONS);
+          return section;
+        })
+        .finally(() => {
+          if (sectionInFlightRef.current.get(index) === pending) {
+            sectionInFlightRef.current.delete(index);
+          }
+        });
+      sectionInFlightRef.current.set(index, pending);
+      return pending;
+    },
+    [bookId],
+  );
+
+  const prefetchAdjacentSections = useCallback(
+    (currentIndex: number, totalSections: number) => {
+      const targets = [currentIndex + 1, currentIndex - 1].filter(
+        (idx) => idx >= 0 && idx < totalSections && !sectionCacheRef.current.has(idx),
+      );
+      for (const idx of targets) {
+        void fetchSection(idx).catch(() => {});
+      }
+    },
+    [fetchSection],
+  );
+
+  const fetchPDFPageText = useCallback(
+    async (pageIndex: number): Promise<RenderedPDFPageText | null> => {
+      const cached = pdfTextCacheRef.current.get(pageIndex);
+      if (cached) return cached;
+      try {
+        const text = await api.getBookPDFPageText(bookId, pageIndex);
+        setBoundedMap(pdfTextCacheRef.current, pageIndex, text, MAX_CACHED_PDF_TEXTS);
+        return text;
+      } catch {
+        return null;
+      }
+    },
+    [bookId],
+  );
+
+  const navigateReflowSection = useCallback(
+    async (
+      sectionIndex: number,
+      opts: ReflowSectionMountOptions = {},
+      signal?: AbortSignal,
+    ): Promise<void> => {
+      const manifest = manifestRef.current;
+      const stage = reflowStageRef.current;
+      if (!manifest || !stage || manifest.sections.length === 0) return;
+
+      const clamped = clamp(sectionIndex, 0, manifest.sections.length - 1);
+      const navGen = ++navGenerationRef.current;
+      const section = await fetchSection(clamped, signal);
+      if (navGen !== navGenerationRef.current || signal?.aborted || reflowStageRef.current !== stage) {
+        return;
+      }
+      stage.setSection(section, opts);
+      prefetchAdjacentSections(clamped, manifest.sections.length);
+    },
+    [fetchSection, prefetchAdjacentSections],
+  );
+
+  const buildReaderHandle = useCallback(
+    (manifest: BookManifest): ReaderViewHandle => {
+      const goTo = async (target: string | number): Promise<void> => {
+        if (typeof target === 'number') {
+          if (manifest.mode === 'paged') {
+            pagedStageRef.current?.goToPage(target);
+          } else {
+            await navigateReflowSection(target);
+          }
+          return;
+        }
+
+        const parsed = parseReaderLocator(target);
+        if (!parsed) return;
+
+        if (manifest.mode === 'paged') {
+          if (parsed.kind === 'paged') {
+            pagedStageRef.current?.goToPage(parsed.page, parsed.block !== undefined ? parsed : null);
+          } else if (parsed.kind === 'legacy-cfi') {
+            pagedStageRef.current?.goToPage(parsed.section);
+          }
+          return;
+        }
+
+        if (parsed.kind === 'reflow') {
+          const isRange = parsed.endOffset !== undefined;
+          const stage = reflowStageRef.current;
+          if (stage && stage.sectionIndex === parsed.section) {
+            const range = resolveDomRangeFromLocator(stage.chapterBody, parsed);
+            if (range) {
+              stage.scrollToAnchor(range, isRange, true);
+              return;
+            }
+          }
+          await navigateReflowSection(parsed.section, {
+            locator: parsed,
+            highlight: isRange,
+          });
+          return;
+        }
+
+        if (parsed.kind === 'legacy-cfi') {
+          await navigateReflowSection(parsed.section);
+        }
+      };
+
+      const goToFraction = async (fraction: number): Promise<void> => {
+        const clamped = clamp(fraction, 0, 1);
+        if (manifest.mode === 'paged') {
+          const pageIdx = clamp(
+            Math.round(clamped * Math.max(0, manifest.sections.length - 1)),
+            0,
+            Math.max(0, manifest.sections.length - 1),
+          );
+          pagedStageRef.current?.goToPage(pageIdx);
+          return;
+        }
+        const { index, intraFraction } = findSectionForFraction(manifest, clamped);
+        await navigateReflowSection(index, { intraFraction });
+      };
+
+      const prev = async (): Promise<void> => {
+        if (manifest.mode === 'paged') {
+          pagedStageRef.current?.prev();
+        } else {
+          reflowStageRef.current?.prev();
+        }
+      };
+
+      const next = async (): Promise<void> => {
+        if (manifest.mode === 'paged') {
+          pagedStageRef.current?.next();
+        } else {
+          reflowStageRef.current?.next();
+        }
+      };
+
+      const parseDetachedSection = (html: string): HTMLDivElement => {
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        return div;
+      };
+
+      const getTTSSentences = async function* (startCFI?: string): AsyncIterable<TTSSentence> {
+        if (manifest.mode !== 'reflow') return;
+        const parsed = parseReaderLocator(startCFI);
+        const startSection =
+          parsed?.kind === 'reflow'
+            ? clamp(parsed.section, 0, Math.max(0, manifest.sections.length - 1))
+            : reflowStageRef.current?.sectionIndex ?? 0;
+
+        for (let idx = startSection; idx < manifest.sections.length; idx += 1) {
+          const secMeta = manifest.sections[idx];
+          if (secMeta && !secMeta.linear) continue;
+          const liveStage = reflowStageRef.current;
+          let root: ParentNode;
+          if (liveStage && liveStage.sectionIndex === idx) {
+            root = liveStage.chapterBody;
+          } else {
+            const sec = await fetchSection(idx);
+            root = parseDetachedSection(sec.html);
+          }
+          const sentences = extractSectionTTSSentences(
+            idx,
+            root,
+            idx === startSection && parsed?.kind === 'reflow' ? parsed : null,
+          );
+          for (const sentence of sentences) {
+            yield sentence;
+          }
+        }
+      };
+
+      const getTTSPreviousCFI = async (cfi: string): Promise<string | null> => {
+        if (manifest.mode !== 'reflow') return null;
+        const parsed = parseReaderLocator(cfi);
+        if (parsed?.kind !== 'reflow') return null;
+
+        for (let idx = parsed.section; idx >= 0; idx -= 1) {
+          const secMeta = manifest.sections[idx];
+          if (secMeta && !secMeta.linear) continue;
+          const liveStage = reflowStageRef.current;
+          const root =
+            liveStage && liveStage.sectionIndex === idx
+              ? liveStage.chapterBody
+              : parseDetachedSection((await fetchSection(idx)).html);
+          const sentences = extractSectionTTSSentences(idx, root, null);
+          if (idx < parsed.section) {
+            if (sentences.length > 0) return sentences[sentences.length - 1].cfi;
+            continue;
+          }
+          const targetBlock = parsed.block ?? 0;
+          const targetOffset = parsed.offset ?? 0;
+          let previous: string | null = null;
+          for (const sentence of sentences) {
+            const sParsed = parseReaderLocator(sentence.cfi);
+            if (sParsed?.kind !== 'reflow') continue;
+            const sBlk = sParsed.block ?? 0;
+            const sOff = sParsed.offset ?? 0;
+            if (sBlk > targetBlock || (sBlk === targetBlock && sOff >= targetOffset)) {
+              break;
+            }
+            previous = sentence.cfi;
+          }
+          if (previous) return previous;
+        }
+        return null;
+      };
+
+      const resolveCFI = (cfi: string) => {
+        const parsed = parseReaderLocator(cfi);
+        const index =
+          parsed?.kind === 'reflow'
+            ? parsed.section
+            : parsed?.kind === 'paged'
+              ? parsed.page
+              : parsed?.kind === 'legacy-cfi'
+                ? parsed.section
+                : 0;
+        return {
+          index,
+          anchor: (doc: Document, root?: ParentNode): Range | null => {
+            if (parsed?.kind !== 'reflow') return null;
+            const targetRoot = root ?? reflowStageRef.current?.chapterBody ?? doc;
+            return resolveDomRangeFromLocator(targetRoot, parsed);
+          },
+        };
+      };
+
+      const handle: ReaderViewHandle = {
+        mode: manifest.mode,
+        book: {
+          metadata: {
+            title: manifest.title,
+            author: manifest.author,
+          },
+          toc: manifest.toc,
+        },
+        renderer: {
+          scrollToAnchor: (range: Range, highlight?: boolean) => {
+            reflowStageRef.current?.scrollToAnchor(range, Boolean(highlight), true);
+          },
+          clearHighlight: () => {
+            reflowStageRef.current?.clearHighlight();
+            pagedStageRef.current?.clearHighlight();
+          },
+          next,
+          prev,
+          getContents: () => {
+            const stage = reflowStageRef.current;
+            if (!stage) return [];
+            return [{ doc: document, root: stage.chapterBody, index: stage.sectionIndex }];
+          },
+          get page() {
+            return reflowStageRef.current?.currentPage ?? (pagedStageRef.current?.pageIndex ?? 0) + 1;
+          },
+          get pages() {
+            return reflowStageRef.current?.pageCount ?? pagedStageRef.current?.totalPages ?? 1;
+          },
+        },
+        lastLocation: undefined,
+        getTTSSentences: manifest.mode === 'reflow' ? getTTSSentences : undefined,
+        getTTSPreviousCFI: manifest.mode === 'reflow' ? getTTSPreviousCFI : undefined,
+        resolveCFI,
+        goTo,
+        goToFraction,
+        prev,
+        next,
+        close: cleanupReader,
+        getBookmarkExcerpt: () =>
+          reflowStageRef.current?.getBookmarkExcerpt() ??
+          pagedStageRef.current?.getBookmarkExcerpt() ??
+          '',
+      };
+
+      return handle;
+    },
+    [cleanupReader, fetchSection, navigateReflowSection],
+  );
+
+  const initReader = useCallback(
+    async (signal: AbortSignal) => {
+      if (!containerRef.current || signal.aborted) return;
+
+      try {
+        setLoadingMsg('获取书籍目录…');
+        setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
+
+        const manifest = await api.getBookManifest(bookId, signal);
+        if (signal.aborted || !containerRef.current) return;
+
+        manifestRef.current = manifest;
+        setRenderMode(manifest.mode);
+        setToc(manifest.toc ?? []);
+        setBookTitle(manifest.title || '');
+        setBookAuthor(manifest.author || '');
+
+        if (progressLoadingRef.current) {
+          setLoadingDetail('同步阅读进度（最多约 0.4 秒）');
+          await waitUntil(() => signal.aborted || !progressLoadingRef.current, 400);
+        }
+        if (signal.aborted || !containerRef.current) return;
+
+        const savedProgress = progressRef.current;
+        appliedRemoteProgressRef.current = savedProgress?.updated_at ?? null;
+
+        const handle = buildReaderHandle(manifest);
+        viewRef.current = handle;
+
+        const savedParsed = parseReaderLocator(savedProgress?.cfi);
+        const savedPct = savedProgress?.percentage ?? 0;
+
+        if (manifest.mode === 'paged') {
+          setLoadingMsg('渲染当前页面…');
+          setLoadingDetail('服务端按页生成高清图像与文本层');
+
+          const stage = new PagedPDFStage(containerRef.current, {
+            bookId,
+            manifest,
+            theme: themeRef.current,
+            bindReaderDocument: (target) => bindReaderDocumentRef.current(target),
+            fetchPageText: fetchPDFPageText,
+            onRelocate: (detail) => {
+              const ch = findChapterForSection(manifest, detail.pageIndex);
+              setPercentage(detail.percentage);
+              setCurrentCFI(detail.cfi);
+              setCurrentChapter(ch.label);
+              setCurrentChapterHref(ch.href);
+              setCurrentPageLabel(detail.pageLabel);
+              handle.lastLocation = {
+                cfi: detail.cfi,
+                excerpt: detail.excerpt,
+                pageItem: { label: detail.pageLabel },
+              };
+              updateProgressRef.current(detail.cfi, detail.percentage);
+            },
+          });
+          pagedStageRef.current = stage;
+
+          let initialPage = 0;
+          let initialHighlight: ParsedPagedLocator | null = null;
+          if (savedParsed?.kind === 'paged') {
+            initialPage = savedParsed.page;
+            if (savedParsed.block !== undefined) initialHighlight = savedParsed;
+          } else if (savedParsed?.kind === 'legacy-cfi') {
+            initialPage = clamp(savedParsed.section, 0, Math.max(0, manifest.sections.length - 1));
+          } else if (savedPct > 0 && manifest.sections.length > 1) {
+            initialPage = clamp(
+              Math.round((savedPct / 100) * (manifest.sections.length - 1)),
+              0,
+              manifest.sections.length - 1,
+            );
+          }
+
+          stage.goToPage(initialPage, initialHighlight);
+          const hostEl = containerRef.current.querySelector('[data-zr-reader]');
+          if (hostEl) {
+            Object.defineProperty(hostEl, '__zrHandle', { value: handle, configurable: true });
+          }
+        } else {
+          setLoadingMsg('加载当前章节…');
+          setLoadingDetail('服务端渲染单章 HTML 与排版样式');
+
+          let initialSection = 0;
+          let mountOpts: ReflowSectionMountOptions = {};
+          if (savedParsed?.kind === 'reflow' && savedParsed.section < manifest.sections.length) {
+            initialSection = savedParsed.section;
+            mountOpts = { locator: savedParsed };
+          } else if (
+            savedParsed?.kind === 'legacy-cfi' &&
+            savedParsed.section < manifest.sections.length
+          ) {
+            initialSection = savedParsed.section;
+            const secMeta = manifest.sections[initialSection];
+            const span = (secMeta?.end_frac ?? 1) - (secMeta?.start_frac ?? 0);
+            const intra =
+              span > 0 && savedPct > 0
+                ? clamp((savedPct / 100 - (secMeta?.start_frac ?? 0)) / span, 0, 1)
+                : 0;
+            mountOpts = { intraFraction: intra };
+          } else if (savedPct > 0) {
+            const loc = findSectionForFraction(manifest, savedPct / 100);
+            initialSection = loc.index;
+            mountOpts = { intraFraction: loc.intraFraction };
+          }
+
+          const firstSection = await fetchSection(initialSection, signal);
+          if (signal.aborted || !containerRef.current) return;
+
+          const stage = new ReflowReaderStage(containerRef.current, {
+            manifest,
+            theme: themeRef.current,
+            stylesheet: getStylesheetRef.current(),
+            bindReaderDocument: (target) => bindReaderDocumentRef.current(target),
+            getOnImageOpen: () => onImageOpenRef.current,
+            onInternalLink: (target) => {
+              onInternalJumpRef.current?.();
+              void handle.goTo?.(target);
+            },
+            onRequestSection: (nextIndex, opts) => {
+              void navigateReflowSection(nextIndex, opts);
+            },
+            onRelocate: (detail) => {
+              const ch = findChapterForSection(manifest, detail.sectionIndex);
+              setPercentage(detail.percentage);
+              setCurrentCFI(detail.cfi);
+              setCurrentChapter(ch.label);
+              setCurrentChapterHref(ch.href);
+              setCurrentPageLabel(detail.pageLabel);
+              handle.lastLocation = {
+                cfi: detail.cfi,
+                range: detail.range,
+                excerpt: detail.excerpt,
+                pageItem: { label: detail.pageLabel },
+              };
+              updateProgressRef.current(detail.cfi, detail.percentage);
+            },
+          });
+          reflowStageRef.current = stage;
+          stage.setSection(firstSection, mountOpts);
+          prefetchAdjacentSections(initialSection, manifest.sections.length);
+          const hostEl = containerRef.current.querySelector('[data-zr-reader]');
+          if (hostEl) {
+            Object.defineProperty(hostEl, '__zrHandle', { value: handle, configurable: true });
+          }
+        }
+
+        if (signal.aborted) return;
+        setReaderReady(true);
+        setLoading(false);
+      } catch (err) {
+        if (!signal.aborted && !isAbortLikeError(err)) {
+          cleanupReader();
+          setReaderReady(false);
+          setError(err instanceof Error ? err.message : '加载书籍失败');
+          setLoading(false);
+        }
+      }
+    },
+    [
+      bookId,
+      buildReaderHandle,
+      cleanupReader,
+      containerRef,
+      fetchPDFPageText,
+      fetchSection,
+      navigateReflowSection,
+      prefetchAdjacentSections,
+      viewRef,
+    ],
+  );
+
+  useEffect(() => {
+    if (!readerReady) return;
+    reflowStageRef.current?.applyTheme(theme, getStylesheet());
+    pagedStageRef.current?.applyTheme(theme);
+  }, [getStylesheet, readerReady, theme]);
+
+  useEffect(() => {
+    if (!readerReady || !progress?.remote || !progress.updated_at || !progress.cfi) {
+      return;
+    }
+    if (appliedRemoteProgressRef.current === progress.updated_at) return;
+    appliedRemoteProgressRef.current = progress.updated_at;
+    void viewRef.current?.goTo?.(progress.cfi)?.catch(() => {});
+  }, [progress, readerReady, viewRef]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !bookId) return;
+
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset reader state for new book load.
+    setLoading(true);
+    setReaderReady(false);
+    setError(null);
+    setLoadingMsg('获取书籍目录…');
+    setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
+
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) {
+        void initReader(controller.signal);
+      }
+    });
+
+    return () => {
+      if (controllerRef.current === controller) {
+        cleanupReader();
+      }
+    };
+  }, [bookId, cleanupReader, initReader, isAuthenticated]);
+
+  const searchBook = useCallback(
+    (
+      query: string,
+      callbacks?: BookSearchCallbacks,
+      signal?: AbortSignal,
+    ): Promise<BookSearchOutcome> =>
+      searchBookContent(bookId, query, callbacks, signal),
+    [bookId],
+  );
+
+  const clearSearch = useCallback(() => {
+    reflowStageRef.current?.clearHighlight();
+    pagedStageRef.current?.clearHighlight();
+  }, []);
+
+  const goToFraction = useCallback(
+    (fraction: number) => {
+      if (!Number.isFinite(fraction)) return;
+      return viewRef.current?.goToFraction?.(clamp(fraction, 0, 1));
+    },
+    [viewRef],
+  );
+
+  return {
+    toc,
+    bookTitle,
+    bookAuthor,
+    renderMode,
+    isTtsSupported: renderMode === 'reflow',
+    percentage,
+    currentCFI,
+    currentChapter,
+    currentChapterHref,
+    currentPageLabel,
+    error,
+    loading,
+    loadingMsg,
+    loadingDetail,
+    cleanupReader,
+    searchBook,
+    clearSearch,
+    goToFraction,
+  };
+}

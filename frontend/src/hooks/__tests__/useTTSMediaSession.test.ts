@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTTSMediaSession } from '@/hooks/useTTSMediaSession';
 import { normalizeMetadataText } from '@/lib/tts-helpers';
 import type { TTSMark, TTSState } from '@/lib/tts';
-import type { FoliateView } from '@/lib/types';
+import type { ReaderViewHandle } from '@/lib/types';
 
 const originalMediaSessionDescriptor = Object.getOwnPropertyDescriptor(
   navigator,
@@ -35,7 +35,7 @@ function installMediaSession(
   return { session, MockMediaMetadata };
 }
 
-function createOptions(view: FoliateView | null) {
+function createOptions(view: ReaderViewHandle | null) {
   return {
     viewRef: { current: view },
     normalizeMetadataText,
@@ -59,7 +59,7 @@ afterEach(() => {
 describe('useTTSMediaSession', () => {
   it('keeps controls registered and does not clear playback state on word updates', () => {
     const { session } = installMediaSession();
-    const view = { book: { metadata: { title: 'Book', author: 'Author' } } } as FoliateView;
+    const view = { book: { metadata: { title: 'Book', author: 'Author' } } } as ReaderViewHandle;
     const options = createOptions(view);
 
     const { rerender, unmount } = renderHook(
@@ -113,7 +113,7 @@ describe('useTTSMediaSession', () => {
     vi.stubGlobal('MediaMetadata', undefined);
     const options = createOptions({
       book: { metadata: { title: 'Book', author: 'Author' } },
-    } as FoliateView);
+    } as ReaderViewHandle);
 
     const { unmount } = renderHook(() =>
       useTTSMediaSession({ ...options, state: 'playing', currentMark: null }),
@@ -162,7 +162,7 @@ describe('useTTSMediaSession', () => {
     const { session } = installMediaSession();
     const options = createOptions({
       book: { metadata: { title: 'Book', author: 'Author' } },
-    } as FoliateView);
+    } as ReaderViewHandle);
 
     renderHook(() =>
       useTTSMediaSession({ ...options, state: 'playing', currentMark: null }),
@@ -223,7 +223,7 @@ describe('useTTSMediaSession', () => {
 
   it('falls back to truncated mark text and default title/author when book metadata is missing', () => {
     const { session } = installMediaSession();
-    const options = createOptions({ book: { metadata: {} } } as FoliateView);
+    const options = createOptions({ book: { metadata: {} } } as ReaderViewHandle);
     const longSentence = '这是一段超过三十二个字符长度的测试朗读文本内容用于验证标题截断逻辑是否正确';
 
     const { rerender } = renderHook(
@@ -250,7 +250,7 @@ describe('useTTSMediaSession', () => {
     const { session } = installMediaSession();
     const options = createOptions({
       book: { metadata: { title: 'Book', author: 'Author' } },
-    } as FoliateView);
+    } as ReaderViewHandle);
 
     const { unmount } = renderHook(() =>
       useTTSMediaSession({ ...options, state: 'playing', currentMark: null }),

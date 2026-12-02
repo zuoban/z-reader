@@ -191,7 +191,6 @@ jobs:
       - name: Run script unit tests
         run: |
           node --test scripts/dev.test.mjs
-          node --test frontend/scripts/build-foliate.test.mjs
           (cd frontend && npm run test:tts:provider:cli)
 
       - name: Build frontend
@@ -260,12 +259,6 @@ jobs:
         run: |
           npm run build
           npm run test:js-budget
-
-      - name: Build vendored Foliate assets
-        working-directory: frontend/public/foliate
-        run: |
-          npm ci --ignore-scripts
-          npm run build
 
   release-e2e-and-perf:
     name: Release E2E & Performance

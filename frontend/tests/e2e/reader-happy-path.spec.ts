@@ -48,29 +48,21 @@ test.describe('reader happy path', () => {
     await gotoStable(page, '/read/book-1');
     await expect(page).toHaveURL(/\/read\/book-1/);
     await waitForReaderReady(page);
-    expect(mock.fileHits).toBeGreaterThan(0);
-    await expect.poll(() => page.locator('foliate-view').evaluate((element) => {
-      const view = element as HTMLElement & {
-        renderer?: { getContents(): Array<{ doc: Document }> };
-      };
-      const doc = view.renderer?.getContents()[0]?.doc;
-      return {
-        sandbox: doc?.defaultView?.frameElement?.getAttribute('sandbox'),
-        body: doc?.body?.textContent,
-      };
-    })).toEqual({
-      sandbox: 'allow-same-origin',
+    expect(mock.fileHits).toBe(0);
+    expect(mock.manifestHits).toBeGreaterThan(0);
+    await expect.poll(() => page.locator('[data-zr-reader="reflow"]').evaluate((element) => ({
+      hasShadowRoot: Boolean(element.shadowRoot),
+      body: element.shadowRoot?.querySelector('.zr-chapter-body')?.textContent ?? '',
+    }))).toEqual({
+      hasShadowRoot: true,
       body: expect.stringContaining('Hello Z Reader.'),
     });
 
-    const openedLink = await page.locator('foliate-view').evaluate(async (element) => {
-      const view = element as HTMLElement & {
-        renderer: { getContents(): Array<{ doc: Document }> };
-      };
-      const { doc } = view.renderer.getContents()[0];
-      const link = doc.createElement('a');
+    const openedLink = await page.locator('[data-zr-reader="reflow"]').evaluate(async (element) => {
+      const body = element.shadowRoot!.querySelector('.zr-chapter-body')!;
+      const link = document.createElement('a');
       link.href = 'https://example.com/reading';
-      doc.body.append(link);
+      body.append(link);
       const calls: string[][] = [];
       const originalOpen = window.open;
       window.open = (...args) => {
@@ -109,44 +101,39 @@ test.describe('reader happy path', () => {
       .toHaveAttribute('content', shelfBackground);
   });
 
-  test('isolates fixed-layout content and preserves standalone chapter selection', async ({ page }) => {
-    await page.route('**/api/auth/verify', (route) => route.fulfill({ status: 401 }));
-    await gotoStable(page, '/login');
-    const chapter = await page.evaluate(async () => {
-      const modulePath = '/foliate/fixed-layout.js';
-      const { FixedLayout } = await import(modulePath);
-      const renderer = new FixedLayout();
-      document.body.append(renderer);
-      const url = URL.createObjectURL(new Blob([
-        '<meta name="viewport" content="width=600,height=800"><p>Fixed layout chapter</p>',
-      ], { type: 'text/html' }));
-      try {
-        renderer.open({ rendition: { spread: 'none' }, sections: [{ load: () => url }] });
-        await renderer.goTo({ index: 0 });
-        const { doc } = renderer.getContents()[0];
-        return {
-          sandbox: doc.defaultView.frameElement.getAttribute('sandbox'),
-          body: doc.body.textContent,
-        };
-      } finally {
-        renderer.destroy();
-        renderer.remove();
-        URL.revokeObjectURL(url);
-      }
-    });
-    expect(chapter).toEqual({ sandbox: 'allow-same-origin', body: 'Fixed layout chapter' });
+  test('isolates book styles inside Shadow DOM and navigates internal chapter links', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    const mock = await mockReaderHappyPath(page, 'book-1');
 
-    const chapterSelection = await page.evaluate(async () => {
-      const modulePath = '/foliate/ui/tree.js';
-      const { createTOCView } = await import(modulePath);
-      const selected: string[] = [];
-      const { element } = createTOCView([{ label: 'Chapter 1', href: 'chapter.xhtml' }],
-        (href: string) => selected.push(href));
-      const item = element.querySelector('a');
-      item.click();
-      return { selected, nativeHref: item.getAttribute('href') };
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+    expect(mock.fileHits).toBe(0);
+
+    const styleIsolation = await page.locator('[data-zr-reader="reflow"]').evaluate((element) => {
+      const outside = document.createElement('p');
+      outside.className = 'isolated-book-rule';
+      document.body.append(outside);
+      const outsideColor = getComputedStyle(outside).color;
+      outside.remove();
+
+      const inside = element.shadowRoot!.querySelector('.isolated-book-rule')!;
+      const insideColor = getComputedStyle(inside).color;
+      return { insideColor, outsideColor };
     });
-    expect(chapterSelection).toEqual({ selected: ['chapter.xhtml'], nativeHref: '#' });
+    expect(styleIsolation.insideColor).toBe('rgb(12, 34, 56)');
+    expect(styleIsolation.outsideColor).not.toBe('rgb(12, 34, 56)');
+
+    await page.locator('[data-zr-reader="reflow"]').evaluate((element) => {
+      const link = element.shadowRoot!.querySelector('a[data-zr-href="zr:v1:sec=1"]') as HTMLElement;
+      link.click();
+    });
+
+    await expect.poll(() =>
+      page.locator('[data-zr-reader="reflow"]').evaluate(
+        (element) => element.shadowRoot?.querySelector('.zr-chapter-body')?.textContent ?? '',
+      ),
+    ).toContain('样例书第二章');
+    await expect(page).toHaveURL(/\/read\/book-1$/);
   });
 
   test('reconnects after opening the reader without a server connection', async ({ page }) => {
@@ -156,7 +143,7 @@ test.describe('reader happy path', () => {
     await page.route(authRoute, (route) => route.abort('internetdisconnected'));
 
     await gotoStable(page, '/read/book-1');
-    await expect(page.getByText('当前处于离线状态，本书尚未保存到离线缓存')).toBeVisible();
+    await expect(page.getByText('当前处于离线状态，无法连接服务器加载本书')).toBeVisible();
 
     await page.unroute(authRoute);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -293,11 +280,13 @@ test.describe('reader happy path', () => {
     await waitForReaderReady(page);
     await ensureToolbarVisible(page);
 
-    const reader = page.locator('foliate-view');
+    const reader = page.locator('[data-zr-reader="reflow"]');
     await reader.evaluate((element) => {
-      const view = element as HTMLElement & { prev(): void; next(): void };
-      view.prev = () => { element.dataset.pageShortcut = 'prev'; };
-      view.next = () => { element.dataset.pageShortcut = 'next'; };
+      const handle = (element as HTMLElement & {
+        __zrHandle?: { prev?: () => Promise<void>; next?: () => Promise<void> };
+      }).__zrHandle!;
+      handle.prev = async () => { element.dataset.pageShortcut = 'prev'; };
+      handle.next = async () => { element.dataset.pageShortcut = 'next'; };
       element.dataset.pageShortcut = 'none';
     });
 
@@ -322,12 +311,11 @@ test.describe('reader happy path', () => {
     await expect(fontSize).toBeHidden();
 
     await reader.evaluate((element) => {
-      const view = element as HTMLElement & {
-        renderer: { getContents(): Array<{ doc: Document }> };
-      };
-      const { doc } = view.renderer.getContents()[0];
-      doc.body.tabIndex = -1;
-      doc.body.focus();
+      const body = element.shadowRoot?.querySelector('.zr-chapter-body') as HTMLElement | null;
+      if (body) {
+        body.tabIndex = -1;
+        body.focus();
+      }
     });
     await page.keyboard.press('ArrowRight');
     await expect(reader).toHaveAttribute('data-page-shortcut', 'next');
@@ -507,17 +495,9 @@ test.describe('reader happy path', () => {
     await ensureToolbarVisible(page);
 
     const readVisibleBodyText = () =>
-      page.locator('foliate-view').evaluate((element) => {
-        const view = element as HTMLElement & {
-          renderer?: { getContents(): Array<{ doc?: Document | null }> };
-        };
-        return (
-          view.renderer
-            ?.getContents()
-            .map((item) => item?.doc?.body?.textContent ?? '')
-            .join('\n') ?? ''
-        );
-      });
+      page.locator('[data-zr-reader="reflow"]').evaluate(
+        (element) => element.shadowRoot?.querySelector('.zr-chapter-body')?.textContent ?? '',
+      );
 
     await expect.poll(readVisibleBodyText, { timeout: 15_000 }).toContain('Hello Z Reader.');
 
@@ -571,5 +551,113 @@ test.describe('reader happy path', () => {
     await expect(returnButton).toHaveCount(0);
     // Dismissing keeps the current jumped location.
     await expect.poll(readVisibleBodyText, { timeout: 10_000 }).toContain('样例书第二章');
+  });
+
+  test('paginated columns stay strictly clipped inside the page frame without next-page bleed across page turns', async ({
+    page,
+  }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockReaderHappyPath(page, 'book-1');
+
+    // Override section 0 with a long multi-page chapter containing text + code blocks.
+    const longParagraphs = Array.from(
+      { length: 40 },
+      (_, idx) =>
+        `<p data-zr-block="${idx + 1}">第 ${idx + 1} 段：依赖倒置原则的核心在于面向接口编程而不是面向实现编程，每个模块之间通过抽象契约解耦，从而显著降低并行开发带来的耦合风险与变更成本。</p>`,
+    );
+    longParagraphs.splice(
+      14,
+      0,
+      '<pre data-zr-block="100"><code>public interface IDriver {\n  // 司机就应该会驾驶汽车\n  public void drive(ICar car);\n}</code></pre>',
+    );
+    const longHtml = `<h1 data-zr-block="0">第三章 依赖倒置原则</h1>${longParagraphs.join('')}`;
+
+    await page.route('**/api/books/book-1/sections/0', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          index: 0,
+          html: longHtml,
+          css: '',
+          block_count: longParagraphs.length + 1,
+          char_count: longHtml.length,
+        }),
+      });
+    });
+
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+
+    // Wait until multi-page layout settles and has at least 4 pages.
+    await expect
+      .poll(
+        () =>
+          page.locator('[data-zr-reader="reflow"]').evaluate((el) => {
+            const handle = (el as HTMLElement & { __zrHandle?: { renderer?: { pages?: number } } })
+              .__zrHandle;
+            return handle?.renderer?.pages ?? 0;
+          }),
+        { timeout: 15_000 },
+      )
+      .toBeGreaterThanOrEqual(4);
+
+    // Turn forward to page 3 (index 2), where cumulative drift previously clipped left text
+    // and exposed the next column on the right.
+    await page.locator('#main-content').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(350);
+
+    const geometry = await page.locator('[data-zr-reader="reflow"]').evaluate((element) => {
+      const shadow = element.shadowRoot!;
+      const frame = shadow.querySelector('.zr-frame') as HTMLElement;
+      const body = shadow.querySelector('.zr-chapter-body') as HTMLElement;
+      const frameRect = frame.getBoundingClientRect();
+      const bodyStyle = getComputedStyle(body);
+      const blocks = Array.from(body.querySelectorAll('[data-zr-block]'));
+
+      const visibleBlocks: Array<{ left: number; right: number }> = [];
+      const nextColumnBlocks: Array<{ left: number; right: number }> = [];
+
+      for (const block of blocks) {
+        const rects = Array.from(block.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+        for (const r of rects) {
+          // Intersects frame horizontally
+          if (r.right > frameRect.left + 1 && r.left < frameRect.right - 1) {
+            visibleBlocks.push({ left: r.left, right: r.right });
+          } else if (r.left >= frameRect.right - 1) {
+            nextColumnBlocks.push({ left: r.left, right: r.right });
+          }
+        }
+      }
+
+      const minVisibleLeft = Math.min(...visibleBlocks.map((b) => b.left));
+      const maxVisibleRight = Math.max(...visibleBlocks.map((b) => b.right));
+      const minNextColumnLeft = Math.min(...nextColumnBlocks.map((b) => b.left));
+
+      return {
+        paddingLeft: bodyStyle.paddingLeft,
+        paddingRight: bodyStyle.paddingRight,
+        frameLeft: frameRect.left,
+        frameRight: frameRect.right,
+        visibleCount: visibleBlocks.length,
+        nextCount: nextColumnBlocks.length,
+        leftClipPx: frameRect.left - minVisibleLeft,
+        rightOverflowPx: maxVisibleRight - frameRect.right,
+        nextColumnGapPx: minNextColumnLeft - frameRect.right,
+      };
+    });
+
+    expect(geometry.paddingLeft).toBe('0px');
+    expect(geometry.paddingRight).toBe('0px');
+    expect(geometry.visibleCount).toBeGreaterThan(0);
+    expect(geometry.nextCount).toBeGreaterThan(0);
+    // Current page content must not be clipped on either side.
+    expect(geometry.leftClipPx).toBeLessThanOrEqual(1);
+    expect(geometry.rightOverflowPx).toBeLessThanOrEqual(1);
+    // Next page column must sit cleanly past the frame's right clip boundary (in the gap).
+    expect(geometry.nextColumnGapPx).toBeGreaterThanOrEqual(24);
   });
 });

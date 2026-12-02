@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -42,6 +45,12 @@ func main() {
 	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {
 		logger.Error("Failed to create upload directory", "error", err)
 		os.Exit(1)
+	}
+	if cfg.RenderCacheDir != "" {
+		if err := os.MkdirAll(cfg.RenderCacheDir, 0755); err != nil {
+			logger.Error("Failed to create render cache directory", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	db, err := storage.Open(cfg.DBPath)
@@ -124,6 +133,108 @@ func main() {
 	logger.Info("Server stopped")
 }
 
+func parseTrustedProxyPrefixes(proxies []string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(proxies))
+	for _, entry := range proxies {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		if addr, err := netip.ParseAddr(trimmed); err == nil {
+			addr = addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	return prefixes
+}
+
+func isTrustedProxyPeer(remoteAddr string, prefixes []netip.Prefix) bool {
+	if len(prefixes) == 0 || remoteAddr == "" {
+		return false
+	}
+	host := remoteAddr
+	if parsedHost, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = parsedHost
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstForwardedValue(header string) string {
+	if idx := strings.IndexByte(header, ','); idx >= 0 {
+		header = header[:idx]
+	}
+	return strings.TrimSpace(header)
+}
+
+func canonicalForwardedOrigin(proto, host string) string {
+	proto = strings.ToLower(strings.TrimSpace(proto))
+	if proto != "http" && proto != "https" {
+		return ""
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		if (proto == "http" && p == "80") || (proto == "https" && p == "443") {
+			host = h
+			if strings.Contains(host, ":") {
+				host = "[" + host + "]"
+			}
+		}
+	}
+	return proto + "://" + host
+}
+
+func buildOriginAllowFunc(allowedOrigins []string, trustedProxies []string) func(*gin.Context, string) bool {
+	allowedSet := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		allowedSet[strings.ToLower(strings.TrimSpace(origin))] = struct{}{}
+	}
+	trustedPrefixes := parseTrustedProxyPrefixes(trustedProxies)
+
+	return func(c *gin.Context, origin string) bool {
+		normalized := strings.ToLower(strings.TrimSpace(origin))
+		if normalized == "" {
+			return false
+		}
+		if _, ok := allowedSet[normalized]; ok {
+			return true
+		}
+		if !isTrustedProxyPeer(c.Request.RemoteAddr, trustedPrefixes) {
+			return false
+		}
+		forwardedHost := firstForwardedValue(c.GetHeader("X-Forwarded-Host"))
+		if forwardedHost == "" {
+			return false
+		}
+		forwardedProto := firstForwardedValue(c.GetHeader("X-Forwarded-Proto"))
+		if forwardedProto == "" {
+			if c.Request.TLS != nil {
+				forwardedProto = "https"
+			} else {
+				forwardedProto = "http"
+			}
+		}
+		expected := canonicalForwardedOrigin(forwardedProto, forwardedHost)
+		return expected != "" && strings.EqualFold(normalized, expected)
+	}
+}
+
 func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksHandler, ttsHandler *handlers.TTSHandler) (*gin.Engine, error) {
 	r := gin.New()
 	r.Use(
@@ -137,12 +248,12 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		}),
 		middleware.SecurityHeaders(),
 		cors.New(cors.Config{
-			AllowOrigins:     cfg.AllowedOrigins,
-			AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-			AllowHeaders:     []string{"Authorization", "Content-Type"},
-			ExposeHeaders:    []string{"X-Request-ID"},
-			AllowCredentials: true,
-			MaxAge:           12 * time.Hour,
+			AllowOriginWithContextFunc: buildOriginAllowFunc(cfg.AllowedOrigins, cfg.TrustedProxies),
+			AllowMethods:               []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+			AllowHeaders:               []string{"Authorization", "Content-Type"},
+			ExposeHeaders:              []string{"X-Request-ID"},
+			AllowCredentials:           true,
+			MaxAge:                     12 * time.Hour,
 		}),
 		middleware.RequestBodyLimit(cfg.MaxRequestBodyBytes, "/api/books", "/api/books/:id/cover"),
 	)
@@ -193,6 +304,12 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		api.POST("/books/:id/reparse", middleware.RateLimit(middleware.NewRateLimiter(60, 5*time.Minute)), booksHandler.ReparseMetadata)
 		api.DELETE("/books/:id", booksHandler.Delete)
 		api.GET("/books/:id/file", booksHandler.GetFile)
+		api.GET("/books/:id/manifest", booksHandler.GetManifest)
+		api.GET("/books/:id/sections/:index", booksHandler.GetSection)
+		api.GET("/books/:id/resources/*filepath", booksHandler.GetResource)
+		api.GET("/books/:id/pages/:page/image", booksHandler.GetPDFPageImage)
+		api.GET("/books/:id/pages/:page/text", booksHandler.GetPDFPageText)
+		api.GET("/books/:id/content-search", booksHandler.SearchBookContent)
 		api.GET("/books/:id/cover", booksHandler.GetCover)
 		api.GET("/books/:id/bookmarks", bookmarksHandler.List)
 		api.POST("/books/:id/bookmarks", bookmarksHandler.Create)

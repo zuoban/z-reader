@@ -1,6 +1,6 @@
 import { buildAzureSSML, isSkippableTTSText } from '@/lib/tts';
 import { estimateSpokenSeconds } from '@/lib/tts-text';
-import * as CFI from '../../public/foliate/epubcfi.js';
+import { sliceReaderLocator } from '@/lib/reader-locator';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
 import type { TTSSentence } from '@/lib/types';
 
@@ -39,20 +39,9 @@ function firstEndingAfter<T extends { end: number }>(
   return low;
 }
 
-/** Exact character offsets are relative to a real source text-node range, not a guessed CFI. */
+/** Exact character offsets map directly to deterministic zr:v1 block/offset locators. */
 function rangeCFI(sentence: TTSSentence, start: number, end: number): string {
-  const ranges = sentence.textRanges;
-  if (!ranges?.length) return sentence.cfi;
-  const first = ranges[firstEndingAfter(ranges, start)];
-  const last = ranges[firstEndingAfter(ranges, end, true)];
-  if (!first || !last) return sentence.cfi;
-  const point = (range: typeof first, offset: number): string => {
-    const parsed = CFI.collapse(CFI.parse(range.cfi));
-    const terminal = parsed.at(-1)!.at(-1)!;
-    terminal.offset = (terminal.offset ?? 0) + offset - range.start;
-    return CFI.toString(parsed);
-  };
-  return CFI.buildRange(point(first, start), point(last, end));
+  return sliceReaderLocator(sentence, start, end);
 }
 
 interface SpeechNode {

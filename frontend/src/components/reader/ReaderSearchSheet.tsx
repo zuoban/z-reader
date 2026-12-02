@@ -16,7 +16,7 @@ import {
   type BookSearchCallbacks,
   type BookSearchOutcome,
   type BookSearchResultItem,
-} from "@/hooks/useFoliateView";
+} from "@/hooks/useServerReader";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, handleRovingListKeyDown } from "@/lib/reader-ui";
 import { ReaderEmptyState, ReaderSheet } from "@/components/reader/ReaderSheet";

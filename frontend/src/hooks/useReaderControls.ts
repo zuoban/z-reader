@@ -185,14 +185,22 @@ export function useReaderControls({
     }
   }, [pageRef]);
 
+  const handledKeysRef = useRef<WeakSet<Event>>(new WeakSet());
+
   const keyboardHandler = useCallback((e: KeyboardEvent) => {
     if (
       e.defaultPrevented ||
       e.isComposing ||
+      handledKeysRef.current.has(e) ||
       pageRef.current?.dataset.readerImageZoomOpen === 'true'
     ) {
       return;
     }
+
+    const markHandled = () => {
+      handledKeysRef.current.add(e);
+      e.preventDefault();
+    };
 
     const target = e.composedPath()[0];
     const targetWindow = (target as Node | undefined)?.ownerDocument?.defaultView;
@@ -229,7 +237,7 @@ export function useReaderControls({
       (e.key === 'f' || e.key === 'F');
 
     if (isSearchKey && onOpenSearch) {
-      e.preventDefault();
+      markHandled();
       onOpenSearch();
       return;
     }
@@ -242,10 +250,10 @@ export function useReaderControls({
 
     if (shortcutsOpen) {
       if (isShortcutsToggleKey) {
-        e.preventDefault();
+        markHandled();
         onToggleShortcuts?.();
       } else if (e.key === 'Escape') {
-        e.preventDefault();
+        markHandled();
         onCloseShortcuts?.();
       }
       return;
@@ -259,7 +267,7 @@ export function useReaderControls({
     }
 
     if (isShortcutsToggleKey && onToggleShortcuts) {
-      e.preventDefault();
+      markHandled();
       onToggleShortcuts();
       return;
     }
@@ -276,7 +284,10 @@ export function useReaderControls({
       case 'PageUp':
       case 'k':
       case 'K':
-        if (!isPagingControl) onPrev();
+        if (!isPagingControl) {
+          markHandled();
+          onPrev();
+        }
         break;
       case 'ArrowRight':
       case 'PageDown':
@@ -284,6 +295,7 @@ export function useReaderControls({
       case 'J':
       case ' ':
         if (isPagingControl) break;
+        markHandled();
         if (e.key === ' ' && e.shiftKey) {
           onPrev();
         } else {
@@ -291,6 +303,7 @@ export function useReaderControls({
         }
         break;
       case 'Escape':
+        markHandled();
         if (typeof document !== 'undefined' && document.fullscreenElement === pageRef.current) {
           void document.exitFullscreen()?.catch(() => {});
           break;
@@ -299,59 +312,60 @@ export function useReaderControls({
         break;
       case 'f':
       case 'F':
+        markHandled();
         void toggleFullscreen();
         break;
       case 't':
       case 'T':
         if (!e.shiftKey && !isPagingControl && onOpenTOC) {
-          e.preventDefault();
+          markHandled();
           onOpenTOC();
         }
         break;
       case 'b':
       case 'B':
         if (!e.shiftKey && !isPagingControl && onOpenBookmarks) {
-          e.preventDefault();
+          markHandled();
           onOpenBookmarks();
         }
         break;
       case 'm':
       case 'M':
         if (!e.shiftKey && !isPagingControl && onCreateBookmark) {
-          e.preventDefault();
+          markHandled();
           onCreateBookmark();
         }
         break;
       case 's':
       case 'S':
         if (!e.shiftKey && !isPagingControl && onOpenThemeSettings) {
-          e.preventDefault();
+          markHandled();
           onOpenThemeSettings();
         }
         break;
       case 'p':
       case 'P':
         if (!e.shiftKey && !isPagingControl && onCyclePreset) {
-          e.preventDefault();
+          markHandled();
           onCyclePreset();
         }
         break;
       case 'h':
       case 'H':
         if (!e.shiftKey && !isPagingControl && onToggleChrome) {
-          e.preventDefault();
+          markHandled();
           onToggleChrome();
         }
         break;
       case '[':
         if (!isPagingControl && onStepFontSize) {
-          e.preventDefault();
+          markHandled();
           onStepFontSize(-1);
         }
         break;
       case ']':
         if (!isPagingControl && onStepFontSize) {
-          e.preventDefault();
+          markHandled();
           onStepFontSize(1);
         }
         break;
@@ -407,6 +421,26 @@ export function useReaderControls({
 
     // Check if horizontal and exceeds threshold
     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > swipeThreshold) {
+      let cur: Element | null = target;
+      while (cur && cur !== document.documentElement) {
+        const overflowX = window.getComputedStyle(cur).overflowX;
+        const canScrollX =
+          (overflowX === 'auto' ||
+            overflowX === 'scroll' ||
+            cur.tagName === 'PRE' ||
+            cur.classList.contains('zr-pdf-scroll')) &&
+          cur.scrollWidth > cur.clientWidth + 2;
+        if (canScrollX) {
+          const canPanLeft = deltaX < 0 && cur.scrollLeft + cur.clientWidth < cur.scrollWidth - 1;
+          const canPanRight = deltaX > 0 && cur.scrollLeft > 1;
+          if (canPanLeft || canPanRight) {
+            return;
+          }
+        }
+        const root = cur.getRootNode();
+        cur = cur.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+      }
+
       if (deltaX > 0) {
         optionsRef.current.onPrev(); // Swipe right -> Prev Page
       } else {

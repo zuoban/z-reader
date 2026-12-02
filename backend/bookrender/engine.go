@@ -2,9 +2,14 @@ package bookrender
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/klippa-app/go-pdfium"
+	"github.com/klippa-app/go-pdfium/responses"
 
 	"z-reader/backend/internal/singleflight"
 	"z-reader/backend/models"
@@ -62,6 +67,36 @@ func versionTagForBook(book *models.Book, cacheKey string) string {
 		return cacheKey[len(cacheKey)-16:]
 	}
 	return cacheKey
+}
+
+func resourceETagForTag(versionTag, relPath string) string {
+	sum := sha256.Sum256([]byte(cleanZipPath(relPath)))
+	return fmt.Sprintf(`"%s-%s:res-%s"`, versionTag, cacheSchemaVersion, hex.EncodeToString(sum[:8]))
+}
+
+func pdfImageETagForTag(versionTag string, pageIndex, quantizedWidth int) string {
+	return fmt.Sprintf(`"%s-%s:p%d-w%d"`, versionTag, cacheSchemaVersion, pageIndex, quantizedWidth)
+}
+
+func pdfTextETagForTag(versionTag string, pageIndex int) string {
+	return fmt.Sprintf(`"%s-%s:p%d-text"`, versionTag, cacheSchemaVersion, pageIndex)
+}
+
+// ComputeEntityETags helpers let HTTP handlers short-circuit conditional 304 responses
+// before decompressing archives or invoking PDFium WASM.
+func ResourceETag(book *models.Book, info os.FileInfo, relPath string) string {
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
+	return resourceETagForTag(versionTagForBook(book, cacheKey), relPath)
+}
+
+func PDFImageETag(book *models.Book, info os.FileInfo, pageIndex, requestedWidth int) string {
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
+	return pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, quantizePDFWidth(requestedWidth))
+}
+
+func PDFTextETag(book *models.Book, info os.FileInfo, pageIndex int) string {
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
+	return pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
 }
 
 func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, error) {
@@ -199,7 +234,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	default:
 		return nil, ErrResourceNotFound
 	}
-	res.ETag = fmt.Sprintf(`"%s:%s"`, versionTagForBook(book, cacheKey), cleanZipPath(relPath))
+	res.ETag = resourceETagForTag(versionTagForBook(book, cacheKey), relPath)
 	return res, nil
 }
 
@@ -216,7 +251,7 @@ func (e *Engine) GetPDFPageImage(book *models.Book, file *os.File, pageIndex, re
 	}
 	w := quantizePDFWidth(requestedWidth)
 	cacheFile := fmt.Sprintf("pdf-p%d-w%d.png", pageIndex, w)
-	etag := fmt.Sprintf(`"%s:p%d-w%d"`, versionTagForBook(book, cacheKey), pageIndex, w)
+	etag := pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, w)
 
 	if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
 		return data, etag, nil
@@ -252,7 +287,7 @@ func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int)
 		return nil, "", err
 	}
 	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
-	etag := fmt.Sprintf(`"%s:p%d-text"`, versionTagForBook(book, cacheKey), pageIndex)
+	etag := pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
 
 	var cached RenderedPDFPageText
 	if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
@@ -304,55 +339,17 @@ func (e *Engine) SearchContent(
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
 
+	cacheKey, size, err := e.cacheKeyForBook(book, file)
+	if err != nil {
+		return err
+	}
+	versionTag := versionTagForBook(book, cacheKey)
+	format := strings.ToLower(strings.TrimSpace(book.Format))
+
 	totalMatches := 0
 	truncated := false
 
-	for i, secMeta := range manifest.Sections {
-		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		var items []SearchMatchItem
-		if manifest.Mode == ModePaged {
-			textLayer, _, pageErr := e.GetPDFPageText(book, file, i)
-			if pageErr == nil && textLayer != nil {
-				for _, span := range textLayer.Spans {
-					for _, m := range FindCaseInsensitiveMatches(span.Text, trimmed) {
-						items = append(items, SearchMatchItem{
-							CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
-							Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
-						})
-						if totalMatches+len(items) >= MaxSearchResults {
-							truncated = true
-							break
-						}
-					}
-					if truncated {
-						break
-					}
-				}
-			}
-		} else {
-			payload, secErr := e.getSectionPayload(book, file, i)
-			if secErr == nil && payload != nil {
-				for _, blk := range payload.Blocks {
-					for _, m := range FindCaseInsensitiveMatches(blk.Text, trimmed) {
-						items = append(items, SearchMatchItem{
-							CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
-							Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
-						})
-						if totalMatches+len(items) >= MaxSearchResults {
-							truncated = true
-							break
-						}
-					}
-					if truncated {
-						break
-					}
-				}
-			}
-		}
-
+	emitSection := func(i int, secMeta ManifestSection, items []SearchMatchItem) error {
 		progress := float64(i+1) / float64(totalSections)
 		if err := emit(ContentSearchEvent{
 			Type:     "progress",
@@ -372,6 +369,149 @@ func (e *Engine) SearchContent(
 			}); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+
+	if manifest.Mode == ModePaged {
+		searchPDFPage := func(i int, secMeta ManifestSection, textLayer *RenderedPDFPageText) error {
+			var items []SearchMatchItem
+			if textLayer != nil {
+				for _, span := range textLayer.Spans {
+					for _, m := range FindCaseInsensitiveMatches(span.Text, trimmed) {
+						items = append(items, SearchMatchItem{
+							CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
+							Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
+						})
+						if totalMatches+len(items) >= MaxSearchResults {
+							truncated = true
+							break
+						}
+					}
+					if truncated {
+						break
+					}
+				}
+			}
+			return emitSection(i, secMeta, items)
+		}
+
+		firstUncached := -1
+		for i, secMeta := range manifest.Sections {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			cacheFile := fmt.Sprintf("pdf-p%d-text.json", i)
+			var cached RenderedPDFPageText
+			if !e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+				firstUncached = i
+				break
+			}
+			if err := searchPDFPage(i, secMeta, &cached); err != nil {
+				return err
+			}
+			if truncated {
+				break
+			}
+		}
+
+		if firstUncached >= 0 && !truncated {
+			if err := e.pdf.withDocument(file, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+				for i := firstUncached; i < totalSections; i++ {
+					if ctx != nil && ctx.Err() != nil {
+						return ctx.Err()
+					}
+					cacheFile := fmt.Sprintf("pdf-p%d-text.json", i)
+					var cached RenderedPDFPageText
+					var textLayer *RenderedPDFPageText
+					if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+						textLayer = &cached
+					} else if extracted, extErr := extractPageTextFromDoc(instance, doc, i); extErr == nil && extracted != nil {
+						_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
+						textLayer = extracted
+					}
+					if err := searchPDFPage(i, manifest.Sections[i], textLayer); err != nil {
+						return err
+					}
+					if truncated {
+						break
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+
+		return emit(ContentSearchEvent{
+			Type:      "done",
+			Total:     &totalMatches,
+			Truncated: &truncated,
+		})
+	}
+
+	// Reflow formats (EPUB / MOBI / AZW3): lazily open the archive/container at most once on cache miss.
+	var (
+		openedEPUB *epubBook
+		openedMOBI *mobiBook
+	)
+
+	for i, secMeta := range manifest.Sections {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		cacheFile := fmt.Sprintf("sec-%d.json", i)
+		var payload *SectionCachePayload
+		var cached SectionCachePayload
+		if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+			payload = &cached
+		} else {
+			var secErr error
+			switch format {
+			case "epub":
+				if openedEPUB == nil {
+					openedEPUB, secErr = openEPUBBook(file, size)
+				}
+				if secErr == nil && openedEPUB != nil {
+					payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i)
+				}
+			case "mobi", "azw3":
+				if openedMOBI == nil {
+					openedMOBI, secErr = openMOBIBook(file, size)
+				}
+				if secErr == nil && openedMOBI != nil {
+					payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
+				}
+			default:
+				secErr = ErrUnsupportedFormat
+			}
+			if secErr == nil && payload != nil {
+				_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+			}
+		}
+
+		var items []SearchMatchItem
+		if payload != nil {
+			for _, blk := range payload.Blocks {
+				for _, m := range FindCaseInsensitiveMatches(blk.Text, trimmed) {
+					items = append(items, SearchMatchItem{
+						CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+						Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+					})
+					if totalMatches+len(items) >= MaxSearchResults {
+						truncated = true
+						break
+					}
+				}
+				if truncated {
+					break
+				}
+			}
+		}
+
+		if err := emitSection(i, secMeta, items); err != nil {
+			return err
 		}
 
 		if truncated {

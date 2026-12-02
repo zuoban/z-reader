@@ -332,3 +332,93 @@ func TestDecompressPalmDOC(t *testing.T) {
 		t.Fatalf("decompressPalmDOC = %q, want %q", string(got), want)
 	}
 }
+
+func TestParseINDXClampsOversizedRecordCounts(t *testing.T) {
+	// Construct minimal INDX + TAGX record claiming 0xFFFFFFFF records/CNCX.
+	rec := make([]byte, 80)
+	copy(rec[0:4], "INDX")
+	binary.BigEndian.PutUint32(rec[4:8], 60)         // hdrLen
+	binary.BigEndian.PutUint32(rec[24:28], 0xFFFFFF) // numRecords
+	binary.BigEndian.PutUint32(rec[28:32], 65001)    // UTF-8
+	binary.BigEndian.PutUint32(rec[52:56], 0xFFFFFF) // numCNCX
+	copy(rec[60:64], "TAGX")
+	binary.BigEndian.PutUint32(rec[64:68], 12) // tagxLen
+	binary.BigEndian.PutUint32(rec[68:72], 1)  // numCtrlBytes
+
+	pdbBytes := assembleTestPDB("TestINDX", [][]byte{rec})
+	pdb, err := openPDB(bytes.NewReader(pdbBytes), int64(len(pdbBytes)))
+	if err != nil {
+		t.Fatalf("openPDB: %v", err)
+	}
+	book := &mobiBook{pdb: pdb}
+	data, err := book.parseINDX(0)
+	if err != nil {
+		t.Fatalf("parseINDX should clamp out-of-range counts cleanly, got err: %v", err)
+	}
+	if len(data.entries) != 0 {
+		t.Fatalf("expected 0 entries, got %d", len(data.entries))
+	}
+}
+
+func TestMOBIExtractTOCHandlesCyclicParentReferences(t *testing.T) {
+	// Build a minimal INDX NCX with two rows referencing each other (0 -> 1 -> 0).
+	tagx := make([]byte, 12+4*4)
+	copy(tagx[0:4], "TAGX")
+	binary.BigEndian.PutUint32(tagx[4:8], uint32(len(tagx)))
+	binary.BigEndian.PutUint32(tagx[8:12], 1)
+	// Tag 1 (offset), tag 3 (label cncx), tag 4 (headingLevel), tag 21 (parent)
+	tagx[12], tagx[13], tagx[14], tagx[15] = 1, 1, 0x01, 0
+	tagx[16], tagx[17], tagx[18], tagx[19] = 3, 1, 0x02, 0
+	tagx[20], tagx[21], tagx[22], tagx[23] = 4, 1, 0x04, 0
+	tagx[24], tagx[25], tagx[26], tagx[27] = 21, 1, 0x08, 0
+
+	headerRec := make([]byte, 64+len(tagx))
+	copy(headerRec[0:4], "INDX")
+	binary.BigEndian.PutUint32(headerRec[4:8], 64)
+	binary.BigEndian.PutUint32(headerRec[24:28], 1) // 1 index record
+	binary.BigEndian.PutUint32(headerRec[28:32], 65001)
+	binary.BigEndian.PutUint32(headerRec[52:56], 1) // 1 CNCX record
+	copy(headerRec[64:], tagx)
+
+	var entryBuf bytes.Buffer
+	writeRow := func(name string, offset, labelIdx, level, parent int) int {
+		pos := entryBuf.Len()
+		entryBuf.WriteByte(byte(len(name)))
+		entryBuf.WriteString(name)
+		entryBuf.WriteByte(0x0F) // all 4 tags present
+		for _, v := range []int{offset, labelIdx, level, parent} {
+			entryBuf.WriteByte(byte(v) | 0x80)
+		}
+		return pos
+	}
+	baseOff := 32
+	e0 := baseOff + writeRow("n0", 0, 0, 0, 1)
+	e1 := baseOff + writeRow("n1", 10, 0, 0, 0)
+
+	idxtOff := baseOff + entryBuf.Len()
+	irec := make([]byte, idxtOff+4+4)
+	copy(irec[0:4], "INDX")
+	binary.BigEndian.PutUint32(irec[20:24], uint32(idxtOff))
+	binary.BigEndian.PutUint32(irec[24:28], 2)
+	copy(irec[baseOff:], entryBuf.Bytes())
+	copy(irec[idxtOff:idxtOff+4], "IDXT")
+	binary.BigEndian.PutUint16(irec[idxtOff+4:idxtOff+6], uint16(e0))
+	binary.BigEndian.PutUint16(irec[idxtOff+6:idxtOff+8], uint16(e1))
+
+	cncx := append([]byte{byte(len("Loop") | 0x80)}, []byte("Loop")...)
+	pdbBytes := assembleTestPDB("CycleNCX", [][]byte{headerRec, irec, cncx})
+	pdb, err := openPDB(bytes.NewReader(pdbBytes), int64(len(pdbBytes)))
+	if err != nil {
+		t.Fatalf("openPDB: %v", err)
+	}
+	book := &mobiBook{
+		pdb:           pdb,
+		headers:       &mobiHeaders{indx: 0, guide: mobiNoIndex},
+		mobi6Sections: []mobi6Section{{start: 0, end: 100}},
+	}
+	// Must terminate without stack overflow!
+	toc := book.extractTOC()
+	if len(toc) == 0 {
+		t.Fatalf("expected non-empty fallback or acyclic TOC, got empty")
+	}
+}

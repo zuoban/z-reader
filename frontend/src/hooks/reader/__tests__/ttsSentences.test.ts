@@ -95,6 +95,8 @@ describe('ttsSentences & DOM locator helpers', () => {
       <h1 id="ch-1" data-zr-block="0">Title 😀 end</h1>
       <p data-zr-block="1">Hello <em>inline</em> world</p>
       <p data-zr-block="2"></p>
+      <p data-zr-block="3">Line 1<br/>Line 2</p>
+      <p data-zr-block="4" hidden>Hidden block</p>
     `);
 
     const anchorRange = resolveDomRangeFromLocator(root, {
@@ -152,6 +154,26 @@ describe('ttsSentences & DOM locator helpers', () => {
       offset: 0,
     });
     expect(emptyBlockRange).not.toBeNull();
+
+    // <br> counts as 1 UTF-16 code unit ('\n'), aligning offsets with backend search
+    const brRange = resolveDomRangeFromLocator(root, {
+      kind: 'reflow',
+      section: 0,
+      block: 3,
+      offset: 7,
+      endBlock: 3,
+      endOffset: 13,
+    });
+    expect(brRange?.toString()).toBe('Line 2');
+
+    // Hidden block has no allowed text runs and falls back to selectNodeContents
+    const hiddenBlockRange = resolveDomRangeFromLocator(root, {
+      kind: 'reflow',
+      section: 0,
+      block: 4,
+      offset: 0,
+    });
+    expect(hiddenBlockRange).not.toBeNull();
 
     // Missing block returns null
     expect(

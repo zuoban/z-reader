@@ -127,9 +127,16 @@ export class PagedPDFStage {
     );
     const nextScale = PDF_ZOOM_STEPS[nextIdx];
     if (nextScale === this.zoomScale) return;
+    const prevScrollRatio =
+      this.theme.flow === 'scrolled' && this.scrollEl.scrollHeight > 0
+        ? this.scrollEl.scrollTop / this.scrollEl.scrollHeight
+        : null;
     this.zoomScale = nextScale;
     this.zoomLabelEl.textContent = `${Math.round(this.zoomScale * 100)}%`;
     this.refreshMountedPageSizes();
+    if (prevScrollRatio !== null && this.scrollEl.scrollHeight > 0) {
+      this.scrollEl.scrollTop = Math.round(prevScrollRatio * this.scrollEl.scrollHeight);
+    }
   }
 
   private computeTargetPageWidth(sectionWidth = 612): number {
@@ -201,11 +208,22 @@ export class PagedPDFStage {
     }
   }
 
+  private pruneOffscreenPages(anchorPage: number): void {
+    if (this.theme.flow !== 'scrolled' || this.mountedPages.size <= 12) return;
+    for (const mountedIdx of Array.from(this.mountedPages)) {
+      if (Math.abs(mountedIdx - anchorPage) > 6) {
+        this.pageSlots.get(mountedIdx)?.replaceChildren();
+        this.mountedPages.delete(mountedIdx);
+      }
+    }
+  }
+
   private mountPageContent(pageIdx: number): void {
     if (this.destroyed || this.mountedPages.has(pageIdx)) return;
     const slot = this.pageSlots.get(pageIdx);
     if (!slot) return;
     this.mountedPages.add(pageIdx);
+    this.pruneOffscreenPages(this.currentPageIndex);
 
     const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
     const img = document.createElement('img');
@@ -221,8 +239,14 @@ export class PagedPDFStage {
     slot.replaceChildren(img, textLayer);
 
     void this.callbacks.fetchPageText(pageIdx).then((pageText) => {
-      if (this.destroyed || !pageText) return;
+      if (this.destroyed || !pageText || !this.mountedPages.has(pageIdx)) return;
+      if (this.loadedTexts.has(pageIdx)) this.loadedTexts.delete(pageIdx);
       this.loadedTexts.set(pageIdx, pageText);
+      while (this.loadedTexts.size > 24) {
+        const oldest = this.loadedTexts.keys().next().value;
+        if (oldest !== undefined) this.loadedTexts.delete(oldest);
+        else break;
+      }
       this.renderTextLayer(textLayer, pageIdx, pageText);
       if (pageIdx === this.currentPageIndex) {
         this.emitRelocate();

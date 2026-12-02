@@ -80,6 +80,10 @@ describe('reader-locator', () => {
       kind: 'legacy-cfi',
       section: 3,
     });
+    expect(parseLegacyEpubCFI('epubcfi(/6[spine]/8!/4/2)')).toEqual({
+      kind: 'legacy-cfi',
+      section: 3,
+    });
     expect(parseLegacyEpubCFI('epubcfi(/6/0!/4/2)')).toEqual({
       kind: 'legacy-cfi',
       section: 0,

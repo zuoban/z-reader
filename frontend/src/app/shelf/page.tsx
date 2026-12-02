@@ -96,6 +96,14 @@ function findResumeBook(
 export default function ShelfPage() {
   const router = useRouter();
   const prefetchedBookIdsRef = useRef<Set<string>>(new Set());
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (prefetchTimerRef.current !== null) {
+        clearTimeout(prefetchTimerRef.current);
+      }
+    };
+  }, []);
   const viewMode = useSyncExternalStore(
     subscribeShelfViewMode,
     getShelfViewModeSnapshot,
@@ -278,7 +286,13 @@ export default function ShelfPage() {
 
   const handlePrefetchBook = useCallback(
     (bookId: string) => {
-      api.prefetchBookManifest(bookId);
+      if (prefetchTimerRef.current !== null) {
+        clearTimeout(prefetchTimerRef.current);
+      }
+      prefetchTimerRef.current = setTimeout(() => {
+        prefetchTimerRef.current = null;
+        api.prefetchBookManifest(bookId);
+      }, 120);
       if (prefetchedBookIdsRef.current.has(bookId)) return;
       prefetchedBookIdsRef.current.add(bookId);
       router.prefetch(`/read/${bookId}`);

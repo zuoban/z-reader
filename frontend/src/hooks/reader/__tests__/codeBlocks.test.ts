@@ -232,4 +232,30 @@ districts = 10</pre>
       expect(document.querySelector('textarea')).toBeNull();
     });
   });
+
+  describe('br UTF-16 offset alignment', () => {
+    it('counts <br> as 1 UTF-16 newline unit so search highlights and TTS stay aligned across line breaks', () => {
+      const root = document.createElement('article');
+      root.innerHTML = '<p data-zr-block="0">第一行<br />第二行目标词</p>';
+      document.body.append(root);
+
+      // Backend extractNodeText produces "第一行\n第二行目标词":
+      // "第一行" (0..3), "\n" (3..4), "第二行" (4..7), "目标词" (7..10)
+      const range = resolveDomRangeFromLocator(root, {
+        kind: 'reflow',
+        section: 0,
+        block: 0,
+        offset: 7,
+        endBlock: 0,
+        endOffset: 10,
+      });
+      expect(range?.toString()).toBe('目标词');
+
+      const sentences = extractSectionTTSSentences(0, root);
+      const joined = sentences.map((s) => s.text).join('|');
+      expect(joined).toContain('第一行');
+      expect(joined).toContain('第二行目标词');
+      expect(joined).not.toContain('第一行第二行');
+    });
+  });
 });

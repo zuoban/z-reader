@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,6 +82,11 @@ func respondRenderError(c *gin.Context, err error, fallbackMsg string) {
 	}
 }
 
+func renderManifestETag(book *models.Book, info os.FileInfo) string {
+	metaSum := sha256.Sum256([]byte(book.Title + "\x00" + book.Author))
+	return renderEntityETag(book, info, fmt.Sprintf("manifest-%s-%s", bookrender.SchemaVersion(), hex.EncodeToString(metaSum[:4])))
+}
+
 func (h *BooksHandler) GetManifest(c *gin.Context) {
 	book, file, info, ok := h.openBookForRender(c)
 	if !ok {
@@ -87,7 +94,7 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 	}
 	defer file.Close()
 
-	etag := renderEntityETag(book, info, "manifest-v1")
+	etag := renderManifestETag(book, info)
 	h.setBookCache(c, bookFileCacheMaxAge)
 	if checkIfNoneMatch(c, etag) {
 		return
@@ -116,7 +123,7 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 	}
 	defer file.Close()
 
-	etag := renderEntityETag(book, info, fmt.Sprintf("sec-%d-v1", index))
+	etag := renderEntityETag(book, info, fmt.Sprintf("sec-%d-%s", index, bookrender.SchemaVersion()))
 	h.setBookCache(c, bookFileCacheMaxAge)
 	if checkIfNoneMatch(c, etag) {
 		return
@@ -139,11 +146,19 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 		return
 	}
 
-	book, file, _, ok := h.openBookForRender(c)
+	book, file, info, ok := h.openBookForRender(c)
 	if !ok {
 		return
 	}
 	defer file.Close()
+
+	h.setBookCache(c, bookCoverCacheMaxAge)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	expectedETag := bookrender.ResourceETag(book, info, relPath)
+	if checkIfNoneMatch(c, expectedETag) {
+		return
+	}
 
 	res, err := h.renderEngine.GetResource(book, file, relPath)
 	if err != nil {
@@ -151,14 +166,10 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 		return
 	}
 
-	h.setBookCache(c, bookCoverCacheMaxAge)
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	if checkIfNoneMatch(c, res.ETag) {
-		return
-	}
 	if res.ETag != "" {
 		c.Header("ETag", res.ETag)
+	} else {
+		c.Header("ETag", expectedETag)
 	}
 	c.Data(http.StatusOK, res.ContentType, res.Data)
 }
@@ -179,11 +190,18 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		requestedWidth = parsed
 	}
 
-	book, file, _, ok := h.openBookForRender(c)
+	book, file, info, ok := h.openBookForRender(c)
 	if !ok {
 		return
 	}
 	defer file.Close()
+
+	h.setBookCache(c, bookCoverCacheMaxAge)
+	c.Header("X-Content-Type-Options", "nosniff")
+	expectedETag := bookrender.PDFImageETag(book, info, pageIdx, requestedWidth)
+	if checkIfNoneMatch(c, expectedETag) {
+		return
+	}
 
 	imgBytes, etag, err := h.renderEngine.GetPDFPageImage(book, file, pageIdx, requestedWidth)
 	if err != nil {
@@ -191,13 +209,10 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		return
 	}
 
-	h.setBookCache(c, bookCoverCacheMaxAge)
-	c.Header("X-Content-Type-Options", "nosniff")
-	if checkIfNoneMatch(c, etag) {
-		return
-	}
 	if etag != "" {
 		c.Header("ETag", etag)
+	} else {
+		c.Header("ETag", expectedETag)
 	}
 	c.Data(http.StatusOK, "image/png", imgBytes)
 }
@@ -209,11 +224,17 @@ func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
 		return
 	}
 
-	book, file, _, ok := h.openBookForRender(c)
+	book, file, info, ok := h.openBookForRender(c)
 	if !ok {
 		return
 	}
 	defer file.Close()
+
+	h.setBookCache(c, bookFileCacheMaxAge)
+	expectedETag := bookrender.PDFTextETag(book, info, pageIdx)
+	if checkIfNoneMatch(c, expectedETag) {
+		return
+	}
 
 	textLayer, etag, err := h.renderEngine.GetPDFPageText(book, file, pageIdx)
 	if err != nil {
@@ -221,12 +242,10 @@ func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
 		return
 	}
 
-	h.setBookCache(c, bookFileCacheMaxAge)
-	if checkIfNoneMatch(c, etag) {
-		return
-	}
 	if etag != "" {
 		c.Header("ETag", etag)
+	} else {
+		c.Header("ETag", expectedETag)
 	}
 	c.JSON(http.StatusOK, textLayer)
 }

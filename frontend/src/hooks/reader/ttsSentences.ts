@@ -49,13 +49,6 @@ function isElementAllowedForTTS(el: Element): boolean {
   );
 }
 
-function isTextNodeAllowedForTTS(node: Node, stopAt: Node | null): boolean {
-  for (let el = node.parentElement; el && el !== stopAt; el = el.parentElement) {
-    if (!isElementAllowedForTTS(el)) return false;
-  }
-  return true;
-}
-
 interface TextRun {
   node: Text;
   start: number;
@@ -63,17 +56,36 @@ interface TextRun {
 }
 
 function collectBlockTextRuns(blockEl: Element): { runs: TextRun[]; fullText: string } {
+  if (!isElementAllowedForTTS(blockEl)) {
+    return { runs: [], fullText: '' };
+  }
   const ownerDoc = blockEl.ownerDocument ?? document;
-  const walker = ownerDoc.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      isTextNodeAllowedForTTS(node, blockEl.parentElement)
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_REJECT,
-  });
+  const walker = ownerDoc.createTreeWalker(
+    blockEl,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    {
+      acceptNode: (node) => {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const el = node as Element;
+          if (!isElementAllowedForTTS(el)) return NodeFilter.FILTER_REJECT;
+          return el.localName.toLowerCase() === 'br'
+            ? NodeFilter.FILTER_ACCEPT
+            : NodeFilter.FILTER_SKIP;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    },
+  );
   const runs: TextRun[] = [];
   let offset = 0;
   const parts: string[] = [];
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    if (current.nodeType === Node.ELEMENT_NODE) {
+      // Align with backend extractNodeText, which emits '\n' (1 UTF-16 unit) for <br>.
+      parts.push('\n');
+      offset += 1;
+      continue;
+    }
     const textNode = current as Text;
     const text = textNode.nodeValue ?? '';
     if (!text) continue;

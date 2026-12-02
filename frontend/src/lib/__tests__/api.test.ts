@@ -299,7 +299,7 @@ describe('server-render reader APIs', () => {
       name: 'AbortError',
     });
 
-    // Signal aborted while awaiting prefetched promise also rejects
+    // Signal aborted while awaiting prefetched promise also rejects without evicting cache
     const pending = deferred<Response>();
     globalThis.fetch = vi.fn().mockReturnValueOnce(pending.promise);
     api.prefetchBookManifest('book-3');
@@ -308,6 +308,8 @@ describe('server-render reader APIs', () => {
     midAbort.abort();
     pending.resolve(Response.json(sampleManifest));
     await expect(waitManifest).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(api.getBookManifest('book-3')).resolves.toEqual(sampleManifest);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
     // Failed prefetch cleans itself from cache
     globalThis.fetch = vi.fn()
@@ -316,6 +318,17 @@ describe('server-render reader APIs', () => {
     api.prefetchBookManifest('book-fail');
     await new Promise((resolve) => setTimeout(resolve, 0));
     await expect(api.getBookManifest('book-fail')).resolves.toEqual(sampleManifest);
+
+    // Prefetch cache evicts the oldest entry when exceeding 24 cached manifests
+    globalThis.fetch = mockFetch({ body: sampleManifest });
+    for (let i = 0; i < 25; i += 1) {
+      api.prefetchBookManifest(`book-cap-${i}`);
+    }
+    expect(globalThis.fetch).toHaveBeenCalledTimes(25);
+    await expect(api.getBookManifest('book-cap-24')).resolves.toEqual(sampleManifest);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(25);
+    await expect(api.getBookManifest('book-cap-0')).resolves.toEqual(sampleManifest);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(26);
   });
 
   it('fetches rendered sections, PDF page text, and quantized PDF image URLs', async () => {

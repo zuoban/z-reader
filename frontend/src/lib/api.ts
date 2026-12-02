@@ -19,6 +19,7 @@ export { PERSONAL_LIBRARY } from '@/lib/library-access';
 // Keep encoded UUID status paths below 4 KiB, leaving room for HTTP headers.
 const BOOK_STATUS_BATCH_SIZE = 100;
 const MANIFEST_PREFETCH_TTL_MS = 30_000;
+const MAX_MANIFEST_PREFETCH_CACHE = 24;
 
 interface CachedManifestEntry {
   generation: string | null;
@@ -475,6 +476,9 @@ export const api = {
   },
 
   getBookManifest: async (id: string, signal?: AbortSignal): Promise<BookManifest> => {
+    if (signal?.aborted) {
+      throw new DOMException('已取消加载目录', 'AbortError');
+    }
     const generation = getAccessGeneration();
     const cached = manifestPrefetchCache.get(id);
     if (
@@ -482,15 +486,12 @@ export const api = {
       cached.generation === generation &&
       cached.expiresAt > Date.now()
     ) {
-      manifestPrefetchCache.delete(id);
-      if (signal?.aborted) {
-        throw new DOMException('已取消加载目录', 'AbortError');
-      }
       const manifest = await cached.promise;
       if (signal?.aborted) {
         throw new DOMException('已取消加载目录', 'AbortError');
       }
       assertCurrentAccess(generation);
+      manifestPrefetchCache.delete(id);
       return manifest;
     }
     return fetchApi<BookManifest>(
@@ -518,6 +519,10 @@ export const api = {
       DEFAULT_TIMEOUT,
       { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
     );
+    if (manifestPrefetchCache.size >= MAX_MANIFEST_PREFETCH_CACHE) {
+      const oldestKey = manifestPrefetchCache.keys().next().value as string;
+      manifestPrefetchCache.delete(oldestKey);
+    }
     manifestPrefetchCache.set(id, {
       generation,
       expiresAt: Date.now() + MANIFEST_PREFETCH_TTL_MS,

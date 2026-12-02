@@ -15,8 +15,14 @@ import (
 
 const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
-	cacheSchemaVersion               = "v2"
+	cacheSchemaVersion               = "v3"
+	staleTempFileAge                 = 10 * time.Minute
 )
+
+// SchemaVersion returns the current render cache schema version for HTTP ETag and cache key alignment.
+func SchemaVersion() string {
+	return cacheSchemaVersion
+}
 
 type diskCache struct {
 	dir      string
@@ -24,6 +30,7 @@ type diskCache struct {
 
 	evictMu      sync.Mutex
 	evictRunning bool
+	evictPending bool
 	stopCh       chan struct{}
 	closeOnce    sync.Once
 	wg           sync.WaitGroup
@@ -45,7 +52,10 @@ func (c *diskCache) Close() {
 		return
 	}
 	c.closeOnce.Do(func() {
+		c.evictMu.Lock()
 		close(c.stopCh)
+		c.evictPending = false
+		c.evictMu.Unlock()
 	})
 	c.wg.Wait()
 }
@@ -65,7 +75,7 @@ func bookCacheKey(bookID, contentHash string, size int64, modTime time.Time) str
 		tag = hex.EncodeToString(sum[:8])
 	}
 	tag = sanitizeCacheSegment(tag)
-	return fmt.Sprintf("%s-%s-%s", safeID, cacheSchemaVersion, tag)
+	return fmt.Sprintf("%s.%s.%s", safeID, cacheSchemaVersion, tag)
 }
 
 func sanitizeCacheSegment(raw string) string {
@@ -157,7 +167,9 @@ func (c *diskCache) PurgeBook(bookID string) error {
 	if !c.enabled() {
 		return nil
 	}
-	prefix := sanitizeCacheSegment(bookID) + "-"
+	safeID := sanitizeCacheSegment(bookID)
+	dotPrefix := safeID + "."
+	legacyPrefix := safeID + "-v"
 	entries, err := os.ReadDir(c.dir)
 	if os.IsNotExist(err) {
 		return nil
@@ -167,10 +179,11 @@ func (c *diskCache) PurgeBook(bookID string) error {
 	}
 	var firstErr error
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), prefix) {
+		name := entry.Name()
+		if !strings.HasPrefix(name, dotPrefix) && !strings.HasPrefix(name, legacyPrefix) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(c.dir, entry.Name())); err != nil && firstErr == nil {
+		if err := os.RemoveAll(filepath.Join(c.dir, name)); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -189,21 +202,36 @@ func (c *diskCache) scheduleEviction() {
 	default:
 	}
 	if c.evictRunning {
+		c.evictPending = true
 		c.evictMu.Unlock()
 		return
 	}
 	c.evictRunning = true
+	c.evictPending = false
 	c.wg.Add(1)
 	c.evictMu.Unlock()
 
 	go func() {
 		defer c.wg.Done()
-		defer func() {
+		for {
+			c.evictOnce()
 			c.evictMu.Lock()
-			c.evictRunning = false
+			select {
+			case <-c.stopCh:
+				c.evictRunning = false
+				c.evictPending = false
+				c.evictMu.Unlock()
+				return
+			default:
+			}
+			if !c.evictPending {
+				c.evictRunning = false
+				c.evictMu.Unlock()
+				return
+			}
+			c.evictPending = false
 			c.evictMu.Unlock()
-		}()
-		c.evictOnce()
+		}
 	}()
 }
 
@@ -219,15 +247,19 @@ func (c *diskCache) evictOnce() {
 	}
 	var files []cachedFileEntry
 	var totalBytes int64
+	now := time.Now()
 	_ = filepath.WalkDir(c.dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), ".tmp-") {
-			return nil
-		}
 		info, statErr := d.Info()
 		if statErr != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".tmp-") {
+			if now.Sub(info.ModTime()) > staleTempFileAge {
+				_ = os.Remove(path)
+			}
 			return nil
 		}
 		files = append(files, cachedFileEntry{

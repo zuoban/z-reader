@@ -176,7 +176,15 @@ export class ReflowReaderStage {
       });
       this.resizeObserver.observe(this.host);
     }
+    if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+      document.fonts.addEventListener('loadingdone', this.handleFontLoad);
+    }
   }
+
+  private handleFontLoad = (): void => {
+    if (this.destroyed || this.theme.flow !== 'paginated' || !this.currentSection) return;
+    this.relayoutPreservingAnchor();
+  };
 
   private handleLinkClick = (event: MouseEvent): void => {
     if (handleCodeCopyClick(event)) return;
@@ -210,13 +218,7 @@ export class ReflowReaderStage {
     if (this.destroyed || this.theme.flow !== 'paginated' || !this.currentSection) return;
     const target = event.target as Element | null;
     if (target?.tagName !== 'IMG') return;
-    const prevTotal = this.totalPages;
-    this.measurePagination();
-    if (this.totalPages !== prevTotal) {
-      this.applyPageTransform(false);
-      this.redrawHighlight();
-      this.emitRelocate();
-    }
+    this.relayoutPreservingAnchor();
   };
 
   private handleScroll = (): void => {
@@ -786,6 +788,9 @@ export class ReflowReaderStage {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    if (typeof document !== 'undefined' && document.fonts?.removeEventListener) {
+      document.fonts.removeEventListener('loadingdone', this.handleFontLoad);
+    }
     this.unbindImages?.();
     this.unbindImages = undefined;
     this.unbindControls?.();

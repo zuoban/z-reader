@@ -16,16 +16,22 @@ import (
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/responses"
 	"github.com/klippa-app/go-pdfium/webassembly"
+	"github.com/tetratelabs/wazero"
 )
 
 const (
 	pdfDefaultWidthPx    = 1200
 	pdfHighDPIWidthPx    = 2000
 	pdfMaxImageDimension = 2400
+	pdfMaxPages          = 20000
 	pdfDefaultPageWidth  = 612.0
 	pdfDefaultPageHeight = 792.0
 	pdfInstanceTimeout   = 30 * time.Second
 )
+
+func isValidPDFDim(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
+}
 
 type pdfRuntime struct {
 	mu     sync.Mutex
@@ -47,10 +53,14 @@ func (p *pdfRuntime) getPool() (pdfium.Pool, error) {
 		return p.pool, nil
 	}
 	pool, err := webassembly.Init(webassembly.Config{
-		Context:  context.Background(),
-		MinIdle:  0,
-		MaxIdle:  2,
-		MaxTotal: 4,
+		Context:      context.Background(),
+		MinIdle:      0,
+		MaxIdle:      2,
+		MaxTotal:     4,
+		ReuseWorkers: true,
+		FSConfig:     wazero.NewFSConfig(),
+		Stdout:       io.Discard,
+		Stderr:       io.Discard,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
@@ -72,7 +82,7 @@ func (p *pdfRuntime) Close() error {
 }
 
 func (p *pdfRuntime) withDocument(
-	r io.ReadSeeker,
+	r io.ReaderAt,
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
@@ -86,11 +96,9 @@ func (p *pdfRuntime) withDocument(
 	}
 	defer instance.Close()
 
-	if _, err := r.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind pdf file: %w", err)
-	}
+	sr := io.NewSectionReader(r, 0, size)
 	doc, err := instance.OpenDocument(&requests.OpenDocument{
-		FileReader:     r,
+		FileReader:     sr,
 		FileReaderSize: size,
 	})
 	if err != nil {
@@ -111,8 +119,13 @@ func quantizePDFWidth(requested int) int {
 	return pdfDefaultWidthPx
 }
 
+// QuantizePDFWidth returns the quantized render width used for PDF page caching and ETags.
+func QuantizePDFWidth(requested int) int {
+	return quantizePDFWidth(requested)
+}
+
 func (p *pdfRuntime) buildManifest(
-	r io.ReadSeeker,
+	r io.ReaderAt,
 	size int64,
 	bookID, contentHash, fallbackTitle, fallbackAuthor string,
 ) (*BookManifest, error) {
@@ -128,6 +141,9 @@ func (p *pdfRuntime) buildManifest(
 		if numPages <= 0 {
 			return fmt.Errorf("pdf has no pages")
 		}
+		if numPages > pdfMaxPages {
+			return fmt.Errorf("pdf page count %d exceeds limit %d", numPages, pdfMaxPages)
+		}
 
 		sections := make([]ManifestSection, numPages)
 		for i := range numPages {
@@ -139,7 +155,7 @@ func (p *pdfRuntime) buildManifest(
 						Index:    i,
 					},
 				},
-			}); szErr == nil && sz != nil && sz.Width > 0 && sz.Height > 0 {
+			}); szErr == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {
 				w = sz.Width
 				h = sz.Height
 			}
@@ -217,7 +233,7 @@ func convertPDFBookmarks(items []responses.GetBookmarksBookmark, numPages int) [
 }
 
 func (p *pdfRuntime) renderPageImage(
-	r io.ReadSeeker,
+	r io.ReaderAt,
 	size int64,
 	pageIndex int,
 	targetWidth int,
@@ -243,7 +259,7 @@ func (p *pdfRuntime) renderPageImage(
 			},
 		})
 		pageW, pageH := pdfDefaultPageWidth, pdfDefaultPageHeight
-		if err == nil && sz != nil && sz.Width > 0 && sz.Height > 0 {
+		if err == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {
 			pageW, pageH = sz.Width, sz.Height
 		}
 
@@ -251,12 +267,14 @@ func (p *pdfRuntime) renderPageImage(
 		hPx := int(math.Round(float64(wPx) * (pageH / pageW)))
 		if hPx > pdfMaxImageDimension {
 			hPx = pdfMaxImageDimension
-			wPx = max(1, int(math.Round(float64(hPx)*(pageW/pageH))))
+			wPx = int(math.Round(float64(hPx) * (pageW / pageH)))
 		}
 		if wPx > pdfMaxImageDimension {
 			wPx = pdfMaxImageDimension
-			hPx = max(1, int(math.Round(float64(wPx)*(pageH/pageW))))
+			hPx = int(math.Round(float64(wPx) * (pageH / pageW)))
 		}
+		wPx = max(1, wPx)
+		hPx = max(1, hPx)
 
 		rendered, err := instance.RenderPageInPixels(&requests.RenderPageInPixels{
 			Document: &doc.Document,
@@ -297,83 +315,92 @@ func (p *pdfRuntime) renderPageImage(
 }
 
 func (p *pdfRuntime) extractPageText(
-	r io.ReadSeeker,
+	r io.ReaderAt,
 	size int64,
 	pageIndex int,
 ) (*RenderedPDFPageText, error) {
 	var result *RenderedPDFPageText
 	err := p.withDocument(r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
-		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
-			Document: doc.Document,
-		})
-		if err != nil {
-			return err
-		}
-		if pageIndex < 0 || pageIndex >= countRes.PageCount {
-			return ErrPageNotFound
-		}
-
-		sz, err := instance.GetPageSize(&requests.GetPageSize{
-			Page: requests.Page{
-				ByIndex: &requests.PageByIndex{
-					Document: doc.Document,
-					Index:    pageIndex,
-				},
-			},
-		})
-		pageW, pageH := pdfDefaultPageWidth, pdfDefaultPageHeight
-		if err == nil && sz != nil && sz.Width > 0 && sz.Height > 0 {
-			pageW, pageH = sz.Width, sz.Height
-		}
-
-		structured, err := instance.GetPageTextStructured(&requests.GetPageTextStructured{
-			Page: requests.Page{
-				ByIndex: &requests.PageByIndex{
-					Document: doc.Document,
-					Index:    pageIndex,
-				},
-			},
-			Mode: requests.GetPageTextStructuredModeRects,
-		})
-		if err != nil {
-			return fmt.Errorf("extract pdf page %d text: %w", pageIndex, err)
-		}
-
-		spans := make([]PDFTextSpan, 0, len(structured.Rects))
-		for _, rect := range structured.Rects {
-			if rect == nil || strings.TrimSpace(rect.Text) == "" {
-				continue
-			}
-			// PDF point coordinates originate at bottom-left (Top > Bottom).
-			pt := rect.PointPosition
-			yHigh := math.Max(pt.Top, pt.Bottom)
-			yLow := math.Min(pt.Top, pt.Bottom)
-			left := clamp01(math.Min(pt.Left, pt.Right) / pageW)
-			top := clamp01((pageH - yHigh) / pageH)
-			width := clamp01(math.Abs(pt.Right-pt.Left) / pageW)
-			height := clamp01((yHigh - yLow) / pageH)
-			spans = append(spans, PDFTextSpan{
-				Index:  len(spans),
-				Text:   rect.Text,
-				Left:   left,
-				Top:    top,
-				Width:  width,
-				Height: height,
-			})
-		}
-
-		result = &RenderedPDFPageText{
-			Page:   pageIndex,
-			Width:  pageW,
-			Height: pageH,
-			Spans:  spans,
-		}
-		return nil
+		var extractErr error
+		result, extractErr = extractPageTextFromDoc(instance, doc, pageIndex)
+		return extractErr
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func extractPageTextFromDoc(
+	instance pdfium.Pdfium,
+	doc *responses.OpenDocument,
+	pageIndex int,
+) (*RenderedPDFPageText, error) {
+	countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
+		Document: doc.Document,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if pageIndex < 0 || pageIndex >= countRes.PageCount {
+		return nil, ErrPageNotFound
+	}
+
+	sz, err := instance.GetPageSize(&requests.GetPageSize{
+		Page: requests.Page{
+			ByIndex: &requests.PageByIndex{
+				Document: doc.Document,
+				Index:    pageIndex,
+			},
+		},
+	})
+	pageW, pageH := pdfDefaultPageWidth, pdfDefaultPageHeight
+	if err == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {
+		pageW, pageH = sz.Width, sz.Height
+	}
+
+	structured, err := instance.GetPageTextStructured(&requests.GetPageTextStructured{
+		Page: requests.Page{
+			ByIndex: &requests.PageByIndex{
+				Document: doc.Document,
+				Index:    pageIndex,
+			},
+		},
+		Mode: requests.GetPageTextStructuredModeRects,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("extract pdf page %d text: %w", pageIndex, err)
+	}
+
+	spans := make([]PDFTextSpan, 0, len(structured.Rects))
+	for _, rect := range structured.Rects {
+		if rect == nil || strings.TrimSpace(rect.Text) == "" {
+			continue
+		}
+		// PDF point coordinates originate at bottom-left (Top > Bottom).
+		pt := rect.PointPosition
+		yHigh := math.Max(pt.Top, pt.Bottom)
+		yLow := math.Min(pt.Top, pt.Bottom)
+		left := clamp01(math.Min(pt.Left, pt.Right) / pageW)
+		top := clamp01((pageH - yHigh) / pageH)
+		width := clamp01(math.Abs(pt.Right-pt.Left) / pageW)
+		height := clamp01((yHigh - yLow) / pageH)
+		spans = append(spans, PDFTextSpan{
+			Index:  len(spans),
+			Text:   rect.Text,
+			Left:   left,
+			Top:    top,
+			Width:  width,
+			Height: height,
+		})
+	}
+
+	return &RenderedPDFPageText{
+		Page:   pageIndex,
+		Width:  pageW,
+		Height: pageH,
+		Spans:  spans,
+	}, nil
 }
 
 func clamp01(v float64) float64 {

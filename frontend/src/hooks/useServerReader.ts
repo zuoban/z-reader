@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { isAbortLikeError } from '@/lib/config';
 import {
@@ -167,6 +168,7 @@ export function useServerReader({
   const sectionInFlightRef = useRef<Map<number, Promise<RenderedSection>>>(new Map());
   const pdfTextCacheRef = useRef<Map<number, RenderedPDFPageText>>(new Map());
   const navGenerationRef = useRef(0);
+  const mountEpochRef = useRef(0);
 
   const progressRef = useRef(progress);
   const progressLoadingRef = useRef(progressLoading);
@@ -215,6 +217,7 @@ export function useServerReader({
     controllerRef.current?.abort();
     controllerRef.current = null;
     navGenerationRef.current += 1;
+    mountEpochRef.current += 1;
 
     reflowStageRef.current?.destroy();
     reflowStageRef.current = null;
@@ -236,10 +239,13 @@ export function useServerReader({
       const inFlight = sectionInFlightRef.current.get(index);
       if (inFlight) return inFlight;
 
+      const epoch = mountEpochRef.current;
       const pending = api
         .getBookSection(bookId, index, signal)
         .then((section) => {
-          setBoundedMap(sectionCacheRef.current, index, section, MAX_CACHED_SECTIONS);
+          if (epoch === mountEpochRef.current) {
+            setBoundedMap(sectionCacheRef.current, index, section, MAX_CACHED_SECTIONS);
+          }
           return section;
         })
         .finally(() => {
@@ -389,7 +395,7 @@ export function useServerReader({
         if (manifest.mode !== 'reflow') return;
         const parsed = parseReaderLocator(startCFI);
         const startSection =
-          parsed?.kind === 'reflow'
+          parsed?.kind === 'reflow' || parsed?.kind === 'legacy-cfi'
             ? clamp(parsed.section, 0, Math.max(0, manifest.sections.length - 1))
             : reflowStageRef.current?.sectionIndex ?? 0;
 
@@ -639,10 +645,18 @@ export function useServerReader({
             getOnImageOpen: () => onImageOpenRef.current,
             onInternalLink: (target) => {
               onInternalJumpRef.current?.();
-              void handle.goTo?.(target);
+              void Promise.resolve(handle.goTo?.(target)).catch((navErr) => {
+                if (!isAbortLikeError(navErr)) {
+                  toast.error('章节跳转失败，请重试');
+                }
+              });
             },
             onRequestSection: (nextIndex, opts) => {
-              void navigateReflowSection(nextIndex, opts);
+              void navigateReflowSection(nextIndex, opts).catch((navErr) => {
+                if (!isAbortLikeError(navErr)) {
+                  toast.error('章节加载失败，请重试');
+                }
+              });
             },
             onRelocate: (detail) => {
               const ch = findChapterForSection(manifest, detail.sectionIndex);

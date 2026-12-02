@@ -66,6 +66,7 @@ var (
 		"div": true, "section": true, "article": true, "aside": true,
 		"header": true, "footer": true, "main": true, "nav": true,
 		"center": true, "details": true, "summary": true,
+		"td": true, "th": true,
 	}
 
 	voidHTMLTags = map[string]bool{
@@ -133,14 +134,14 @@ var (
 		"justify-content": true, "align-items": true, "gap": true,
 	}
 
-	selfClosingTagRe   = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?/\s*>`)
-	cssCommentRe       = regexp.MustCompile(`/\*[\s\S]*?\*/`)
-	cssImportRe        = regexp.MustCompile(`(?i)@import\s+(?:url\(\s*)?['"]?([^'"\)\s;]+)['"]?\s*\)?[^;]*;`)
-	cssURLRe           = regexp.MustCompile(`(?i)url\(\s*['"]?([^'"\)]*?)['"]?\s*\)`)
-	cssUnsafeValueRe   = regexp.MustCompile(`(?i)(expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding)`)
-	cssColorTokenRe    = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b(?:black|white|red|blue|green|gray|grey|silver|maroon|navy|teal|olive|purple|fuchsia|lime|aqua|yellow|orange|brown|ivory|beige|linen|wheat|cornsilk)\b)`)
-	cssHardFontSizeTag = regexp.MustCompile(`(?i)\b(html|body)\b`)
-	xmlDeclRe          = regexp.MustCompile(`(?i)^\s*<\?xml[^>]*\?>`)
+	selfClosingTagRe     = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?/\s*>`)
+	cssCommentRe         = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+	cssImportRe          = regexp.MustCompile(`(?i)@import\s+(?:url\(\s*)?['"]?([^'"\)\s;]+)['"]?\s*\)?[^;]*;`)
+	cssURLRe             = regexp.MustCompile(`(?i)url\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|([^'"\)\s\\]*))\s*\)`)
+	cssImportantSuffixRe = regexp.MustCompile(`(?i)!\s*important\s*$`)
+	cssUnsafeValueRe     = regexp.MustCompile(`(?i)(expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding|image-set\s*\()`)
+	cssColorTokenRe      = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b(?:black|white|red|blue|green|gray|grey|silver|maroon|navy|teal|olive|purple|fuchsia|lime|aqua|yellow|orange|brown|ivory|beige|linen|wheat|cornsilk)\b)`)
+	xmlDeclRe            = regexp.MustCompile(`(?i)^\s*<\?xml[^>]*\?>`)
 )
 
 func normalizeXHTMLSelfClosingTags(raw string) string {
@@ -191,12 +192,20 @@ func SanitizeAndIndexChapter(
 		sanitizeInto(container, child, false, opts)
 	}
 
-	wrapStrayTopLevelInline(container)
+	wrapMixedInlineRuns(container, true)
 	normalizePreBlocks(container)
 
 	anchors := make(map[string]int)
 	var blocks []PlainBlock
 	stampBlocksAndCollect(container, anchors, &blocks)
+	if len(blocks) > 0 {
+		lastIdx := len(blocks) - 1
+		for id, blkIdx := range anchors {
+			if blkIdx > lastIdx {
+				anchors[id] = lastIdx
+			}
+		}
+	}
 
 	// Ensure even an image-only or empty section still produces clean HTML.
 	var out bytes.Buffer
@@ -344,6 +353,7 @@ func sanitizeAttributes(
 	var out []html.Attribute
 	hasID := false
 	nameFallback := ""
+	aidFallback := ""
 
 	for _, attr := range attrs {
 		key := strings.ToLower(strings.TrimSpace(attr.Key))
@@ -361,6 +371,10 @@ func sanitizeAttributes(
 		case key == "name":
 			if val != "" {
 				nameFallback = val
+			}
+		case key == "aid":
+			if val != "" {
+				aidFallback = val
 			}
 		case key == "xml:lang":
 			if val != "" {
@@ -409,8 +423,12 @@ func sanitizeAttributes(
 		}
 	}
 
-	if !hasID && nameFallback != "" {
-		out = append(out, html.Attribute{Key: "id", Val: nameFallback})
+	if !hasID {
+		if nameFallback != "" {
+			out = append(out, html.Attribute{Key: "id", Val: nameFallback})
+		} else if aidFallback != "" {
+			out = append(out, html.Attribute{Key: "id", Val: aidFallback})
+		}
 	}
 	if tag == "img" {
 		hasLoading := false
@@ -578,12 +596,12 @@ func SanitizeStylesheet(
 			continue
 		}
 
-		braceIdx := strings.IndexByte(css[pos:], '{')
-		if braceIdx < 0 {
+		braceAbs := indexUnquotedByte(css, '{', pos)
+		if braceAbs < 0 {
 			break
 		}
-		selectorRaw := strings.TrimSpace(css[pos : pos+braceIdx])
-		blockStart := pos + braceIdx + 1
+		selectorRaw := strings.TrimSpace(css[pos:braceAbs])
+		blockStart := braceAbs + 1
 		blockEnd := findMatchingBrace(css, blockStart)
 		if blockEnd < 0 {
 			break
@@ -605,10 +623,81 @@ func SanitizeStylesheet(
 	return strings.Join(rules, "\n")
 }
 
+func indexUnquotedByte(s string, target byte, start int) int {
+	inQuote := byte(0)
+	for i := start; i < len(s); i++ {
+		ch := s[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == inQuote || ch == '\n' || ch == '\r' {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			continue
+		}
+		if ch == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func splitUnquotedCSS(s string, sep byte) ([]string, bool) {
+	var parts []string
+	inQuote := byte(0)
+	start := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			continue
+		}
+		if ch == sep {
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	if inQuote != 0 {
+		return nil, false
+	}
+	parts = append(parts, s[start:])
+	return parts, true
+}
+
 func findCSSAtRuleEnd(css string, start int) int {
 	n := len(css)
+	inQuote := byte(0)
 	for i := start; i < n; i++ {
-		switch css[i] {
+		ch := css[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < n {
+				i++
+				continue
+			}
+			if ch == inQuote || ch == '\n' || ch == '\r' {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			inQuote = ch
 		case ';':
 			return i + 1
 		case '{':
@@ -632,7 +721,7 @@ func findMatchingBrace(css string, start int) int {
 				i++
 				continue
 			}
-			if ch == inQuote {
+			if ch == inQuote || ch == '\n' || ch == '\r' {
 				inQuote = 0
 			}
 			continue
@@ -652,29 +741,73 @@ func findMatchingBrace(css string, start int) int {
 	return -1
 }
 
+func isCSSIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func rewriteStandaloneRootTags(sel string) string {
+	var b strings.Builder
+	b.Grow(len(sel) + 24)
+	n := len(sel)
+	for i := 0; i < n; {
+		matched := 0
+		if i+4 <= n && (strings.EqualFold(sel[i:i+4], "html") || strings.EqualFold(sel[i:i+4], "body")) {
+			prevOK := i == 0 || (!isCSSIdentByte(sel[i-1]) && sel[i-1] != '.' && sel[i-1] != '#')
+			nextOK := i+4 == n || !isCSSIdentByte(sel[i+4])
+			if prevOK && nextOK {
+				matched = 4
+			}
+		}
+		if matched > 0 {
+			b.WriteString(":where(.zr-chapter-body)")
+			i += matched
+			continue
+		}
+		b.WriteByte(sel[i])
+		i++
+	}
+	return b.String()
+}
+
 func sanitizeCSSSelector(raw string) string {
-	parts := strings.Split(raw, ",")
+	parts, ok := splitUnquotedCSS(raw, ',')
+	if !ok {
+		return ""
+	}
 	var kept []string
 	for _, part := range parts {
 		sel := strings.TrimSpace(part)
-		if sel == "" || strings.ContainsAny(sel, "@{}") {
+		lower := strings.ToLower(sel)
+		if sel == "" ||
+			strings.ContainsAny(sel, "@{};\\\"'") ||
+			strings.Contains(lower, "url(") ||
+			strings.Contains(lower, ":host") {
 			continue
 		}
-		sel = cssHardFontSizeTag.ReplaceAllString(sel, ".zr-chapter-body")
+		sel = rewriteStandaloneRootTags(sel)
+		if !strings.HasPrefix(sel, ":where(.zr-chapter-body)") && !strings.HasPrefix(sel, ".zr-chapter-body") {
+			sel = ":where(.zr-chapter-body) " + sel
+		}
 		kept = append(kept, sel)
 	}
 	return strings.Join(kept, ", ")
 }
 
 func sanitizeInlineStyle(raw, basePath string, opts SanitizeOptions) string {
-	return sanitizeCSSDeclarations(raw, basePath, opts)
+	cleaned := cssCommentRe.ReplaceAllString(raw, "")
+	return sanitizeCSSDeclarations(cleaned, basePath, opts)
 }
 
 func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string {
+	decls, ok := splitUnquotedCSS(raw, ';')
+	if !ok {
+		return ""
+	}
 	var kept []string
-	for _, decl := range strings.Split(raw, ";") {
+	for _, decl := range decls {
 		decl = strings.TrimSpace(decl)
-		if decl == "" {
+		if decl == "" || strings.ContainsRune(decl, '\\') {
 			continue
 		}
 		colon := strings.IndexByte(decl, ':')
@@ -688,28 +821,35 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string 
 		}
 
 		// Drop !important so reader theme preferences always win cleanly.
-		val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(val, "!important"), "!IMPORTANT"))
+		val = strings.TrimSpace(cssImportantSuffixRe.ReplaceAllString(val, ""))
 		if val == "" {
 			continue
 		}
 
-		// Rewrite url(...) inside safe properties (e.g. list-style-image / border-image) or reject unsafe ones.
-		if strings.Contains(strings.ToLower(val), "url(") {
+		// Rewrite url(...) inside safe properties or reject any unresolved/malformed URL token.
+		lowerVal := strings.ToLower(val)
+		if strings.Contains(lowerVal, "url(") {
+			expectedCount := strings.Count(lowerVal, "url(")
+			matchedCount := 0
 			valid := true
 			val = cssURLRe.ReplaceAllStringFunc(val, func(match string) string {
+				matchedCount++
 				sub := cssURLRe.FindStringSubmatch(match)
-				if len(sub) < 2 {
-					valid = false
-					return ""
+				rawRef := ""
+				for _, g := range sub[1:] {
+					if g != "" {
+						rawRef = g
+						break
+					}
 				}
-				resolved := resolveSafeResource(sub[1], basePath, opts)
+				resolved := resolveSafeResource(rawRef, basePath, opts)
 				if resolved == "" {
 					valid = false
 					return ""
 				}
 				return `url("` + resolved + `")`
 			})
-			if !valid {
+			if !valid || matchedCount != expectedCount {
 				continue
 			}
 		}
@@ -735,44 +875,60 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string 
 	return strings.Join(kept, "; ")
 }
 
-func wrapStrayTopLevelInline(container *html.Node) {
-	var run []*html.Node
-	flushRun := func(before *html.Node) {
-		if len(run) == 0 {
-			return
-		}
-		hasMeaningful := false
-		for _, n := range run {
-			if n.Type == html.ElementNode || strings.TrimSpace(n.Data) != "" {
-				hasMeaningful = true
-				break
-			}
-		}
-		if hasMeaningful {
-			p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
-			container.InsertBefore(p, before)
-			for _, n := range run {
-				container.RemoveChild(n)
-				p.AppendChild(n)
-			}
-		}
-		run = nil
+func wrapMixedInlineRuns(node *html.Node, isRoot bool) {
+	if node == nil || (node.Type == html.ElementNode && (node.Data == "pre" || node.Data == "svg" || node.Data == "figure")) {
+		return
 	}
 
-	for c := container.FirstChild; c != nil; {
-		next := c.NextSibling
-		isBlock := c.Type == html.ElementNode &&
-			(leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
-				c.Data == "ul" || c.Data == "ol" || c.Data == "dl" ||
-				c.Data == "table" || c.Data == "svg")
-		if isBlock {
-			flushRun(c)
-		} else {
-			run = append(run, c)
+	shouldWrapHere := isRoot || (node.Type == html.ElementNode &&
+		(containerBlockTags[node.Data] || node.Data == "li" || node.Data == "blockquote" || node.Data == "dd") &&
+		hasDescendantBlock(node))
+
+	if shouldWrapHere {
+		var run []*html.Node
+		flushRun := func(before *html.Node) {
+			if len(run) == 0 {
+				return
+			}
+			hasMeaningful := false
+			for _, n := range run {
+				if n.Type == html.ElementNode || strings.TrimSpace(n.Data) != "" {
+					hasMeaningful = true
+					break
+				}
+			}
+			if hasMeaningful {
+				p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
+				node.InsertBefore(p, before)
+				for _, n := range run {
+					node.RemoveChild(n)
+					p.AppendChild(n)
+				}
+			}
+			run = nil
 		}
-		c = next
+
+		for c := node.FirstChild; c != nil; {
+			next := c.NextSibling
+			isBlock := c.Type == html.ElementNode &&
+				(leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
+					c.Data == "ul" || c.Data == "ol" || c.Data == "dl" ||
+					c.Data == "table" || c.Data == "svg")
+			if isBlock {
+				flushRun(c)
+			} else {
+				run = append(run, c)
+			}
+			c = next
+		}
+		flushRun(nil)
 	}
-	flushRun(nil)
+
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			wrapMixedInlineRuns(c, false)
+		}
+	}
 }
 
 func normalizePreBlocks(node *html.Node) {

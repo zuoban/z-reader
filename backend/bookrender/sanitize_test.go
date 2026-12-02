@@ -150,3 +150,62 @@ func TestNormalizePreBlocksDedentsAndPreservesInlineMarkup(t *testing.T) {
 		t.Fatalf("block 1 text =\n%q\nwant:\n%q", payload.Blocks[1].Text, wantBlock1)
 	}
 }
+
+func TestSanitizeCSSBlocksQuoteDesyncAndScopesBookSelectors(t *testing.T) {
+	css := `
+		body { text-align: left; }
+		.body, .body-text, #body { margin-top: 1em; }
+		p { width: "a;b"; }
+		" } .evil { background: url(https://evil.example/track.png); position: fixed; } .x { margin: 0; }
+		.leak { list-style-image: url("https://evil.example/a)b.png"); }
+		.esc { list-style: u\72l(https://evil.example/x.png); }
+		:host([data-zr-reader]) { opacity: 0; }
+		button { margin: 10px; }
+	`
+	out := SanitizeStylesheet(css, "OEBPS/style.css", SanitizeOptions{}, map[string]bool{}, 0)
+
+	if strings.Contains(out, "evil.example") || strings.Contains(out, "position: fixed") || strings.Contains(out, ":host") {
+		t.Fatalf("unsafe CSS bypassed sanitizer: %s", out)
+	}
+	if strings.Contains(out, "..zr-chapter-body") || strings.Contains(out, "#.zr-chapter-body") {
+		t.Fatalf("class/id selector containing body was corrupted: %s", out)
+	}
+	if !strings.Contains(out, ":where(.zr-chapter-body) .body") || !strings.Contains(out, ":where(.zr-chapter-body) .body-text") {
+		t.Fatalf("expected .body and .body-text to be preserved and scoped: %s", out)
+	}
+	if !strings.Contains(out, ":where(.zr-chapter-body) button") {
+		t.Fatalf("expected bare tag selector to be scoped under :where(.zr-chapter-body): %s", out)
+	}
+}
+
+func TestSanitizeIndexesMixedInlineAndBlockContainers(t *testing.T) {
+	raw := `<html><body>
+		<div class="chapter">Intro line<p>Paragraph body</p></div>
+		<ul><li>Parent item<ul><li>Nested item</li></ul></li></ul>
+		<table><tr><td>Plain cell</td><td><p>Wrapped cell</p></td></tr></table>
+		<p aid="kf8_anchor">Kindle anchor</p>
+		<div id="trailing-empty"></div>
+	</body></html>`
+
+	payload, err := SanitizeAndIndexChapter(0, raw, SanitizeOptions{})
+	if err != nil {
+		t.Fatalf("SanitizeAndIndexChapter failed: %v", err)
+	}
+
+	var texts []string
+	for _, b := range payload.Blocks {
+		texts = append(texts, strings.TrimSpace(b.Text))
+	}
+	joined := strings.Join(texts, " | ")
+	for _, want := range []string{"Intro line", "Paragraph body", "Parent item", "Nested item", "Plain cell", "Wrapped cell", "Kindle anchor"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in indexed blocks, got: %s", want, joined)
+		}
+	}
+	if _, ok := payload.Section.Anchors["kf8_anchor"]; !ok {
+		t.Fatalf("expected aid attribute promoted to id anchor, got: %#v", payload.Section.Anchors)
+	}
+	if idx := payload.Section.Anchors["trailing-empty"]; idx >= len(payload.Blocks) {
+		t.Fatalf("trailing empty anchor out of bounds: %d >= %d", idx, len(payload.Blocks))
+	}
+}

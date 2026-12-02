@@ -30,7 +30,7 @@ export type ParsedReaderLocator =
 
 const REFLOW_PREFIX = 'zr:v1:sec=';
 const PAGED_PREFIX = 'zr:v1:page=';
-const LEGACY_CFI_SPINE_RE = /^epubcfi\(\/6\/(\d+)/i;
+const LEGACY_CFI_SPINE_RE = /^epubcfi\(\/\d+(?:\[[^\]]*\])?\/(\d+)/i;
 
 function parseNonNegativeInt(raw: string | null): number | undefined {
   if (raw === null || !/^\d+$/.test(raw)) return undefined;

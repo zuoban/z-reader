@@ -264,7 +264,7 @@
 
   .shelf-book-row-main {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, auto) minmax(0, 1fr);
     grid-template-areas:
       "cover identity identity"
       "cover category format"

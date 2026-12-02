@@ -105,7 +105,7 @@ test.describe('responsive reading and shelf controls', () => {
 
       async function expectAlignedMenu() {
         const buttons = actions.getByRole('button');
-        await expect(buttons).toHaveCount(9);
+        await expect(buttons).toHaveCount(8);
         const geometry = await buttons.evaluateAll((elements) => elements.map((button) => {
           const row = button.getBoundingClientRect();
           const icon = button.querySelector('svg')!.getBoundingClientRect();
@@ -265,9 +265,9 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
 
     await expect.poll(async () => {
-      const chapter = page.frames().find((frame) => frame.url().startsWith('blob:'));
-      if (!chapter) return false;
-      return chapter.evaluate(async () => {
+      return page.evaluate(async () => {
+        const host = document.querySelector('[data-zr-reader="reflow"]');
+        if (!host?.shadowRoot?.querySelector('.zr-chapter-body')) return false;
         await document.fonts.ready;
         return Array.from(document.fonts).some((face) =>
           face.family.includes('LXGW WenKai TC') && face.status === 'loaded'
@@ -275,8 +275,10 @@ test.describe('responsive reading and shelf controls', () => {
       }).catch(() => false);
     }).toBe(true);
 
-    const chapter = page.frames().find((frame) => frame.url().startsWith('blob:'))!;
-    const bodyFont = await chapter.evaluate(() => getComputedStyle(document.body).fontFamily);
+    const bodyFont = await page.locator('[data-zr-reader="reflow"]').evaluate((host) => {
+      const body = host.shadowRoot!.querySelector('.zr-chapter-body')!;
+      return getComputedStyle(body).fontFamily;
+    });
     expect(bodyFont).toContain('LXGW WenKai TC');
     await page.getByRole('button', { name: '设置', exact: true }).click();
     const preview = page.getByRole('region', { name: '阅读效果预览' });

@@ -253,6 +253,12 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 	}
 	coverDone := h.stopCoverCache()
 
+	defer func() {
+		if h.renderEngine != nil {
+			_ = h.renderEngine.Close()
+		}
+	}()
+
 	for _, done := range []<-chan struct{}{legacyDone, processorDone, coverDone} {
 		if done == nil {
 			continue
@@ -267,9 +273,6 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	}
-	if h.renderEngine != nil {
-		_ = h.renderEngine.Close()
 	}
 	return nil
 }

@@ -248,6 +248,9 @@ func (h *BooksHandler) Update(c *gin.Context) {
 	if respondStorageError(c, err, "书籍不存在", "保存书籍失败") {
 		return
 	}
+	if (req.Title.Value != nil || req.Author.Value != nil) && h.renderEngine != nil {
+		_ = h.renderEngine.PurgeBook(book.ID)
+	}
 	c.JSON(http.StatusOK, book)
 }
 

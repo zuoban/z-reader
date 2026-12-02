@@ -32,12 +32,16 @@ function normalizeDevOriginHost(entry: string): string {
 
 function getLocalDevHosts(): string[] {
   const hosts: string[] = [];
-  for (const entries of Object.values(networkInterfaces())) {
-    for (const entry of entries ?? []) {
-      if (entry.family === "IPv4" && !entry.internal && entry.address) {
-        hosts.push(entry.address);
+  try {
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const entry of entries ?? []) {
+        if (entry.family === "IPv4" && !entry.internal && entry.address) {
+          hosts.push(entry.address);
+        }
       }
     }
+  } catch {
+    return [];
   }
   return hosts;
 }

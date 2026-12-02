@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@mantine/core';
 import { AlertCircle, Search, X } from 'lucide-react';
 import { LoadingSpinner } from '@/components/AppShell';
@@ -59,6 +59,43 @@ export function ShelfBookGrid({
   getBookItemKey,
   renderBookCard,
 }: ShelfBookGridProps) {
+  const listSentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (
+      viewMode !== 'list' ||
+      !hasMoreBooks ||
+      isLoadingMoreBooks ||
+      isLoadingBooks ||
+      isSearching ||
+      Boolean(searchError) ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
+      return;
+    }
+    const sentinel = listSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onEndReached();
+        }
+      },
+      { root: null, rootMargin: '0px 0px 300px 0px', threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    filteredBooks.length,
+    hasMoreBooks,
+    isLoadingBooks,
+    isLoadingMoreBooks,
+    isSearching,
+    onEndReached,
+    searchError,
+    viewMode,
+  ]);
+
   return (
     <section
       className={cn(
@@ -142,30 +179,39 @@ export function ShelfBookGrid({
           }
         />
       ) : viewMode === 'list' ? (
-        <div data-shelf-grid="list" className="shelf-book-ledger relative z-0">
-          <div
-            aria-hidden="true"
-            className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-2 text-[11px] font-medium text-muted-foreground md:flex"
-          >
-            <div className="shelf-book-ledger-grid min-w-0 flex-1">
-              <span>书籍</span>
-              <span>
-                <span className="lg:hidden">分类 / 规格</span>
-                <span className="hidden lg:inline">分类</span>
-              </span>
-              <span className="hidden lg:block">格式 / 大小</span>
-              <span>阅读进度</span>
-            </div>
-            <span className="w-8 shrink-0" />
-          </div>
-          <div className="shelf-book-ledger-list">
-            {filteredBooks.map((book, index) => (
-              <div key={getBookItemKey(book)} className="min-w-0">
-                {renderBookCard(book, index)}
+        <>
+          <div data-shelf-grid="list" className="shelf-book-ledger relative z-0">
+            <div
+              aria-hidden="true"
+              className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-2 text-[11px] font-medium text-muted-foreground md:flex"
+            >
+              <div className="shelf-book-ledger-grid min-w-0 flex-1">
+                <span>书籍</span>
+                <span>
+                  <span className="lg:hidden">分类 / 规格</span>
+                  <span className="hidden lg:inline">分类</span>
+                </span>
+                <span className="hidden lg:block">格式 / 大小</span>
+                <span>阅读进度</span>
               </div>
-            ))}
+              <span className="w-8 shrink-0" />
+            </div>
+            <div className="shelf-book-ledger-list">
+              {filteredBooks.map((book, index) => (
+                <div key={getBookItemKey(book)} className="min-w-0">
+                  {renderBookCard(book, index)}
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+          {hasMoreBooks && (
+            <div
+              ref={listSentinelRef}
+              aria-hidden="true"
+              className="pointer-events-none h-px w-full"
+            />
+          )}
+        </>
       ) : (
         <div className="relative z-0">
           <VirtualBookGrid

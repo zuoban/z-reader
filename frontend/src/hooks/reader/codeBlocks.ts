@@ -200,7 +200,7 @@ export function detectCodeLanguage(pre: Element | null, text: string): DetectedC
   // SQL / MySQL
   if (
     /(?:^|\n)\s*mysql>\s/i.test(trimmed) ||
-    /\b(?:SELECT\s+[\s\S]+?\s+FROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|DATABASE|VIEW)|ALTER\s+TABLE|EXPLAIN\s+(?:SELECT|EXTENDED)|SHOW\s+(?:STATUS|VARIABLES|TABLES|ENGINE|PROCESSLIST|CREATE))\b/i.test(
+    /\b(?:SELECT\s+[^;]{1,400}?\bFROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|DATABASE|VIEW)|ALTER\s+TABLE|EXPLAIN\s+(?:SELECT|EXTENDED)|SHOW\s+(?:STATUS|VARIABLES|TABLES|ENGINE|PROCESSLIST|CREATE))\b/i.test(
       trimmed,
     )
   ) {
@@ -322,18 +322,17 @@ function tokenizeXML(text: string): TokenSpan[] {
 function tokenizeJSON(text: string): TokenSpan[] {
   const spans: TokenSpan[] = [];
   const re =
-    /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g;
+    /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g;
   for (const m of text.matchAll(re)) {
     const start = m.index ?? 0;
     const raw = m[0];
-    const end = start + raw.length;
-    if (raw.startsWith('"')) {
-      const nextSlice = text.slice(end).trimStart();
-      addToken(spans, start, end, nextSlice.startsWith(':') ? 'prop' : 'str');
+    if (m[1]) {
+      const strEnd = start + m[1].length;
+      addToken(spans, start, strEnd, m[2] ? 'prop' : 'str');
     } else if (/^(?:true|false|null)$/.test(raw)) {
-      addToken(spans, start, end, 'kw');
+      addToken(spans, start, start + raw.length, 'kw');
     } else {
-      addToken(spans, start, end, 'num');
+      addToken(spans, start, start + raw.length, 'num');
     }
   }
   return spans;
@@ -355,7 +354,7 @@ function tokenizeShellOrOutput(text: string, isShell: boolean): TokenSpan[] {
       addToken(spans, lineStart, lineEnd, 'cmt');
     } else {
       const re =
-        /(?:^(\s*(?:[$#]|mysql>|>>>)\s+))|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:^|\s)(--?[A-Za-z0-9][\w-]*)|(\/[A-Za-z0-9._~/-]+)|(\b[A-Za-z_][\w.-]*)(?=\s*=)|\b\d+(?:\.\d+)?(?:[KMGTP]i?B?|%|ms|s)?\b/g;
+        /(?:^(\s*(?:[$#]|mysql>|>>>)\s+))|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:^|\s)(--?[A-Za-z0-9][\w-]*)|(\/[A-Za-z0-9._~/-]+)|(\b[A-Za-z_][\w.-]*)(?=\s*=)|\b\d+(?:\.\d+)?(?:[KMGTP]i?B?|%|ms|s)?\b|(\b[A-Za-z_]\w*\b)/g;
       let cursor = 0;
       for (const m of line.matchAll(re)) {
         const idx = m.index ?? 0;
@@ -387,9 +386,9 @@ function tokenizeShellOrOutput(text: string, isShell: boolean): TokenSpan[] {
         } else if (/^\d/.test(raw)) {
           addToken(spans, lineStart + idx, lineStart + idx + raw.length, 'num');
           cursor = idx + raw.length;
-        } else if (isShell && KEYWORDS_BY_LANG.shell?.has(raw)) {
-          addToken(spans, lineStart + idx, lineStart + idx + raw.length, 'kw');
-          cursor = idx + raw.length;
+        } else if (m[5] && isShell && KEYWORDS_BY_LANG.shell?.has(m[5])) {
+          addToken(spans, lineStart + idx, lineStart + idx + m[5].length, 'kw');
+          cursor = idx + m[5].length;
         }
       }
     }
@@ -588,7 +587,9 @@ export function enhanceCodeBlocks(root: ParentNode): void {
 
     pre.dataset.zrCodeEnhanced = 'true';
 
-    const detected = detectCodeLanguage(pre, fullText);
+    const detectSample =
+      fullText.length > MAX_HIGHLIGHT_CHARS ? fullText.slice(0, MAX_HIGHLIGHT_CHARS) : fullText;
+    const detected = detectCodeLanguage(pre, detectSample);
     const spans = tokenizeCode(fullText, detected.id);
     applyTokenSpansToPre(pre, spans);
 
@@ -596,7 +597,8 @@ export function enhanceCodeBlocks(root: ParentNode): void {
 
     const card = ownerDoc.createElement('div');
     card.className = 'zr-code-card';
-    card.dataset.zrCodeShort = lineCount <= SHORT_CODE_MAX_LINES ? 'true' : 'false';
+    card.dataset.zrCodeShort =
+      lineCount <= SHORT_CODE_MAX_LINES && fullText.length <= 640 ? 'true' : 'false';
     card.dataset.zrCodeLang = detected.id;
 
     const header = ownerDoc.createElement('div');

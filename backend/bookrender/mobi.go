@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"math/bits"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -17,9 +18,12 @@ import (
 )
 
 const (
-	mobiNoIndex         = 0xFFFFFFFF
-	mobiPalmDBHeaderLen = 78
-	mobiMaxTextBytes    = 128 * 1024 * 1024
+	mobiNoIndex              = 0xFFFFFFFF
+	mobiPalmDBHeaderLen      = 78
+	mobiMaxTextBytes         = 128 * 1024 * 1024
+	mobiMaxRecordPlainBytes  = 4 * 1024 * 1024
+	mobiMaxDictExpandedBytes = 16 * 1024 * 1024
+	mobiMaxTOCDepth          = 16
 )
 
 var (
@@ -30,7 +34,6 @@ var (
 	kindleResourceRe    = regexp.MustCompile(`kindle:(flow|embed):([0-9A-Za-z]+)(?:\?mime=([a-zA-Z0-9.+/-]+))?`)
 	kindlePosRe         = regexp.MustCompile(`kindle:pos:fid:([0-9A-Za-z]+):off:([0-9A-Za-z]+)`)
 	kf8FragAttrRe       = regexp.MustCompile(`(?i)\s(id|name|aid)\s*=\s*['"]([^'"]+)['"]`)
-	kf8AidAttrRe        = regexp.MustCompile(`(?i)\baid\s*=\s*(?:"([^"]+)"|'([^']+)')`)
 )
 
 type pdbReader struct {
@@ -679,19 +682,27 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 				return ManifestTOCItem{}, false
 			}
 
-			var buildTree func(parentIdx int) []ManifestTOCItem
-			buildTree = func(parentIdx int) []ManifestTOCItem {
+			visited := make(map[int]bool, len(items))
+			var buildTree func(parentIdx, depth int) []ManifestTOCItem
+			buildTree = func(parentIdx, depth int) []ManifestTOCItem {
+				if depth > mobiMaxTOCDepth {
+					return nil
+				}
 				var out []ManifestTOCItem
 				for _, item := range items {
+					if visited[item.index] {
+						continue
+					}
 					if parentIdx == -1 {
-						if item.headingLevel != 0 && item.hasParent {
+						if item.hasParent && item.parent >= 0 && item.parent != item.index {
 							continue
 						}
 					} else if !item.hasParent || item.parent != parentIdx {
 						continue
 					}
+					visited[item.index] = true
 					node, ok := toTOC(item)
-					sub := buildTree(item.index)
+					sub := buildTree(item.index, depth+1)
 					if ok {
 						node.Subitems = sub
 						out = append(out, node)
@@ -702,7 +713,7 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 				return out
 			}
 
-			if tree := buildTree(-1); len(tree) > 0 {
+			if tree := buildTree(-1, 0); len(tree) > 0 {
 				return tree
 			}
 			// Fallback flat list if heading levels were non-standard.
@@ -851,6 +862,9 @@ func (b *mobiBook) kf8SectionHTML(sectionIndex int) string {
 			continue
 		}
 		fragRaw := b.rawText[fStart:fEnd]
+		if int64(len(skeleton)+len(fragRaw)) > maxEPUBTextEntryBytes {
+			break
+		}
 		next := make([]byte, 0, len(skeleton)+len(fragRaw))
 		next = append(next, skeleton[:insOff]...)
 		next = append(next, fragRaw...)
@@ -858,20 +872,7 @@ func (b *mobiBook) kf8SectionHTML(sectionIndex int) string {
 		skeleton = next
 		inserted += len(fragRaw)
 	}
-	decoded := decodeMOBIString(skeleton, b.headers.encoding)
-	// Promote Kindle aid="..." attributes to id="..." when safe so #anchors resolve natively.
-	decoded = kf8AidAttrRe.ReplaceAllStringFunc(decoded, func(match string) string {
-		sub := kf8AidAttrRe.FindStringSubmatch(match)
-		if len(sub) < 3 {
-			return match
-		}
-		val := sub[1]
-		if val == "" {
-			val = sub[2]
-		}
-		return `id="` + val + `"`
-	})
-	return decoded
+	return decodeMOBIString(skeleton, b.headers.encoding)
 }
 
 func (b *mobiBook) resolveKF8Pos(fid, off int) (int, string) {
@@ -934,11 +935,12 @@ func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 			return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idVal-1), versionTag)
 		})
 
+		bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 		opts := SanitizeOptions{
 			DocumentPath: fmt.Sprintf("kf8-%d", sectionIndex),
 			ExtraCSS:     extraCSS,
 			ResolveResource: func(_, rawRef string) string {
-				if strings.HasPrefix(rawRef, "/api/books/") {
+				if strings.HasPrefix(rawRef, bookResourcePrefix) {
 					return rawRef
 				}
 				if sub := kindleResourceRe.FindStringSubmatch(rawRef); len(sub) >= 3 && strings.EqualFold(sub[1], "embed") {
@@ -989,11 +991,12 @@ func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 	// Rewrite <a filepos="N"> -> <a href="filepos:N">
 	rawHTML = mobiFileposAnchorRe.ReplaceAllString(rawHTML, `${1}href="filepos:${2}"${3}`)
 
+	bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 	opts := SanitizeOptions{
 		DocumentPath: fmt.Sprintf("mobi-%d", sectionIndex),
 		ExtraCSS:     []string{"blockquote { margin-inline-start: 1em; }"},
 		ResolveResource: func(_, rawRef string) string {
-			if strings.HasPrefix(rawRef, "/api/books/") {
+			if strings.HasPrefix(rawRef, bookResourcePrefix) {
 				return rawRef
 			}
 			return ""
@@ -1046,10 +1049,22 @@ func readMOBIResource(r io.ReaderAt, size int64, relPath string) (*ResourceData,
 		return nil, ErrResourceNotFound
 	}
 	hdr, err := parseMOBIHeaders(rec0)
-	if err != nil || hdr.resourceStart == mobiNoIndex {
+	if err != nil {
 		return nil, ErrResourceNotFound
 	}
-	data, err := pdb.loadRecord(int(hdr.resourceStart) + idx)
+	resourceStart := hdr.resourceStart
+	if resourceStart == mobiNoIndex && hdr.kf8Boundary != mobiNoIndex &&
+		int(hdr.kf8Boundary) > 0 && int(hdr.kf8Boundary) < len(pdb.offsets) {
+		if kf8Rec, recErr := pdb.loadRecord(int(hdr.kf8Boundary)); recErr == nil {
+			if kf8Hdr, parseErr := parseMOBIHeaders(kf8Rec); parseErr == nil {
+				resourceStart = kf8Hdr.resourceStart
+			}
+		}
+	}
+	if resourceStart == mobiNoIndex {
+		return nil, ErrResourceNotFound
+	}
+	data, err := pdb.loadRecord(int(resourceStart) + idx)
 	if err != nil || len(data) == 0 {
 		return nil, ErrResourceNotFound
 	}
@@ -1095,6 +1110,9 @@ func decompressPalmDOC(in []byte) ([]byte, error) {
 			}
 		default:
 			out = append(out, ' ', b^0x80)
+		}
+		if len(out) > mobiMaxRecordPlainBytes {
+			return nil, fmt.Errorf("PalmDOC record output exceeds limit")
 		}
 	}
 	return out, nil
@@ -1171,8 +1189,13 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte) ([]byte, error), er
 		}
 	}
 
-	var decode func([]byte, int) ([]byte, error)
-	decode = func(in []byte, depth int) ([]byte, error) {
+	totalDictBytes := 0
+	for _, entry := range dict {
+		totalDictBytes += len(entry.val)
+	}
+
+	var decode func([]byte, int, int) ([]byte, error)
+	decode = func(in []byte, depth, maxOut int) ([]byte, error) {
 		if depth > 32 {
 			return nil, fmt.Errorf("HUFF/CDIC recursion limit exceeded")
 		}
@@ -1204,11 +1227,18 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte) ([]byte, error), er
 				break
 			}
 			if !dict[code].decompressed {
-				expanded, err := decode(dict[code].val, depth+1)
+				expanded, err := decode(dict[code].val, depth+1, min(maxOut, mobiMaxRecordPlainBytes))
 				if err != nil {
 					return nil, err
 				}
+				if totalDictBytes+len(expanded) > mobiMaxDictExpandedBytes {
+					return nil, fmt.Errorf("HUFF/CDIC dictionary expansion exceeds limit")
+				}
+				totalDictBytes += len(expanded)
 				dict[code] = dictEntry{val: expanded, decompressed: true}
+			}
+			if out.Len()+len(dict[code].val) > maxOut {
+				return nil, fmt.Errorf("HUFF/CDIC record output exceeds limit")
 			}
 			out.Write(dict[code].val)
 		}
@@ -1216,7 +1246,7 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte) ([]byte, error), er
 	}
 
 	return func(in []byte) ([]byte, error) {
-		return decode(in, 0)
+		return decode(in, 0, mobiMaxRecordPlainBytes)
 	}, nil
 }
 
@@ -1277,9 +1307,13 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 		return nil, fmt.Errorf("invalid INDX header")
 	}
 	hdrLen := int(binary.BigEndian.Uint32(rec[4:8]))
-	numRecords := int(binary.BigEndian.Uint32(rec[24:28]))
+	rawNumRecords := binary.BigEndian.Uint32(rec[24:28])
 	encoding := binary.BigEndian.Uint32(rec[28:32])
-	numCNCX := int(binary.BigEndian.Uint32(rec[52:56]))
+	rawNumCNCX := binary.BigEndian.Uint32(rec[52:56])
+
+	maxRel := max(0, len(b.pdb.offsets)-(b.start+indxRecordIdx+1))
+	numRecords := int(min(uint64(rawNumRecords), uint64(maxRel)))
+	numCNCX := int(min(uint64(rawNumCNCX), uint64(max(0, maxRel-numRecords))))
 
 	if hdrLen+12 > len(rec) || string(rec[hdrLen:hdrLen+4]) != "TAGX" {
 		return nil, fmt.Errorf("missing TAGX section")
@@ -1332,7 +1366,11 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 			continue
 		}
 		idxt := int(binary.BigEndian.Uint32(irec[20:24]))
-		count := int(binary.BigEndian.Uint32(irec[24:28]))
+		rawCount := binary.BigEndian.Uint32(irec[24:28])
+		if idxt < 0 || idxt+4 > len(irec) {
+			continue
+		}
+		count := int(min(uint64(rawCount), uint64((len(irec)-idxt-4)/2)))
 		for j := 0; j < count; j++ {
 			offOff := idxt + 4 + 2*j
 			if offOff+2 > len(irec) {

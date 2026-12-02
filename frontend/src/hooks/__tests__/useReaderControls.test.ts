@@ -554,4 +554,79 @@ describe('reader controls', () => {
       localPage.remove();
     }
   });
+
+  it('handles bound ShadowRoot keydown once when bubbling to window and skips horizontal pan inside scrollable pre', () => {
+    const localPage = document.createElement('div');
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const chapter = document.createElement('article');
+    chapter.tabIndex = -1;
+    const pre = document.createElement('pre');
+    pre.style.overflowX = 'auto';
+    Object.defineProperty(pre, 'scrollWidth', { value: 600, configurable: true });
+    Object.defineProperty(pre, 'clientWidth', { value: 240, configurable: true });
+    Object.defineProperty(pre, 'scrollLeft', { value: 0, writable: true, configurable: true });
+    chapter.append(pre);
+    shadow.append(chapter);
+    localPage.append(host);
+    document.body.append(localPage);
+
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    const onBack = vi.fn();
+
+    const { result, unmount } = renderHook(() =>
+      useReaderControls({
+        pageRef: { current: localPage },
+        onPrev,
+        onNext,
+        onBack,
+      }),
+    );
+
+    const unbind = result.current.bindReaderDocument(shadow);
+    try {
+      const rightEvt = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      chapter.dispatchEvent(rightEvt);
+      expect(onNext).toHaveBeenCalledTimes(1);
+
+      const spaceEvt = new KeyboardEvent('keydown', {
+        key: ' ',
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      chapter.dispatchEvent(spaceEvt);
+      expect(onNext).toHaveBeenCalledTimes(2);
+
+      const escEvt = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      chapter.dispatchEvent(escEvt);
+      expect(onBack).toHaveBeenCalledTimes(1);
+
+      // Horizontal swipe left inside scrollable <pre> should pan instead of turning page.
+      const startEvt = new Event('touchstart', { bubbles: true, composed: true });
+      Object.defineProperty(startEvt, 'touches', { value: [{ identifier: 1, clientX: 200, clientY: 100 }] });
+      const endEvt = new Event('touchend', { bubbles: true, composed: true });
+      Object.defineProperty(endEvt, 'touches', { value: [] });
+      Object.defineProperty(endEvt, 'changedTouches', { value: [{ identifier: 1, clientX: 100, clientY: 102 }] });
+      pre.dispatchEvent(startEvt);
+      pre.dispatchEvent(endEvt);
+      expect(onNext).toHaveBeenCalledTimes(2);
+      expect(onPrev).toHaveBeenCalledTimes(0);
+    } finally {
+      unbind?.();
+      unmount();
+      localPage.remove();
+    }
+  });
 });

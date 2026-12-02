@@ -348,6 +348,7 @@ func (e *Engine) SearchContent(
 
 	totalMatches := 0
 	truncated := false
+	skipped := 0
 
 	emitSection := func(i int, secMeta ManifestSection, items []SearchMatchItem) error {
 		progress := float64(i+1) / float64(totalSections)
@@ -426,9 +427,14 @@ func (e *Engine) SearchContent(
 					var textLayer *RenderedPDFPageText
 					if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
 						textLayer = &cached
-					} else if extracted, extErr := extractPageTextFromDoc(instance, doc, i); extErr == nil && extracted != nil {
-						_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
-						textLayer = extracted
+					} else {
+						extracted, err := extractPageTextFromDoc(instance, doc, i)
+						if err != nil {
+							skipped++
+						} else if extracted != nil {
+							_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
+							textLayer = extracted
+						}
 					}
 					if err := searchPDFPage(i, manifest.Sections[i], textLayer); err != nil {
 						return err
@@ -447,6 +453,7 @@ func (e *Engine) SearchContent(
 			Type:      "done",
 			Total:     &totalMatches,
 			Truncated: &truncated,
+			Skipped:   skipped,
 		})
 	}
 
@@ -472,21 +479,26 @@ func (e *Engine) SearchContent(
 			case "epub":
 				if openedEPUB == nil {
 					openedEPUB, secErr = openEPUBBook(file, size)
+					if secErr != nil {
+						return secErr
+					}
 				}
-				if secErr == nil && openedEPUB != nil {
-					payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i)
-				}
+				payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i)
 			case "mobi", "azw3":
 				if openedMOBI == nil {
 					openedMOBI, secErr = openMOBIBook(file, size)
+					if secErr != nil {
+						return secErr
+					}
 				}
-				if secErr == nil && openedMOBI != nil {
-					payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
-				}
+				payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
 			default:
-				secErr = ErrUnsupportedFormat
+				return ErrUnsupportedFormat
 			}
-			if secErr == nil && payload != nil {
+			if secErr != nil {
+				skipped++
+				payload = nil
+			} else if payload != nil {
 				_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
 			}
 		}
@@ -523,5 +535,6 @@ func (e *Engine) SearchContent(
 		Type:      "done",
 		Total:     &totalMatches,
 		Truncated: &truncated,
+		Skipped:   skipped,
 	})
 }

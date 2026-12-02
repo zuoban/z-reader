@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect } from 'react';
+import { TTSControls } from '@/components/TTSControls';
 import { useTTS } from '@/hooks/useTTS';
+import type { TTSControlsProps } from '@/components/TTSControls';
 import type { ReaderViewHandle } from '@/lib/types';
 
 export type ReaderTTSRuntimeState = Omit<ReturnType<typeof useTTS>, 'currentMark'>;
@@ -10,12 +12,14 @@ export interface ReaderTTSRuntimeProps {
   viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId: string;
   onSync: (runtime: ReaderTTSRuntimeState | null) => void;
+  controls: TTSControlsProps | null;
 }
 
 export function ReaderTTSRuntime({
   viewRef,
   bookId,
   onSync,
+  controls,
 }: ReaderTTSRuntimeProps) {
   const {
     state,
@@ -96,5 +100,5 @@ export function ReaderTTSRuntime({
 
   useEffect(() => () => onSync(null), [onSync]);
 
-  return null;
+  return controls ? <TTSControls {...controls} /> : null;
 }

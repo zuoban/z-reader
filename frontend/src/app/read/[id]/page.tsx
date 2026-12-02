@@ -49,11 +49,6 @@ const ReaderBookmarksSheet = dynamic(
   { ssr: false },
 );
 
-const TTSControls = dynamic(
-  () => import("@/components/TTSControls").then((module) => module.TTSControls),
-  { ssr: false },
-);
-
 const ReaderTTSRuntime = dynamic(
   () =>
     import("@/components/reader/ReaderTTSRuntime").then(
@@ -416,6 +411,7 @@ function Reader({ bookId }: { bookId: string }) {
             viewRef={viewRef}
             bookId={bookId}
             onSync={tts.handleSyncTTSRuntime}
+            controls={tts.drawerProps}
           />
         )}
         <ReaderToolbar
@@ -538,10 +534,6 @@ function Reader({ bookId }: { bookId: string }) {
             onClearSearch={reader.clearSearch}
             onSelectResult={handleJumpToLocation}
           />
-        )}
-
-        {showTTS && tts.ttsRequested && tts.drawerProps && (
-          <TTSControls {...tts.drawerProps} />
         )}
 
         {hudMessage && (

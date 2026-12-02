@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"z-reader/backend/bookrender"
+	"z-reader/backend/logger"
 	"z-reader/backend/models"
 	"z-reader/backend/response"
 )
@@ -68,6 +69,7 @@ func checkIfNoneMatch(c *gin.Context, etag string) bool {
 }
 
 func respondRenderError(c *gin.Context, err error, fallbackMsg string) {
+	c.Header("Cache-Control", "no-store")
 	switch {
 	case errors.Is(err, bookrender.ErrSectionNotFound):
 		response.NotFound(c, "章节不存在")
@@ -280,7 +282,7 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 	c.Status(http.StatusOK)
 
 	ctx := c.Request.Context()
-	_ = h.renderEngine.SearchContent(ctx, book, file, query, func(ev bookrender.ContentSearchEvent) error {
+	err := h.renderEngine.SearchContent(ctx, book, file, query, func(ev bookrender.ContentSearchEvent) error {
 		line, err := json.Marshal(ev)
 		if err != nil {
 			return err
@@ -291,4 +293,7 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 		c.Writer.Flush()
 		return nil
 	})
+	if err != nil && ctx.Err() == nil {
+		logger.Warn("Book content search interrupted", "error", err)
+	}
 }

@@ -310,6 +310,7 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
               viewRef={viewRef}
               bookId="book-1"
               onSync={handleSync}
+              controls={bridge.drawerProps}
             />
           )}
           <button type="button" onClick={bridge.requestTTS}>
@@ -329,6 +330,7 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
       await waitFor(() => {
         expect(screen.getByTestId('runtime-ready')).toHaveTextContent('true');
       });
+      expect(screen.getByTitle('开始')).toBeVisible();
       expect(syncSpy.mock.calls.length).toBeLessThanOrEqual(5);
     } finally {
       vi.unstubAllGlobals();

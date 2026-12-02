@@ -363,4 +363,35 @@ describe("ReaderSearchSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "清空最近搜索" }));
     expect(screen.queryByText("最近搜索")).not.toBeInTheDocument();
   });
+
+  it("keeps matches visible when the search skips a section and offers a retry", async () => {
+    const onSearch = vi.fn(async (_query: string, callbacks?: BookSearchCallbacks) => {
+      callbacks?.onResults?.([{
+        cfi: "zr:v1:sec=0&blk=0&off=0",
+        excerpt: { pre: "", match: "月光", post: "落在窗台" },
+        sectionLabel: "第一章",
+      }]);
+      return { supported: true, total: 1, truncated: false, skippedSections: 1 };
+    });
+    render(
+      <ReaderSearchSheet
+        open
+        onOpenChange={vi.fn()}
+        bookTitle="测试书籍"
+        uiScheme={PRESET_STYLES.light}
+        onSearch={onSearch}
+        onClearSearch={vi.fn()}
+        onSelectResult={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole("searchbox", { name: "书内全文搜索" });
+    fireEvent.change(searchInput, { target: { value: "月光" } });
+    fireEvent.submit(searchInput.closest("form")!);
+
+    expect(await screen.findByText("有 1 个章节或页面未能搜索，请重试")).toBeInTheDocument();
+    expect(screen.getByText("落在窗台", { exact: false })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(onSearch).toHaveBeenCalledTimes(2));
+  });
 });

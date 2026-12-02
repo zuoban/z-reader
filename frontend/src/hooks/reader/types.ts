@@ -24,4 +24,5 @@ export interface BookSearchOutcome {
   total: number;
   supported: boolean;
   truncated: boolean;
+  skippedSections?: number;
 }

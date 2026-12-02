@@ -29,7 +29,6 @@ vi.mock('@/lib/api', () => ({
   api: {
     getProgress: vi.fn(),
     saveProgress: vi.fn(),
-    saveProgressOnUnload: vi.fn(),
   },
 }));
 
@@ -766,13 +765,12 @@ describe('useProgress', () => {
     expect(JSON.parse(localStorage.getItem('z-reader-offline-pending-sync-books')!)).toEqual([]);
   });
 
-  it('flushes pending progress on visibilitychange(hidden) and pagehide/beforeunload', async () => {
+  it('saves once when the same pending position is flushed by lifecycle events', async () => {
     vi.mocked(api.getProgress).mockResolvedValue(
       MOCK_PROGRESS({ cfi: 'epubcfi(/6/2)', percentage: 10, updated_at: '2026-05-01T00:00:00Z' }),
     );
-    vi.mocked(api.saveProgress).mockResolvedValue(
-      MOCK_PROGRESS({ cfi: 'epubcfi(/6/8)', percentage: 40, updated_at: '2026-05-01T00:10:00Z' }),
-    );
+    const request = deferredProgress();
+    vi.mocked(api.saveProgress).mockReturnValue(request.promise);
 
     const { result } = renderHook(() =>
       useProgress({ bookId: 'book-1', autoSaveInterval: 999999, debounceDelay: 5000 }),
@@ -782,35 +780,63 @@ describe('useProgress', () => {
       await Promise.resolve();
     });
 
-    // Pagehide without pending change does not call saveProgressOnUnload
     act(() => {
       window.dispatchEvent(new Event('pagehide'));
     });
-    expect(api.saveProgressOnUnload).not.toHaveBeenCalled();
+    expect(api.saveProgress).not.toHaveBeenCalled();
 
-    // Pending change triggers saveProgressOnUnload on pagehide
     act(() => {
       result.current.updateProgress('epubcfi(/6/6)', 30);
+      setDocumentVisibility('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('beforeunload'));
       window.dispatchEvent(new Event('pagehide'));
     });
-    expect(api.saveProgressOnUnload).toHaveBeenCalledWith('book-1', 'epubcfi(/6/6)', 30, {
+    expect(api.saveProgress).toHaveBeenCalledExactlyOnceWith('book-1', 'epubcfi(/6/6)', 30, {
       expectedUpdatedAt: '2026-05-01T00:00:00Z',
       deviceId: expect.any(String),
     });
+    await act(async () => request.resolve(MOCK_PROGRESS({ cfi: 'epubcfi(/6/6)', percentage: 30 })));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+  });
 
-    // Pending change triggers immediate saveProgress when document becomes hidden
+  it('queues a newer position on pagehide while the earlier save is in flight', async () => {
+    const baseVersion = '2026-05-01T00:00:00Z';
+    const nextVersion = '2026-05-01T00:10:00Z';
+    const progressKey = 'z-reader-offline-progress:book-1';
+    vi.mocked(api.getProgress).mockResolvedValue(
+      MOCK_PROGRESS({ cfi: 'epubcfi(/6/2)', percentage: 10, updated_at: baseVersion }),
+    );
+    const request = deferredProgress();
+    vi.mocked(api.saveProgress)
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValueOnce(MOCK_PROGRESS({
+        cfi: 'epubcfi(/6/8)', percentage: 40, updated_at: '2026-05-01T00:20:00Z',
+      }));
+    const { result } = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
     act(() => {
+      result.current.updateProgress('epubcfi(/6/6)', 30);
+      result.current.saveNow();
       result.current.updateProgress('epubcfi(/6/8)', 40);
-      setDocumentVisibility('hidden');
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(progressKey)!)).toMatchObject({
+      cfi: 'epubcfi(/6/8)', expected_updated_at: baseVersion,
     });
     await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'));
-      await Promise.resolve();
+      request.resolve(MOCK_PROGRESS({
+        cfi: 'epubcfi(/6/6)', percentage: 30, updated_at: nextVersion,
+      }));
     });
     expect(api.saveProgress).toHaveBeenCalledWith('book-1', 'epubcfi(/6/8)', 40, {
-      expectedUpdatedAt: '2026-05-01T00:00:00Z',
+      expectedUpdatedAt: nextVersion,
       deviceId: expect.any(String),
     });
+    expect(localStorage.getItem(progressKey)).toBeNull();
   });
 
   it('refreshes remote progress on focus/visible when updated by another device', async () => {
@@ -991,12 +1017,11 @@ describe('useProgress', () => {
       percentage: 62,
     });
 
-    // beforeunload save completes without throwing
-    act(() => {
+    await act(async () => {
       result.current.updateProgress('epubcfi(/6/12)', 70);
-      window.dispatchEvent(new Event('beforeunload'));
+      window.dispatchEvent(new Event('pagehide'));
     });
-    expect(api.saveProgressOnUnload).toHaveBeenCalledWith(
+    expect(api.saveProgress).toHaveBeenLastCalledWith(
       'book-private',
       'epubcfi(/6/12)',
       70,

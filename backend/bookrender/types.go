@@ -108,4 +108,5 @@ type ContentSearchEvent struct {
 	Items        []SearchMatchItem `json:"items,omitempty"`
 	Total        *int              `json:"total,omitempty"`
 	Truncated    *bool             `json:"truncated,omitempty"`
+	Skipped      int               `json:"skipped_sections,omitempty"`
 }

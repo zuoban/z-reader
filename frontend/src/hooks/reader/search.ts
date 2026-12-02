@@ -50,6 +50,8 @@ export async function searchBookContent(
 
   let total = 0;
   let truncated = false;
+  let completed = false;
+  let skippedSections = 0;
 
   await api.streamBookContentSearch(
     bookId,
@@ -92,6 +94,8 @@ export async function searchBookContent(
           return;
         }
         if (event.type === 'done') {
+          completed = true;
+          skippedSections = event.skipped_sections ?? 0;
           if (event.truncated) {
             truncated = true;
           }
@@ -101,5 +105,11 @@ export async function searchBookContent(
     signal,
   );
 
-  return { total, supported: true, truncated };
+  if (!completed && !signal?.aborted) throw new Error('书内搜索中断');
+  return {
+    total,
+    supported: true,
+    truncated,
+    ...(skippedSections > 0 ? { skippedSections } : {}),
+  };
 }

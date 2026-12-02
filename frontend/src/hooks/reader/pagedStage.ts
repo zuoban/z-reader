@@ -202,7 +202,7 @@ export class PagedPDFStage {
       if (img) {
         const nextSrc = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
         if (img.getAttribute('src') !== nextSrc) {
-          img.src = nextSrc;
+          this.loadPageImage(slot, img, pageIdx, nextSrc);
         }
       }
     }
@@ -227,7 +227,6 @@ export class PagedPDFStage {
 
     const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
     const img = document.createElement('img');
-    img.src = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
     img.alt = `第 ${pageIdx + 1} 页`;
     img.decoding = 'async';
     img.draggable = false;
@@ -237,9 +236,11 @@ export class PagedPDFStage {
     textLayer.className = 'zr-pdf-text-layer absolute inset-0 overflow-hidden';
 
     slot.replaceChildren(img, textLayer);
+    this.loadPageImage(slot, img, pageIdx, api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW));
 
     void this.callbacks.fetchPageText(pageIdx).then((pageText) => {
-      if (this.destroyed || !pageText || !this.mountedPages.has(pageIdx)) return;
+      if (this.destroyed || !pageText || this.pageSlots.get(pageIdx) !== slot ||
+        textLayer.parentElement !== slot) return;
       if (this.loadedTexts.has(pageIdx)) this.loadedTexts.delete(pageIdx);
       this.loadedTexts.set(pageIdx, pageText);
       while (this.loadedTexts.size > 24) {
@@ -248,15 +249,48 @@ export class PagedPDFStage {
         else break;
       }
       this.renderTextLayer(textLayer, pageIdx, pageText);
-      if (pageIdx === this.currentPageIndex) {
-        this.emitRelocate();
-      }
+      this.reportLoadedPage(pageIdx);
     });
 
     // Warm next page image silently.
     if (pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
       const pre = new Image();
       pre.src = api.getBookPDFPageImageUrl(this.bookId, pageIdx + 1, imageW);
+    }
+  }
+
+  private loadPageImage(
+    slot: HTMLDivElement, img: HTMLImageElement, pageIdx: number, src: string,
+  ): void {
+    const isMounted = () => !this.destroyed && this.pageSlots.get(pageIdx) === slot &&
+      img.parentElement === slot;
+    slot.querySelector('.zr-pdf-retry')?.remove();
+    delete img.dataset.loaded;
+    img.style.visibility = '';
+    img.onload = () => {
+      if (!isMounted()) return;
+      img.dataset.loaded = 'true';
+      this.reportLoadedPage(pageIdx);
+    };
+    img.onerror = () => {
+      if (!isMounted()) return;
+      img.style.visibility = 'hidden';
+      img.removeAttribute('src');
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'zr-pdf-retry absolute inset-0 z-10 m-auto size-fit rounded border bg-white px-3 py-2 text-sm text-neutral-800';
+      retry.dataset.readerInteractive = 'true';
+      retry.textContent = `第 ${pageIdx + 1} 页加载失败，点击重试`;
+      retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx, src));
+      slot.append(retry);
+    };
+    img.src = src;
+  }
+
+  private reportLoadedPage(pageIdx: number): void {
+    const img = this.pageSlots.get(pageIdx)?.querySelector('img');
+    if (pageIdx === this.currentPageIndex && img?.dataset.loaded === 'true') {
+      this.emitRelocate();
     }
   }
 
@@ -320,7 +354,7 @@ export class PagedPDFStage {
       }
     }
 
-    this.emitRelocate();
+    this.reportLoadedPage(clamped);
   }
 
   clearHighlight(): void {
@@ -367,7 +401,7 @@ export class PagedPDFStage {
       if (bestIdx !== this.currentPageIndex) {
         this.currentPageIndex = bestIdx;
         this.mountPageContent(bestIdx);
-        this.emitRelocate();
+        this.reportLoadedPage(bestIdx);
       }
     }, 100);
   };

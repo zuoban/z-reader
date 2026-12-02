@@ -467,19 +467,30 @@ describe('api.saveProgress', () => {
     );
   });
 
-  it('sends the conditional creation flag for regular and unload saves', async () => {
+  it('sends the conditional creation flag with keepalive', async () => {
     globalThis.fetch = mockFetch({ body: {}, ok: true });
 
     await api.saveProgress('1', 'epubcfi(/6/4)', 75, { createOnly: true });
-    api.saveProgressOnUnload('1', 'epubcfi(/6/4)', 75, { createOnly: true });
 
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-    for (const [, request] of vi.mocked(globalThis.fetch).mock.calls) {
-      expect(request?.method).toBe('POST');
-      expect(JSON.parse(String(request?.body))).toEqual({
-        cfi: 'epubcfi(/6/4)', percentage: 75, create_only: true,
-      });
-    }
+    expect(globalThis.fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('/api/progress/1'),
+      expect.objectContaining({
+        method: 'POST',
+        keepalive: true,
+        body: JSON.stringify({ cfi: 'epubcfi(/6/4)', percentage: 75, create_only: true }),
+      }),
+    );
+  });
+
+  it('can save a legacy locator whose encoded payload exceeds the keepalive limit', async () => {
+    globalThis.fetch = mockFetch({ body: {}, ok: true });
+
+    await api.saveProgress('1', '𠮷'.repeat(16 * 1024), 75);
+
+    expect(globalThis.fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('/api/progress/1'),
+      expect.objectContaining({ method: 'POST', keepalive: false }),
+    );
   });
 });
 
@@ -1004,7 +1015,7 @@ describe('api progress options and bookmarks CRUD', () => {
     vi.restoreAllMocks();
   });
 
-  it('passes query parameters in listProgress and all fields in saveProgressOnUnload', async () => {
+  it('passes query parameters in listProgress and all fields in saveProgress', async () => {
     globalThis.fetch = mockFetch({ body: [] });
     const controller = new AbortController();
     await api.listProgress({
@@ -1017,8 +1028,8 @@ describe('api progress options and bookmarks CRUD', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('unload aborted'));
-    api.saveProgressOnUnload('book/1', 'cfi-1', 55, {
+    globalThis.fetch = mockFetch({ body: {} });
+    await api.saveProgress('book/1', 'cfi-1', 55, {
       expectedUpdatedAt: '2026-01-01T00:00:00Z',
       deviceId: 'dev-1',
     });

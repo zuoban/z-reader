@@ -247,6 +247,9 @@ export function ReaderSearchSheet({
 
         setUnsupported(!outcome.supported);
         setTruncated(Boolean(outcome.truncated));
+        if (outcome.skippedSections) {
+          setSearchError(`有 ${outcome.skippedSections} 个章节或页面未能搜索，请重试`);
+        }
         if (outcome.supported) {
           setProgress(1);
         }
@@ -549,6 +552,14 @@ export function ReaderSearchSheet({
       }}
     >
       <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
+        {searchError && results.length > 0 && (
+          <div role="status" className="mb-3 flex items-center justify-between gap-2 text-sm">
+            <span>{searchError}</span>
+            <button type="button" className="reader-panel-secondary" onClick={() => void runSearch(query)}>
+              重试
+            </button>
+          </div>
+        )}
         {results.length > 0 ? (
           <div
             ref={listRef}

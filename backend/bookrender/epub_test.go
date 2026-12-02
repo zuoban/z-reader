@@ -28,10 +28,18 @@ func buildTestPNG(t *testing.T) []byte {
 
 func buildTestEPUBFile(t *testing.T) string {
 	t.Helper()
+	return buildTestEPUBWithout(t, "")
+}
+
+func buildTestEPUBWithout(t *testing.T, omittedEntry string) string {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 
 	addFile := func(name string, data []byte) {
+		if name == omittedEntry {
+			return
+		}
 		w, err := zw.Create(name)
 		if err != nil {
 			t.Fatalf("create zip entry %s: %v", name, err)
@@ -107,6 +115,31 @@ func buildTestEPUBFile(t *testing.T) string {
 		t.Fatalf("write epub: %v", err)
 	}
 	return p
+}
+
+func TestEPUBSearchReportsSkippedChapterWithResults(t *testing.T) {
+	file, err := os.Open(buildTestEPUBWithout(t, "OEBPS/Text/ch2.xhtml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	book := &models.Book{ID: "partial-epub", Format: "epub"}
+	var done ContentSearchEvent
+	err = engine.SearchContent(context.Background(), book, file, "Hello Z Reader", func(event ContentSearchEvent) error {
+		if event.Type == "done" {
+			done = event
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Skipped != 1 || done.Total == nil || *done.Total != 1 {
+		t.Fatalf("expected one match and one skipped chapter, got %+v", done)
+	}
 }
 
 func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {

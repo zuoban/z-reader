@@ -147,4 +147,19 @@ describe('reader search helper', () => {
       truncated: true,
     });
   });
+
+  it('reports skipped sections and rejects a stream that ends before completion', async () => {
+    const stream = vi.spyOn(api, 'streamBookContentSearch');
+    stream.mockImplementationOnce(async (_bookId, _query, callbacks) => {
+      callbacks.onEvent({ type: 'done', total: 0, skipped_sections: 2 });
+    });
+    await expect(searchBookContent('book-1', 'test')).resolves.toMatchObject({
+      total: 0, skippedSections: 2,
+    });
+
+    stream.mockImplementationOnce(async (_bookId, _query, callbacks) => {
+      callbacks.onEvent({ type: 'progress', progress: 0.5 });
+    });
+    await expect(searchBookContent('book-1', 'test')).rejects.toThrow('书内搜索中断');
+  });
 });

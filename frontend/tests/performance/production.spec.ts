@@ -1,4 +1,4 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
@@ -73,13 +73,13 @@ function crc32(data: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 // Stored padding makes transfer size reproducible; compressed chapters exercise ZIP workers.
-function largeEpub() {
+function largeEpub(paddingBytes = 4 * 1024 * 1024) {
   const files: Array<[string, string | Buffer, boolean?]> = [
     ['mimetype', 'application/epub+zip'],
     ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
     ['book.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-reader</dc:identifier><dc:title>Performance Reader</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>', true],
     ['chapter.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body><h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p></body></html>', true],
-    ['padding.bin', Buffer.alloc(4 * 1024 * 1024, 97)],
+    ['padding.bin', Buffer.alloc(paddingBytes, 97)],
   ];
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
@@ -145,13 +145,13 @@ test('production mobile login has bounded font transfers and long tasks', async 
   expect(fontBytes).toBeLessThan(budgets.loginFontBytes);
 });
 
-test('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
+async function uploadPerformanceBook(context: BrowserContext, file: Buffer): Promise<string> {
   const login = await context.request.post('/api/login', {
     data: { password: 'Production-perf-12345' },
   });
   expect(login.ok()).toBeTruthy();
   const upload = await context.request.post('/api/books', {
-    multipart: { file: { name: 'performance.epub', mimeType: 'application/epub+zip', buffer: largeEpub() } },
+    multipart: { file: { name: 'performance.epub', mimeType: 'application/epub+zip', buffer: file } },
   });
   expect(upload.ok()).toBeTruthy();
   const book = await upload.json();
@@ -161,6 +161,40 @@ test('real backend shelf, server-rendered large EPUB, cache reuse and first audi
     const response = await context.request.get(`/api/books/${bookID}`);
     return (await response.json()).processing_state;
   }).not.toBe('pending');
+  return bookID;
+}
+
+test('real backend persists reading progress across reload without duplicate conflicts', async ({ page, context }) => {
+  const bookID = await uploadPerformanceBook(context, largeEpub(0));
+  const progressSaveStatuses: number[] = [];
+  page.on('response', response => {
+    if (new URL(response.url()).pathname === `/api/progress/${bookID}` &&
+      response.request().method() === 'POST') {
+      progressSaveStatuses.push(response.status());
+    }
+  });
+  const waitForContent = () => page.waitForFunction(() => {
+    const host = document.querySelector('[data-zr-reader="reflow"]');
+    return Boolean(host?.shadowRoot?.textContent?.includes('首章正文已就绪'));
+  });
+  try {
+    await page.goto(`/read/${bookID}`);
+    await waitForContent();
+    await page.reload();
+    await waitForContent();
+    await expect.poll(async () => {
+      const progress = await context.request.get(`/api/progress/${bookID}`);
+      return (await progress.json()).cfi;
+    }).toMatch(/^zr:v1:sec=0/);
+    expect(progressSaveStatuses).not.toContain(409);
+  } finally {
+    await page.goto('about:blank');
+    await context.request.delete(`/api/books/${bookID}`);
+  }
+});
+
+test('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
+  const bookID = await uploadPerformanceBook(context, largeEpub());
   await observe(page);
   const shelfStarted = Date.now();
   await page.goto('/shelf');
@@ -216,13 +250,27 @@ test('real backend shelf, server-rendered large EPUB, cache reuse and first audi
   await page.route('**/api/ssml', route => route.fulfill({ contentType: 'audio/wav', body: wave() }));
   const expand = page.getByRole('button', { name: '展开操作栏' });
   if (await expand.isVisible()) await expand.click();
-  const audioStarted = await page.evaluate(() => performance.now());
+  await page.evaluate(() => {
+    document.addEventListener('click', event => {
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest('[data-reader-tts-trigger]')) {
+        performance.mark('tts-open');
+      } else if (event.target.closest('button[title="开始"]')) {
+        performance.mark('tts-start');
+      }
+    }, { capture: true });
+  });
   await page.getByRole('button', { name: '朗读控制', exact: true }).first().click();
   await page.getByTitle('开始', { exact: true }).click();
   await expect.poll(async () => (await metrics(page)).firstAudio).toBeGreaterThan(0);
-  const audioMs = (await metrics(page)).firstAudio - audioStarted;
+  const [ttsOpenedAt, playbackRequestedAt] = await page.evaluate(() =>
+    ['tts-open', 'tts-start'].map(name => performance.getEntriesByName(name, 'mark')[0].startTime),
+  );
+  const firstAudio = (await metrics(page)).firstAudio;
+  const audioMs = firstAudio - ttsOpenedAt;
   console.log('[production reader]', { shelfMs, shelfLcpMs: shelf.lcp, shelfCls: shelf.cls,
     shelfInteractionMs: shelf.interaction, readerMs, audioMs,
+    ttsOpenToStartMs: playbackRequestedAt - ttsOpenedAt, ttsStartToAudioMs: firstAudio - playbackRequestedAt,
     longestTaskMs: initial.longestTask, fileRequests, manifestRequests, sectionRequests, bytes: largeEpub().length });
   expect(audioMs).toBeLessThan(budgets.firstAudioMs);
 });

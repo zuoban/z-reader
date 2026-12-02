@@ -40,6 +40,7 @@ export interface ContentSearchStreamEvent {
   }>;
   total?: number;
   truncated?: boolean;
+  skipped_sections?: number;
 }
 
 export interface Book {
@@ -711,29 +712,11 @@ export const api = {
     percentage: number,
     options: { expectedUpdatedAt?: string; createOnly?: boolean; deviceId?: string } = {},
   ): Promise<Progress> => {
+    const body = buildProgressPayload(cfi, percentage, options);
     return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, {
       method: 'POST',
-      body: buildProgressPayload(cfi, percentage, options),
-    });
-  },
-
-  saveProgressOnUnload: (
-    bookId: string,
-    cfi: string,
-    percentage: number,
-    options: { expectedUpdatedAt?: string; createOnly?: boolean; deviceId?: string } = {},
-  ): void => {
-    void fetch(`${API_BASE}/api/progress/${encodeURIComponent(bookId)}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: buildProgressPayload(cfi, percentage, options),
-      keepalive: true,
-      cache: 'no-store',
-    }).catch(() => {
-      // Ignore unload-time failures.
+      body,
+      keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024,
     });
   },
 

@@ -253,6 +253,10 @@ describe('useServerReader', () => {
       expect(host.textContent).toContain('Hello PDF Page 2');
     });
     expect(textSpy).toHaveBeenCalledWith('pdf-1', 1);
+    expect(updateProgress).not.toHaveBeenCalled();
+    act(() => {
+      host.querySelector('img')!.dispatchEvent(new Event('load'));
+    });
     expect(updateProgress).toHaveBeenCalledWith('zr:v1:page=1', 100);
 
     // Switching to scrolled flow mounts slots without crashing

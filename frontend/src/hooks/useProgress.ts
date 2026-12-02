@@ -20,7 +20,7 @@ type PendingProgress = Pick<ProgressSnapshot, 'cfi' | 'percentage'> & {
   offlineBase?: { expectedUpdatedAt: string | null };
 };
 
-const replayingBooks = new Set<string>();
+const syncingBooks = new Set<string>();
 const INITIAL_RETRY_DELAY = 1000;
 const MAX_RETRY_DELAY = 30000;
 
@@ -152,7 +152,7 @@ export function useProgress({
   });
   const lastSavedRef = useRef<ProgressSnapshot | null>(progress);
   const pendingSaveRef = useRef<PendingProgress | null>(null);
-  const savingRef = useRef(false);
+  const activeSaveRef = useRef<{ data: PendingProgress; version: string | null } | null>(null);
   const queueSyncRef = useRef<QueueSync | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyLoadedProgress = useCallback((data: {
@@ -219,12 +219,12 @@ export function useProgress({
     for (const id of queue) {
       if (!canSync()) break;
       const key = offlineProgressKey(id, generation);
-      if (replayingBooks.has(key)) {
+      if (syncingBooks.has(key)) {
         // A previous reader may still be settling a write for this book.
         retry = true;
         continue;
       }
-      replayingBooks.add(key);
+      syncingBooks.add(key);
       try {
         const raw = safeGetStorageItem(key);
         const cached = parseOfflineProgress(raw);
@@ -280,7 +280,7 @@ export function useProgress({
         console.error(`Failed to background sync progress for book ${id}:`, error);
         return isTransientProgressError(error);
       } finally {
-        replayingBooks.delete(key);
+        syncingBooks.delete(key);
       }
     }
     return retry;
@@ -288,17 +288,23 @@ export function useProgress({
 
   const saveProgress = useCallback(async (data: PendingProgress, force = false) => {
     if (getAccessGeneration() !== generation) return;
-    if (data.bookId !== bookId || savingRef.current || (!force && !hasMeaningfulChange(data))) return;
+    if (data.bookId !== bookId || activeSaveRef.current || (!force && !hasMeaningfulChange(data))) {
+      return;
+    }
 
+    const key = offlineProgressKey(bookId, generation);
     const canSync = remoteSyncEnabled && !isBrowserOffline();
-    if (!canSync || data.offlineBase || readOfflineQueue(offlineQueueKey).includes(bookId)) {
+    if (!canSync || data.offlineBase || syncingBooks.has(key) ||
+      readOfflineQueue(offlineQueueKey).includes(bookId)) {
       persistOfflineProgress(data);
       if (canSync) queueSyncRef.current?.flush();
       return;
     }
 
-    savingRef.current = true;
     const version = safeGetStorageItem(confirmedVersionKey(bookId, generation));
+    activeSaveRef.current = { data, version };
+    syncingBooks.add(key);
+    let replayAfterSave = false;
     const latestPending = () => pendingSaveRef.current?.bookId === bookId
       ? pendingSaveRef.current
       : data;
@@ -309,6 +315,13 @@ export function useProgress({
       });
       if (getAccessGeneration() !== generation) return;
       rememberServerVersion(bookId, saved, generation);
+      if (readOfflineQueue(offlineQueueKey).includes(bookId)) {
+        const queued = readOfflineProgressSnapshot(bookId, generation);
+        if (queued && (queued.expected_updated_at ?? null) === version) {
+          safeSetStorageItem(key, JSON.stringify({ ...queued, expected_updated_at: saved.updated_at }));
+          replayAfterSave = true;
+        }
+      }
       const snapshot = {
         cfi: saved.cfi,
         percentage: saved.percentage,
@@ -328,13 +341,16 @@ export function useProgress({
           const latest = await loadProgressAfterConflict(bookId, err);
           if (getAccessGeneration() !== generation) return;
           rememberServerVersion(bookId, latest, generation);
+          replayAfterSave = readOfflineQueue(offlineQueueKey).includes(bookId);
           if (pendingSaveRef.current === data) {
             pendingSaveRef.current = null;
             if (latest) applyLoadedProgress(latest);
           }
         } catch (loadErr) {
           console.error('Failed to load latest progress after conflict:', loadErr);
-          persistOfflineProgress(latestPending(), version);
+          if (!readOfflineQueue(offlineQueueKey).includes(bookId)) {
+            persistOfflineProgress(latestPending(), version);
+          }
           if (isTransientProgressError(loadErr)) queueSyncRef.current?.retry();
         }
         return;
@@ -342,11 +358,15 @@ export function useProgress({
 
       console.error('Failed to save progress remotely:', err);
       if (!isPermanentProgressError(err)) {
-        persistOfflineProgress(latestPending(), version);
+        if (!readOfflineQueue(offlineQueueKey).includes(bookId)) {
+          persistOfflineProgress(latestPending(), version);
+        }
         if (isTransientProgressError(err)) queueSyncRef.current?.retry();
       }
     } finally {
-      savingRef.current = false;
+      activeSaveRef.current = null;
+      syncingBooks.delete(key);
+      if (replayAfterSave) queueSyncRef.current?.flush();
     }
   }, [applyLoadedProgress, bookId, generation, hasMeaningfulChange, offlineQueueKey,
     persistOfflineProgress, remoteSyncEnabled]);
@@ -494,7 +514,7 @@ export function useProgress({
         queueSyncRef.current?.flush(true);
         return;
       }
-      if (!lastSavedRef.current || savingRef.current || pendingSaveRef.current) return;
+      if (!lastSavedRef.current || activeSaveRef.current || pendingSaveRef.current) return;
       const versionKey = confirmedVersionKey(bookId, generation);
       const versionBeforeRefresh = safeGetStorageItem(versionKey);
       try {
@@ -535,7 +555,7 @@ export function useProgress({
   // 定时保存 - 低频检查
   useEffect(() => {
     const interval = setInterval(() => {
-      if (pendingSaveRef.current && !savingRef.current) {
+      if (pendingSaveRef.current && !activeSaveRef.current) {
         debouncedSave(pendingSaveRef.current);
       }
     }, autoSaveInterval);
@@ -548,48 +568,36 @@ export function useProgress({
     };
   }, [autoSaveInterval, debouncedSave]);
 
-  // 页面隐藏时立即保存（使用更低延迟）
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && pendingSaveRef.current) {
-        // 页面隐藏时直接同步保存
-        saveProgress(pendingSaveRef.current, true);
+    const flushPending = () => {
+      if (getAccessGeneration() !== generation) return;
+      const pending = pendingSaveRef.current;
+      if (pending?.bookId !== bookId) return;
+      const active = activeSaveRef.current;
+      if (active) {
+        if (pending.cfi === active.data.cfi && pending.percentage === active.data.percentage) {
+          pendingSaveRef.current = active.data;
+        } else {
+          persistOfflineProgress(pending, active.version);
+        }
+        return;
       }
+      const lastSaved = lastSavedRef.current;
+      if (!lastSaved || pending.cfi !== lastSaved.cfi || pending.percentage !== lastSaved.percentage) {
+        void saveProgress(pending, true);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPending();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [saveProgress]);
-
-  // 页面卸载前保存
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (getAccessGeneration() !== generation) return;
-      if (pendingSaveRef.current?.bookId === bookId) {
-        const pending = pendingSaveRef.current;
-        if (hasMeaningfulChange(pending)) {
-          if (
-            !remoteSyncEnabled || isBrowserOffline() || pending.offlineBase ||
-            readOfflineQueue(offlineQueueKey).includes(bookId)
-          ) {
-            persistOfflineProgress(pending);
-            return;
-          }
-          api.saveProgressOnUnload(bookId, pending.cfi, pending.percentage, {
-            ...progressPrecondition(safeGetStorageItem(confirmedVersionKey(bookId, generation))),
-            deviceId: getDeviceId(),
-          });
-        }
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    window.addEventListener('pagehide', handleBeforeUnload);
+    window.addEventListener('pagehide', flushPending);
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      window.removeEventListener('pagehide', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', flushPending);
     };
-  }, [bookId, generation, hasMeaningfulChange, offlineQueueKey, persistOfflineProgress, remoteSyncEnabled]);
+  }, [bookId, generation, persistOfflineProgress, saveProgress]);
 
   function updateProgress(cfi: string, percentage: number) {
     if (getAccessGeneration() !== generation) return;

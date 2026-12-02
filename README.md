@@ -197,6 +197,7 @@ z-reader/
   - **Frontend**：lint、build、Vitest unit、覆盖率、JS 预算、功能 E2E（含搜索／批量）、性能和 Linux 视觉回归。
   - **Docker**：验证 Compose 配置，构建并冒烟测试容器。发布时构建 `linux/amd64` 和 `linux/arm64` 镜像并推送到 GHCR，附带 SBOM 和 provenance attestation。
   - PR 按改动路径运行后端、前端及容器检查，无镜像发布权限。容器相关路径包括 Dockerfile、Compose 配置和 CI／发布工作流。
+  - 涉及前后端的 PR 还会运行 `cd frontend && npm run test:reader:smoke`，通过真实 Go 后端验证续读、元数据刷新和旧版 EPUB 位置恢复。
   - 手动运行 CI 默认只做检查。要发布，请选择 `main` 或符合 `vMAJOR.MINOR.PATCH` 格式的发布标签并启用 `publish_image`。这会强制运行完整检查，即使关闭了 `run_heavy_checks`。支持预发布后缀，具体边界见[发布检查清单](docs/release-checklist.md)。
   - 视觉基线按平台分目录：`linux/`（CI 门禁）与 `darwin/`（本机 macOS 可选）。更新 Linux 基线可运行 `cd frontend && npm run test:visual:update:linux`（需 Docker）。
 - `CodeQL`（`.github/workflows/codeql.yml`）

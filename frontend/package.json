@@ -27,6 +27,7 @@
     "test:visual:update": "playwright test tests/e2e/visual-regression.spec.ts --update-snapshots=all",
     "test:visual:update:linux": "bash scripts/update-visual-linux.sh",
     "test:visual:ui": "playwright test tests/e2e/visual-regression.spec.ts --ui",
+    "test:reader:smoke": "npm run test:perf:production -- multi-format.spec.ts --grep @reader-smoke",
     "test:perf:production": "node scripts/run-production-performance.mjs",
     "test:tts:provider": "node scripts/measure-tts-provider.mjs",
     "test:tts:provider:cli": "node --test scripts/measure-tts-provider.test.mjs"

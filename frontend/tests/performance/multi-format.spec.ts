@@ -100,7 +100,61 @@ for (const format of formats) {
   });
 }
 
-test('real EPUB restores saved legacy CFI and writes a current locator', async ({ page, context }) => {
+test('real PDF saves progress and shows edited metadata on reopen', {
+  tag: '@reader-smoke',
+}, async ({ browser, page, context }) => {
+  const name = 'sample.pdf';
+  const fixture = readFileSync(path.join(__dirname, '../e2e/fixtures', name));
+  const distinctFixture = Buffer.concat([fixture, Buffer.from('\n')]);
+  const bookID = await uploadBook(
+    context.request, 'reader-smoke.pdf', 'application/pdf', distinctFixture,
+  );
+  const readerPath = `/read/${bookID}`;
+  const progressPath = `/api/progress/${bookID}`;
+
+  await page.goto(readerPath);
+  await expect(loadedPDFPage(page, 0)).toBeVisible();
+  await page.locator('#main-content').press('ArrowRight');
+  await expect(loadedPDFPage(page, 1)).toBeVisible();
+  await expect.poll(async () => {
+    const response = await context.request.get(progressPath);
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).cfi;
+  }, { timeout: 12_000 }).toMatch(/^zr:v1:page=1(?:&|$)/);
+
+  const reopenedContext = await browser.newContext({
+    baseURL: process.env.Z_READER_PERF_BASE_URL,
+    storageState: { cookies: await context.cookies(), origins: [] },
+  });
+  try {
+    const reopened = await reopenedContext.newPage();
+    await reopened.goto(readerPath);
+    await expect(loadedPDFPage(reopened, 1)).toBeVisible();
+    await reopened.goto('/shelf');
+
+    const title = '修订版 PDF';
+    const author = '修订作者';
+    const updated = await context.request.patch(`/api/books/${bookID}`, {
+      data: { title, author },
+    });
+    expect(updated.ok()).toBeTruthy();
+
+    await reopened.goto(readerPath);
+    await expect(loadedPDFPage(reopened, 1)).toBeVisible();
+    const expand = reopened.getByRole('button', { name: '展开操作栏' });
+    if (await expand.isVisible()) await expand.click();
+    await reopened.getByRole('button', { name: '目录', exact: true }).first().click();
+    const toc = reopened.getByRole('dialog', { name: '目录', exact: true });
+    await expect(toc.getByText(title, { exact: true })).toBeVisible();
+    await expect(toc.getByText(author, { exact: true })).toBeVisible();
+  } finally {
+    await reopenedContext.close();
+  }
+});
+
+test('real EPUB restores saved legacy CFI and writes a current locator', {
+  tag: '@reader-smoke',
+}, async ({ page, context }) => {
   const name = 'sample.epub';
   const fixture = readFileSync(path.join(__dirname, '../e2e/fixtures', name));
   const bookID = await uploadBook(context.request, name, 'application/epub+zip', fixture);

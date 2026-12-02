@@ -403,10 +403,14 @@ export const api = {
   },
 
   updateBook: async (id: string, data: { title?: string; author?: string; category?: string | null }): Promise<Book> => {
-    return fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, {
+    const book = await fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+    if (data.title !== undefined || data.author !== undefined) {
+      manifestPrefetchCache.delete(id);
+    }
+    return book;
   },
 
   uploadBook: async (file: File): Promise<Book> => {

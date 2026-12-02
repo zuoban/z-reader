@@ -86,7 +86,7 @@ func respondRenderError(c *gin.Context, err error, fallbackMsg string) {
 
 func renderManifestETag(book *models.Book, info os.FileInfo) string {
 	metaSum := sha256.Sum256([]byte(book.Title + "\x00" + book.Author))
-	return renderEntityETag(book, info, fmt.Sprintf("manifest-%s-%s", bookrender.SchemaVersion(), hex.EncodeToString(metaSum[:4])))
+	return renderEntityETag(book, info, fmt.Sprintf("manifest-%s-meta-%s", bookrender.SchemaVersion(), hex.EncodeToString(metaSum[:8])))
 }
 
 func (h *BooksHandler) GetManifest(c *gin.Context) {
@@ -97,7 +97,7 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 	defer file.Close()
 
 	etag := renderManifestETag(book, info)
-	h.setBookCache(c, bookFileCacheMaxAge)
+	c.Header("Cache-Control", "private, no-cache")
 	if checkIfNoneMatch(c, etag) {
 		return
 	}
@@ -108,8 +108,11 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 		return
 	}
 
+	result := *manifest
+	result.Title = book.Title
+	result.Author = book.Author
 	c.Header("ETag", etag)
-	c.JSON(http.StatusOK, manifest)
+	c.JSON(http.StatusOK, result)
 }
 
 func (h *BooksHandler) GetSection(c *gin.Context) {

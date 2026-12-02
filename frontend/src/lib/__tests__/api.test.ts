@@ -273,6 +273,23 @@ describe('server-render reader APIs', () => {
     vi.useRealTimers();
   });
 
+  it('refetches a prefetched manifest after editing book metadata', async () => {
+    const id = 'book-metadata-edit';
+    const original = { ...sampleManifest, book_id: id };
+    const edited = { ...original, title: 'Renamed Book', author: '' };
+    const fetchMock = mockFetch({ body: original });
+    fetchMock.mockImplementationOnce(mockFetch({ body: original }));
+    fetchMock.mockImplementationOnce(mockFetch({ body: { id, title: edited.title, author: edited.author } }));
+    fetchMock.mockImplementationOnce(mockFetch({ body: edited }));
+    globalThis.fetch = fetchMock;
+
+    api.prefetchBookManifest(id);
+    await api.updateBook(id, { title: edited.title, author: edited.author });
+
+    await expect(api.getBookManifest(id)).resolves.toEqual(edited);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('fetches, prefetches, deduplicates, and invalidates book manifests', async () => {
     globalThis.fetch = mockFetch({ body: sampleManifest });
 

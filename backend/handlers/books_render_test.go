@@ -130,6 +130,7 @@ func newRenderTestRouter(t *testing.T) (*gin.Engine, *BooksHandler, *storage.DB,
 	r.GET("/api/books/:id/pages/:page/image", h.GetPDFPageImage)
 	r.GET("/api/books/:id/pages/:page/text", h.GetPDFPageText)
 	r.GET("/api/books/:id/content-search", h.SearchBookContent)
+	r.PATCH("/api/books/:id", h.Update)
 	r.DELETE("/api/books/:id", h.Delete)
 
 	return r, h, db, uploadDir, cacheDir
@@ -146,6 +147,7 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 		ID:          "b1",
 		UserID:      storage.PersonalLibrary,
 		Title:       "Book 1",
+		Author:      "Book Author",
 		Filename:    "b1.epub",
 		Format:      "epub",
 		Size:        int64(len(epubData)),
@@ -201,6 +203,12 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 	if manifest.Mode != bookrender.ModeReflow || len(manifest.Sections) != 1 {
 		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
+	if manifest.Title != "Book 1" || manifest.Author != "Book Author" {
+		t.Fatalf("expected library metadata, got %q by %q", manifest.Title, manifest.Author)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("expected manifest revalidation, got %q", got)
+	}
 
 	rec304 := httptest.NewRecorder()
 	req304 := httptest.NewRequest(http.MethodGet, "/api/books/b1/manifest", nil)
@@ -231,6 +239,32 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 	r.ServeHTTP(rec, reqSec304)
 	if rec.Code != http.StatusNotModified {
 		t.Fatalf("expected 304 for section ETag, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	edit := httptest.NewRequest(http.MethodPatch, "/api/books/b1",
+		strings.NewReader(`{"title":"Renamed Book","author":""}`))
+	edit.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, edit)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH metadata status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req304)
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") == etag {
+		t.Fatalf("expected a fresh manifest after edit, got status %d and ETag %q",
+			rec.Code, rec.Header().Get("ETag"))
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("unmarshal updated manifest: %v", err)
+	}
+	if manifest.Title != "Renamed Book" || manifest.Author != "" {
+		t.Fatalf("expected edited metadata, got %q by %q", manifest.Title, manifest.Author)
+	}
+	cachedSections, err := filepath.Glob(filepath.Join(cacheDir, "b1.*", "sec-0.json"))
+	if err != nil || len(cachedSections) != 1 {
+		t.Fatalf("expected cached section after metadata edit, got %v, error %v", cachedSections, err)
 	}
 
 	for _, tc := range []struct {

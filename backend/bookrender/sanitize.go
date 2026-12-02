@@ -192,6 +192,7 @@ func SanitizeAndIndexChapter(
 	}
 
 	wrapStrayTopLevelInline(container)
+	normalizePreBlocks(container)
 
 	anchors := make(map[string]int)
 	var blocks []PlainBlock
@@ -772,6 +773,183 @@ func wrapStrayTopLevelInline(container *html.Node) {
 		c = next
 	}
 	flushRun(nil)
+}
+
+func normalizePreBlocks(node *html.Node) {
+	if node == nil {
+		return
+	}
+	if node.Type == html.ElementNode && node.Data == "pre" {
+		normalizeSinglePre(node)
+		return
+	}
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		normalizePreBlocks(c)
+	}
+}
+
+func normalizePreStructure(parent *html.Node) {
+	for c := parent.FirstChild; c != nil; {
+		next := c.NextSibling
+		if c.Type == html.ElementNode {
+			switch c.Data {
+			case "br":
+				parent.InsertBefore(&html.Node{Type: html.TextNode, Data: "\n"}, c)
+				parent.RemoveChild(c)
+				c = next
+				continue
+			case "p":
+				normalizePreStructure(c)
+				for inner := c.FirstChild; inner != nil; {
+					innerNext := inner.NextSibling
+					c.RemoveChild(inner)
+					parent.InsertBefore(inner, c)
+					inner = innerNext
+				}
+				if next != nil {
+					parent.InsertBefore(&html.Node{Type: html.TextNode, Data: "\n"}, c)
+				}
+				parent.RemoveChild(c)
+				c = next
+				continue
+			}
+			normalizePreStructure(c)
+		}
+		c = next
+	}
+}
+
+func collectPreTextNodes(node *html.Node, out *[]*html.Node) {
+	if node == nil {
+		return
+	}
+	if node.Type == html.TextNode {
+		*out = append(*out, node)
+		return
+	}
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		collectPreTextNodes(c, out)
+	}
+}
+
+func normalizeSinglePre(pre *html.Node) {
+	normalizePreStructure(pre)
+
+	var textNodes []*html.Node
+	collectPreTextNodes(pre, &textNodes)
+	if len(textNodes) == 0 {
+		return
+	}
+
+	var fullBuilder strings.Builder
+	for _, tn := range textNodes {
+		s := strings.ReplaceAll(tn.Data, "\r\n", "\n")
+		s = strings.ReplaceAll(s, "\r", "\n")
+		s = strings.ReplaceAll(s, "\t", "    ")
+		tn.Data = s
+		fullBuilder.WriteString(s)
+	}
+
+	full := fullBuilder.String()
+	if strings.TrimSpace(full) == "" {
+		return
+	}
+
+	n := len(full)
+	keep := make([]bool, n)
+	for i := range keep {
+		keep[i] = true
+	}
+
+	// Trim leading blank lines (spaces followed by '\n') while preserving indentation of the first content line.
+	start := 0
+	for start < n {
+		lineEnd := strings.IndexByte(full[start:], '\n')
+		if lineEnd < 0 {
+			break
+		}
+		line := full[start : start+lineEnd]
+		if strings.Trim(line, " \u00a0") == "" {
+			for i := start; i <= start+lineEnd; i++ {
+				keep[i] = false
+			}
+			start += lineEnd + 1
+			continue
+		}
+		break
+	}
+
+	// Trim trailing spaces and blank lines at the end of the <pre> block.
+	end := n
+	for end > start {
+		b := full[end-1]
+		if b == ' ' || b == '\n' {
+			keep[end-1] = false
+			end--
+			continue
+		}
+		break
+	}
+
+	// Compute common leading ASCII space indentation across all non-empty lines in [start, end).
+	minIndent := -1
+	pos := start
+	for pos < end {
+		relNL := strings.IndexByte(full[pos:end], '\n')
+		lineEnd := end
+		if relNL >= 0 {
+			lineEnd = pos + relNL
+		}
+		line := full[pos:lineEnd]
+		if strings.TrimSpace(line) != "" {
+			indent := 0
+			for indent < len(line) && line[indent] == ' ' {
+				indent++
+			}
+			if minIndent < 0 || indent < minIndent {
+				minIndent = indent
+			}
+		}
+		if relNL < 0 {
+			break
+		}
+		pos = lineEnd + 1
+	}
+
+	if minIndent > 0 {
+		pos = start
+		for pos < end {
+			relNL := strings.IndexByte(full[pos:end], '\n')
+			lineEnd := end
+			if relNL >= 0 {
+				lineEnd = pos + relNL
+			}
+			strip := 0
+			for strip < minIndent && pos+strip < lineEnd && full[pos+strip] == ' ' {
+				keep[pos+strip] = false
+				strip++
+			}
+			if relNL < 0 {
+				break
+			}
+			pos = lineEnd + 1
+		}
+	}
+
+	// Apply byte keep mask back onto original TextNodes without disturbing inline tags or IDs.
+	cursor := 0
+	for _, tn := range textNodes {
+		orig := tn.Data
+		var rebuilt strings.Builder
+		rebuilt.Grow(len(orig))
+		for i := 0; i < len(orig); i++ {
+			if keep[cursor+i] {
+				rebuilt.WriteByte(orig[i])
+			}
+		}
+		cursor += len(orig)
+		tn.Data = rebuilt.String()
+	}
 }
 
 func hasDescendantBlock(node *html.Node) bool {

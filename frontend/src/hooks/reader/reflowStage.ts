@@ -7,6 +7,7 @@ import { PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { withOpacity } from '@/lib/reader-ui';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
+import { enhanceCodeBlocks, handleCodeCopyClick } from './codeBlocks';
 import { bindImageZoomRoot } from './imageZoom';
 import { resolveDomRangeFromLocator } from './ttsSentences';
 import type { ReaderZoomImage } from './types';
@@ -178,6 +179,7 @@ export class ReflowReaderStage {
   }
 
   private handleLinkClick = (event: MouseEvent): void => {
+    if (handleCodeCopyClick(event)) return;
     const target = event.target as Element | null;
     const anchor = target?.closest('a[href], a[data-zr-href]');
     if (!anchor) return;
@@ -354,7 +356,7 @@ export class ReflowReaderStage {
         max-width: 100%;
       }
       .zr-chapter-body img,
-      .zr-chapter-body svg {
+      .zr-chapter-body svg:not(.zr-code-copy-icon) {
         max-height: ${isPaginated ? `${Math.max(120, contentH - 32)}px !important` : '82vh'};
         object-fit: contain;
         break-inside: avoid;
@@ -465,6 +467,7 @@ export class ReflowReaderStage {
 
     this.bookStyleEl.textContent = section.css || '';
     this.chapterBody.innerHTML = section.html || '';
+    enhanceCodeBlocks(this.chapterBody);
     this.prevChapterBtn.disabled = section.index <= 0;
     this.nextChapterBtn.disabled = section.index + 1 >= this.manifest.sections.length;
 

@@ -112,3 +112,41 @@ func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
 		t.Fatalf("second match UTF-16 bounds = [%d,%d), want [18,23)", matches[1].StartUTF16, matches[1].EndUTF16)
 	}
 }
+
+func TestNormalizePreBlocksDedentsAndPreservesInlineMarkup(t *testing.T) {
+	raw := `<html><body>
+<pre id="8ILEK">
+    <b id="8ILEL"># src/datagen -w 10 -d /mnt/data/dbt2-w10</b>
+    warehouses = 10
+      nested = true
+
+    Finished!
+
+</pre>
+<pre id="p2"><p>    line one</p><p>      line two<br/>    line three</p></pre>
+</body></html>`
+
+	payload, err := SanitizeAndIndexChapter(0, raw, SanitizeOptions{})
+	if err != nil {
+		t.Fatalf("SanitizeAndIndexChapter failed: %v", err)
+	}
+
+	wantBlock0 := "# src/datagen -w 10 -d /mnt/data/dbt2-w10\nwarehouses = 10\n  nested = true\n\nFinished!"
+	if len(payload.Blocks) != 2 {
+		t.Fatalf("expected 2 blocks, got %d: %#v", len(payload.Blocks), payload.Blocks)
+	}
+	if payload.Blocks[0].Text != wantBlock0 {
+		t.Fatalf("block 0 text =\n%q\nwant:\n%q", payload.Blocks[0].Text, wantBlock0)
+	}
+	if !strings.Contains(payload.Section.HTML, `<b id="8ILEL"># src/datagen -w 10 -d /mnt/data/dbt2-w10</b>`) {
+		t.Fatalf("inline bold tag/id lost in normalized <pre>: %s", payload.Section.HTML)
+	}
+	if payload.Section.Anchors["8ILEL"] != 0 {
+		t.Fatalf("anchor 8ILEL = %d, want 0", payload.Section.Anchors["8ILEL"])
+	}
+
+	wantBlock1 := "line one\n  line two\nline three"
+	if payload.Blocks[1].Text != wantBlock1 {
+		t.Fatalf("block 1 text =\n%q\nwant:\n%q", payload.Blocks[1].Text, wantBlock1)
+	}
+}

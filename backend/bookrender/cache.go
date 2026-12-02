@@ -15,7 +15,7 @@ import (
 
 const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
-	cacheSchemaVersion               = "v1"
+	cacheSchemaVersion               = "v2"
 )
 
 type diskCache struct {

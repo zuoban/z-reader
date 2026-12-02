@@ -637,6 +637,12 @@ test.describe('reader happy path', () => {
       const maxVisibleRight = Math.max(...visibleBlocks.map((b) => b.right));
       const minNextColumnLeft = Math.min(...nextColumnBlocks.map((b) => b.left));
 
+      const codeCard = shadow.querySelector('.zr-code-card') as HTMLElement | null;
+      const codeLang = codeCard?.querySelector('.zr-code-lang')?.textContent?.trim() ?? null;
+      const codeCopyBtn = codeCard?.querySelector('button.zr-code-copy') as HTMLButtonElement | null;
+      const kwCount = codeCard?.querySelectorAll('.zr-tok-kw').length ?? 0;
+      const cmtCount = codeCard?.querySelectorAll('.zr-tok-cmt').length ?? 0;
+
       return {
         paddingLeft: bodyStyle.paddingLeft,
         paddingRight: bodyStyle.paddingRight,
@@ -647,6 +653,12 @@ test.describe('reader happy path', () => {
         leftClipPx: frameRect.left - minVisibleLeft,
         rightOverflowPx: maxVisibleRight - frameRect.right,
         nextColumnGapPx: minNextColumnLeft - frameRect.right,
+        hasCodeCard: Boolean(codeCard),
+        codeShort: codeCard?.dataset.zrCodeShort ?? null,
+        codeLang,
+        hasCopyButton: Boolean(codeCopyBtn),
+        kwCount,
+        cmtCount,
       };
     });
 
@@ -659,5 +671,48 @@ test.describe('reader happy path', () => {
     expect(geometry.rightOverflowPx).toBeLessThanOrEqual(1);
     // Next page column must sit cleanly past the frame's right clip boundary (in the gap).
     expect(geometry.nextColumnGapPx).toBeGreaterThanOrEqual(24);
+    // Code block is enhanced with GitHub/VitePress card, detected JAVA header, and syntax tokens.
+    expect(geometry.hasCodeCard).toBe(true);
+    expect(geometry.codeShort).toBe('true');
+    expect(geometry.codeLang).toBe('JAVA');
+    expect(geometry.hasCopyButton).toBe(true);
+    expect(geometry.kwCount).toBeGreaterThan(0);
+    expect(geometry.cmtCount).toBeGreaterThan(0);
+
+    // Clicking the code copy button must copy code without turning the page.
+    const pageBeforeCopy = await page.locator('[data-zr-reader="reflow"]').evaluate((el) => {
+      const handle = (el as HTMLElement & { __zrHandle?: { renderer?: { page?: number } } })
+        .__zrHandle;
+      return handle?.renderer?.page ?? 0;
+    });
+    const copiedState = await page.locator('[data-zr-reader="reflow"]').evaluate(async (el) => {
+      let copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text: string) => {
+            copiedText = text;
+          },
+        },
+        configurable: true,
+      });
+      const copyBtn = el.shadowRoot!.querySelector('button.zr-code-copy') as HTMLButtonElement;
+      copyBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return {
+        copiedText,
+        copiedAttr: copyBtn.dataset.copied ?? null,
+        labelText: copyBtn.textContent?.trim() ?? '',
+      };
+    });
+    const pageAfterCopy = await page.locator('[data-zr-reader="reflow"]').evaluate((el) => {
+      const handle = (el as HTMLElement & { __zrHandle?: { renderer?: { page?: number } } })
+        .__zrHandle;
+      return handle?.renderer?.page ?? 0;
+    });
+
+    expect(copiedState.copiedText).toContain('public interface IDriver');
+    expect(copiedState.copiedAttr).toBe('true');
+    expect(copiedState.labelText).toContain('已复制');
+    expect(pageAfterCopy).toBe(pageBeforeCopy);
   });
 });

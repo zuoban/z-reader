@@ -68,6 +68,113 @@ const BUNDLED_FONT_FAMILIES: Record<ReaderFontFamily, readonly string[]> = {
   humanist: [],
 };
 
+const CODE_FONT_STACK =
+  '"JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace';
+
+interface CodeBlockPalette {
+  bg: string;
+  headerBg: string;
+  border: string;
+  inlineBg: string;
+  inlineBorder: string;
+  langColor: string;
+  copyColor: string;
+  copyHoverBg: string;
+  copyHoverColor: string;
+  copiedColor: string;
+  tokKw: string;
+  tokStr: string;
+  tokCmt: string;
+  tokNum: string;
+  tokFn: string;
+  tokType: string;
+  tokProp: string;
+  tokMeta: string;
+}
+
+const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
+  light: {
+    bg: "#f2f0ea",
+    headerBg: "#eae7df",
+    border: "#dfdcd3",
+    inlineBg: "#eeece6",
+    inlineBorder: "#e1ded6",
+    langColor: "#6b665d",
+    copyColor: "#635e56",
+    copyHoverBg: "rgba(28, 27, 25, 0.065)",
+    copyHoverColor: "#1c1b19",
+    copiedColor: "#1f6f43",
+    tokKw: "#b53830",
+    tokStr: "#1e663b",
+    tokCmt: "#767066",
+    tokNum: "#0c569c",
+    tokFn: "#683ea8",
+    tokType: "#9a4d12",
+    tokProp: "#0f5c78",
+    tokMeta: "#8e4934",
+  },
+  sepia: {
+    bg: "#ebe0c9",
+    headerBg: "#e3d5b9",
+    border: "#d4c09b",
+    inlineBg: "#e8dcc3",
+    inlineBorder: "#d5c29f",
+    langColor: "#6b553f",
+    copyColor: "#5c4835",
+    copyHoverBg: "rgba(63, 49, 36, 0.075)",
+    copyHoverColor: "#3f3124",
+    copiedColor: "#2c6b3f",
+    tokKw: "#9e3324",
+    tokStr: "#2f6237",
+    tokCmt: "#7d6a54",
+    tokNum: "#23527c",
+    tokFn: "#67417e",
+    tokType: "#8c4a12",
+    tokProp: "#1d5a68",
+    tokMeta: "#7a4e2a",
+  },
+  green: {
+    bg: "#dce6d6",
+    headerBg: "#d2dfcb",
+    border: "#becfba",
+    inlineBg: "#d9e4d3",
+    inlineBorder: "#c1d1bc",
+    langColor: "#45594c",
+    copyColor: "#384b3f",
+    copyHoverBg: "rgba(31, 46, 37, 0.075)",
+    copyHoverColor: "#1f2e25",
+    copiedColor: "#20633b",
+    tokKw: "#9c3430",
+    tokStr: "#22613b",
+    tokCmt: "#596e60",
+    tokNum: "#1b5280",
+    tokFn: "#5e3f87",
+    tokType: "#874c15",
+    tokProp: "#175969",
+    tokMeta: "#3d6349",
+  },
+  dark: {
+    bg: "#1c1c1a",
+    headerBg: "#232320",
+    border: "#2f2f2b",
+    inlineBg: "#232320",
+    inlineBorder: "#343430",
+    langColor: "#9a9891",
+    copyColor: "#a8a69e",
+    copyHoverBg: "rgba(237, 237, 235, 0.08)",
+    copyHoverColor: "#ededeb",
+    copiedColor: "#7fd49b",
+    tokKw: "#f48a7a",
+    tokStr: "#8fd19e",
+    tokCmt: "#8b8980",
+    tokNum: "#7ec0f8",
+    tokFn: "#cfa6f8",
+    tokType: "#f0b975",
+    tokProp: "#7ed0db",
+    tokMeta: "#e4a186",
+  },
+};
+
 export const DEFAULT_READER_THEME: ReaderTheme = {
   preset: "light",
   fontFamily: "editorial",
@@ -227,14 +334,14 @@ export function useReaderTheme() {
 
     const selectionBg = withOpacity(preset.link, isDark ? 0.35 : 0.2);
     const selectionColor = isDark ? "#ffffff" : "inherit";
-    const codeBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.05)";
+    const codePalette = CODE_PALETTES[theme.preset];
 
     const indentStyle = theme.chineseIndent
       ? `
         p {
           text-indent: 2em !important;
         }
-        p[align="center"], p.center, p.title, p.subtitle, blockquote p, p.author, p.epigraph {
+        p[align="center"], p.center, p.title, p.subtitle, blockquote p, p.author, p.epigraph, .zr-code-card p, pre p {
           text-indent: 0 !important;
         }
       `
@@ -246,6 +353,11 @@ export function useReaderTheme() {
           text-spacing: trim-adjacent !important;
           font-variant-east-asian: proportional-width !important;
           text-justify: inter-ideograph !important;
+        }
+        pre, pre *, code, kbd, samp, .zr-code-header, .zr-code-header * {
+          text-spacing: normal !important;
+          font-variant-east-asian: normal !important;
+          text-justify: auto !important;
         }
       `
       : "";
@@ -283,12 +395,16 @@ export function useReaderTheme() {
     const preWrapRules =
       theme.flow === "paginated"
         ? `
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        overflow-x: hidden;
+        white-space: pre-wrap !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        overflow-x: hidden !important;
       `
         : `
-        overflow-x: auto;
+        white-space: pre !important;
+        overflow-wrap: normal !important;
+        word-break: normal !important;
+        overflow-x: auto !important;
       `;
 
     return `
@@ -472,34 +588,141 @@ export function useReaderTheme() {
         background: ${selectionBg} !important;
         color: ${selectionColor} !important;
       }
-      code, kbd, samp {
-        background: ${codeBg};
-        border: 1px solid ${withOpacity(preset.fg, isDark ? 0.12 : 0.07)};
-        padding: 0.15em 0.4em;
-        border-radius: 0.35rem;
-        font-size: 0.92em;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      :not(pre) > code, kbd, samp {
+        background: ${codePalette.inlineBg};
+        border: 1px solid ${codePalette.inlineBorder};
+        padding: 0.12em 0.38em;
+        border-radius: 0.32rem;
+        font-size: 0.88em;
+        font-family: ${CODE_FONT_STACK};
       }
-      pre {
-        background: ${codeBg};
-        padding: 0.85em 1em !important;
-        border-radius: 0.65rem;
-        line-height: 1.6;
-        max-width: 100%;
+      .zr-code-card {
+        margin: 1.15em 0 !important;
+        padding: 0 !important;
+        border-radius: 0.6rem;
+        border: 1px solid ${codePalette.border};
+        background: ${codePalette.bg};
         box-sizing: border-box;
-        ${preWrapRules}
-        margin: 1.1em 0 !important;
-        border: 1px solid ${withOpacity(preset.fg, isDark ? 0.1 : 0.06)};
+        max-width: 100%;
+        box-decoration-break: clone;
+        -webkit-box-decoration-break: clone;
+      }
+      .zr-code-card[data-zr-code-short="true"] {
         break-inside: avoid;
         page-break-inside: avoid;
       }
-      pre code {
-        background: transparent;
-        border: 0;
-        padding: 0;
-        border-radius: 0;
-        font-size: 0.9em;
+      .zr-code-card[data-zr-code-short="false"] {
+        break-inside: auto;
+        page-break-inside: auto;
       }
+      .zr-code-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.38rem 0.85rem;
+        background: ${codePalette.headerBg};
+        border-bottom: 1px solid ${codePalette.border};
+        border-top-left-radius: calc(0.6rem - 1px);
+        border-top-right-radius: calc(0.6rem - 1px);
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif !important;
+        font-size: 0.72rem !important;
+        line-height: 1.2 !important;
+        user-select: none;
+        -webkit-user-select: none;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      .zr-code-lang {
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: ${codePalette.langColor};
+      }
+      .zr-code-copy {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        padding: 0.2rem 0.48rem;
+        margin: -0.15rem -0.25rem -0.15rem 0;
+        border: 0;
+        border-radius: 0.35rem;
+        background: transparent;
+        color: ${codePalette.copyColor};
+        font: inherit;
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+      .zr-code-copy:hover {
+        background: ${codePalette.copyHoverBg};
+        color: ${codePalette.copyHoverColor};
+      }
+      .zr-code-copy:focus-visible {
+        outline: 2px solid ${preset.link};
+        outline-offset: 1px;
+      }
+      .zr-code-copy[data-copied="true"] {
+        color: ${codePalette.copiedColor};
+      }
+      .zr-code-copy-icon {
+        width: 13px !important;
+        height: 13px !important;
+        flex-shrink: 0;
+        display: block;
+      }
+      pre {
+        background: ${codePalette.bg} !important;
+        color: ${preset.fg} !important;
+        margin: 1.15em 0 !important;
+        padding: 0.85rem 1rem !important;
+        border: 1px solid ${codePalette.border} !important;
+        border-radius: 0.6rem !important;
+        font-family: ${CODE_FONT_STACK} !important;
+        font-size: 0.85em !important;
+        line-height: 1.62 !important;
+        letter-spacing: 0 !important;
+        text-align: left !important;
+        text-indent: 0 !important;
+        hyphens: none !important;
+        tab-size: 4;
+        font-variant-ligatures: none;
+        max-width: 100%;
+        box-sizing: border-box;
+        ${preWrapRules}
+      }
+      .zr-code-card > pre {
+        margin: 0 !important;
+        border: 0 !important;
+        border-radius: 0 0 calc(0.6rem - 1px) calc(0.6rem - 1px) !important;
+        background: transparent !important;
+      }
+      pre code {
+        background: transparent !important;
+        border: 0 !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        font-size: 1em !important;
+        font-family: inherit !important;
+        color: inherit !important;
+      }
+      pre p {
+        margin: 0 !important;
+        text-indent: 0 !important;
+        text-align: left !important;
+        line-height: inherit !important;
+      }
+      pre b, pre strong {
+        font-weight: 600;
+      }
+      .zr-tok-kw { color: ${codePalette.tokKw}; }
+      .zr-tok-str { color: ${codePalette.tokStr}; }
+      .zr-tok-cmt { color: ${codePalette.tokCmt}; font-style: italic; }
+      .zr-tok-num { color: ${codePalette.tokNum}; }
+      .zr-tok-fn { color: ${codePalette.tokFn}; }
+      .zr-tok-type { color: ${codePalette.tokType}; }
+      .zr-tok-prop { color: ${codePalette.tokProp}; }
+      .zr-tok-meta { color: ${codePalette.tokMeta}; font-weight: 600; }
       ${indentStyle}
       ${punctuationStyle}
     `;

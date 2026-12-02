@@ -236,4 +236,35 @@ describe('reader font stylesheets', () => {
     expect(css).toContain('mark {');
     expect(css).toContain('tbody tr:nth-child(even)');
   });
+
+  it('generates themed code card, syntax token, and flow-specific pre wrapping styles', () => {
+    localStorage.setItem(
+      'z-reader-theme',
+      JSON.stringify({ preset: 'sepia', flow: 'paginated' }),
+    );
+    const paginatedHook = renderHook(() => useReaderTheme());
+    const paginatedCss = paginatedHook.result.current.getStylesheet();
+
+    expect(paginatedCss).toContain('.zr-code-card {');
+    expect(paginatedCss).toContain('.zr-code-card[data-zr-code-short="true"]');
+    expect(paginatedCss).toContain('.zr-code-card[data-zr-code-short="false"]');
+    expect(paginatedCss).toContain('background: #ebe0c9;');
+    expect(paginatedCss).toContain('.zr-tok-kw { color: #9e3324; }');
+    expect(paginatedCss).toContain('white-space: pre-wrap !important;');
+    expect(paginatedCss).toContain('overflow-x: hidden !important;');
+    paginatedHook.unmount();
+
+    localStorage.setItem(
+      'z-reader-theme',
+      JSON.stringify({ preset: 'dark', flow: 'scrolled' }),
+    );
+    const scrolledHook = renderHook(() => useReaderTheme());
+    const scrolledCss = scrolledHook.result.current.getStylesheet();
+
+    expect(scrolledCss).toContain('background: #1c1c1a;');
+    expect(scrolledCss).toContain('.zr-tok-kw { color: #f48a7a; }');
+    expect(scrolledCss).toContain('white-space: pre !important;');
+    expect(scrolledCss).toContain('overflow-x: auto !important;');
+    scrolledHook.unmount();
+  });
 });

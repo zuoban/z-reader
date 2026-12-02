@@ -32,6 +32,7 @@ const env = {
   UPLOAD_DIR: path.join(temp, 'uploads'),
   RENDER_CACHE_DIR: path.join(temp, 'render-cache'),
   BACKUP_INTERVAL_HOURS: '0',
+  METRICS_ENABLED: 'true',
   ALLOWED_ORIGINS: baseURL,
   GIN_MODE: 'release',
 };

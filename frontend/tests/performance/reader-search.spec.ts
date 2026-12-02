@@ -4,6 +4,7 @@ import { test, uploadBook } from './library';
 
 const pageCount = 320;
 const missingQuery = 'z-reader benchmark phrase absent from all pages';
+const searchConcurrency = 4;
 
 function longPdf(variant: string): Buffer {
   const catalog = 1;
@@ -140,3 +141,163 @@ test('measures first PDF page and next-page latency during full-book search', as
     contentType: 'application/json',
   });
 });
+
+async function completedSearches(backendURL: string) {
+  const response = await fetch(new URL('/metrics', backendURL));
+  expect(response.ok).toBeTruthy();
+  const metrics = await response.text();
+  const entry = metrics.match(
+    /^z_reader_http_requests_total\{method="GET",path="\/api\/books\/:id\/content-search",status="200"\} (\d+)$/m,
+  );
+  return Number(entry?.[1] ?? 0);
+}
+
+async function beginColdSearch(url: URL, cookie: string, signal: AbortSignal) {
+  const response = await fetch(url, { headers: { cookie }, signal });
+  expect(response.status).toBe(200);
+  if (!response.body) throw new Error('PDF search stream is missing');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  async function nextLine() {
+    while (!pending.includes('\n')) {
+      const { done, value } = await reader.read();
+      if (done) return null;
+      pending += decoder.decode(value, { stream: true });
+    }
+    const newline = pending.indexOf('\n');
+    const line = pending.slice(0, newline);
+    pending = pending.slice(newline + 1);
+    return JSON.parse(line);
+  }
+
+  const first = await nextLine();
+  expect(first).toMatchObject({ type: 'progress', progress: 1 / pageCount });
+  const completion = (async () => {
+    try {
+      let event = await nextLine();
+      while (event && event.type !== 'done') event = await nextLine();
+      return { event, endedAt: performance.now(), aborted: false };
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return { event: null, endedAt: performance.now(), aborted: true };
+    }
+  })();
+  void completion.catch(() => {});
+  return { completion };
+}
+
+for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
+  test(`measures a cold PDF page jump with ${scenario} search load`, async ({
+    page, context,
+  }, testInfo) => {
+    const backendURL = process.env.NEXT_SERVER_API_URL!;
+    const variant = `${scenario}-${testInfo.repeatEachIndex}`;
+    const bookID = await uploadBook(context.request, `cold-jump-${variant}.pdf`,
+      'application/pdf', longPdf(`jump-${variant}`));
+    const targetPage = Math.round((pageCount - 1) / 2);
+    const imagePath = `/api/books/${bookID}/pages/${targetPage}/image`;
+    const targetImage = `[data-page-index="${targetPage}"] img[data-loaded="true"]`;
+    const imageRequests: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === imagePath) imageRequests.push(request.url());
+    });
+
+    await page.goto(`/read/${bookID}`);
+    await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeVisible();
+    const expand = page.getByRole('button', { name: '展开操作栏' });
+    if (await expand.isVisible()) await expand.click();
+    await page.getByRole('button', { name: '目录', exact: true }).first().click();
+    const jump = page.getByRole('button', { name: '跳转到 50%', exact: true });
+    await expect(jump).toBeVisible();
+
+    const searchURLs: URL[] = [];
+    if (scenario !== 'idle') {
+      for (let index = 0; index < searchConcurrency; index += 1) {
+        const name = `cold-search-${variant}-${index}`;
+        const id = await uploadBook(context.request, `${name}.pdf`,
+          'application/pdf', longPdf(name));
+        const manifest = await context.request.get(`/api/books/${id}/manifest`);
+        expect(manifest.ok()).toBeTruthy();
+        const url = new URL(`/api/books/${id}/content-search`, backendURL);
+        url.searchParams.set('q', missingQuery);
+        searchURLs.push(url);
+      }
+    }
+
+    await page.evaluate(selector => {
+      const observer = new MutationObserver(() => {
+        const image = document.querySelector<HTMLImageElement>(selector);
+        if (!image?.naturalWidth) return;
+        performance.mark('cold-page-loaded');
+        observer.disconnect();
+      });
+      observer.observe(document.querySelector('#main-content')!, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['data-loaded'],
+      });
+    }, targetImage);
+    const cookie = (await context.cookies()).map(({ name, value }) => `${name}=${value}`).join('; ');
+    const completedBefore = await completedSearches(backendURL);
+    const controller = new AbortController();
+    try {
+      const searches = await Promise.all(searchURLs.map(url =>
+        beginColdSearch(url, cookie, controller.signal)));
+      expect(imageRequests).toHaveLength(0);
+      const imageRequest = page.waitForRequest(request =>
+        new URL(request.url()).pathname === imagePath);
+      const jumpStartedAt = performance.now();
+      await jump.evaluate(button => {
+        performance.mark('cold-page-jump');
+        (button as HTMLButtonElement).click();
+      });
+      await imageRequest;
+
+      let cancelToHandlersFinishedMs: number | undefined;
+      if (scenario === 'cancel') {
+        expect(await completedSearches(backendURL)).toBe(completedBefore);
+        const canceledAt = performance.now();
+        controller.abort();
+        await expect.poll(() => completedSearches(backendURL), {
+          intervals: [20, 50, 100],
+        }).toBe(completedBefore + searchConcurrency);
+        cancelToHandlersFinishedMs = Math.round(performance.now() - canceledAt);
+      }
+
+      await expect(page.locator(targetImage)).toBeVisible();
+      const timings = await page.evaluate(path => {
+        const start = performance.getEntriesByName('cold-page-jump')[0].startTime;
+        const end = performance.getEntriesByName('cold-page-loaded')[0].startTime;
+        const resource = performance.getEntriesByType('resource').find(
+          entry => new URL(entry.name).pathname === path,
+        ) as PerformanceResourceTiming | undefined;
+        if (!resource?.transferSize) throw new Error('Target page was not loaded from the network');
+        return {
+          pageReadyMs: Math.round(end - start),
+          imageFirstByteMs: Math.round(resource.responseStart - resource.requestStart),
+        };
+      }, imagePath);
+      const results = await Promise.all(searches.map(search => search.completion));
+      for (const result of results) {
+        expect(result.endedAt).toBeGreaterThan(jumpStartedAt);
+        if (scenario === 'cancel') {
+          expect(result.aborted).toBe(true);
+        } else {
+          expect(result.event).toMatchObject({ type: 'done', total: 0 });
+          expect(result.event.skipped_sections ?? 0).toBe(0);
+        }
+      }
+      expect(imageRequests).toHaveLength(1);
+      const measurement = {
+        scenario, searches: searches.length, targetPage: targetPage + 1, ...timings,
+        cancelToHandlersFinishedMs,
+      };
+      console.log('[PDF cold jump]', measurement);
+      await testInfo.attach('pdf-cold-jump', {
+        body: JSON.stringify(measurement),
+        contentType: 'application/json',
+      });
+    } finally {
+      controller.abort();
+    }
+  });
+}

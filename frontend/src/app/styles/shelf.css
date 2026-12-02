@@ -214,42 +214,47 @@
     box-shadow: var(--paper-shadow-control);
   }
 
-  .shelf-book-row {
-    --book-card-edge: color-mix(in srgb, var(--foreground) 9%, transparent);
+  .shelf-book-ledger {
+    border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
     background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--book-card-edge), var(--paper-shadow-card);
+    box-shadow: var(--paper-shadow-panel);
+    overflow: hidden;
+  }
+
+  .shelf-book-ledger-head {
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface-subtle) 78%, var(--card));
+  }
+
+  .shelf-book-ledger-list > :not(:last-child) {
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  }
+
+  .shelf-book-ledger-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 6.75rem 9.75rem;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  .shelf-book-row {
+    background: transparent;
     transition:
-      transform var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-base) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .shelf-book-row:not([data-deleting="true"]):hover {
-      --book-card-edge: color-mix(in srgb, var(--primary) 26%, var(--border));
-      box-shadow: inset 0 0 0 1px var(--book-card-edge), var(--paper-shadow-card-hover);
-    }
-  }
-
-  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .shelf-book-row:not([data-deleting="true"]):hover {
-      transform: translateY(-1px);
+      background: color-mix(in srgb, var(--secondary) 55%, var(--card));
     }
   }
 
   .shelf-book-row[data-selected='true'] {
     --muted-foreground: var(--subtle-foreground);
     background: var(--shelf-surface-selected);
-    outline: 2px solid var(--primary);
-    outline-offset: -1px;
-  }
-
-  .shelf-book-row[data-selected='true'] .shelf-book-selection {
-    background: var(--primary);
-    border-color: var(--primary);
-    color: var(--primary-foreground);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 38%, transparent);
   }
 
   .shelf-book-row[data-deleting='true'] {
@@ -257,11 +262,53 @@
     pointer-events: none;
   }
 
+  .shelf-book-row-main {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "cover identity identity"
+      "cover category format"
+      "cover progress progress";
+    column-gap: 0.625rem;
+    row-gap: 0.25rem;
+    align-items: center;
+  }
+
+  @media (min-width: 48rem) {
+    .shelf-book-row-main {
+      grid-template-columns: auto minmax(0, 1fr) 6.75rem 9.75rem;
+      grid-template-areas:
+        "cover identity category progress"
+        "cover identity format   progress";
+      column-gap: 1rem;
+      row-gap: 0.1875rem;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .shelf-book-ledger-grid {
+      grid-template-columns: minmax(0, 1fr) 7.5rem 8rem 11.5rem;
+      gap: 1.5rem;
+    }
+
+    .shelf-book-row-main {
+      grid-template-columns: auto minmax(0, 1fr) 7.5rem 8rem 11.5rem;
+      grid-template-areas: "cover identity category format progress";
+      column-gap: 1.5rem;
+      row-gap: 0;
+    }
+  }
+
   .shelf-book-row-cover {
     position: relative;
     overflow: hidden;
-    border-radius: var(--radius-lg);
+    border-radius: 0.4375rem;
     background: var(--shelf-card-media);
+    box-shadow: 0 2px 6px -2px var(--paper-shadow);
+  }
+
+  .shelf-book-row-cover.book-cover-spine::before {
+    width: 6px;
   }
 
   .shelf-book-row-cover::after {
@@ -272,6 +319,16 @@
     border-radius: inherit;
     box-shadow: inset 0 0 0 1px rgb(24 23 20 / 11%);
     pointer-events: none;
+  }
+
+  .dark .shelf-book-row-cover::after {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+  }
+
+  .book-cover-fallback[data-compact="true"]::after {
+    inset: 3px 3px 3px 6px;
+    border-radius: 1px 3px 3px 1px;
+    box-shadow: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -457,13 +514,15 @@
     }
   }
 
-  /* Details (100px) + actions (44px) match SHELF_CARD_BODY_HEIGHT_PX. */
+  /* Details (136px) + actions (44px) match SHELF_CARD_BODY_HEIGHT_PX. */
   .shelf-book-details {
-    @apply flex h-25 w-full flex-col justify-between px-3 pt-2 pb-1;
+    @apply flex w-full flex-col justify-between px-3.5 pt-3 pb-2.5;
+    height: 8.5rem;
   }
 
   .shelf-book-actions {
-    @apply flex h-11 items-center justify-between gap-1 rounded-b-2xl border-t border-border/55 px-2 pb-1;
+    @apply flex h-11 items-center justify-between gap-1 rounded-b-2xl border-t border-border/55 px-2;
+    background: color-mix(in srgb, var(--surface-subtle) 42%, var(--card));
   }
 
   .shelf-book-action {

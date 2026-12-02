@@ -313,6 +313,7 @@
 
 @media (prefers-contrast: more) {
   .shelf-book-card,
+  .shelf-book-ledger,
   .paper-panel,
   .app-dialog-shell,
   .upload-action-surface {

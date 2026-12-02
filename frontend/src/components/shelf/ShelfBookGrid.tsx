@@ -142,12 +142,29 @@ export function ShelfBookGrid({
           }
         />
       ) : viewMode === 'list' ? (
-        <div data-shelf-grid="list" className="relative z-0 space-y-2.5">
-          {filteredBooks.map((book, index) => (
-            <div key={getBookItemKey(book)} className="min-w-0">
-              {renderBookCard(book, index)}
+        <div data-shelf-grid="list" className="shelf-book-ledger relative z-0">
+          <div
+            aria-hidden="true"
+            className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-2 text-[11px] font-medium text-muted-foreground md:flex"
+          >
+            <div className="shelf-book-ledger-grid min-w-0 flex-1">
+              <span>书籍</span>
+              <span>
+                <span className="lg:hidden">分类 / 规格</span>
+                <span className="hidden lg:inline">分类</span>
+              </span>
+              <span className="hidden lg:block">格式 / 大小</span>
+              <span>阅读进度</span>
             </div>
-          ))}
+            <span className="w-8 shrink-0" />
+          </div>
+          <div className="shelf-book-ledger-list">
+            {filteredBooks.map((book, index) => (
+              <div key={getBookItemKey(book)} className="min-w-0">
+                {renderBookCard(book, index)}
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="relative z-0">

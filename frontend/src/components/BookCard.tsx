@@ -86,6 +86,7 @@ interface BookCoverFaceProps {
   bookId: string;
   formatLabel: string;
   priority?: boolean;
+  compact?: boolean;
 }
 
 // Pair each cloth color with the same warm paper lettering in both themes.
@@ -100,6 +101,7 @@ function BookCoverFace({
   bookId,
   formatLabel,
   priority = false,
+  compact = false,
 }: BookCoverFaceProps) {
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
 
@@ -127,6 +129,21 @@ function BookCoverFace({
     hash = Math.imul(31, hash) + bookId.charCodeAt(i);
   }
   const coverColor = fallbackCoverColors[(hash >>> 0) % fallbackCoverColors.length];
+
+  if (compact) {
+    return (
+      <div
+        aria-hidden="true"
+        data-compact="true"
+        className="book-cover-fallback shelf-book-cover-media relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
+        style={{ '--cover-color': coverColor } as CSSProperties}
+      >
+        <p className="line-clamp-3 [overflow-wrap:anywhere] font-heading text-[10px] font-medium leading-tight">
+          {titleLabel}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -270,56 +287,13 @@ export const BookCard = memo(function BookCard({
     />
   );
 
-  const progressMeta = (
-    <p
-      className={cn(
-        'flex min-w-0 items-center gap-1',
-        isListLayout ? 'shrink-0' : 'max-w-[65%]'
-      )}
-      title={progressMetaLabel}
-    >
-      {progressValue === 100 && (
-        <Check
-          aria-hidden="true"
-          className="size-3 shrink-0 text-primary"
-          strokeWidth={2.2}
-        />
-      )}
-      {progressStatus && <span className="min-w-0 truncate">{progressStatus}</span>}
-      {progressValue > 0 && (
-        <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-primary">
-          {progressDisplay}
-        </span>
-      )}
-    </p>
-  );
-
-  const progressBar = (
-    <div
-      className={cn(
-        'h-[3px] overflow-hidden rounded-full bg-border/80',
-        isListLayout && 'w-full sm:max-w-xs'
-      )}
-      aria-hidden="true"
-      data-book-progress=""
-    >
-      <div
-        className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary to-primary/80 transition-transform duration-300 motion-reduce:transition-none"
-        style={{ transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})` }}
-      />
-    </div>
-  );
-
-  const listActionClass =
-    'hidden h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/75 px-3.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed sm:inline-flex';
-
   const actionButton = selectionMode ? (
     <button
       type="button"
       disabled={isDeleting}
       onClick={handleSelectionToggle}
       aria-pressed={selected}
-      className={isListLayout ? listActionClass : 'shelf-book-action'}
+      className="shelf-book-action"
     >
       <Check
         aria-hidden="true"
@@ -338,7 +312,7 @@ export const BookCard = memo(function BookCard({
       aria-busy={isDeleting || undefined}
       onClick={handleRead}
       aria-label={isDeleting ? `正在删除：${titleLabel}` : `${readActionLabel}：${titleLabel}`}
-      className={isListLayout ? listActionClass : 'shelf-book-action'}
+      className="shelf-book-action"
     >
       {isDeleting ? (
         <Loader2
@@ -368,15 +342,18 @@ export const BookCard = memo(function BookCard({
         void handleReparse();
       }}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
-      triggerClassName="size-11 sm:size-9"
+      triggerClassName={isListLayout ? 'size-10 sm:size-8' : 'size-11 sm:size-9'}
     />
   );
+
+  const hasAuthor = Boolean(book.author?.trim());
+  const hasCategory = Boolean(book.category?.trim());
 
   return (
     <div className="flex h-full w-full items-stretch" ref={coverRef}>
       {isListLayout ? (
         <article
-          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 p-3 sm:gap-4 sm:p-3.5"
+          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4"
           data-selected={selected}
           data-deleting={isDeleting || undefined}
           aria-busy={isDeleting || isReparsing || undefined}
@@ -389,44 +366,56 @@ export const BookCard = memo(function BookCard({
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}
             aria-pressed={selectionMode ? selected : undefined}
-            className="group/card flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed sm:gap-4"
+            className="shelf-book-row-main group/card min-w-0 flex-1 cursor-pointer rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
           >
-            <div className="shelf-book-row-cover book-cover-spine h-[84px] w-[60px] shrink-0">
-              <BookCoverFace
-                coverUrl={coverUrl}
-                titleLabel={titleLabel}
-                bookId={book.id}
-                formatLabel={formatLabel}
-                priority={index < SHELF_COVER_PRIORITY_COUNT}
-              />
+            <div
+              className="flex shrink-0 items-center gap-2.5 pr-0.5"
+              style={{ gridArea: 'cover' }}
+            >
               {selectionMode && (
-                <div className="shelf-book-selection" aria-hidden="true">
-                  {selected && <Check className="h-4 w-4" strokeWidth={1.75} />}
-                </div>
-              )}
-              {!selectionMode && progressValue > 0 && progressValue < 100 && (
-                <span aria-hidden="true" className="shelf-book-ribbon" />
-              )}
-              {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
                 <span
                   aria-hidden="true"
-                  data-finished-badge="true"
-                  className="absolute left-1.5 top-1.5 z-10 inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                  data-list-checkbox="true"
+                  className={cn(
+                    'grid h-4 w-4 shrink-0 place-items-center rounded-sm border transition-colors',
+                    selected
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-input bg-card text-transparent group-hover/card:border-primary/40'
+                  )}
                 >
-                  <Check className="h-3 w-3" strokeWidth={2.5} />
+                  <Check className="size-3" strokeWidth={2.5} />
                 </span>
               )}
+              <div className="shelf-book-row-cover book-cover-spine h-16 w-11 shrink-0">
+                <BookCoverFace
+                  coverUrl={coverUrl}
+                  titleLabel={titleLabel}
+                  bookId={book.id}
+                  formatLabel={formatLabel}
+                  priority={index < SHELF_COVER_PRIORITY_COUNT}
+                  compact
+                />
+                {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
+                  <span
+                    aria-hidden="true"
+                    data-finished-badge="true"
+                    className="absolute left-1 top-1 z-10 inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <div className="flex min-w-0 items-baseline gap-2">
+            <div className="min-w-0" style={{ gridArea: 'identity' }}>
+              <div className="flex min-w-0 items-center gap-2">
                 <h2
-                  className="min-w-0 flex-1 truncate font-sans text-[15px] font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary"
+                  className="truncate font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
                   title={titleLabel}
                 >
                   {highlightedTitle}
                 </h2>
-                {book.processing_state === 'pending' ? (
+                {book.processing_state === 'pending' && (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                     <Loader2
                       className="h-3 w-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
@@ -435,45 +424,103 @@ export const BookCard = memo(function BookCard({
                     />
                     <span>生成封面</span>
                   </span>
-                ) : (
-                  <span className="hidden shrink-0 rounded bg-secondary/85 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:inline-block">
-                    {formatLabel}
-                  </span>
                 )}
               </div>
-
               <p
-                className="truncate text-xs leading-4 text-muted-foreground"
+                className={cn(
+                  'mt-0.5 truncate text-xs leading-4',
+                  hasAuthor ? 'text-subtle-foreground' : 'text-muted-foreground'
+                )}
                 title={authorLabel}
               >
                 {highlightedAuthor}
               </p>
+            </div>
 
-              <div className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground sm:justify-start sm:gap-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    className="inline-block max-w-[140px] truncate rounded bg-secondary/90 px-1.5 py-0.5 text-[11px] font-medium leading-3 text-subtle-foreground"
-                    title={categoryLabel}
-                  >
-                    {categoryLabel}
-                  </span>
-                  {sizeLabel && (
-                    <span className="hidden font-mono text-[11px] tabular-nums text-muted-foreground/80 sm:inline">
-                      {sizeLabel}
-                    </span>
+            <div className="flex min-w-0 items-center" style={{ gridArea: 'category' }}>
+              <span
+                data-categorized={hasCategory ? 'true' : 'false'}
+                className={cn(
+                  'inline-flex max-w-full truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-4',
+                  hasCategory
+                    ? 'border-primary/20 bg-accent/70 text-accent-foreground'
+                    : 'border-border/80 bg-surface-subtle/80 text-muted-foreground'
+                )}
+                title={categoryLabel}
+              >
+                {categoryLabel}
+              </span>
+            </div>
+
+            <div
+              className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground"
+              style={{ gridArea: 'format' }}
+            >
+              {book.processing_state !== 'pending' && (
+                <span className="shrink-0 rounded border border-border/80 bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase leading-none tracking-wide text-subtle-foreground">
+                  {formatLabel}
+                </span>
+              )}
+              {sizeLabel && (
+                <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {sizeLabel}
+                </span>
+              )}
+            </div>
+
+            <div
+              className="w-full min-w-0 space-y-1"
+              style={{ gridArea: 'progress' }}
+              title={progressMetaLabel}
+            >
+              <div className="flex items-center gap-2">
+                <div
+                  className={cn(
+                    'h-1 flex-1 overflow-hidden rounded-full',
+                    progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
                   )}
+                  aria-hidden="true"
+                  data-book-progress=""
+                >
+                  <div
+                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary to-primary/80 transition-transform duration-300 motion-reduce:transition-none"
+                    style={{
+                      transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})`,
+                    }}
+                  />
                 </div>
-                {progressMeta}
+                {progressValue > 0 ? (
+                  <span className="w-9 shrink-0 text-right font-mono text-xs font-medium tabular-nums text-primary">
+                    {progressDisplay}
+                  </span>
+                ) : (
+                  <span className="w-9 shrink-0 text-right text-xs text-muted-foreground">
+                    {progressStatus || '未读'}
+                  </span>
+                )}
               </div>
-
-              {progressBar}
+              {progressValue > 0 && progressStatus && (
+                <div className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+                  {progressValue === 100 && (
+                    <Check
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-primary"
+                      strokeWidth={2.2}
+                    />
+                  )}
+                  <span className="truncate">{progressStatus}</span>
+                </div>
+              )}
             </div>
           </button>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {actionButton}
-            {dropdownMenu}
-          </div>
+          {!selectionMode ? (
+            <div className="flex shrink-0 items-center justify-end sm:w-8">
+              {dropdownMenu}
+            </div>
+          ) : (
+            <div className="hidden shrink-0 sm:block sm:w-8" aria-hidden="true" />
+          )}
         </article>
       ) : (
         <article
@@ -537,32 +584,76 @@ export const BookCard = memo(function BookCard({
             <div className="shelf-book-details">
               <div className="min-w-0">
                 <h2
-                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
+                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-medium leading-snug text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
                   title={titleLabel}
                 >
                   {highlightedTitle}
                 </h2>
                 <p
-                  className="mt-1 truncate text-xs leading-4 text-muted-foreground"
+                  className={cn(
+                    'mt-1.5 truncate text-xs leading-4',
+                    hasAuthor ? 'text-subtle-foreground' : 'text-muted-foreground'
+                  )}
                   title={authorLabel}
                 >
                   {highlightedAuthor}
                 </p>
               </div>
 
-              <div className="min-w-0 space-y-1">
-                <div className="flex h-4 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
+              <div className="min-w-0 space-y-1.5" title={progressMetaLabel}>
+                <div className="flex h-5 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
                   <span className="min-w-0 flex-1 truncate">
                     <span
-                      className="inline-block max-w-full truncate rounded bg-secondary/90 px-1.5 py-0.5 text-[11px] font-medium leading-3 text-subtle-foreground"
+                      className={cn(
+                        'inline-flex max-w-full items-center truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-3',
+                        hasCategory
+                          ? 'border border-primary/20 bg-accent/70 text-accent-foreground'
+                          : 'bg-secondary/80 text-muted-foreground'
+                      )}
                       title={categoryLabel}
                     >
                       {categoryLabel}
                     </span>
                   </span>
-                  {progressMeta}
+                  {progressValue > 0 && progressStatus && (
+                    <span className="flex max-w-[65%] shrink-0 items-center gap-1 text-[11px]">
+                      {progressValue === 100 && (
+                        <Check
+                          aria-hidden="true"
+                          className="size-3 shrink-0 text-primary"
+                          strokeWidth={2.2}
+                        />
+                      )}
+                      <span className="truncate">{progressStatus}</span>
+                    </span>
+                  )}
                 </div>
-                {progressBar}
+                <div className="flex h-3 items-center gap-2">
+                  <div
+                    className={cn(
+                      'h-1 flex-1 overflow-hidden rounded-full',
+                      progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
+                    )}
+                    aria-hidden="true"
+                    data-book-progress=""
+                  >
+                    <div
+                      className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary to-primary/80 transition-transform duration-300 motion-reduce:transition-none"
+                      style={{
+                        transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})`,
+                      }}
+                    />
+                  </div>
+                  {progressValue > 0 ? (
+                    <span className="shrink-0 font-mono text-[11px] font-medium leading-none tabular-nums text-primary">
+                      {progressDisplay}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-[11px] leading-none text-muted-foreground">
+                      {progressStatus || '未读'}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </button>

@@ -168,7 +168,11 @@ test.describe('responsive reading and shelf controls', () => {
         const bounds = card.getBoundingClientRect();
         const footer = card.querySelector(':scope > div')!.getBoundingClientRect();
         const progress = card.querySelector('[data-book-progress]')!.getBoundingClientRect();
-        const title = card.querySelector('h2')!.getBoundingClientRect();
+        const title = card.querySelector('.shelf-book-details h2')!.getBoundingClientRect();
+        const author = card.querySelector('.shelf-book-details p')!.getBoundingClientRect();
+        const metaGroup = card
+          .querySelector('[data-book-progress]')!
+          .parentElement!.parentElement!.getBoundingClientRect();
         const cover = card.querySelector(':scope > button > div')!.getBoundingClientRect();
         return {
           top: bounds.top,
@@ -176,12 +180,18 @@ test.describe('responsive reading and shelf controls', () => {
           footerTop: footer.top,
           progressTop: progress.top,
           titleHeight: title.height,
+          authorTop: author.top,
+          authorBottom: author.bottom,
+          titleBottom: title.bottom,
+          metaTop: metaGroup.top,
           coverWidth: cover.width,
           coverHeight: cover.height,
         };
       }));
 
       expect(geometry[0].titleHeight).toBeGreaterThan(geometry[1].titleHeight);
+      expect(geometry[0].authorTop - geometry[0].titleBottom).toBeGreaterThanOrEqual(5);
+      expect(geometry[0].metaTop - geometry[0].authorBottom).toBeGreaterThanOrEqual(10);
       expect(geometry[0].top).toBeCloseTo(geometry[1].top, 1);
       expect(geometry[0].height).toBeCloseTo(geometry[1].height, 1);
       expect(geometry[0].footerTop).toBeCloseTo(geometry[1].footerTop, 1);

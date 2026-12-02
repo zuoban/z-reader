@@ -61,10 +61,12 @@ function renderCard(
 describe('BookCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useCoverUrlMock.mockImplementation(() => ({ coverUrl: null, ref: { current: null } }));
   });
 
   it('opens a book from the visible footer action', () => {
-    const { onRead } = renderCard();
+    const { container, onRead } = renderCard();
+    expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
     fireEvent.click(screen.getByRole('button', { name: '继续阅读：红楼梦' }));
     expect(onRead).toHaveBeenCalledWith('book-1');
   });
@@ -444,12 +446,12 @@ describe('BookCard', () => {
     expect(container.querySelector('[data-finished-badge="true"]')).toBeInTheDocument();
   });
 
-  it('renders horizontal list layout with read action and selection toggle', () => {
+  it('renders horizontal list layout with compact cover, aligned metadata, read action, and selection toggle', () => {
     const onRead = vi.fn();
     const onSelectionToggle = vi.fn();
     const { container, rerender } = render(
       <BookCard
-        book={book}
+        book={{ ...book, category: '文学' }}
         index={0}
         categories={['文学']}
         bookCounts={{}}
@@ -466,11 +468,22 @@ describe('BookCard', () => {
     const row = container.querySelector('.shelf-book-row');
     expect(row).toBeInTheDocument();
     expect(container.querySelector('.shelf-book-card')).not.toBeInTheDocument();
-    expect(screen.getByText('2.4 MB')).toBeInTheDocument();
+    // Compact cloth fallback cover renders title without repeating format text inside the thumbnail.
+    const compactFallback = container.querySelector('.book-cover-fallback[data-compact="true"]');
+    expect(compactFallback).toBeInTheDocument();
+    expect(compactFallback).toHaveTextContent('红楼梦');
+    expect(compactFallback).not.toHaveTextContent('EPUB');
+    // Format, size, and category render once each in the aligned ledger row.
+    expect(screen.getAllByText('EPUB')).toHaveLength(1);
+    expect(screen.getAllByText('2.4 MB')).toHaveLength(1);
+    expect(screen.getByText('文学')).toHaveAttribute('data-categorized', 'true');
 
-    const desktopListReadBtn = screen.getByRole('button', { name: '继续阅读：红楼梦' });
-    expect(desktopListReadBtn).toHaveClass('hidden', 'sm:inline-flex');
-    fireEvent.click(desktopListReadBtn);
+    // Progress bar and percentage share the same horizontal row.
+    expect(row?.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
+    // List view removes the redundant read button; clicking the row opens the book directly.
+    expect(screen.queryByRole('button', { name: '继续阅读：红楼梦' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '更多操作：《红楼梦》' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '阅读《红楼梦》' }));
     expect(onRead).toHaveBeenCalledWith(book.id);
 
     rerender(
@@ -493,6 +506,9 @@ describe('BookCard', () => {
     );
 
     expect(row).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByText('未分类')).toHaveAttribute('data-categorized', 'false');
+    expect(container.querySelector('[data-list-checkbox="true"]')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '更多操作：《红楼梦》' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消选择《红楼梦》' }));
     expect(onSelectionToggle).toHaveBeenCalledWith(book.id);
   });

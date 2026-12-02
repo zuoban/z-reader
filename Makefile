@@ -10,8 +10,7 @@ deps:
 	cd backend && go mod tidy
 
 clean:
-	rm -f z-reader backend/data.db
-	rm -rf uploads/*
+	rm -f z-reader
 
 dev:
 	node scripts/dev.mjs

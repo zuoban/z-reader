@@ -30,6 +30,7 @@ const env = {
   HOSTNAME: '127.0.0.1',
   DB_PATH: path.join(temp, 'library.db'),
   UPLOAD_DIR: path.join(temp, 'uploads'),
+  RENDER_CACHE_DIR: path.join(temp, 'render-cache'),
   BACKUP_INTERVAL_HOURS: '0',
   ALLOWED_ORIGINS: baseURL,
   GIN_MODE: 'release',

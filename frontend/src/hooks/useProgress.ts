@@ -146,10 +146,12 @@ export function useProgress({
     const offline = readOfflineProgressSnapshot(bookId, generation);
     return offline;
   });
-  const [isLoading, setIsLoading] = useState(() => {
-    // If we already have offline progress, treat progress as ready for open; still refresh remote.
-    return !readOfflineProgressSnapshot(bookId, generation);
-  });
+  const [completedLoad, setCompletedLoad] = useState<{
+    bookId: string;
+    remoteSyncEnabled: boolean;
+  } | null>(null);
+  const isLoading = progress === null &&
+    (completedLoad?.bookId !== bookId || completedLoad.remoteSyncEnabled !== remoteSyncEnabled);
   const lastSavedRef = useRef<ProgressSnapshot | null>(progress);
   const pendingSaveRef = useRef<PendingProgress | null>(null);
   const activeSaveRef = useRef<{ data: PendingProgress; version: string | null } | null>(null);
@@ -381,15 +383,15 @@ export function useProgress({
     }, debounceDelay);
   }, [saveProgress, debounceDelay]);
 
-  const loadProgress = useCallback(async () => {
-    if (getAccessGeneration() !== generation) return;
+  const loadProgress = useCallback(async (signal: AbortSignal) => {
+    if (signal.aborted || getAccessGeneration() !== generation) return;
     if (!remoteSyncEnabled || isBrowserOffline()) {
       const offline = readOfflineProgressSnapshot(bookId, generation);
       if (offline && pendingSaveRef.current?.bookId !== bookId) {
         setProgress(offline);
         lastSavedRef.current = offline;
       }
-      setIsLoading(false);
+      setCompletedLoad({ bookId, remoteSyncEnabled });
       return;
     }
 
@@ -397,7 +399,7 @@ export function useProgress({
     const versionBeforeLoad = safeGetStorageItem(versionKey);
     try {
       const data = await api.getProgress(bookId);
-      if (getAccessGeneration() !== generation) return;
+      if (signal.aborted || getAccessGeneration() !== generation) return;
       // A save or replay may have completed while this GET was in flight.
       if (safeGetStorageItem(versionKey) === versionBeforeLoad) {
         rememberServerVersion(bookId, data, generation);
@@ -414,7 +416,7 @@ export function useProgress({
         }
       }
     } catch (err) {
-      if (getAccessGeneration() !== generation) return;
+      if (signal.aborted || getAccessGeneration() !== generation) return;
       console.error('Failed to load progress from server:', err);
       const cached = readOfflineProgressSnapshot(bookId, generation);
       if (cached && !pendingSaveRef.current) {
@@ -422,13 +424,15 @@ export function useProgress({
         lastSavedRef.current = cached;
       }
     }
-    setIsLoading(false);
+    setCompletedLoad({ bookId, remoteSyncEnabled });
   }, [applyLoadedProgress, bookId, generation, remoteSyncEnabled]);
 
   useEffect(() => {
+    const controller = new AbortController();
     queueMicrotask(() => {
-      void loadProgress();
+      void loadProgress(controller.signal);
     });
+    return () => controller.abort();
   }, [loadProgress]);
 
   useEffect(() => {

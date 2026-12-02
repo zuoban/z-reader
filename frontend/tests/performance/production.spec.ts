@@ -2,6 +2,8 @@ import { expect, test, type BrowserContext, type CDPSession, type Page } from '@
 import { readFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
+import { unlockLibrary, uploadBook } from './library';
+
 const budgets = JSON.parse(readFileSync('performance-budget.json', 'utf8')).production;
 const sessions = new Map<Page, CDPSession>();
 
@@ -146,22 +148,8 @@ test('production mobile login has bounded font transfers and long tasks', async 
 });
 
 async function uploadPerformanceBook(context: BrowserContext, file: Buffer): Promise<string> {
-  const login = await context.request.post('/api/login', {
-    data: { password: 'Production-perf-12345' },
-  });
-  expect(login.ok()).toBeTruthy();
-  const upload = await context.request.post('/api/books', {
-    multipart: { file: { name: 'performance.epub', mimeType: 'application/epub+zip', buffer: file } },
-  });
-  expect(upload.ok()).toBeTruthy();
-  const book = await upload.json();
-  const bookID = book.id ?? book.book?.id;
-  expect(bookID).toBeTruthy();
-  await expect.poll(async () => {
-    const response = await context.request.get(`/api/books/${bookID}`);
-    return (await response.json()).processing_state;
-  }).not.toBe('pending');
-  return bookID;
+  await unlockLibrary(context.request);
+  return uploadBook(context.request, 'performance.epub', 'application/epub+zip', file);
 }
 
 test('real backend persists reading progress across reload without duplicate conflicts', async ({ page, context }) => {

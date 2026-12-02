@@ -104,6 +104,28 @@ describe('useProgress', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
+  it('waits for saved progress after authentication enables remote sync', async () => {
+    const request = deferredProgress();
+    vi.mocked(api.getProgress).mockReturnValue(request.promise);
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useProgress({ bookId: 'book-1', remoteSyncEnabled: enabled }),
+      { initialProps: { enabled: false } },
+    );
+
+    await act(async () => {});
+    expect(result.current.isLoading).toBe(false);
+    expect(api.getProgress).not.toHaveBeenCalled();
+
+    rerender({ enabled: true });
+    expect(result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      request.resolve(MOCK_PROGRESS({ cfi: 'zr:v1:sec=1', percentage: 50 }));
+    });
+    expect(result.current.progress?.cfi).toBe('zr:v1:sec=1');
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('returns empty when no saved progress', async () => {
     vi.mocked(api.getProgress).mockResolvedValue(MOCK_PROGRESS({ cfi: '', percentage: 0 }));
 

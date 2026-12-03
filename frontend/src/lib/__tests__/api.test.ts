@@ -290,6 +290,21 @@ describe('server-render reader APIs', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps the prefetched manifest after a category-only edit', async () => {
+    const id = 'book-category-edit';
+    const manifest = { ...sampleManifest, book_id: id };
+    const updatedBook = { id, category: 'Fiction' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(manifest))
+      .mockResolvedValueOnce(Response.json(updatedBook));
+    globalThis.fetch = fetchMock;
+
+    api.prefetchBookManifest(id);
+    await expect(api.updateBook(id, { category: 'Fiction' })).resolves.toEqual(updatedBook);
+    await expect(api.getBookManifest(id)).resolves.toEqual(manifest);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('fetches, prefetches, deduplicates, and invalidates book manifests', async () => {
     globalThis.fetch = mockFetch({ body: sampleManifest });
 
@@ -373,7 +388,7 @@ describe('server-render reader APIs', () => {
     expect(api.getBookPDFPageImageUrl('book/1', 3, 1800)).toContain('/api/books/book%2F1/pages/3/image?w=2000');
   });
 
-  it('streams NDJSON content search events across split chunks, fallback text bodies, aborts, and errors', async () => {
+  it('streams content search events across split chunks and falls back to text', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -404,33 +419,43 @@ describe('server-render reader APIs', () => {
     const textEvents: ContentSearchStreamEvent[] = [];
     await api.streamBookContentSearch('book-1', 'q', { onEvent: (ev) => textEvents.push(ev) });
     expect(textEvents).toHaveLength(2);
+  });
 
-    // Abort mid-stream cancels reader
-    const cancel = vi.fn().mockResolvedValue(undefined);
+  it('stops emitting text-only search events when the caller aborts', async () => {
     const controller = new AbortController();
-    let reads = 0;
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      body: {
-        getReader: () => ({
-          read: vi.fn(async () => {
-            reads += 1;
-            if (reads === 1) {
-              controller.abort();
-              return { done: false, value: encoder.encode('{"type":"progress","progress":0.2}\n') };
-            }
-            return { done: true, value: undefined };
-          }),
-          cancel,
-          releaseLock: vi.fn(),
-        }),
-      },
-    } as unknown as Response);
-    await api.streamBookContentSearch('book-1', 'q', { onEvent: vi.fn() }, controller.signal);
-    expect(cancel).toHaveBeenCalledOnce();
+    const onEvent = vi.fn(() => controller.abort());
+    const text = vi.fn().mockResolvedValue('{"type":"progress","progress":0.5}\n{"type":"done","total":1}');
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, body: null, text });
 
-    // Non-ok response throws ApiError
+    await api.streamBookContentSearch('book-1', 'q', { onEvent }, controller.signal);
+
+    expect(text).toHaveBeenCalledOnce();
+    expect(onEvent.mock.calls).toEqual([[{ type: 'progress', progress: 0.5 }]]);
+  });
+
+  it('releases the search reader even when stream cancellation fails', async () => {
+    const controller = new AbortController();
+    const onEvent = vi.fn(() => controller.abort());
+    const cancel = vi.fn().mockRejectedValue(new Error('Connection already closed'));
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(source) {
+        source.enqueue(encoder.encode('{"type":"progress","progress":0.5}\n'));
+        source.enqueue(encoder.encode('{"type":"done","total":1}\n'));
+      },
+      cancel,
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(stream));
+
+    await expect(
+      api.streamBookContentSearch('book-1', 'q', { onEvent }, controller.signal),
+    ).resolves.toBeUndefined();
+    expect(onEvent.mock.calls).toEqual([[{ type: 'progress', progress: 0.5 }]]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+  });
+
+  it('reports an unsuccessful content search as an API error', async () => {
     globalThis.fetch = mockFetch({ ok: false, status: 500, body: { error: 'search error' } });
     await expect(
       api.streamBookContentSearch('book-1', 'q', { onEvent: vi.fn() }),

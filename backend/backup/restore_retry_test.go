@@ -399,6 +399,255 @@ func TestRestoreConcurrentDifferentDatabasesSharingUploads(t *testing.T) {
 	}
 }
 
+func TestRestoreRetryRebuildsAfterSourceChangesDuringStaging(t *testing.T) {
+	source, config := retryRestoreFixture(t)
+	book := filepath.Join(source, "uploads", "book.pdf")
+	if err := os.Chmod(book, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := restore(source, config, func(step restoreStep) {
+		if step == restoreRecorded {
+			if err := os.WriteFile(book, []byte("changed after verification"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "checksum changed during restore") {
+		t.Fatalf("restore with changed source during staging = %v", err)
+	}
+	assertRestoreAbsent(t, config.DBPath)
+	assertRestoreAbsent(t, config.DBPath+".sessions")
+	assertRestoreAbsent(t, config.UploadDir)
+	assertNoRestoreState(t, config)
+
+	if err := os.WriteFile(book, []byte("book.pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(source, config); err != nil {
+		t.Fatal(err)
+	}
+	assertRestoreResult(t, config)
+	assertNoRestoreState(t, config)
+}
+
+func TestRestoreRetryAfterStagingCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		checkpoint restoreStep
+	}{
+		{"destination appeared before staging", restoreRecorded},
+		{"readiness entry appeared before publication", restoreCopied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, config := retryRestoreFixture(t)
+			err := restore(source, config, func(step restoreStep) {
+				if step != tc.checkpoint {
+					return
+				}
+				path := config.DBPath
+				if step == restoreCopied {
+					stage := findRestoreEntry(t, filepath.Dir(config.DBPath), restorePrefix+"*-db")
+					path = filepath.Join(stage, "ready")
+				}
+				if err := os.WriteFile(path, []byte("collision"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if tc.checkpoint == restoreRecorded {
+				if err == nil || !strings.Contains(err.Error(), "restore target already exists") {
+					t.Fatalf("restore with destination collision = %v", err)
+				}
+				assertBackupFile(t, filepath.Dir(config.DBPath), filepath.Base(config.DBPath), "collision")
+				if err := os.Remove(config.DBPath); err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("restore with readiness collision = %v", err)
+			}
+			assertRestoreAbsent(t, config.DBPath)
+			assertRestoreAbsent(t, config.DBPath+".sessions")
+			assertRestoreAbsent(t, config.UploadDir)
+			assertNoRestoreState(t, config)
+
+			if err := Restore(source, config); err != nil {
+				t.Fatal(err)
+			}
+			assertRestoreResult(t, config)
+			assertNoRestoreState(t, config)
+		})
+	}
+}
+
+func TestRestoreRetryAfterCommitOrCleanupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		checkpoint restoreStep
+		want       error
+	}{
+		{"commit record already exists", restoreUploadsMoved, fs.ErrExist},
+		{"ready directory is not empty during cleanup", restoreCommitted, syscall.ENOTEMPTY},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, config := retryRestoreFixture(t)
+			parent := filepath.Dir(config.DBPath)
+			var obstruction string
+			err := restore(source, config, func(step restoreStep) {
+				switch step {
+				case restoreRecorded:
+					if tc.checkpoint == restoreUploadsMoved {
+						obstruction = findRestoreEntry(t, parent, restorePrefix+"*") + ".done"
+					}
+				case tc.checkpoint:
+					if tc.checkpoint == restoreCommitted {
+						stage := findRestoreEntry(t, parent, restorePrefix+"*-db")
+						obstruction = filepath.Join(stage, "ready", "obstruction")
+					}
+					if err := os.WriteFile(obstruction, []byte("obstruction"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("restore with obstruction = %v, want %v", err, tc.want)
+			}
+			targets := []string{config.DBPath, config.DBPath + ".sessions", config.UploadDir}
+			var published []fs.FileInfo
+			for _, path := range targets {
+				published = append(published, restoreFileInfo(t, path))
+			}
+			if tc.checkpoint == restoreUploadsMoved {
+				if err := Restore(source, config); err == nil || !strings.Contains(err.Error(), "read restore transaction") {
+					t.Fatalf("retry with unreadable commit record = %v", err)
+				}
+				assertBackupFile(t, parent, filepath.Base(obstruction), "obstruction")
+			}
+			if err := os.Remove(obstruction); err != nil {
+				t.Fatal(err)
+			}
+			if err := Restore(source, config); err != nil {
+				t.Fatal(err)
+			}
+			for i, path := range targets {
+				if !os.SameFile(published[i], restoreFileInfo(t, path)) {
+					t.Errorf("retry replaced %s", path)
+				}
+			}
+			assertRestoreResult(t, config)
+			assertNoRestoreState(t, config)
+		})
+	}
+}
+
+func TestRestoreRetryRefusesChangedDatabaseAfterUploadPublication(t *testing.T) {
+	source, config := retryRestoreFixture(t)
+	interruptRestore(t, source, config, restoreUploadsMoved)
+	original := restoreFileInfo(t, config.DBPath)
+	uploads := restoreFileInfo(t, config.UploadDir)
+	moved := config.DBPath + ".moved"
+	if err := os.Rename(config.DBPath, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.DBPath, []byte("foreign"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(source, config); err == nil || !strings.Contains(err.Error(), "published restore target changed") {
+		t.Fatalf("retry after database replacement = %v", err)
+	}
+	assertBackupFile(t, filepath.Dir(config.DBPath), filepath.Base(config.DBPath), "foreign")
+	if !os.SameFile(uploads, restoreFileInfo(t, config.UploadDir)) {
+		t.Fatal("failed retry replaced the published uploads")
+	}
+
+	if err := os.Rename(moved, config.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(source, config); err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(original, restoreFileInfo(t, config.DBPath)) {
+		t.Fatal("retry replaced the published database")
+	}
+	assertRestoreResult(t, config)
+	assertNoRestoreState(t, config)
+}
+
+func TestRestoreRetryRejectsUnreadablePendingRecord(t *testing.T) {
+	source, config := retryRestoreFixture(t)
+	interruptRestore(t, source, config, restoreRecorded)
+	parent := filepath.Dir(config.DBPath)
+	record := findRestoreEntry(t, parent, restorePrefix+"*")
+	saved := filepath.Join(parent, "saved-record")
+	if err := os.Rename(record, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte("foreign record"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(source, config); err == nil || !strings.Contains(err.Error(), "read restore transaction") {
+		t.Fatalf("retry with unreadable pending record = %v", err)
+	}
+	assertBackupFile(t, parent, filepath.Base(record), "foreign record")
+	assertRestoreAbsent(t, config.DBPath)
+	assertRestoreAbsent(t, config.DBPath+".sessions")
+	assertRestoreAbsent(t, config.UploadDir)
+
+	if err := os.Rename(saved, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(source, config); err != nil {
+		t.Fatal(err)
+	}
+	assertRestoreResult(t, config)
+	assertNoRestoreState(t, config)
+}
+
+func TestRestoreRejectsUnsafeTargetsBeforeCreatingState(t *testing.T) {
+	source, config := retryRestoreFixture(t)
+	root := t.TempDir()
+	alias := filepath.Join(root, "source-alias")
+	broken := filepath.Join(root, "broken")
+	if err := os.Symlink(source, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), broken); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, db, uploads, want string
+	}{
+		{"reserved database", filepath.Join(root, restorePrefix+"db"), config.UploadDir, "invalid restore target"},
+		{"reserved uploads", config.DBPath, filepath.Join(root, restorePrefix+"uploads"), "invalid restore target"},
+		{"dangling parent", config.DBPath, filepath.Join(broken, "uploads"), ""},
+		{"overlap with sessions", config.DBPath, config.DBPath + ".sessions", "restore targets overlap"},
+		{"source alias", config.DBPath, filepath.Join(alias, "new-uploads"), "outside the backup source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Restore(source, RestoreConfig{DBPath: tc.db, UploadDir: tc.uploads})
+			if tc.want == "" {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("restore with dangling parent = %v, want missing path error", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("restore with unsafe target = %v, want %q", err, tc.want)
+			}
+			assertRestoreAbsent(t, filepath.Dir(config.DBPath))
+			assertRestoreAbsent(t, filepath.Dir(config.UploadDir))
+			assertRestoreAbsent(t, filepath.Join(source, "new-uploads"))
+			assertRestoreAbsent(t, filepath.Join(root, "missing"))
+		})
+	}
+}
+
+func findRestoreEntry(t *testing.T, parent, pattern string) string {
+	t.Helper()
+	entries, err := filepath.Glob(filepath.Join(parent, pattern))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("restore entries matching %q in %s = %v, error %v", pattern, parent, entries, err)
+	}
+	return entries[0]
+}
+
 func restoreFileInfo(t *testing.T, path string) fs.FileInfo {
 	t.Helper()
 	info, err := os.Lstat(path)

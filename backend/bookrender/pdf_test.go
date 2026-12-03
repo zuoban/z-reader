@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"z-reader/backend/models"
 )
@@ -131,5 +132,50 @@ func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 	}
 	if !strings.HasPrefix(matchedCFI, "zr:v1:page=1&blk=0&") {
 		t.Fatalf("unexpected PDF search locator: %q", matchedCFI)
+	}
+}
+
+func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+
+	file, err := os.Open(buildTestTwoPagePDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	book := &models.Book{ID: "pdf-search", Format: "pdf"}
+	if _, _, err := engine.GetPDFPageText(book, file, 0); err != nil {
+		t.Fatalf("warm first text layer: %v", err)
+	}
+
+	var events []string
+	err = engine.SearchContent(context.Background(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		events = append(events, event.Type)
+		if event.Type != "progress" || *event.Progress != 1 {
+			return nil
+		}
+
+		pool, err := engine.pdf.getPool()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		for range pdfPoolSize {
+			instance, err := pool.GetInstanceWithContext(ctx)
+			if err != nil {
+				return fmt.Errorf("acquire PDFium worker during search emit: %w", err)
+			}
+			defer instance.Close()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("search mixed cached and uncached pages: %v", err)
+	}
+	if got := strings.Join(events, ","); got != "progress,progress,results,done" {
+		t.Fatalf("unexpected search events: %s", got)
 	}
 }

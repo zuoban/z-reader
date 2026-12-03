@@ -1,6 +1,7 @@
 package bookrender
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,65 @@ func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
 	}
 	if matches[1].StartUTF16 != 18 || matches[1].EndUTF16 != 23 {
 		t.Fatalf("second match UTF-16 bounds = [%d,%d), want [18,23)", matches[1].StartUTF16, matches[1].EndUTF16)
+	}
+}
+
+func TestSearchTextMatchesUnicodeAndNonOverlapping(t *testing.T) {
+	for _, test := range []struct {
+		name, text, query string
+		want              []textMatch
+	}{
+		{
+			name:  "case mapping changes byte width",
+			text:  "📖KkK",
+			query: " Kk ",
+			want:  []textMatch{{4, 8, 2, 4}},
+		},
+		{
+			name:  "supplementary letter and invalid UTF-8",
+			text:  "!\xff𐐀𐐨",
+			query: "�𐐨𐐀",
+			want:  []textMatch{{1, 10, 1, 6}},
+		},
+		{
+			name:  "no synthetic replacement rune at end",
+			text:  "好",
+			query: "好�",
+		},
+		{
+			name:  "preserves lowercase matching rules",
+			text:  "Σςσ",
+			query: "Σ",
+			want:  []textMatch{{0, 2, 0, 1}, {4, 6, 2, 3}},
+		},
+		{
+			name:  "resumes at the next rune after a partial match",
+			text:  "aaaab aaab",
+			query: "aaab",
+			want:  []textMatch{{1, 5, 1, 5}, {6, 10, 6, 10}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := FindCaseInsensitiveMatches(test.text, test.query)
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("matches = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestBuildSearchExcerptUsesRuneWindows(t *testing.T) {
+	left := "删" + strings.Repeat("📖", 26) + "\t\n"
+	match := "匹配　文本"
+	right := strings.Repeat("界", 34) + "\n " + "删"
+	got := buildSearchExcerpt(left+match+right, len(left), len(left)+len(match))
+	want := SearchExcerpt{
+		Pre:   "…" + strings.Repeat("📖", 26) + " ",
+		Match: "匹配 文本",
+		Post:  strings.Repeat("界", 34) + " …",
+	}
+	if got != want {
+		t.Fatalf("excerpt = %+v, want %+v", got, want)
 	}
 }
 

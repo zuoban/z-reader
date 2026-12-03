@@ -729,7 +729,7 @@ func foldCaseName(name string) string {
 }
 
 func readZipLimited(file *zip.File, maxBytes int64) ([]byte, error) {
-	if file.UncompressedSize64 > uint64(maxBytes) {
+	if maxBytes < 0 || file.UncompressedSize64 > uint64(maxBytes) {
 		return nil, fmt.Errorf("zip entry exceeds limit")
 	}
 	rc, err := file.Open()
@@ -737,6 +737,22 @@ func readZipLimited(file *zip.File, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
+
+	if file.UncompressedSize64 <= 1<<20 {
+		data := make([]byte, int(file.UncompressedSize64)+1)
+		used := 0
+		for used < len(data) {
+			count, err := rc.Read(data[used:])
+			used += count
+			if err == io.EOF {
+				return data[:used], nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		return nil, zip.ErrFormat
+	}
 
 	data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
 	if err != nil {

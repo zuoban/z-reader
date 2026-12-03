@@ -17,6 +17,7 @@ const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
 	cacheSchemaVersion               = "v3"
 	staleTempFileAge                 = 10 * time.Minute
+	cacheRescanInterval              = time.Minute
 )
 
 // SchemaVersion returns the current render cache schema version for HTTP ETag and cache key alignment.
@@ -30,7 +31,9 @@ type diskCache struct {
 
 	evictMu      sync.Mutex
 	evictRunning bool
-	evictPending bool
+	scannedAt    time.Time
+	scannedBytes int64
+	writtenBytes int64
 	stopCh       chan struct{}
 	closeOnce    sync.Once
 	wg           sync.WaitGroup
@@ -54,7 +57,6 @@ func (c *diskCache) Close() {
 	c.closeOnce.Do(func() {
 		c.evictMu.Lock()
 		close(c.stopCh)
-		c.evictPending = false
 		c.evictMu.Unlock()
 	})
 	c.wg.Wait()
@@ -140,7 +142,7 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	c.scheduleEviction()
+	c.scheduleEviction(int64(len(data)))
 	return nil
 }
 
@@ -190,10 +192,7 @@ func (c *diskCache) PurgeBook(bookID string) error {
 	return firstErr
 }
 
-func (c *diskCache) scheduleEviction() {
-	if !c.enabled() || c.maxBytes <= 0 {
-		return
-	}
+func (c *diskCache) scheduleEviction(writtenBytes int64) {
 	c.evictMu.Lock()
 	select {
 	case <-c.stopCh:
@@ -201,35 +200,37 @@ func (c *diskCache) scheduleEviction() {
 		return
 	default:
 	}
-	if c.evictRunning {
-		c.evictPending = true
+	c.writtenBytes += writtenBytes
+	if c.evictRunning ||
+		(c.writtenBytes <= c.maxBytes-c.scannedBytes && time.Since(c.scannedAt) < cacheRescanInterval) {
 		c.evictMu.Unlock()
 		return
 	}
 	c.evictRunning = true
-	c.evictPending = false
+	c.writtenBytes = 0
 	c.wg.Add(1)
 	c.evictMu.Unlock()
 
 	go func() {
 		defer c.wg.Done()
 		for {
-			c.evictOnce()
+			remainingBytes := c.evictOnce()
 			c.evictMu.Lock()
+			c.scannedAt = time.Now()
+			c.scannedBytes = remainingBytes
 			select {
 			case <-c.stopCh:
 				c.evictRunning = false
-				c.evictPending = false
 				c.evictMu.Unlock()
 				return
 			default:
 			}
-			if !c.evictPending {
+			if c.writtenBytes == 0 || c.writtenBytes <= c.maxBytes-c.scannedBytes {
 				c.evictRunning = false
 				c.evictMu.Unlock()
 				return
 			}
-			c.evictPending = false
+			c.writtenBytes = 0
 			c.evictMu.Unlock()
 		}
 	}()
@@ -241,9 +242,9 @@ type cachedFileEntry struct {
 	modTime time.Time
 }
 
-func (c *diskCache) evictOnce() {
+func (c *diskCache) evictOnce() int64 {
 	if !c.enabled() || c.maxBytes <= 0 {
-		return
+		return 0
 	}
 	var files []cachedFileEntry
 	var totalBytes int64
@@ -272,7 +273,7 @@ func (c *diskCache) evictOnce() {
 	})
 
 	if totalBytes <= c.maxBytes {
-		return
+		return totalBytes
 	}
 
 	// Evict oldest files down to 85% of maxBytes to avoid thrashing on every write.
@@ -292,4 +293,5 @@ func (c *diskCache) evictOnce() {
 			}
 		}
 	}
+	return totalBytes
 }

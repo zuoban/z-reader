@@ -69,3 +69,41 @@ func TestDiskCacheWriteSchedulesEviction(t *testing.T) {
 		t.Fatal("expected new entry to remain cached")
 	}
 }
+
+func TestDiskCacheScansAgainWhenWritesUseRemainingBudget(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), 300)
+	defer cache.Close()
+
+	write := func(name string, size int) {
+		t.Helper()
+		if err := cache.WriteBytes("book", name, make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		cache.wg.Wait()
+	}
+
+	write("old.bin", 100)
+	oldTime := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(cache.entryPath("book", "old.bin"), oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	firstScan := cache.scannedAt
+
+	write("middle.bin", 100)
+	if !cache.scannedAt.Equal(firstScan) {
+		t.Fatal("write inside the remaining budget triggered a scan")
+	}
+
+	write("recent.bin", 125)
+	if !cache.scannedAt.After(firstScan) {
+		t.Fatal("writes exceeded the remaining budget without triggering a scan")
+	}
+	if _, ok := cache.ReadBytes("book", "old.bin"); ok {
+		t.Fatal("expected the oldest entry to be evicted")
+	}
+	for _, file := range []string{"middle.bin", "recent.bin"} {
+		if _, ok := cache.ReadBytes("book", file); !ok {
+			t.Fatalf("expected %s to remain cached", file)
+		}
+	}
+}

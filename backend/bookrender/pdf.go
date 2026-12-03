@@ -27,6 +27,8 @@ const (
 	pdfDefaultPageWidth  = 612.0
 	pdfDefaultPageHeight = 792.0
 	pdfInstanceTimeout   = 30 * time.Second
+	pdfPoolSize          = 4
+	pdfSearchBatchSize   = 16
 )
 
 func isValidPDFDim(v float64) bool {
@@ -34,13 +36,14 @@ func isValidPDFDim(v float64) bool {
 }
 
 type pdfRuntime struct {
-	mu     sync.Mutex
-	pool   pdfium.Pool
-	closed bool
+	mu          sync.Mutex
+	pool        pdfium.Pool
+	closed      bool
+	searchSlots chan struct{}
 }
 
 func newPDFRuntime() *pdfRuntime {
-	return &pdfRuntime{}
+	return &pdfRuntime{searchSlots: make(chan struct{}, pdfPoolSize-1)}
 }
 
 func (p *pdfRuntime) getPool() (pdfium.Pool, error) {
@@ -56,7 +59,7 @@ func (p *pdfRuntime) getPool() (pdfium.Pool, error) {
 		Context:      context.Background(),
 		MinIdle:      0,
 		MaxIdle:      2,
-		MaxTotal:     4,
+		MaxTotal:     pdfPoolSize,
 		ReuseWorkers: true,
 		FSConfig:     wazero.NewFSConfig(),
 		Stdout:       io.Discard,
@@ -82,20 +85,32 @@ func (p *pdfRuntime) Close() error {
 }
 
 func (p *pdfRuntime) withDocument(
+	ctx context.Context,
 	r io.ReaderAt,
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pool, err := p.getPool()
 	if err != nil {
 		return err
 	}
-	instance, err := pool.GetInstance(pdfInstanceTimeout)
+	acquireCtx, cancel := context.WithTimeout(ctx, pdfInstanceTimeout)
+	instance, err := pool.GetInstanceWithContext(acquireCtx)
+	cancel()
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("acquire pdfium instance: %w", err)
 	}
 	defer instance.Close()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	sr := io.NewSectionReader(r, 0, size)
 	doc, err := instance.OpenDocument(&requests.OpenDocument{
 		FileReader:     sr,
@@ -110,6 +125,21 @@ func (p *pdfRuntime) withDocument(
 		})
 	}()
 	return fn(instance, doc)
+}
+
+func (p *pdfRuntime) withSearchDocument(
+	ctx context.Context,
+	r io.ReaderAt,
+	size int64,
+	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
+) error {
+	select {
+	case p.searchSlots <- struct{}{}:
+		defer func() { <-p.searchSlots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return p.withDocument(ctx, r, size, fn)
 }
 
 func quantizePDFWidth(requested int) int {
@@ -130,7 +160,7 @@ func (p *pdfRuntime) buildManifest(
 	bookID, contentHash, fallbackTitle, fallbackAuthor string,
 ) (*BookManifest, error) {
 	var manifest *BookManifest
-	err := p.withDocument(r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
 			Document: doc.Document,
 		})
@@ -239,7 +269,7 @@ func (p *pdfRuntime) renderPageImage(
 	targetWidth int,
 ) ([]byte, error) {
 	var encoded []byte
-	err := p.withDocument(r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
 			Document: doc.Document,
 		})
@@ -320,7 +350,7 @@ func (p *pdfRuntime) extractPageText(
 	pageIndex int,
 ) (*RenderedPDFPageText, error) {
 	var result *RenderedPDFPageText
-	err := p.withDocument(r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		var extractErr error
 		result, extractErr = extractPageTextFromDoc(instance, doc, pageIndex)
 		return extractErr

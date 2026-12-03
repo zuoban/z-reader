@@ -313,6 +313,52 @@ func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int)
 	return textLayer, etag, nil
 }
 
+type pdfSearchPage struct {
+	text      *RenderedPDFPageText
+	cacheMiss bool
+	skipped   bool
+}
+
+func (e *Engine) loadPDFSearchBatch(
+	ctx context.Context,
+	file *os.File,
+	size int64,
+	cacheKey string,
+	start int,
+	pages []pdfSearchPage,
+) error {
+	needsExtraction := false
+	for offset := range pages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var cached RenderedPDFPageText
+		if e.cache.ReadJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
+			pages[offset] = pdfSearchPage{text: &cached}
+		} else {
+			pages[offset] = pdfSearchPage{cacheMiss: true}
+			needsExtraction = true
+		}
+	}
+	if !needsExtraction {
+		return nil
+	}
+
+	return e.pdf.withSearchDocument(ctx, file, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+		for offset, page := range pages {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if page.cacheMiss {
+				text, err := extractPageTextFromDoc(instance, doc, start+offset)
+				pages[offset].text = text
+				pages[offset].skipped = err != nil
+			}
+		}
+		return nil
+	})
+}
+
 // SearchContent scans every chapter (or PDF page text layer) and emits progress and match events.
 func (e *Engine) SearchContent(
 	ctx context.Context,
@@ -327,6 +373,13 @@ func (e *Engine) SearchContent(
 		truncated := false
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	matcher := newTextSearchMatcher(trimmed)
 
 	manifest, err := e.GetManifest(book, file)
 	if err != nil {
@@ -379,7 +432,7 @@ func (e *Engine) SearchContent(
 			var items []SearchMatchItem
 			if textLayer != nil {
 				for _, span := range textLayer.Spans {
-					for _, m := range FindCaseInsensitiveMatches(span.Text, trimmed) {
+					for m := range matcher.matches(span.Text) {
 						items = append(items, SearchMatchItem{
 							CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
 							Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
@@ -397,55 +450,28 @@ func (e *Engine) SearchContent(
 			return emitSection(i, secMeta, items)
 		}
 
-		firstUncached := -1
-		for i, secMeta := range manifest.Sections {
-			if ctx != nil && ctx.Err() != nil {
-				return ctx.Err()
-			}
-			cacheFile := fmt.Sprintf("pdf-p%d-text.json", i)
-			var cached RenderedPDFPageText
-			if !e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-				firstUncached = i
-				break
-			}
-			if err := searchPDFPage(i, secMeta, &cached); err != nil {
+		var batch [pdfSearchBatchSize]pdfSearchPage
+		for start := 0; start < totalSections && !truncated; start += pdfSearchBatchSize {
+			pages := batch[:min(pdfSearchBatchSize, totalSections-start)]
+			if err := e.loadPDFSearchBatch(ctx, file, size, cacheKey, start, pages); err != nil {
 				return err
 			}
-			if truncated {
-				break
-			}
-		}
-
-		if firstUncached >= 0 && !truncated {
-			if err := e.pdf.withDocument(file, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
-				for i := firstUncached; i < totalSections; i++ {
-					if ctx != nil && ctx.Err() != nil {
-						return ctx.Err()
-					}
-					cacheFile := fmt.Sprintf("pdf-p%d-text.json", i)
-					var cached RenderedPDFPageText
-					var textLayer *RenderedPDFPageText
-					if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-						textLayer = &cached
-					} else {
-						extracted, err := extractPageTextFromDoc(instance, doc, i)
-						if err != nil {
-							skipped++
-						} else if extracted != nil {
-							_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
-							textLayer = extracted
-						}
-					}
-					if err := searchPDFPage(i, manifest.Sections[i], textLayer); err != nil {
-						return err
-					}
-					if truncated {
-						break
-					}
+			for offset, page := range pages {
+				if err := ctx.Err(); err != nil {
+					return err
 				}
-				return nil
-			}); err != nil {
-				return err
+				i := start + offset
+				if page.skipped {
+					skipped++
+				} else if page.cacheMiss && page.text != nil {
+					_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.text)
+				}
+				if err := searchPDFPage(i, manifest.Sections[i], page.text); err != nil {
+					return err
+				}
+				if truncated {
+					break
+				}
 			}
 		}
 
@@ -464,8 +490,8 @@ func (e *Engine) SearchContent(
 	)
 
 	for i, secMeta := range manifest.Sections {
-		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
 		cacheFile := fmt.Sprintf("sec-%d.json", i)
@@ -506,7 +532,7 @@ func (e *Engine) SearchContent(
 		var items []SearchMatchItem
 		if payload != nil {
 			for _, blk := range payload.Blocks {
-				for _, m := range FindCaseInsensitiveMatches(blk.Text, trimmed) {
+				for m := range matcher.matches(blk.Text) {
 					items = append(items, SearchMatchItem{
 						CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
 						Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),

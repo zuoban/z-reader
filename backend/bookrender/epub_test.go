@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +15,45 @@ import (
 
 	"z-reader/backend/models"
 )
+
+func TestReadZipLimitedValidatesExactLengthAndChecksum(t *testing.T) {
+	content := bytes.Repeat([]byte("image"), 4096)
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	entry, err := writer.Create("resource")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := reader.File[0]
+	limit := int64(len(content))
+	got, err := readZipLimited(file, limit)
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("reading at exact limit returned %d bytes, err=%v", len(got), err)
+	}
+	if _, err := readZipLimited(file, limit-1); err == nil {
+		t.Fatal("reading over the limit succeeded")
+	}
+	badCRC := *file
+	badCRC.CRC32++
+	if _, err := readZipLimited(&badCRC, limit); !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("corrupted checksum returned %v, want %v", err, zip.ErrChecksum)
+	}
+	badLength := *file
+	badLength.UncompressedSize64++
+	if _, err := readZipLimited(&badLength, limit+1); err == nil {
+		t.Fatal("reading with an incorrect declared size succeeded")
+	}
+}
 
 func buildTestPNG(t *testing.T) []byte {
 	t.Helper()

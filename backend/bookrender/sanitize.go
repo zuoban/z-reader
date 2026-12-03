@@ -2,12 +2,15 @@ package bookrender
 
 import (
 	"bytes"
+	"iter"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -1241,96 +1244,104 @@ type textMatch struct {
 // FindCaseInsensitiveMatches finds non-overlapping case-insensitive matches of query in text,
 // returning both UTF-8 byte bounds and exact UTF-16 code-unit offsets.
 func FindCaseInsensitiveMatches(text, query string) []textMatch {
-	queryRunes := []rune(strings.ToLower(strings.TrimSpace(query)))
-	if len(queryRunes) == 0 || text == "" {
-		return nil
-	}
+	matcher := newTextSearchMatcher(strings.TrimSpace(query))
+	return slices.Collect(matcher.matches(text))
+}
 
-	type runePos struct {
-		r        rune
-		lower    rune
-		byteOff  int
-		utf16Off int
-	}
+type textSearchMatcher struct {
+	query        []rune
+	prefixLength []int
+}
 
-	runes := make([]runePos, 0, len(text))
-	utf16Pos := 0
-	for byteOff, r := range text {
-		runes = append(runes, runePos{
-			r:        r,
-			lower:    unicode.ToLower(r),
-			byteOff:  byteOff,
-			utf16Off: utf16Pos,
-		})
-		if utf16.RuneLen(r) == 2 {
-			utf16Pos += 2
-		} else {
-			utf16Pos++
+func newTextSearchMatcher(trimmedQuery string) textSearchMatcher {
+	query := []rune(strings.ToLower(trimmedQuery))
+	prefixLength := make([]int, len(query))
+	for index, matched := 1, 0; index < len(query); index++ {
+		for matched > 0 && query[index] != query[matched] {
+			matched = prefixLength[matched-1]
 		}
-	}
-
-	qLen := len(queryRunes)
-	if len(runes) < qLen {
-		return nil
-	}
-
-	var matches []textMatch
-	for i := 0; i <= len(runes)-qLen; {
-		matched := true
-		for j := 0; j < qLen; j++ {
-			if runes[i+j].lower != queryRunes[j] {
-				matched = false
-				break
-			}
+		if query[index] == query[matched] {
+			matched++
 		}
-		if matched {
-			endIdx := i + qLen
-			endByte := len(text)
-			endUTF16 := utf16Pos
-			if endIdx < len(runes) {
-				endByte = runes[endIdx].byteOff
-				endUTF16 = runes[endIdx].utf16Off
+		prefixLength[index] = matched
+	}
+	return textSearchMatcher{query: query, prefixLength: prefixLength}
+}
+
+func (matcher textSearchMatcher) matches(text string) iter.Seq[textMatch] {
+	return func(yield func(textMatch) bool) {
+		query := matcher.query
+		if len(query) == 0 || len(query) > len(text) {
+			return
+		}
+
+		for endByte, endUTF16, matched := 0, 0, 0; endByte < len(text); {
+			char, size := utf8.DecodeRuneInString(text[endByte:])
+			endByte += size
+			endUTF16 += utf16.RuneLen(char)
+			lower := unicode.ToLower(char)
+			for matched > 0 && lower != query[matched] {
+				matched = matcher.prefixLength[matched-1]
 			}
-			matches = append(matches, textMatch{
-				StartByte:  runes[i].byteOff,
+			if lower == query[matched] {
+				matched++
+			}
+			if matched != len(query) {
+				continue
+			}
+
+			startByte, startUTF16 := endByte, endUTF16
+			for range matched {
+				char, size := utf8.DecodeLastRuneInString(text[:startByte])
+				startByte -= size
+				startUTF16 -= utf16.RuneLen(char)
+			}
+			if !yield(textMatch{
+				StartByte:  startByte,
 				EndByte:    endByte,
-				StartUTF16: runes[i].utf16Off,
+				StartUTF16: startUTF16,
 				EndUTF16:   endUTF16,
-			})
-			i += qLen
-			continue
+			}) {
+				return
+			}
+			matched = 0
 		}
-		i++
 	}
-	return matches
 }
 
 func buildSearchExcerpt(text string, startByte, endByte int) SearchExcerpt {
 	const preRunesMax = 28
 	const postRunesMax = 36
 
-	preRaw := text[:startByte]
-	matchRaw := text[startByte:endByte]
-	postRaw := text[endByte:]
+	preStart := startByte
+	for range preRunesMax {
+		if preStart == 0 {
+			break
+		}
+		_, size := utf8.DecodeLastRuneInString(text[:preStart])
+		preStart -= size
+	}
+	postEnd := endByte
+	for range postRunesMax {
+		if postEnd == len(text) {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(text[postEnd:])
+		postEnd += size
+	}
 
-	preRunes := []rune(preRaw)
-	preEllipsis := ""
-	if len(preRunes) > preRunesMax {
-		preRunes = preRunes[len(preRunes)-preRunesMax:]
-		preEllipsis = "…"
+	excerpt := SearchExcerpt{
+		Pre:   collapseInlineWhitespace(text[preStart:startByte]),
+		Match: collapseInlineWhitespace(text[startByte:endByte]),
+		Post:  collapseInlineWhitespace(text[endByte:postEnd]),
 	}
-	postRunes := []rune(postRaw)
-	postEllipsis := ""
-	if len(postRunes) > postRunesMax {
-		postRunes = postRunes[:postRunesMax]
-		postEllipsis = "…"
+	if preStart > 0 {
+		excerpt.Pre = "…" + excerpt.Pre
 	}
-
-	return SearchExcerpt{
-		Pre:   preEllipsis + collapseInlineWhitespace(string(preRunes)),
-		Match: collapseInlineWhitespace(matchRaw),
-		Post:  collapseInlineWhitespace(string(postRunes)) + postEllipsis,
+	if postEnd < len(text) {
+		excerpt.Post += "…"
 	}
+	return excerpt
 }
 
 func collapseInlineWhitespace(s string) string {

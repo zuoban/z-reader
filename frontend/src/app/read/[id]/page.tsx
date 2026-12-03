@@ -30,6 +30,7 @@ import { ThemeSettings } from "@/components/ThemeSettings";
 import "../../styles/mantine-buttons.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
+import { isAbortLikeError } from "@/lib/config";
 import type { ReaderThemePreset } from "@/lib/reader-theme-presets";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
 import type { ReaderViewHandle } from "@/lib/types";
@@ -146,7 +147,9 @@ function Reader({ bookId }: { bookId: string }) {
   }, [authLoading, isAuthenticated, isOffline, router]);
 
   const goTo = useCallback((href: string) => {
-    void viewRef.current?.goTo?.(href);
+    void viewRef.current?.goTo?.(href)?.catch((error) => {
+      if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
+    });
   }, []);
 
   const handlePrev = useCallback(() => {
@@ -262,7 +265,6 @@ function Reader({ bookId }: { bookId: string }) {
     bookmarks,
     isSavingBookmark,
     handleCreateBookmark,
-    handleGoToBookmark,
     handleDeleteBookmark,
     handleUpdateBookmarkNote,
   } = useReaderBookmarks({
@@ -273,7 +275,6 @@ function Reader({ bookId }: { bookId: string }) {
     percentage: reader.percentage,
     currentChapter: reader.currentChapter,
     viewRef,
-    onBookmarksOpenChange: sheets.setBookmarksOpen,
   });
 
   const { goToFraction, currentCFI, percentage } = reader;
@@ -304,18 +305,24 @@ function Reader({ bookId }: { bookId: string }) {
     [captureJumpBackLocation, goTo],
   );
 
+  const handleSheetJump = useCallback(async (target: string, signal: AbortSignal) => {
+    const goToTarget = viewRef.current?.goTo;
+    if (!goToTarget) throw new Error("阅读器尚未就绪");
+    await goToTarget(target, signal);
+    if (!signal.aborted) captureJumpBackLocation();
+  }, [captureJumpBackLocation]);
+
   const handleJumpToBookmark = useCallback(
-    (bookmark: Bookmark) => {
-      captureJumpBackLocation();
-      handleGoToBookmark(bookmark);
-    },
-    [captureJumpBackLocation, handleGoToBookmark],
+    (bookmark: Bookmark, signal: AbortSignal) => handleSheetJump(bookmark.cfi, signal),
+    [handleSheetJump],
   );
 
   const handleGoToFraction = useCallback(
     (fraction: number) => {
       captureJumpBackLocation();
-      void goToFraction(fraction);
+      void goToFraction(fraction)?.catch((error) => {
+        if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
+      });
     },
     [captureJumpBackLocation, goToFraction],
   );
@@ -385,6 +392,8 @@ function Reader({ bookId }: { bookId: string }) {
         error={reader.error}
         uiScheme={uiScheme}
         onBack={handleBack}
+        onRetry={reader.retry}
+        retryLabel="重新加载"
       />
     );
   }
@@ -532,7 +541,7 @@ function Reader({ bookId }: { bookId: string }) {
             overlayContainer={overlayContainer}
             onSearch={reader.searchBook}
             onClearSearch={reader.clearSearch}
-            onSelectResult={handleJumpToLocation}
+            onSelectResult={handleSheetJump}
           />
         )}
 

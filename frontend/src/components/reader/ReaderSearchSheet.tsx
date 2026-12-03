@@ -19,7 +19,8 @@ import {
 } from "@/hooks/useServerReader";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, handleRovingListKeyDown } from "@/lib/reader-ui";
-import { ReaderEmptyState, ReaderSheet } from "@/components/reader/ReaderSheet";
+import { useReaderSheetJump } from "@/hooks/useReaderSheetJump";
+import { ReaderEmptyState, ReaderSheet, ReaderSheetJumpStatus } from "@/components/reader/ReaderSheet";
 
 export interface ReaderSearchSheetProps {
   open: boolean;
@@ -33,7 +34,7 @@ export interface ReaderSearchSheetProps {
     signal?: AbortSignal,
   ) => Promise<BookSearchOutcome>;
   onClearSearch: () => void;
-  onSelectResult: (cfi: string) => void;
+  onSelectResult: (cfi: string, signal: AbortSignal) => Promise<void> | void;
 }
 
 interface SearchResultGroup {
@@ -149,9 +150,12 @@ export function ReaderSearchSheet({
     [results],
   );
 
+  const { jump, pending, retry, reset } = useReaderSheetJump(open, onSelectResult);
+
   const handleClose = useCallback(() => {
+    reset();
     onOpenChange(false);
-  }, [onOpenChange]);
+  }, [onOpenChange, reset]);
 
   const handleStopSearch = useCallback(() => {
     runIdRef.current += 1;
@@ -160,11 +164,13 @@ export function ReaderSearchSheet({
   }, [abortActiveSearch]);
 
   const handleClearQuery = useCallback(() => {
+    reset();
     setQuery("");
     inputRef.current?.focus();
-  }, []);
+  }, [reset]);
 
   const resetSearchState = useCallback(() => {
+    reset();
     runIdRef.current += 1;
     onClearSearch();
     setIsSearching(false);
@@ -175,7 +181,7 @@ export function ReaderSearchSheet({
     setUnsupported(false);
     setSearchError(null);
     setActiveCfi(null);
-  }, [onClearSearch]);
+  }, [onClearSearch, reset]);
 
   const handleClearHighlights = useCallback(() => {
     abortActiveSearch();
@@ -190,6 +196,7 @@ export function ReaderSearchSheet({
 
   const runSearch = useCallback(
     async (rawQuery: string) => {
+      reset();
       const trimmed = rawQuery.trim();
       abortActiveSearch();
 
@@ -267,7 +274,7 @@ export function ReaderSearchSheet({
         }
       }
     },
-    [abortActiveSearch, onSearch, resetSearchState],
+    [abortActiveSearch, onSearch, reset, resetSearchState],
   );
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -302,13 +309,14 @@ export function ReaderSearchSheet({
           : (activeIndex + delta + results.length) % results.length;
       const target = results[nextIndex];
       if (!target) return;
-      setActiveCfi(target.cfi);
-      onSelectResult(target.cfi);
-      listRef.current
-        ?.querySelector<HTMLButtonElement>(`[data-search-index="${nextIndex}"]`)
-        ?.scrollIntoView?.({ block: "nearest" });
+      void jump(target.cfi, () => {
+        setActiveCfi(target.cfi);
+        listRef.current
+          ?.querySelector<HTMLButtonElement>(`[data-search-index="${nextIndex}"]`)
+          ?.scrollIntoView?.({ block: "nearest" });
+      });
     },
-    [activeIndex, onSelectResult, results],
+    [activeIndex, jump, results],
   );
 
   return (
@@ -493,6 +501,7 @@ export function ReaderSearchSheet({
                   >
                     <button
                       type="button"
+                      disabled={pending}
                       onClick={() => handleStepResult(-1)}
                       aria-label="上一处匹配"
                       title="上一处匹配 (Shift+F3)"
@@ -502,6 +511,7 @@ export function ReaderSearchSheet({
                     </button>
                     <button
                       type="button"
+                      disabled={pending}
                       onClick={() => handleStepResult(1)}
                       aria-label="下一处匹配"
                       title="下一处匹配 (F3)"
@@ -526,6 +536,7 @@ export function ReaderSearchSheet({
               </div>
             </div>
           )}
+          <ReaderSheetJumpStatus pending={pending} retry={retry} />
         </>
       }
       onContentKeyDown={(event) => {
@@ -610,11 +621,11 @@ export function ReaderSearchSheet({
                         aria-current={isActive ? "true" : undefined}
                         data-current-chapter={isActive ? "true" : undefined}
                         className="reader-panel-item w-full flex-col items-stretch px-3 py-2"
-                        onClick={() => {
+                        disabled={pending}
+                        onClick={() => void jump(item.cfi, () => {
                           setActiveCfi(item.cfi);
-                          onSelectResult(item.cfi);
                           onOpenChange(false);
-                        }}
+                        })}
                       >
                         <p
                           className="text-sm leading-6 break-words"

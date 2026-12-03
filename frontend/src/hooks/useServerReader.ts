@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { isAbortLikeError } from '@/lib/config';
 import {
   parseReaderLocator,
@@ -154,9 +154,10 @@ export function useServerReader({
   const [currentChapter, setCurrentChapter] = useState('');
   const [currentChapterHref, setCurrentChapterHref] = useState('');
   const [currentPageLabel, setCurrentPageLabel] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; canRetry: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [readerReady, setReaderReady] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadingMsg, setLoadingMsg] = useState('准备阅读环境…');
   const [loadingDetail, setLoadingDetail] = useState('正在按需加载目录与当前章节');
 
@@ -265,7 +266,7 @@ export function useServerReader({
         (idx) => idx >= 0 && idx < totalSections && !sectionCacheRef.current.has(idx),
       );
       for (const idx of targets) {
-        void fetchSection(idx).catch(() => {});
+        void fetchSection(idx, controllerRef.current?.signal).catch(() => {});
       }
     },
     [fetchSection],
@@ -276,8 +277,11 @@ export function useServerReader({
       const cached = pdfTextCacheRef.current.get(pageIndex);
       if (cached) return cached;
       try {
-        const text = await api.getBookPDFPageText(bookId, pageIndex);
-        setBoundedMap(pdfTextCacheRef.current, pageIndex, text, MAX_CACHED_PDF_TEXTS);
+        const epoch = mountEpochRef.current;
+        const text = await api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal);
+        if (epoch === mountEpochRef.current) {
+          setBoundedMap(pdfTextCacheRef.current, pageIndex, text, MAX_CACHED_PDF_TEXTS);
+        }
         return text;
       } catch {
         return null;
@@ -294,13 +298,26 @@ export function useServerReader({
     ): Promise<void> => {
       const manifest = manifestRef.current;
       const stage = reflowStageRef.current;
-      if (!manifest || !stage || manifest.sections.length === 0) return;
+      if (!manifest || !stage || manifest.sections.length === 0) {
+        if (signal) throw new Error('阅读器尚未就绪');
+        return;
+      }
+      signal?.throwIfAborted();
 
       const clamped = clamp(sectionIndex, 0, manifest.sections.length - 1);
       const navGen = ++navGenerationRef.current;
-      const section = await fetchSection(clamped, signal);
+      // The request can be shared with prefetch or a newly opened sheet.
+      const section = await fetchSection(clamped, controllerRef.current?.signal);
       if (navGen !== navGenerationRef.current || signal?.aborted || reflowStageRef.current !== stage) {
+        if (signal) throw new DOMException('跳转已取消', 'AbortError');
         return;
+      }
+      if (signal && opts.locator && opts.highlight) {
+        const detached = document.createElement('div');
+        detached.innerHTML = section.html || '';
+        if (!resolveDomRangeFromLocator(detached, opts.locator)) {
+          throw new Error('找不到匹配位置');
+        }
       }
       stage.setSection(section, opts);
       prefetchAdjacentSections(clamped, manifest.sections.length);
@@ -310,47 +327,65 @@ export function useServerReader({
 
   const buildReaderHandle = useCallback(
     (manifest: BookManifest): ReaderViewHandle => {
-      const goTo = async (target: string | number): Promise<void> => {
+      const goTo = async (target: string | number, signal?: AbortSignal): Promise<void> => {
+        signal?.throwIfAborted();
+        if (viewRef.current !== handle) {
+          if (signal) throw new Error('阅读器尚未就绪');
+          return;
+        }
         if (typeof target === 'number') {
           if (manifest.mode === 'paged') {
             pagedStageRef.current?.goToPage(target);
           } else {
-            await navigateReflowSection(target);
+            await navigateReflowSection(target, {}, signal);
           }
           return;
         }
 
         const parsed = parseReaderLocator(target);
-        if (!parsed) return;
+        if (!parsed || (manifest.mode === 'paged' ? parsed.kind === 'reflow' : parsed.kind === 'paged')) {
+          if (signal) throw new Error('无法识别目标位置');
+          return;
+        }
 
-        if (manifest.mode === 'paged') {
-          if (parsed.kind === 'paged') {
-            pagedStageRef.current?.goToPage(parsed.page, parsed.block !== undefined ? parsed : null);
-          } else if (parsed.kind === 'legacy-cfi') {
-            pagedStageRef.current?.goToPage(parsed.section);
+        if (manifest.mode === 'paged' && parsed.kind !== 'reflow') {
+          const stage = pagedStageRef.current;
+          const page = parsed.kind === 'paged' ? parsed.page : parsed.section;
+          const highlight = parsed.kind === 'paged' && parsed.block !== undefined ? parsed : null;
+          if (signal) {
+            if (!stage || (parsed.kind === 'paged' && page >= stage.totalPages)) {
+              throw new Error('找不到目标页面');
+            }
+            await stage.goToReadyPage(page, highlight, signal, true);
+          } else {
+            stage?.goToPage(page, highlight);
           }
           return;
         }
 
         if (parsed.kind === 'reflow') {
           const isRange = parsed.endOffset !== undefined;
+          if (signal && parsed.section >= manifest.sections.length) {
+            throw new Error('找不到目标章节');
+          }
           const stage = reflowStageRef.current;
           if (stage && stage.sectionIndex === parsed.section) {
             const range = resolveDomRangeFromLocator(stage.chapterBody, parsed);
             if (range) {
-              stage.scrollToAnchor(range, isRange, true);
+              navGenerationRef.current += 1;
+              stage.scrollToAnchor(range, isRange, !signal);
               return;
             }
           }
           await navigateReflowSection(parsed.section, {
             locator: parsed,
             highlight: isRange,
-          });
+          }, signal);
           return;
         }
 
         if (parsed.kind === 'legacy-cfi') {
-          await navigateReflowSection(parsed.section);
+          await navigateReflowSection(parsed.section, {}, signal);
         }
       };
 
@@ -525,7 +560,7 @@ export function useServerReader({
 
       return handle;
     },
-    [cleanupReader, fetchSection, navigateReflowSection],
+    [cleanupReader, fetchSection, navigateReflowSection, viewRef],
   );
 
   const initReader = useCallback(
@@ -555,8 +590,6 @@ export function useServerReader({
         appliedRemoteProgressRef.current = savedProgress?.updated_at ?? null;
 
         const handle = buildReaderHandle(manifest);
-        viewRef.current = handle;
-
         const savedParsed = parseReaderLocator(savedProgress?.cfi);
         const savedPct = savedProgress?.percentage ?? 0;
 
@@ -602,7 +635,8 @@ export function useServerReader({
             );
           }
 
-          stage.goToPage(initialPage, initialHighlight);
+          await stage.goToReadyPage(initialPage, initialHighlight, signal);
+          if (signal.aborted || !containerRef.current) return;
           const hostEl = containerRef.current.querySelector('[data-zr-reader]');
           if (hostEl) {
             Object.defineProperty(hostEl, '__zrHandle', { value: handle, configurable: true });
@@ -692,13 +726,17 @@ export function useServerReader({
         }
 
         if (signal.aborted) return;
+        viewRef.current = handle;
         setReaderReady(true);
         setLoading(false);
       } catch (err) {
-        if (!signal.aborted && !isAbortLikeError(err)) {
+        if (!signal.aborted) {
           cleanupReader();
           setReaderReady(false);
-          setError(err instanceof Error ? err.message : '加载书籍失败');
+          setFailure({
+            message: err instanceof Error ? err.message : '加载书籍失败',
+            canRetry: !(err instanceof ApiError && err.status === 404),
+          });
           setLoading(false);
         }
       }
@@ -739,7 +777,7 @@ export function useServerReader({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset reader state for new book load.
     setLoading(true);
     setReaderReady(false);
-    setError(null);
+    setFailure(null);
     setLoadingMsg('获取书籍目录…');
     setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
 
@@ -754,7 +792,14 @@ export function useServerReader({
         cleanupReader();
       }
     };
-  }, [bookId, cleanupReader, initReader, isAuthenticated]);
+  }, [bookId, cleanupReader, initReader, isAuthenticated, loadAttempt]);
+
+  const retry = useCallback(() => {
+    if (!isAuthenticated || !failure?.canRetry) return;
+    setFailure(null);
+    setLoading(true);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, [failure, isAuthenticated]);
 
   const searchBook = useCallback(
     (
@@ -790,10 +835,11 @@ export function useServerReader({
     currentChapter,
     currentChapterHref,
     currentPageLabel,
-    error,
+    error: failure?.message ?? null,
     loading,
     loadingMsg,
     loadingDetail,
+    retry: failure?.canRetry ? retry : undefined,
     cleanupReader,
     searchBook,
     clearSearch,

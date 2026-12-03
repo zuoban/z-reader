@@ -15,7 +15,6 @@ interface UseReaderBookmarksOptions {
   percentage: number;
   currentChapter: string;
   viewRef: RefObject<ReaderViewHandle | null>;
-  onBookmarksOpenChange: (open: boolean) => void;
 }
 
 interface BookmarkContext {
@@ -36,7 +35,6 @@ export function useReaderBookmarks({
   percentage,
   currentChapter,
   viewRef,
-  onBookmarksOpenChange,
 }: UseReaderBookmarksOptions) {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [isSavingBookmark, setIsSavingBookmark] = useState(false);
@@ -123,14 +121,6 @@ export function useReaderBookmarks({
     viewRef,
   ]);
 
-  const handleGoToBookmark = useCallback(
-    (bookmark: Bookmark) => {
-      viewRef.current?.goTo?.(bookmark.cfi);
-      onBookmarksOpenChange(false);
-    },
-    [onBookmarksOpenChange, viewRef]
-  );
-
   const handleDeleteBookmark = useCallback(
     async (bookmarkId: string) => {
       const context = activeBookRef.current;
@@ -179,7 +169,6 @@ export function useReaderBookmarks({
     bookmarks,
     isSavingBookmark,
     handleCreateBookmark,
-    handleGoToBookmark,
     handleDeleteBookmark,
     handleUpdateBookmarkNote,
   };

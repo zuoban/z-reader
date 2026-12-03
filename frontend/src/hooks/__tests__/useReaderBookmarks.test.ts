@@ -22,7 +22,6 @@ const options = {
   percentage: 20,
   currentChapter: 'Chapter 1',
   viewRef: { current: null },
-  onBookmarksOpenChange: vi.fn(),
 };
 
 function bookmark(bookId: string): Bookmark {

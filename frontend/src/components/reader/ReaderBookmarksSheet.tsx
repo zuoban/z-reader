@@ -24,7 +24,8 @@ import {
   formatBookmarksAsMarkdown,
 } from "@/lib/bookmarks-export";
 import { getModernReaderSurface, withOpacity } from "@/lib/reader-ui";
-import { ReaderEmptyState, ReaderSheet } from "@/components/reader/ReaderSheet";
+import { useReaderSheetJump } from "@/hooks/useReaderSheetJump";
+import { ReaderEmptyState, ReaderSheet, ReaderSheetJumpStatus } from "@/components/reader/ReaderSheet";
 
 const BOOKMARK_SEARCH_THRESHOLD = 4;
 
@@ -40,7 +41,7 @@ interface ReaderBookmarksSheetProps {
   canCreate: boolean;
   isSaving: boolean;
   onCreate: () => void;
-  onGoTo: (bookmark: ReaderBookmark) => void;
+  onGoTo: (bookmark: ReaderBookmark, signal: AbortSignal) => Promise<void> | void;
   onDelete: (bookmarkId: string) => void;
   onUpdateNote?: (bookmarkId: string, note: string) => Promise<boolean> | void;
 }
@@ -118,6 +119,11 @@ export function ReaderBookmarksSheet({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const editSessionRef = useRef(0);
+  const { jump, pending, retry, reset } = useReaderSheetJump(open, onGoTo);
+
+  function handleJump(bookmark: ReaderBookmark) {
+    void jump(bookmark, () => onOpenChange(false));
+  }
 
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -248,7 +254,10 @@ export function ReaderBookmarksSheet({
   return (
     <ReaderSheet
       open={open}
-      onClose={() => onOpenChange(false)}
+      onClose={() => {
+        reset();
+        onOpenChange(false);
+      }}
       closeOnEscape={editingId === null && !searchQuery}
       guardComposingEscape
       widthClassName="sm:w-[460px]"
@@ -336,8 +345,7 @@ export function ReaderBookmarksSheet({
                       sortedBookmarks.length > 0
                     ) {
                       event.preventDefault();
-                      onGoTo(sortedBookmarks[0]);
-                      onOpenChange(false);
+                      handleJump(sortedBookmarks[0]);
                     }
                   }}
                   placeholder="搜索书签章节或笔记"
@@ -435,6 +443,7 @@ export function ReaderBookmarksSheet({
                 )}
               </div>
             )}
+            <ReaderSheetJumpStatus pending={pending} retry={retry} />
           </div>
         ) : null
       }
@@ -550,10 +559,8 @@ export function ReaderBookmarksSheet({
                         type="button"
                         aria-label={`打开书签：${bookmark.chapter || "未识别章节"}，${formatPercent(bookmark.percentage)}`}
                         className="reader-panel-item min-w-0 flex-1 flex-col items-stretch px-2.5 py-2"
-                        onClick={() => {
-                          onGoTo(bookmark);
-                          onOpenChange(false);
-                        }}
+                        disabled={pending}
+                        onClick={() => handleJump(bookmark)}
                       >
                         <div
                           className="truncate text-sm font-medium leading-6"

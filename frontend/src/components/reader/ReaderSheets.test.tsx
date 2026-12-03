@@ -433,7 +433,7 @@ describe('ReaderBookmarksSheet', () => {
     expect(onGoTo).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '打开书签：第三章 风起，42.5%' }));
-    expect(onGoTo).toHaveBeenCalledWith(bookmarks[0]);
+    expect(onGoTo).toHaveBeenCalledWith(bookmarks[0], expect.any(AbortSignal));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
@@ -1049,7 +1049,7 @@ describe('ReaderBookmarksSheet', () => {
     fireEvent.change(searchInput, { target: { value: '风起' } });
     fireEvent.keyDown(searchInput, { key: 'Enter' });
 
-    expect(onGoTo).toHaveBeenCalledWith(bookmarks[2]);
+    expect(onGoTo).toHaveBeenCalledWith(bookmarks[2], expect.any(AbortSignal));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

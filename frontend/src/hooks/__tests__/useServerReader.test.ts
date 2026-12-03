@@ -131,7 +131,7 @@ describe('useServerReader', () => {
     expect(manifestSpy).toHaveBeenCalledWith('epub-1', expect.any(AbortSignal));
     expect(sectionSpy).toHaveBeenCalledWith('epub-1', 0, expect.any(AbortSignal));
     // Adjacent chapter 1 prefetched in background
-    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, undefined));
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal)));
 
     const host = container.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
       __zrHandle?: ReaderViewHandle;
@@ -212,6 +212,14 @@ describe('useServerReader', () => {
   it('mounts paged PDF stage, disables TTS, renders image + text layer, and navigates pages', async () => {
     vi.spyOn(api, 'getBookManifest').mockResolvedValue(PDF_MANIFEST);
     const textSpy = vi.spyOn(api, 'getBookPDFPageText').mockImplementation(async (_id, page) => PDF_TEXTS[page]);
+    const imageSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!.set!;
+    const imageRequests: HTMLImageElement[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLImageElement, src: string,
+    ) {
+      imageSrc.call(this, src);
+      if (!this.isConnected && this.onload) imageRequests.push(this);
+    });
 
     const containerRef = { current: container };
     const viewRef: { current: ReaderViewHandle | null } = { current: null };
@@ -234,7 +242,17 @@ describe('useServerReader', () => {
       { initialProps: { theme: DEFAULT_READER_THEME } },
     );
 
+    await waitFor(() => expect(imageRequests).toHaveLength(1));
+    expect(result.current.loading).toBe(true);
+    act(() => imageRequests[0].dispatchEvent(new Event('error')));
+    await waitFor(() => expect(result.current.error).toBe('第 1 页加载失败'));
+    expect(viewRef.current).toBeNull();
+    expect(updateProgress).not.toHaveBeenCalled();
+    act(() => result.current.retry?.());
+    await waitFor(() => expect(imageRequests).toHaveLength(2));
+    act(() => imageRequests[1].dispatchEvent(new Event('load')));
     await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBeNull();
     expect(result.current.renderMode).toBe('paged');
     expect(result.current.isTtsSupported).toBe(false);
     expect(viewRef.current?.getTTSSentences).toBeUndefined();
@@ -246,17 +264,27 @@ describe('useServerReader', () => {
     });
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/api/books/pdf-1/pages/0/image');
 
-    await act(async () => {
-      await viewRef.current?.next?.();
-    });
-    await waitFor(() => {
-      expect(host.textContent).toContain('Hello PDF Page 2');
-    });
-    expect(textSpy).toHaveBeenCalledWith('pdf-1', 1);
+    updateProgress.mockClear();
+    const goToPageTwo = () => viewRef.current!.goTo!(
+      'zr:v1:page=1&blk=0', new AbortController().signal,
+    );
+    const pending = goToPageTwo();
+    const failed = expect(pending).rejects.toThrow('第 2 页加载失败');
+    await waitFor(() => expect(imageRequests).toHaveLength(3));
+    expect(host.querySelector('[data-page-index]')).toHaveAttribute('data-page-index', '0');
+    act(() => imageRequests[2].dispatchEvent(new Event('error')));
+    await failed;
     expect(updateProgress).not.toHaveBeenCalled();
-    act(() => {
-      host.querySelector('img')!.dispatchEvent(new Event('load'));
+    expect(host.textContent).toContain('Hello PDF Page 1');
+
+    const retry = goToPageTwo();
+    await waitFor(() => expect(imageRequests).toHaveLength(4));
+    await act(async () => {
+      imageRequests[3].dispatchEvent(new Event('load'));
+      await retry;
     });
+    expect(host.textContent).toContain('Hello PDF Page 2');
+    expect(textSpy).toHaveBeenCalledWith('pdf-1', 1, expect.any(AbortSignal));
     expect(updateProgress).toHaveBeenCalledWith('zr:v1:page=1', 100);
 
     // Switching to scrolled flow mounts slots without crashing
@@ -264,14 +292,17 @@ describe('useServerReader', () => {
     expect(host.querySelectorAll('[data-page-index]').length).toBe(2);
   });
 
-  it('surfaces manifest errors cleanly', async () => {
-    vi.spyOn(api, 'getBookManifest').mockRejectedValue(new Error('书籍解析失败'));
+  it('clears a temporary manifest failure on retry', async () => {
+    const manifestSpy = vi.spyOn(api, 'getBookManifest')
+      .mockRejectedValueOnce(new Error('书籍解析失败'))
+      .mockResolvedValue(REFLOW_MANIFEST);
+    vi.spyOn(api, 'getBookSection').mockImplementation(async (_id, idx) => REFLOW_SECTIONS[idx]);
     const containerRef = { current: container };
     const viewRef: { current: ReaderViewHandle | null } = { current: null };
 
     const { result } = renderHook(() =>
       useServerReader({
-        bookId: 'bad-book',
+        bookId: 'epub-1',
         containerRef,
         viewRef,
         isAuthenticated: true,
@@ -286,5 +317,14 @@ describe('useServerReader', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBe('书籍解析失败');
+    expect(manifestSpy.mock.calls[0][1]?.aborted).toBe(true);
+    expect(viewRef.current).toBeNull();
+
+    act(() => result.current.retry?.());
+    expect(result.current.error).toBeNull();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBeNull();
+    expect(viewRef.current).not.toBeNull();
+    expect(manifestSpy).toHaveBeenNthCalledWith(2, 'epub-1', expect.any(AbortSignal));
   });
 });

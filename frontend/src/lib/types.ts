@@ -100,7 +100,7 @@ export interface ReaderViewHandle {
   getTTSSentences?: (cfi?: string) => AsyncIterable<TTSSentence>;
   getTTSPreviousCFI?: (cfi: string) => Promise<string | null>;
   resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document, root?: ParentNode) => Range | null };
-  goTo?: (target: string | number) => Promise<void>;
+  goTo?: (target: string | number, signal?: AbortSignal) => Promise<void>;
   goToFraction?: (fraction: number) => Promise<void>;
   prev?: () => Promise<void>;
   next?: () => Promise<void>;

@@ -43,6 +43,8 @@ export class PagedPDFStage {
 
   private theme: ReaderTheme;
   private currentPageIndex = 0;
+  private hasNavigated = false;
+  private pageJump: AbortController | null = null;
   private zoomScale = 1;
   private textMode = false;
   private destroyed = false;
@@ -192,6 +194,7 @@ export class PagedPDFStage {
     );
     const nextScale = PDF_ZOOM_STEPS[nextIdx];
     if (nextScale === this.zoomScale) return;
+    this.pageJump?.abort();
     const prevScrollRatio =
       this.theme.flow === 'scrolled' && this.scrollEl.scrollHeight > 0
         ? this.scrollEl.scrollTop / this.scrollEl.scrollHeight
@@ -295,17 +298,17 @@ export class PagedPDFStage {
     }
   }
 
-  private mountPageContent(pageIdx: number): void {
+  private mountPageContent(pageIdx: number, readyImage?: HTMLImageElement): void {
     if (this.destroyed || this.mountedPages.has(pageIdx)) return;
     const slot = this.pageSlots.get(pageIdx);
     if (!slot) return;
     this.mountedPages.add(pageIdx);
     this.pruneOffscreenPages(this.currentPageIndex, pageIdx);
 
-    if (this.textMode) {
+    if (this.textMode && !readyImage) {
       void this.mountReflowedPage(slot, pageIdx);
     } else {
-      this.mountOriginalPage(slot, pageIdx);
+      this.mountOriginalPage(slot, pageIdx, undefined, readyImage);
     }
   }
 
@@ -383,10 +386,13 @@ export class PagedPDFStage {
   }
 
   private mountOriginalPage(
-    slot: HTMLDivElement, pageIdx: number, text?: RenderedPDFPageText | null,
+    slot: HTMLDivElement,
+    pageIdx: number,
+    text?: RenderedPDFPageText | null,
+    readyImage?: HTMLImageElement,
   ): void {
     const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
-    const img = document.createElement('img');
+    const img = readyImage ?? document.createElement('img');
     img.alt = `第 ${pageIdx + 1} 页`;
     img.decoding = 'async';
     img.draggable = false;
@@ -396,16 +402,24 @@ export class PagedPDFStage {
     textLayer.className = 'zr-pdf-text-layer absolute inset-0 overflow-hidden';
 
     slot.replaceChildren(img, textLayer);
-    this.loadPageImage(slot, img, pageIdx, api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW));
+    if (readyImage) {
+      img.dataset.loaded = 'true';
+    } else {
+      this.loadPageImage(slot, img, pageIdx, api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW));
+    }
 
-    void (text === undefined ? this.callbacks.fetchPageText(pageIdx) : Promise.resolve(text))
-      .then((pageText) => {
+    const cachedText = text === undefined ? this.loadedTexts.get(pageIdx) : text;
+    if (cachedText !== undefined) {
+      if (cachedText) this.renderTextLayer(textLayer, pageIdx, cachedText);
+    } else {
+      void this.callbacks.fetchPageText(pageIdx).then((pageText) => {
         if (this.destroyed || !pageText || this.pageSlots.get(pageIdx) !== slot ||
             textLayer.parentElement !== slot) return;
         this.cachePageText(pageIdx, pageText);
         this.renderTextLayer(textLayer, pageIdx, pageText);
         this.reportLoadedPage(pageIdx);
-      });
+      }).catch(() => {});
+    }
 
     // Warm next page image silently.
     if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
@@ -444,7 +458,7 @@ export class PagedPDFStage {
 
   private reportLoadedPage(pageIdx: number): void {
     const slot = this.pageSlots.get(pageIdx);
-    if (pageIdx === this.currentPageIndex && (slot?.dataset.zrPdfText === 'ready' ||
+    if (this.hasNavigated && pageIdx === this.currentPageIndex && (slot?.dataset.zrPdfText === 'ready' ||
         slot?.querySelector('img')?.dataset.loaded === 'true')) {
       this.emitRelocate();
     }
@@ -480,8 +494,91 @@ export class PagedPDFStage {
     }
   }
 
+  async goToReadyPage(
+    pageIndex: number,
+    highlight: ParsedPagedLocator | null,
+    signal: AbortSignal,
+    requireHighlight = false,
+  ): Promise<void> {
+    if (this.destroyed || !this.totalPages) throw new Error('无法加载 PDF 页面');
+    const clamped = clamp(pageIndex, 0, this.totalPages - 1);
+    this.pageJump?.abort();
+    const controller = new AbortController();
+    this.pageJump = controller;
+    const requestSignal = AbortSignal.any([signal, controller.signal]);
+    try {
+      requestSignal.throwIfAborted();
+      const highlightBlock = requireHighlight ? highlight?.block : undefined;
+      const pageText = this.textMode || highlightBlock !== undefined
+        ? this.loadedTexts.get(clamped) ?? await this.callbacks.fetchPageText(clamped)
+        : null;
+      requestSignal.throwIfAborted();
+      if (highlightBlock !== undefined && !pageText?.spans.some((span) => span.index === highlightBlock)) {
+        throw new Error('无法加载 PDF 匹配位置');
+      }
+      const hasText = this.textMode && pageText?.spans.some((span) => span.text.trim());
+      const readyImage = hasText ? undefined : await this.preparePageImage(clamped, requestSignal);
+      requestSignal.throwIfAborted();
+      if (pageText) this.cachePageText(clamped, pageText);
+      // A scrolled target may already contain a placeholder or an image that failed.
+      const slot = this.pageSlots.get(clamped);
+      if (slot) {
+        this.textLayouts.get(clamped)?.reset();
+        this.textLayouts.delete(clamped);
+        this.mountedPages.delete(clamped);
+        delete slot.dataset.zrPdfText;
+      }
+      this.commitPage(clamped, highlight, readyImage);
+    } finally {
+      if (this.pageJump === controller) this.pageJump = null;
+    }
+  }
+
+  private preparePageImage(pageIndex: number, signal: AbortSignal): Promise<HTMLImageElement> {
+    const width = this.zoomScale > 1.25 ? 2000 : 1200;
+    const src = api.getBookPDFPageImageUrl(this.bookId, pageIndex, width);
+    return new Promise((resolve, reject) => {
+      const img = document.createElement('img');
+      img.decoding = 'async';
+      const timeout = setTimeout(fail, 30_000);
+      function cleanup() {
+        clearTimeout(timeout);
+        img.onload = null;
+        img.onerror = null;
+        signal.removeEventListener('abort', abort);
+      }
+      function fail() {
+        cleanup();
+        img.removeAttribute('src');
+        reject(new Error(`第 ${pageIndex + 1} 页加载失败`));
+      }
+      function abort() {
+        cleanup();
+        img.removeAttribute('src');
+        reject(signal.reason);
+      }
+      img.onload = () => {
+        cleanup();
+        resolve(img);
+      };
+      img.onerror = fail;
+      signal.addEventListener('abort', abort, { once: true });
+      img.src = src;
+    });
+  }
+
   goToPage(pageIndex: number, highlight?: ParsedPagedLocator | null): void {
+    this.pageJump?.abort();
+    this.commitPage(pageIndex, highlight);
+  }
+
+  private commitPage(
+    pageIndex: number, highlight?: ParsedPagedLocator | null, readyImage?: HTMLImageElement,
+  ): void {
     if (this.destroyed || this.manifest.sections.length === 0) return;
+    if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
+    this.scrollTimer = null;
+    this.hasNavigated = true;
     const clamped = clamp(pageIndex, 0, this.manifest.sections.length - 1);
     this.currentPageIndex = clamped;
     this.highlightTarget = highlight ?? null;
@@ -495,10 +592,10 @@ export class PagedPDFStage {
       this.pageSlots.set(clamped, slot);
       this.pagesWrapperEl.replaceChildren(slot);
       this.scrollEl.scrollTop = 0;
-      this.mountPageContent(clamped);
+      this.mountPageContent(clamped, readyImage);
     } else {
       const slot = this.pageSlots.get(clamped);
-      this.mountPageContent(clamped);
+      this.mountPageContent(clamped, readyImage);
       if (clamped + 1 < this.manifest.sections.length) this.mountPageContent(clamped + 1);
       if (clamped > 0) this.mountPageContent(clamped - 1);
       if (slot) {
@@ -540,7 +637,7 @@ export class PagedPDFStage {
   }
 
   private handleScroll = (): void => {
-    if (this.destroyed || this.theme.flow !== 'scrolled') return;
+    if (this.destroyed || !this.hasNavigated || this.theme.flow !== 'scrolled') return;
     if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = null;
@@ -558,6 +655,7 @@ export class PagedPDFStage {
         }
       }
       if (bestIdx !== this.currentPageIndex) {
+        this.pageJump?.abort();
         this.currentPageIndex = bestIdx;
         this.mountPageContent(bestIdx);
         this.reportLoadedPage(bestIdx);
@@ -592,6 +690,7 @@ export class PagedPDFStage {
 
   destroy(): void {
     this.destroyed = true;
+    this.pageJump?.abort();
     if (this.scrollTimer !== null) {
       clearTimeout(this.scrollTimer);
       this.scrollTimer = null;

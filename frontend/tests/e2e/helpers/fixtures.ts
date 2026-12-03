@@ -776,7 +776,7 @@ export async function mockReaderBookOpenError(page: Page, bookId = 'book-1') {
 
     if (path.includes('/manifest') || path.includes('/file')) {
       await route.fulfill({
-        status: 500,
+        status: 404,
         contentType: 'application/json',
         body: JSON.stringify({ error: 'book manifest unavailable' }),
       });

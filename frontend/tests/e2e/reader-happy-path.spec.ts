@@ -344,6 +344,89 @@ test.describe('reader happy path', () => {
     expect(last.percentage).toBeGreaterThanOrEqual(0);
   });
 
+  test('retries the first section in place and restores the saved chapter', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockReaderHappyPath(page, 'book-1');
+    await page.route('**/api/progress/book-1', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({ json: {
+        book_id: 'book-1', user_id: 'reader', cfi: 'zr:v1:sec=1&blk=1&off=0',
+        percentage: 50, updated_at: '2026-01-20T08:00:00Z',
+      } });
+    });
+    await page.route('**/api/books/book-1/sections/1', (route) =>
+      route.fulfill({ status: 503, json: { error: '章节暂时不可用' } }), { times: 1 });
+
+    await gotoStable(page, '/read/book-1');
+    await expect(page.getByRole('alert').getByText('章节暂时不可用')).toBeVisible();
+    await page.getByRole('button', { name: '重新加载' }).click();
+
+    await expect(page).toHaveURL(/\/read\/book-1$/);
+    await expect(page.getByText('无法打开本书', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.zr-chapter-body')).toContainText('样例书第二章');
+  });
+
+  for (const entry of ['search', 'bookmark'] as const) {
+    test(`keeps ${entry} context after a failed jump and retries from the same location`, async ({ page }) => {
+      await installBrowserStubs(page, { preset: 'light', authenticated: true });
+      const mock = await mockReaderHappyPath(page, 'book-1');
+      mock.bookmarks.push({
+        id: 'target-bookmark', book_id: 'book-1', user_id: 'reader',
+        cfi: 'zr:v1:sec=1', percentage: 50, chapter: '第二章 续篇',
+        note: '待续读的段落', created_at: '2026-01-20T08:00:00Z',
+      });
+      let recover = false;
+      let release!: () => void;
+      const waiting = new Promise<void>((resolve) => { release = resolve; });
+      await page.route('**/api/books/book-1/sections/1', async (route) => {
+        if (recover) return route.fallback();
+        await waiting;
+        await route.fulfill({ status: 503, json: { error: '章节暂时不可用' } });
+      });
+
+      try {
+        await gotoStable(page, '/read/book-1');
+        await waitForReaderReady(page);
+        const body = page.locator('.zr-chapter-body');
+        await expect(body).toContainText('Hello Z Reader.');
+
+        let drawer;
+        let target;
+        if (entry === 'search') {
+          await ensureToolbarVisible(page);
+          await page.getByRole('button', { name: '书内搜索' }).first().click();
+          drawer = page.getByRole('dialog', { name: '书内搜索' });
+          const input = drawer.getByRole('searchbox');
+          await input.fill('样例书第二章');
+          await input.press('Enter');
+          target = drawer.getByRole('button', { name: /跳转到.*样例书第二章/ }).first();
+        } else {
+          await page.keyboard.press('b');
+          drawer = page.getByRole('dialog', { name: '书签' });
+          target = drawer.getByRole('button', { name: /打开书签：第二章 续篇/ });
+        }
+        await target.click();
+        await expect(drawer.getByText('正在加载目标位置…')).toBeVisible();
+        await expect(target).toBeDisabled();
+        release();
+
+        const retry = drawer.getByRole('button', { name: '重试跳转' });
+        await expect(retry).toBeVisible();
+        await expect(target).toBeEnabled();
+        await expect(body).toContainText('Hello Z Reader.');
+        recover = true;
+        await retry.click();
+
+        await expect(drawer).toBeHidden();
+        await expect(body).toContainText('样例书第二章');
+        await page.getByRole('button', { name: /^返回原位/ }).click();
+        await expect(body).toContainText('Hello Z Reader.');
+      } finally {
+        release();
+      }
+    });
+  }
+
   test('searches full book text and jumps to a matching passage', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockReaderHappyPath(page, 'book-1');

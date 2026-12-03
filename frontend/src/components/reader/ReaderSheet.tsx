@@ -9,6 +9,26 @@ import { useComposingEscapeGuard } from '@/hooks/useComposingEscapeGuard';
 import { getModernReaderSurface, getReaderPanelThemeVars } from '@/lib/reader-ui';
 import { cn } from '@/lib/utils';
 
+export function ReaderSheetJumpStatus({
+  pending,
+  retry,
+}: {
+  pending: boolean;
+  retry: (() => void) | null;
+}) {
+  if (!pending && !retry) return null;
+  return (
+    <div role="status" className="mt-2.5 flex items-center justify-between gap-2 text-sm">
+      <span>{pending ? '正在加载目标位置…' : '无法跳转到目标位置，请重试'}</span>
+      {retry && (
+        <button type="button" className="reader-panel-secondary" onClick={retry}>
+          重试跳转
+        </button>
+      )}
+    </div>
+  );
+}
+
 export interface ReaderSheetProps {
   open: boolean;
   onClose: () => void;

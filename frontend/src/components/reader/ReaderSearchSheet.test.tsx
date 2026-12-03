@@ -104,9 +104,47 @@ describe("ReaderSearchSheet", () => {
     });
     fireEvent.click(firstResult);
 
-    expect(onSelectResult).toHaveBeenCalledExactlyOnceWith("epubcfi(/6/4!/4/2)");
+    expect(onSelectResult).toHaveBeenCalledExactlyOnceWith("epubcfi(/6/4!/4/2)", expect.any(AbortSignal));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(firstResult).toHaveAttribute("aria-current", "true");
+  });
+
+  it("ignores a jump that completes after the search drawer reopens", async () => {
+    const stale = deferred<void>();
+    const next = deferred<void>();
+    const onSelectResult = vi.fn<(target: string, signal: AbortSignal) => Promise<void>>()
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(next.promise);
+    const onOpenChange = vi.fn();
+    const result = makeResult();
+    const props = {
+      onOpenChange,
+      uiScheme: PRESET_STYLES.sepia,
+      onSearch: async (_query: string, callbacks?: BookSearchCallbacks) => {
+        callbacks?.onResults?.([result]);
+        return { total: 1, supported: true, truncated: false };
+      },
+      onClearSearch: vi.fn(),
+      onSelectResult,
+    };
+    const { rerender } = render(<ReaderSearchSheet {...props} open />);
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "书页" } });
+    fireEvent.submit(input.closest("form")!);
+    const target = () => screen.getByRole("button", { name: /跳转到 第一章 启程/ });
+    fireEvent.click(await screen.findByRole("button", { name: /跳转到 第一章 启程/ }));
+    expect(target()).toBeDisabled();
+
+    rerender(<ReaderSearchSheet {...props} open={false} />);
+    expect(onSelectResult.mock.calls[0][1].aborted).toBe(true);
+    rerender(<ReaderSearchSheet {...props} open />);
+    fireEvent.click(target());
+    await act(async () => stale.resolve());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(target()).toBeDisabled();
+
+    await act(async () => next.resolve());
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("cancels in-progress search on stop button and ignores late callbacks", async () => {
@@ -286,24 +324,24 @@ describe("ReaderSearchSheet", () => {
     const prevBtn = screen.getByRole("button", { name: "上一处匹配" });
 
     fireEvent.click(nextBtn);
-    expect(onSelectResult).toHaveBeenNthCalledWith(1, firstResult.cfi);
+    expect(onSelectResult).toHaveBeenNthCalledWith(1, firstResult.cfi, expect.any(AbortSignal));
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
 
     fireEvent.click(nextBtn);
-    expect(onSelectResult).toHaveBeenNthCalledWith(2, secondResult.cfi);
+    expect(onSelectResult).toHaveBeenNthCalledWith(2, secondResult.cfi, expect.any(AbortSignal));
     expect(screen.getByText("2 / 2")).toBeInTheDocument();
 
     fireEvent.click(prevBtn);
-    expect(onSelectResult).toHaveBeenNthCalledWith(3, firstResult.cfi);
+    expect(onSelectResult).toHaveBeenNthCalledWith(3, firstResult.cfi, expect.any(AbortSignal));
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
 
     fireEvent.keyDown(searchInput, { key: "F3" });
-    expect(onSelectResult).toHaveBeenNthCalledWith(4, secondResult.cfi);
+    expect(onSelectResult).toHaveBeenNthCalledWith(4, secondResult.cfi, expect.any(AbortSignal));
     expect(screen.getByText("2 / 2")).toBeInTheDocument();
 
     fireEvent.keyDown(searchInput, { key: "F3", shiftKey: true });
-    expect(onSelectResult).toHaveBeenNthCalledWith(5, firstResult.cfi);
+    expect(onSelectResult).toHaveBeenNthCalledWith(5, firstResult.cfi, expect.any(AbortSignal));
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
   });

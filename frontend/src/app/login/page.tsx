@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { AppLink as Link, useAppNavigation } from '@/lib/navigation';
 import { Button, PasswordInput } from '@mantine/core';
 import '../styles/mantine-controls.css';
 import '@mantine/core/styles/PasswordInput.layer.css';
@@ -14,7 +13,7 @@ import { LibraryPreview } from '@/components/LibraryPreview';
 import '../styles/entry.css';
 
 export default function LoginPage() {
-  const router = useRouter();
+  const router = useAppNavigation();
   const { isLoading, isAuthenticated, login } = useAuth({ redirectOnExpire: false });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

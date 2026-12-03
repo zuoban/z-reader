@@ -1,27 +1,25 @@
 "use client";
 
 import type { CSSProperties, RefObject } from "react";
-import dynamic from "next/dynamic";
+import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ReaderResumePrompt } from "@/components/reader/ReaderResumePrompt";
 import { ReaderLoadingOverlay } from "@/components/reader/ReaderStateViews";
 import type { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 
-const ReaderShortcutsDialog = dynamic(
+const ReaderShortcutsDialog = lazyComponent(
   () =>
     import("@/components/reader/ReaderShortcutsDialog").then(
       (module) => module.ReaderShortcutsDialog,
     ),
-  { ssr: false },
 );
 
-const ReaderImageZoomOverlay = dynamic(
+const ReaderImageZoomOverlay = lazyComponent(
   () =>
     import("@/components/reader/ReaderImageZoomOverlay").then(
       (module) => module.ReaderImageZoomOverlay,
     ),
-  { ssr: false },
 );
 
 interface ReaderViewportProps {

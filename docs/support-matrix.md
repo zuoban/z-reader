@@ -39,7 +39,7 @@
 
 | 方式 | 状态 | 验证范围 | 备注 |
 | --- | --- | --- | --- |
-| Docker Compose（从仓库构建） | **已验证** | CI 校验 Compose 配置；同一镜像通过启动、健康/就绪、Caddy 路由与持久化卷替换 smoke test | 个人和家庭部署的推荐方式 |
+| Docker Compose（从仓库构建） | **已验证** | CI 校验 Compose 配置；容器 smoke test 检查 Go 的页面、静态资源、API、探针、诊断开关与卷持久性 | 个人和家庭部署的推荐方式 |
 | Docker 镜像（GHCR） | **支持，未完整自动化验证** | 发布工作流构建 linux/amd64 与 linux/arm64 镜像、SBOM 与 provenance | 使用明确的发布 tag；尚无 arm64 运行时 smoke test |
 | 本地开发（Go + Node.js） | **支持，未完整自动化验证** | 后端、前端单测、构建与 E2E 命令 | 面向贡献者，不是生产部署拓扑 |
 | Kubernetes、Docker Swarm | **不支持** | 无部署清单、CI 或运维手册 | 可自行试验，但不承诺升级或恢复路径 |

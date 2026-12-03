@@ -1,18 +1,15 @@
 'use client';
 
-import dynamic from 'next/dynamic';
+import { lazyComponent } from '@/lib/lazy-component';
 
-const CategoryPickerModal = dynamic(
+const CategoryPickerModal = lazyComponent(
   () => import('@/components/CategoryPickerModal').then((module) => module.CategoryPickerModal),
-  { ssr: false }
 );
-const CategoryManagerSheet = dynamic(
+const CategoryManagerSheet = lazyComponent(
   () => import('@/components/CategoryManagerSheet').then((module) => module.CategoryManagerSheet),
-  { ssr: false }
 );
-const ConfirmDialog = dynamic(
+const ConfirmDialog = lazyComponent(
   () => import('@/components/ConfirmDialog').then((module) => module.ConfirmDialog),
-  { ssr: false }
 );
 
 export interface ShelfDialogsProps {

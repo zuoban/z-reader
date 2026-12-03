@@ -39,6 +39,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	var frontend gin.HandlerFunc
+	if dir := os.Getenv("FRONTEND_DIR"); dir != "" {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			logger.Error("Failed to open frontend directory", "error", err)
+			os.Exit(1)
+		}
+		defer root.Close()
+		frontend, err = handlers.Frontend(root.FS())
+		if err != nil {
+			logger.Error("Failed to configure frontend", "error", err)
+			os.Exit(1)
+		}
+	}
+
 	logger.Info("Server starting", "port", cfg.AppPort)
 	telemetry.ConfigureBackupSchedule(time.Duration(cfg.BackupIntervalHours) * time.Hour)
 
@@ -81,6 +96,10 @@ func main() {
 		logger.Error("Failed to configure trusted proxies", "error", err)
 		os.Exit(1)
 	}
+	if frontend != nil {
+		r.NoRoute(frontend)
+	}
+
 	server := &http.Server{
 		Addr:              ":" + cfg.AppPort,
 		Handler:           r,
@@ -220,7 +239,8 @@ func buildOriginAllowFunc(allowedOrigins []string, trustedProxies []string) func
 		}
 		forwardedHost := firstForwardedValue(c.GetHeader("X-Forwarded-Host"))
 		if forwardedHost == "" {
-			return false
+			// Proxies that preserve Host can forward just the original scheme.
+			forwardedHost = c.Request.Host
 		}
 		forwardedProto := firstForwardedValue(c.GetHeader("X-Forwarded-Proto"))
 		if forwardedProto == "" {

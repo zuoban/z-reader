@@ -153,7 +153,6 @@ export function ReaderImageZoomOverlay({
             </p>
           </div>
         ) : (
-          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             alt={caption || '放大的书籍图片'}
             className="reader-image-zoom-img max-h-full max-w-full select-none rounded-lg object-contain shadow-[0_28px_80px_-28px_rgba(0,0,0,0.85)] ring-1 ring-white/10"

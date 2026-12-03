@@ -11,9 +11,10 @@ Z Reader 内置低基数、Prometheus 兼容的指标，不需要引入额外 SD
 METRICS_ENABLED=true
 ```
 
-重启服务后，后端会在内部地址 `http://z-reader:8080/metrics` 提供指标。默认
-`docker-compose.yml` 不会将 8080 映射到宿主机，也不会经 Caddy 公开 `/metrics`；请保持这
-一边界，不要将指标端点直接暴露到公网。
+运行 `docker compose up -d` 应用配置。指标、pprof 和应用共用 Go 的 `8080` 监听端口。
+Compose 默认只发布到宿主机 `127.0.0.1:8080`。内网采集器可以直接访问
+`http://z-reader:8080/metrics`，宿主机上的采集器可以访问 `http://127.0.0.1:8080/metrics`。
+公网代理应拦截 `/metrics`、`/debug/pprof` 及其子路径。配置与验证步骤见[运维手册](operations-runbook.md#外部反向代理)。
 
 ## Prometheus 与 Grafana
 

@@ -25,6 +25,7 @@ func TestSecurityHeadersSetsDefaultsAndAllowsOverrides(t *testing.T) {
 	})
 	router.GET("/override", func(c *gin.Context) {
 		c.Header("X-Frame-Options", "SAMEORIGIN")
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 		c.String(http.StatusOK, "ok")
 	})
 
@@ -45,6 +46,12 @@ func TestSecurityHeadersSetsDefaultsAndAllowsOverrides(t *testing.T) {
 		if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
 			t.Fatalf("Referrer-Policy = %q, want %q", got, "strict-origin-when-cross-origin")
 		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != defaultContentSecurityPolicy {
+			t.Fatalf("Content-Security-Policy = %q, want %q", got, defaultContentSecurityPolicy)
+		}
+		if got := rec.Header().Get("Permissions-Policy"); got != "camera=(), geolocation=(), microphone=()" {
+			t.Fatalf("unexpected Permissions-Policy = %q", got)
+		}
 	})
 
 	t.Run("allows handler override", func(t *testing.T) {
@@ -54,6 +61,9 @@ func TestSecurityHeadersSetsDefaultsAndAllowsOverrides(t *testing.T) {
 
 		if got := rec.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
 			t.Fatalf("X-Frame-Options = %q, want %q", got, "SAMEORIGIN")
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+			t.Fatalf("unexpected overridden Content-Security-Policy = %q", got)
 		}
 		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Fatalf("X-Content-Type-Options = %q, want %q", got, "nosniff")

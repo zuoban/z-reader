@@ -11,13 +11,12 @@ services:
       - path: .env
         required: false
     ports:
-      - "80:80"
-      - "443:443"
+      - target: 8080
+        published: "${Z_READER_HOST_PORT:-8080}"
+        host_ip: "${Z_READER_BIND_ADDRESS:-127.0.0.1}"
     volumes:
       - ./uploads:/app/uploads
       - ./data:/app/data
-      - caddy_data:/data
-      - caddy_config:/config
     environment:
       - ACCESS_PASSWORD=${ACCESS_PASSWORD:-}
       - APP_PORT=8080
@@ -38,16 +37,9 @@ services:
       - BACKUP_DIR=/app/data/backups
       - BACKUP_INTERVAL_HOURS=${BACKUP_INTERVAL_HOURS:-24}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
-      # Use a domain such as reader.example.com to enable Caddy-managed HTTPS.
-      # The local default (:80) remains convenient for development.
-      - CADDY_SITE=${CADDY_SITE:-:80}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --tries=1 http://127.0.0.1:8080/readyz >/dev/null && wget -qO- --tries=1 http://127.0.0.1:3000/login >/dev/null"]
+      test: ["CMD", "/app/healthcheck.sh"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
-
-volumes:
-  caddy_data:
-  caddy_config:

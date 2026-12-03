@@ -1,10 +1,14 @@
-.PHONY: run build deps clean dev dev-backend dev-frontend check check-gofmt check-backend check-scripts check-frontend check-release
+.PHONY: run build build-production deps clean dev dev-backend dev-frontend check check-gofmt check-backend check-scripts check-frontend check-release
 
 run:
-	./z-reader
+	FRONTEND_DIR="$${FRONTEND_DIR:-$(CURDIR)/frontend/dist}" ./z-reader
 
 build:
-	cd backend && go build -o ../z-reader main.go
+	cd backend && go build -o ../z-reader .
+
+build-production:
+	cd frontend && npm run build
+	$(MAKE) build
 
 deps:
 	cd backend && go mod tidy
@@ -16,7 +20,7 @@ dev:
 	node scripts/dev.mjs
 
 dev-backend:
-	cd backend && go run main.go
+	cd backend && go run .
 
 dev-frontend:
 	cd frontend && npm run dev

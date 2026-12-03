@@ -39,10 +39,12 @@ export async function uploadBook(
   const book = await upload.json();
   const bookID = book.id ?? book.book?.id;
   expect(bookID).toBeTruthy();
+  // A fresh Go process initializes the PDFium WebAssembly pool on the first PDF upload.
+  const processingTimeout = mimeType === 'application/pdf' ? 30_000 : 5_000;
   await expect.poll(async () => {
     const response = await request.get(`/api/books/${bookID}`);
     expect(response.ok()).toBeTruthy();
     return (await response.json()).processing_state;
-  }).toBe('ready');
+  }, { timeout: processingTimeout }).toBe('ready');
   return bookID;
 }

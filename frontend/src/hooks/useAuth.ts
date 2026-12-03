@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
@@ -37,7 +37,7 @@ function getValidCachedAuth(): CachedAuthState | null {
 
 export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   const { redirectOnExpire = true } = options;
-  const router = useRouter();
+  const router = useAppNavigation();
   const [initialCachedAuth] = useState<CachedAuthState | null>(() => getValidCachedAuth());
   const [authStatus, setAuthStatus] = useState<AuthStatus>(
     initialCachedAuth ? 'authenticated' : 'loading'

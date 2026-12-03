@@ -7,8 +7,8 @@ import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
 const routerPush = vi.fn();
 const routerReplace = vi.fn();
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({
+vi.mock('@/lib/navigation', () => ({
+  useAppNavigation: () => ({
     push: routerPush,
     replace: routerReplace,
   }),

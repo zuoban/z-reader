@@ -12,7 +12,8 @@
 
 应用以无额外 SDK 的方式记录 HTTP 与固定操作名指标。指标只使用方法、路由模板、状态码和
 预定义操作名等低基数标签，不包含用户或书籍相关标识。只有
-`METRICS_ENABLED=true` 时才注册 `/metrics`，并且 Caddy 不代理该端点。
+`METRICS_ENABLED=true` 时才在 Go 的应用监听端口注册 `/metrics`。采集器从受信任的内网或
+宿主机回环地址直连 Go，由外部公网代理拦截 `/metrics`。参见 [ADR-0004](0004-go-runtime-and-external-proxy.md)。
 
 ## 后果
 

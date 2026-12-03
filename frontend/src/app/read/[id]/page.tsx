@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import dynamic from "next/dynamic";
-import { useParams, useRouter } from "next/navigation";
+import { lazyComponent } from '@/lib/lazy-component';
+import { useParams } from "react-router";
+import { useAppNavigation } from "@/lib/navigation";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useProgress } from "@/hooks/useProgress";
@@ -42,20 +43,18 @@ const PRESET_CYCLE: ReadonlyArray<{ key: ReaderThemePreset; label: string }> = [
   { key: "dark", label: "夜读纸面" },
 ];
 
-const ReaderBookmarksSheet = dynamic(
+const ReaderBookmarksSheet = lazyComponent(
   () =>
     import("@/components/reader/ReaderBookmarksSheet").then(
       (module) => module.ReaderBookmarksSheet,
     ),
-  { ssr: false },
 );
 
-const ReaderTTSRuntime = dynamic(
+const ReaderTTSRuntime = lazyComponent(
   () =>
     import("@/components/reader/ReaderTTSRuntime").then(
       (module) => module.ReaderTTSRuntime,
     ),
-  { ssr: false },
 );
 
 const HEADER_SAFE_AREA_PADDING_TOP = "env(safe-area-inset-top, 0px)";
@@ -66,11 +65,11 @@ const STATUS_BAR_SAFE_AREA_PADDING_BOTTOM = "env(safe-area-inset-bottom, 0px)";
 
 export default function ReadPage() {
   const { id } = useParams<{ id: string }>();
-  return <Reader key={id} bookId={id} />;
+  return id ? <Reader key={id} bookId={id} /> : null;
 }
 
 function Reader({ bookId }: { bookId: string }) {
-  const router = useRouter();
+  const router = useAppNavigation();
   const {
     isLoading: authLoading,
     isAuthenticated,
@@ -135,9 +134,7 @@ function Reader({ bookId }: { bookId: string }) {
   }, [checkAuth, isRetryingAuth]);
 
   useEffect(() => {
-    void import("@/components/reader/ReaderTOCSheet").catch(() => {});
     void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
-    void import("@/components/ThemeSettings").catch(() => {});
   }, []);
 
   useEffect(() => {

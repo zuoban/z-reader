@@ -71,7 +71,7 @@ rtk proxy npx playwright install chromium
 rtk npm run test:perf:production
 ```
 
-该命令构建 Go 和 Next.js standalone，自动选择端口，使用临时数据库、临时上传目录与测试访问密码，
+该命令构建 Go 和 Vite 静态产物，由 Go 在自动选择的端口提供页面和 API，并使用临时数据库、临时上传目录与测试访问密码，
 退出后清理服务器和测试数据。浏览器报告保存在 `frontend/performance-results/`，CI 独立运行
 `Production Performance` 并上传报告。测量时应避免并行执行其他压测、构建或浏览器测试。
 
@@ -273,9 +273,9 @@ unset Z_READER_LOADTEST_PASSWORD
 
 ## 后端：按需 pprof 排障
 
-性能问题先用指标和压测确认，再短时启用 `PPROF_ENABLED=true` 重启后端。该开关默认关闭；pprof
-端点没有应用认证，Compose 的 Caddy 也不会代理 `/debug/pprof/*`，因此只能通过受信任内网或容器
-内部访问，绝不能公开到互联网。
+性能问题先用指标和压测确认，再短时启用 `PPROF_ENABLED=true`。该开关默认关闭。pprof 端点
+没有应用认证，与应用共用 Go 的监听端口。通过宿主机回环地址、容器内部或受信任的内网采集，
+并在公网代理拦截 `/debug/pprof` 及其子路径。
 
 本地开发可采集 30 秒 CPU profile：
 
@@ -285,26 +285,27 @@ PPROF_ENABLED=true go run .
 go tool pprof 'http://127.0.0.1:8080/debug/pprof/profile?seconds=30'
 ```
 
-Compose 部署时，先在 `.env` 临时设置 `PPROF_ENABLED=true` 并重启服务；然后从容器内部采集，
+Compose 部署时，先在 `.env` 临时设置 `PPROF_ENABLED=true`，运行 `docker compose up -d`
+应用配置，然后从容器内部采集，
 再复制到本机分析：
 
 ```bash
-docker compose exec z-reader wget -O /tmp/z-reader-cpu.pprof \
+docker compose exec z-reader curl -fsS -o /tmp/z-reader-cpu.pprof \
   'http://127.0.0.1:8080/debug/pprof/profile?seconds=30'
 docker cp z-reader:/tmp/z-reader-cpu.pprof ./z-reader-cpu.pprof
 go tool pprof ./z-reader-cpu.pprof
 ```
 
-排障结束后立刻把 `PPROF_ENABLED` 改回 `false` 并重启。除 CPU profile 外，还可采集
+排障结束后立刻把 `PPROF_ENABLED` 改回 `false`，再次运行 `docker compose up -d`。除 CPU profile 外，还可采集
 `/debug/pprof/heap`、`/debug/pprof/goroutine?debug=1` 和 `/debug/pprof/trace?seconds=5`。
 
 ## 前端：首屏 JavaScript 预算
 
-生产构建后，从预渲染 HTML 统计关键页面首屏同步/异步脚本体积。预算保存在
+生产构建后，从 Vite manifest 统计入口和各页面首屏依赖的 JavaScript 与 CSS 体积。预算保存在
 [`frontend/performance-budget.json`](../frontend/performance-budget.json)，CI 在
 `frontend-build` 任务中执行检查。
 
-2026-10-18 最终构建的记录如下。体积包含 HTML 引用的 `nomodule` 脚本，属于原始文件大小，
+2026-10-18 的 Next.js 构建记录如下。体积包含 HTML 引用的 `nomodule` 脚本，属于原始文件大小，
 不等于现代浏览器的实际下载量；上限保持本轮修改前的值，没有随新记录提高。
 
 | 页面 | 当前体积 | 回归预算（max） | 脚本数 |

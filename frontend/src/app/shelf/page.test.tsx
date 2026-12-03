@@ -72,8 +72,8 @@ const createShelfDataState = () => ({
 
 let mockShelfData = createShelfDataState();
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => mockRouter,
+vi.mock('@/lib/navigation', () => ({
+  useAppNavigation: () => mockRouter,
 }));
 
 vi.mock('@/hooks/useAuth', () => ({

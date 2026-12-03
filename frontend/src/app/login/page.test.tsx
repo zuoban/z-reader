@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@/test/render';
+import { MemoryRouter } from 'react-router';
+import { fireEvent, render as renderWithProviders, screen, waitFor } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from '@/app/login/page';
 
@@ -6,8 +7,9 @@ const mockReplace = vi.fn();
 const mockLogin = vi.fn();
 const mockUseAuth = vi.fn();
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({
+vi.mock('@/lib/navigation', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/navigation')>(),
+  useAppNavigation: () => ({
     replace: mockReplace,
   }),
 }));
@@ -15,6 +17,10 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => mockUseAuth(),
 }));
+
+function render(page: React.ReactElement) {
+  return renderWithProviders(<MemoryRouter>{page}</MemoryRouter>);
+}
 
 describe('LoginPage', () => {
   beforeEach(() => {

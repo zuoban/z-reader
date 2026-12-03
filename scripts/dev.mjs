@@ -14,7 +14,7 @@ export function getDefaultServices(rootDir = defaultRootDir, platform = process.
     {
       name: 'backend',
       command: 'go',
-      args: ['run', 'main.go'],
+      args: ['run', '.'],
       cwd: path.join(rootDir, 'backend'),
     },
     {

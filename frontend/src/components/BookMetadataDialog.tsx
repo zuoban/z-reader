@@ -453,7 +453,6 @@ export function BookMetadataDialog({
                   )}
                 >
                   {previewCoverUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={previewCoverUrl}
                       alt={trimmedTitle ? `${trimmedTitle} 封面预览` : '封面预览'}

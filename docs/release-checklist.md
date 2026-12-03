@@ -42,6 +42,8 @@ source of truth for the Docker image version and the GitHub Release.
   ```
 
 - [ ] Verify the backup/restore instructions still match the supported migration path.
+- [ ] Confirm the container smoke test targets the Go listener on `8080` and checks
+  persistence across container replacement.
 - [ ] Ensure the target commit has passed every required GitHub check and an approved PR review.
 
 ## Tag and publish
@@ -93,5 +95,8 @@ minor-version alias.
 - [ ] Verify the published `linux/amd64` and `linux/arm64` image tags, SBOM, and
   provenance attestation.
 - [ ] Deploy to a non-production environment and verify login, upload, reading,
-  progress saving, `/healthz`, `/readyz`, and a backup restore.
+  progress saving, `/healthz`, `/readyz`, and a backup restore. For deployments
+  with a public reverse proxy, verify HTTPS, HSTS, compression, and login through
+  the public hostname. Confirm the proxy blocks `/metrics`, `/debug/pprof`, and
+  their subpaths. See the [operations runbook](operations-runbook.md#外部反向代理).
 - [ ] Announce upgrade steps, known limitations, and rollback guidance.

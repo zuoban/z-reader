@@ -38,16 +38,17 @@ test.describe('shelf to reader', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible({
       timeout: 45_000,
     });
+    await expect.poll(() => mock.manifestHits).toBeGreaterThan(0);
     expect(mock.fileHits).toBe(0);
-    expect(mock.manifestHits).toBeGreaterThan(0);
 
-    // Toolbar may already be expanded after open.
-    const collapse = page.getByRole('button', { name: '收起顶部操作栏' });
-    if (!(await collapse.isVisible().catch(() => false))) {
-      await page.getByRole('button', { name: '展开操作栏' }).click();
+    const back = page.getByTitle('返回书库');
+    const expand = page.getByRole('button', { name: '展开操作栏' });
+    await expect(back.or(expand).first()).toBeVisible();
+    if (await expand.isVisible()) {
+      await expand.click();
     }
 
-    await page.getByTitle('返回书库').click();
+    await back.click();
     await expect(page).toHaveURL(/\/shelf/, { timeout: 15_000 });
     await expect(
       page.getByRole('button', { name: '阅读《E2E Sample Book》' })

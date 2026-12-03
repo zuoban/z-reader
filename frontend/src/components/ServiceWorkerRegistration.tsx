@@ -8,7 +8,7 @@ export function ServiceWorkerRegistration() {
       return;
     }
 
-    if (process.env.NODE_ENV !== 'production') {
+    if (import.meta.env.DEV) {
       navigator.serviceWorker.getRegistrations().then((registrations) => {
         registrations.forEach((registration) => {
           registration.unregister().catch(() => {});

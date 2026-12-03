@@ -28,9 +28,8 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 | 组件 | 技术 |
 | --- | --- |
 | 后端 | Go 1.26.11+, Gin, bbolt |
-| 前端 | Next.js 16, React 19, Tailwind CSS 4, Mantine |
+| 前端 | Vite, React 19, Tailwind CSS 4, Mantine |
 | 阅读引擎 | 服务端按需渲染（`backend/bookrender` + 前端轻量 Shadow DOM / 分页渲染器） |
-| 反向代理 | Caddy |
 
 ## 快速开始
 
@@ -39,17 +38,17 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 ```bash
 docker run -d \
   --name z-reader \
-  -p 80:80 \
+  -p 127.0.0.1:8080:8080 \
   -v z-reader-data:/app/data \
   -v z-reader-uploads:/app/uploads \
-  -v z-reader-caddy-data:/data \
-  -v z-reader-caddy-config:/config \
   ghcr.io/zuoban/z-reader:latest
 ```
 
-启动后访问 [http://localhost](http://localhost)。
+启动后在 Docker 宿主机打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，
+或运行 `curl -fsS http://127.0.0.1:8080/readyz`。
 
-默认直接进入书架。需要密码时，在 `.env` 中设置 `ACCESS_PASSWORD`，然后重启后端（Docker Compose 用户重新执行 `docker compose up -d`）。更换密码后，已有设备需要重新解锁。
+默认直接进入书架。需要密码时，在 `.env` 中设置 `ACCESS_PASSWORD`。Docker 用户在创建容器时加上
+`--env-file .env`，Compose 用户重新执行 `docker compose up -d`。更换密码后，已有设备需要重新解锁。
 
 从多用户版本升级时，后端首次启动会把所有账号的书籍、书签和进度合并到同一个书库。同一本书保留最新的阅读进度。未设置密码时，能连接到服务的人都可以读取和修改书库。
 
@@ -61,14 +60,21 @@ cd z-reader
 cp .env.example .env
 
 docker compose up -d
+curl -fsS http://127.0.0.1:8080/readyz
 ```
+
+镜像运行 Go 服务，在容器 `8080` 同源提供页面、静态资源和 `/api/*`。Compose 默认只发布到宿主机
+`127.0.0.1:8080`。公网部署使用已有的外部反向代理，负责 HTTPS（PWA 需要安全上下文）、压缩和 HSTS。
+宿主机上的代理可直连回环地址，容器化代理通过共享 Docker 网络访问 `http://z-reader:8080`。
+公网代理保留 `Host` 并转发原始请求协议，指标与 pprof 仅供内网访问。
+详见运维手册的[外部代理配置](docs/operations-runbook.md#外部反向代理)和[升级步骤](docs/operations-runbook.md#升级与回滚)。
 
 ### 本地开发
 
 环境要求：
 
 - Go 1.26.11+
-- Node.js 20+
+- Node.js 22.13+（用于前端开发、构建和测试）
 - npm
 
 安装与启动：
@@ -84,13 +90,19 @@ make dev
 如需分别单独启动，可运行 `make dev-backend` 或 `make dev-frontend`。
 
 前端默认运行在 [http://localhost:3000](http://localhost:3000)，后端默认运行在
-[http://localhost:8080](http://localhost:8080)。
+[http://localhost:8080](http://localhost:8080)。浏览器向 Vite 请求同源 `/api/*`，由 Vite 转发给 Go。
+
+本地运行生产构建可用 `make build-production` 和 `make run`，然后访问 `http://localhost:8080`。
+Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要二进制和构建产物。
+`make build` 单独编译 Go，无需安装前端依赖。
 
 ## 环境变量
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `APP_PORT` | 后端端口 | `8080` |
+| `APP_PORT` | 后端监听端口，Compose 容器内固定为 `8080` | `8080` |
+| `Z_READER_HOST_PORT` | Compose 发布到宿主机的端口 | `8080` |
+| `Z_READER_BIND_ADDRESS` | Compose 发布端口绑定的宿主机地址 | `127.0.0.1` |
 | `UPLOAD_DIR` | 图书存储目录 | `./uploads` |
 | `DB_PATH` | 数据库路径 | `./data.db` |
 | `RENDER_CACHE_DIR` | 服务端章节/页面渲染磁盘缓存目录 | `<DB_PATH 同目录>/render-cache` |
@@ -99,9 +111,10 @@ make dev
 | `MAX_REQUEST_BODY_BYTES` | 非文件请求体最大字节数 | `1048576` |
 | `ALLOWED_ORIGINS` | 允许访问后端的前端来源，逗号分隔 | `http://localhost:3000,http://localhost:8080` |
 | `ACCESS_PASSWORD` | 全局访问密码，留空即可直接访问 | 空 |
-| `TRUSTED_PROXIES` | 可信反向代理 IP/CIDR，影响登录限流等客户端 IP 判断 | `127.0.0.1,::1` |
-| `NEXT_SERVER_API_URL` | Next.js 开发/SSR 代理到后端时使用的地址 | `http://127.0.0.1:8080` |
-| `NEXT_PUBLIC_API_URL` | 浏览器端直连后端时使用的地址，可选 | 空 |
+| `TRUSTED_PROXIES` | 可信反向代理 IP/CIDR，用于转发来源、HTTPS 会话 Cookie 和客户端 IP 判断 | `127.0.0.1,::1` |
+| `FRONTEND_DIR` | Go 提供的 Vite 构建目录 | 空（仅 API），Docker 为 `/app/frontend` |
+| `DEV_API_URL` | Vite 开发代理的 Go 地址 | `http://127.0.0.1:<APP_PORT>` |
+| `DEV_ALLOWED_HOSTS` | 额外允许的 Vite 开发主机名，逗号分隔 | 空 |
 | `TTS_CACHE_DIR` | TTS 磁盘缓存目录 | `./data/tts-cache` |
 | `TTS_CACHE_MAX_BYTES` | TTS 缓存最大字节数 | `67108864` |
 | `TTS_CACHE_MAX_ITEMS` | TTS 缓存最大条目数 | `128` |
@@ -109,18 +122,14 @@ make dev
 | `TTS_MAX_CONCURRENCY` | TTS 合成请求最大并发数 | `3` |
 | `TTS_MAX_QUEUED` | TTS 等待队列最大请求数 | `12` |
 | `TTS_QUEUE_WAIT_SECONDS` | TTS 请求最大排队秒数 | `30` |
-| `METRICS_ENABLED` | 是否公开 Prometheus 格式的 `/metrics`（建议只在内网启用） | `false` |
+| `METRICS_ENABLED` | 是否启用 Prometheus 格式的 `/metrics`（仅供内网采集） | `false` |
 | `PPROF_ENABLED` | 是否启用 Go pprof 性能诊断端点（仅受信任内网短时启用） | `false` |
 | `BACKUP_DIR` | 自动备份目录 | `./backups` |
 | `BACKUP_INTERVAL_HOURS` | 自动备份间隔；设为 `0` 可关闭 | `24` |
 | `BACKUP_RETENTION_DAYS` | 备份保留天数；设为 `0` 不自动清理 | `7` |
-| `CADDY_SITE` | Caddy 站点地址；配置域名时自动启用 HTTPS | `:80` |
 
 说明：
 
-- Docker / Compose 部署下，前端默认通过同源 `/api/*` 访问后端，通常不需要设置
-  `NEXT_PUBLIC_API_URL`
-- 公网部署请将 `CADDY_SITE` 设为域名（如 `reader.example.com`），并映射/开放 80/443；Caddy 会自动申请并续期 HTTPS 证书。
 - 服务启动后会立即生成一份在线备份，并按 `BACKUP_INTERVAL_HOURS` 周期执行。备份包含主数据库、会话数据库、上传文件、SHA-256 清单，并在发布前执行校验；请将 `BACKUP_DIR` 所在持久化目录同步到异地存储。
 - 原生 `restore-backup` 支持 Linux、macOS 和 Windows。Windows 建议使用本地 NTFS 卷，运行账户需要有权创建符号链接。其他平台会在创建恢复目录或文件前拒绝恢复。
   恢复前先停止服务，并把当前 `data.db`、`data.db.sessions` 和 `uploads/` 移至安全位置。
@@ -128,13 +137,12 @@ make dev
   `cd backend && go run ./cmd/restore-backup --dir <备份目录> --db ../data/data.db --uploads ../uploads`。
   该命令会先校验备份，首次恢复要求目标均不存在。若恢复进程中断，保持服务停止并用原参数重试，详见[恢复运维手册](docs/operations-runbook.md#恢复进程中断后重试)。恢复后需要重新登录。启动服务后访问 `/readyz`，收到 `{"status":"ready"}` 才算恢复完成。
 - `/healthz` 是存活探针，`/readyz` 会检查数据库与上传目录；启用 `METRICS_ENABLED=true` 后可在内网采集 `/metrics`。
-- `PPROF_ENABLED=true` 只应在短时性能排障时启用。pprof 端点没有应用认证，Compose 的 Caddy 不会代理
-  `/debug/pprof/*`；详细用法见 [`docs/performance-baseline.md`](docs/performance-baseline.md)。
+- `PPROF_ENABLED=true` 只应在短时性能排障时启用。pprof 端点没有应用认证，公网代理应拒绝
+  `/debug/pprof` 及其子路径。采集方法见[性能基线](docs/performance-baseline.md#后端按需-pprof-排障)。
 - Prometheus、Grafana dashboard 与告警建议见 [`docs/observability.md`](docs/observability.md)；指标端点默认不对公网暴露。
 - 部署、升级、回滚、备份恢复和常见故障的可执行步骤见
   [`docs/operations-runbook.md`](docs/operations-runbook.md)。
 - 面向个人/家庭部署的初始恢复目标是：RPO 不超过 24 小时、RTO 不超过 30 分钟。每月用异地备份完成一次上述恢复，并记录耗时和问题；实际部署后可据此调整目标。
-- `NEXT_SERVER_API_URL` 主要用于本地开发或 SSR 代理到独立后端
 - 如需启用 TTS，请使用你自己的语音服务配置，不要把可直接使用的密钥提交到仓库
 
 ## 常用命令

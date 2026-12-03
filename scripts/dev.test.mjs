@@ -62,7 +62,7 @@ test('getDefaultServices points to backend and frontend dev commands', () => {
     {
       name: 'backend',
       command: 'go',
-      args: ['run', 'main.go'],
+      args: ['run', '.'],
       cwd: path.join('/repo', 'backend'),
     },
     {

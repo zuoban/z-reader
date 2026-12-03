@@ -1,35 +1,36 @@
-import { readFile, writeFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const frontendRoot = path.resolve(__dirname, '..');
-const defaultNextDir = path.join(frontendRoot, '.next');
-const defaultBudgetPath = path.join(frontendRoot, 'performance-budget.json');
-
+const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
+const entryKey = 'index.html';
 const routes = {
-  home: 'server/app/index.html',
-  login: 'server/app/login.html',
-  shelf: 'server/app/shelf.html',
+  home: 'src/app/page.tsx',
+  login: 'src/app/login/route.tsx',
+  shelf: 'src/app/shelf/route.tsx',
+  reader: 'src/app/read/[id]/route.tsx',
 };
+const assetGroups = { firstScreenJs: 'JS', firstScreenCss: 'CSS' };
+const description =
+  'First-screen JS and CSS budgets from the Vite entry and route chunks. ' +
+  'maxBytes is ~10% headroom over the recorded baseline.';
 
-const args = process.argv.slice(2);
-const mode = args.find((arg) => arg === '--print' || arg === '--write');
-const nextDirArg = args.find((arg) => arg.startsWith('--next-dir='));
-const budgetArg = args.find((arg) => arg.startsWith('--budget='));
+const { values } = parseArgs({
+  options: {
+    print: { type: 'boolean' },
+    write: { type: 'boolean' },
+    'dist-dir': { type: 'string' },
+    budget: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
 
-const nextDir = nextDirArg
-  ? path.resolve(nextDirArg.slice('--next-dir='.length))
-  : defaultNextDir;
-const budgetPath = budgetArg
-  ? path.resolve(budgetArg.slice('--budget='.length))
-  : defaultBudgetPath;
+if (values.help) {
+  console.log(`Usage: node scripts/check-js-budget.mjs [--print|--write] [--dist-dir=PATH] [--budget=PATH]
 
-if (args.some((arg) => arg === '--help' || arg === '-h')) {
-  console.log(`Usage: node scripts/check-js-budget.mjs [--print|--write] [--next-dir=PATH] [--budget=PATH]
-
-Measures first-screen JavaScript and CSS bytes from production prerender HTML under .next/
-and compares them to performance-budget.json.
+Measures emitted JavaScript and CSS loaded by the SPA entry and each route's static imports
+using the Vite manifest under dist/. Compares the results to performance-budget.json.
 
   --print   Print the measured budget JSON and exit
   --write   Write measured values (with 10% headroom) to the budget file
@@ -37,15 +38,22 @@ and compares them to performance-budget.json.
   process.exit(0);
 }
 
-const measured = await measureFirstScreenAssets(nextDir);
+if (values.print && values.write) throw new Error('Use either --print or --write, not both.');
 
-if (mode === '--print') {
+const buildDir = path.resolve(values['dist-dir'] ?? path.join(frontendRoot, 'dist'));
+const budgetPath = path.resolve(values.budget ?? path.join(frontendRoot, 'performance-budget.json'));
+const measured = await measureFirstScreenAssets(buildDir);
+
+if (values.print) {
   process.stdout.write(`${JSON.stringify(toBudgetDocument(measured), null, 2)}\n`);
   process.exit(0);
 }
 
-if (mode === '--write') {
-  const previous = JSON.parse(await readFile(budgetPath, 'utf8').catch(() => '{}'));
+if (values.write) {
+  const previous = JSON.parse(await readFile(budgetPath, 'utf8').catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return '{}';
+  }));
   const baseline = toBudgetDocument(measured);
   // Updating asset measurements must retain independently configured browser budgets.
   const document = {
@@ -57,15 +65,13 @@ if (mode === '--write') {
   };
   await writeFile(budgetPath, `${JSON.stringify(document, null, 2)}\n`);
   console.log(`Wrote frontend asset budget baseline to ${path.relative(frontendRoot, budgetPath)}`);
-  for (const [route, entry] of Object.entries(document.firstScreenJs)) {
-    console.log(
-      `  JS  ${route}: ${formatBytes(entry.bytes)} (max ${formatBytes(entry.maxBytes)}, ${entry.files} files)`
-    );
-  }
-  for (const [route, entry] of Object.entries(document.firstScreenCss)) {
-    console.log(
-      `  CSS ${route}: ${formatBytes(entry.bytes)} (max ${formatBytes(entry.maxBytes)}, ${entry.files} files)`
-    );
+  for (const [group, label] of Object.entries(assetGroups)) {
+    for (const [route, entry] of Object.entries(document[group])) {
+      console.log(
+        `  ${label} ${route}: ${formatBytes(entry.bytes)} ` +
+        `(max ${formatBytes(entry.maxBytes)}, ${entry.files} files)`
+      );
+    }
   }
   process.exit(0);
 }
@@ -73,138 +79,152 @@ if (mode === '--write') {
 const expected = JSON.parse(await readFile(budgetPath, 'utf8'));
 validateBudget(expected, measured);
 
-console.log('Frontend first-screen JS budget check passed:');
-for (const [route, entry] of Object.entries(measured.firstScreenJs)) {
-  const maxBytes = expected.firstScreenJs[route].maxBytes;
-  console.log(
-    `  ${route}: ${formatBytes(entry.bytes)} / ${formatBytes(maxBytes)} (${entry.files} files)`
-  );
-}
-if (expected.firstScreenCss) {
-  console.log('Frontend first-screen CSS budget check passed:');
-  for (const [route, entry] of Object.entries(measured.firstScreenCss)) {
-    const maxBytes = expected.firstScreenCss[route].maxBytes;
-    console.log(
-      `  ${route}: ${formatBytes(entry.bytes)} / ${formatBytes(maxBytes)} (${entry.files} files)`
-    );
+for (const [group, label] of Object.entries(assetGroups)) {
+  if (!expected[group]) continue;
+  console.log(`Frontend first-screen ${label} budget check passed:`);
+  for (const [route, entry] of Object.entries(measured[group])) {
+    const budget = expected[group][route];
+    const limit = budget ? ` / ${formatBytes(budget.maxBytes)}` : ' (no budget)';
+    console.log(`  ${route}: ${formatBytes(entry.bytes)}${limit} (${entry.files} files)`);
   }
 }
 
 async function measureFirstScreenAssets(buildDir) {
+  const [manifestJson, html] = await Promise.all([
+    readBuildFile(buildDir, '.vite/manifest.json'),
+    readBuildFile(buildDir, entryKey),
+  ]);
+  const manifest = JSON.parse(manifestJson);
+  const shellAssets = collectManifestAssets(manifest, entryKey);
+  const htmlAssets = collectHtmlAssets(html);
+  const entry = manifest[entryKey];
+  if (!entry.isEntry || !htmlAssets.moduleScripts.has(entry.file)) {
+    throw new Error(`Vite entry ${entry.file} is not a module script in ${entryKey}`);
+  }
+  for (const file of shellAssets) {
+    if (assetGroup(file) === 'firstScreenCss' && !htmlAssets.stylesheets.has(file)) {
+      throw new Error(`Vite entry stylesheet ${file} is not linked in ${entryKey}`);
+    }
+  }
+  // Explicit preloads or styles can also trigger a download without a manifest import.
+  for (const file of htmlAssets.files) shellAssets.add(file);
+
   const firstScreenJs = {};
   const firstScreenCss = {};
-  for (const [route, relativeHtml] of Object.entries(routes)) {
-    const htmlPath = path.join(buildDir, relativeHtml);
-    let html;
-    try {
-      html = await readFile(htmlPath, 'utf8');
-    } catch {
-      throw new Error(
-        `Missing prerender HTML for ${route} at ${htmlPath}. Run "npm run build" first.`
-      );
+  const sizes = new Map();
+  for (const [route, key] of Object.entries(routes)) {
+    const routeAssets = collectManifestAssets(manifest, key);
+    if (assetGroup(manifest[key].file) !== 'firstScreenJs') {
+      throw new Error(`Vite route ${key} does not emit a JavaScript chunk`);
     }
-
-    const scriptPaths = extractScriptPaths(html);
-    const stylesheetPaths = extractStylesheetPaths(html);
-
-    firstScreenJs[route] = {
-      bytes: await sumAssetBytes(buildDir, scriptPaths, 'script'),
-      files: scriptPaths.length,
-      scripts: scriptPaths,
-    };
-    firstScreenCss[route] = {
-      bytes: await sumAssetBytes(buildDir, stylesheetPaths, 'stylesheet'),
-      files: stylesheetPaths.length,
-      stylesheets: stylesheetPaths,
-    };
+    const js = { bytes: 0, files: 0 };
+    const css = { bytes: 0, files: 0 };
+    for (const file of new Set([...shellAssets, ...routeAssets])) {
+      const group = assetGroup(file);
+      if (!group) continue;
+      if (!sizes.has(file)) sizes.set(file, await assetSize(buildDir, file));
+      const total = group === 'firstScreenJs' ? js : css;
+      total.bytes += sizes.get(file);
+      total.files += 1;
+    }
+    firstScreenJs[route] = js;
+    firstScreenCss[route] = css;
   }
   return { firstScreenJs, firstScreenCss };
 }
 
-async function sumAssetBytes(buildDir, assetPaths, kind) {
-  let bytes = 0;
-  for (const assetPath of assetPaths) {
-    const diskPath = resolveStaticPath(buildDir, assetPath);
-    try {
-      const info = await stat(diskPath);
-      bytes += info.size;
-    } catch {
-      throw new Error(`Referenced ${kind} missing on disk: ${assetPath} -> ${diskPath}`);
-    }
+async function readBuildFile(buildDir, file) {
+  const diskPath = path.join(buildDir, file);
+  try {
+    return await readFile(diskPath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error(`Missing Vite build file at ${diskPath}. Run "npm run build" first.`);
   }
-  return bytes;
 }
 
-function extractScriptPaths(html) {
-  const paths = [];
+function collectManifestAssets(manifest, entry) {
+  const files = new Set();
   const seen = new Set();
-  const pattern =
-    /(?:src|href)="(\/_next\/static\/[^"]+\.js)"|as="script"[^>]*href="(\/_next\/static\/[^"]+\.js)"/g;
-  for (const match of html.matchAll(pattern)) {
-    const scriptPath = match[1] || match[2];
-    if (!scriptPath || seen.has(scriptPath)) {
-      continue;
+  function visit(key) {
+    if (seen.has(key)) return;
+    seen.add(key);
+    const chunk = manifest[key];
+    if (typeof chunk?.file !== 'string' || !chunk.file) {
+      throw new Error(`Missing chunk or file in Vite manifest: ${key}`);
     }
-    seen.add(scriptPath);
-    paths.push(scriptPath);
+    files.add(chunk.file);
+    for (const file of chunk.css ?? []) files.add(file);
+    // Only the route's initial imports are needed; feature-level lazy chunks are not.
+    for (const dependency of chunk.imports ?? []) visit(dependency);
   }
-  if (paths.length === 0) {
-    throw new Error('No first-screen script tags found in prerender HTML');
-  }
-  return paths;
+  visit(entry);
+  return files;
 }
 
-function extractStylesheetPaths(html) {
-  const paths = [];
-  const seen = new Set();
-  const pattern = /<link\b[^>]*href="(\/_next\/static\/[^"]+\.css)"[^>]*>/g;
-  for (const match of html.matchAll(pattern)) {
-    const tag = match[0];
-    const stylesheetPath = match[1];
-    if (!stylesheetPath || seen.has(stylesheetPath)) {
-      continue;
+function collectHtmlAssets(html) {
+  const origin = new URL('https://build.invalid');
+  const files = new Set();
+  const moduleScripts = new Set();
+  const stylesheets = new Set();
+  const tags = /<!--[\s\S]*?-->|<(script|link)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+  const attributes = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  for (const [, tag, raw] of html.matchAll(tags)) {
+    if (!tag) continue;
+    const attrs = Object.fromEntries([...raw.matchAll(attributes)].map(
+      ([, name, double, single, unquoted]) => [name.toLowerCase(), double ?? single ?? unquoted ?? '']
+    ));
+    const script = tag.toLowerCase() === 'script';
+    const rel = attrs.rel?.toLowerCase().split(/\s+/) ?? [];
+    const stylesheet = rel.includes('stylesheet');
+    const preload = rel.includes('modulepreload') ||
+      (rel.includes('preload') && ['script', 'style'].includes(attrs.as?.toLowerCase()));
+    const reference = script ? attrs.src : (stylesheet || preload) && attrs.href;
+    if (!reference) continue;
+    const url = new URL(reference, origin);
+    if (url.origin !== origin.origin) continue;
+    const file = decodeURIComponent(url.pathname.slice(1));
+    const group = assetGroup(file);
+    if (!group) continue;
+    files.add(file);
+    if (script && group === 'firstScreenJs' && attrs.type?.toLowerCase() === 'module') {
+      moduleScripts.add(file);
     }
-    if (!/\brel="stylesheet"|\bas="style"/.test(tag)) {
-      continue;
-    }
-    seen.add(stylesheetPath);
-    paths.push(stylesheetPath);
+    if (!script && stylesheet && group === 'firstScreenCss') stylesheets.add(file);
   }
-  if (paths.length === 0) {
-    throw new Error('No first-screen stylesheet tags found in prerender HTML');
-  }
-  return paths;
+  return { files, moduleScripts, stylesheets };
 }
 
-function resolveStaticPath(buildDir, scriptPath) {
-  // /_next/static/... -> <buildDir>/static/...
-  const relative = scriptPath.replace(/^\/_next\//, '');
-  return path.join(buildDir, relative);
+function assetGroup(file) {
+  const ext = path.extname(file);
+  if (ext === '.js' || ext === '.mjs') return 'firstScreenJs';
+  if (ext === '.css') return 'firstScreenCss';
+}
+
+async function assetSize(buildDir, file) {
+  const diskPath = path.resolve(buildDir, file);
+  const relative = path.relative(buildDir, diskPath);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error(`Vite asset is outside ${buildDir}: ${file}`);
+  }
+  const info = await stat(diskPath).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error(`Referenced Vite asset missing on disk: ${file} -> ${diskPath}`);
+  });
+  if (!info.isFile()) throw new Error(`Referenced Vite asset is not a file: ${diskPath}`);
+  return info.size;
 }
 
 function toBudgetDocument(measured) {
-  const firstScreenJs = {};
-  const firstScreenCss = {};
-  for (const [route, entry] of Object.entries(measured.firstScreenJs)) {
-    firstScreenJs[route] = {
-      bytes: entry.bytes,
-      maxBytes: Math.ceil(entry.bytes * 1.1),
-      files: entry.files,
-    };
-  }
-  for (const [route, entry] of Object.entries(measured.firstScreenCss)) {
-    firstScreenCss[route] = {
-      bytes: entry.bytes,
-      maxBytes: Math.ceil(entry.bytes * 1.1),
-      files: entry.files,
-    };
+  const document = { schema: 1, description };
+  for (const group of Object.keys(assetGroups)) {
+    document[group] = Object.fromEntries(Object.entries(measured[group]).map(([route, entry]) => [
+      route,
+      { ...entry, maxBytes: Math.ceil(entry.bytes * 1.1) },
+    ]));
   }
   return {
-    schema: 1,
-    description:
-      'First-screen JS and CSS budgets from production prerender HTML. maxBytes is ~10% headroom over the recorded baseline.',
-    firstScreenJs,
-    firstScreenCss,
+    ...document,
     webVitals: {
       login: { lcpMsMax: 3500, clsMax: 0.1 },
       shelf: { lcpMsMax: 4000, clsMax: 0.15, inpMsMax: 300 },
@@ -222,47 +242,32 @@ function validateBudget(expected, measured) {
   }
 
   const failures = [];
-  validateAssetGroup('firstScreenJs', 'JS', expected.firstScreenJs, measured.firstScreenJs, failures);
-  if (expected.firstScreenCss) {
-    validateAssetGroup(
-      'firstScreenCss',
-      'CSS',
-      expected.firstScreenCss,
-      measured.firstScreenCss,
-      failures
-    );
+  for (const [group, label] of Object.entries(assetGroups)) {
+    if (!expected[group]) continue;
+    for (const [route, actual] of Object.entries(measured[group])) {
+      const budget = expected[group][route];
+      // Report the reader's size without requiring a threshold in existing budgets.
+      if (route === 'reader' && budget === undefined) continue;
+      if (!Number.isFinite(budget?.maxBytes) || budget.maxBytes < 0) {
+        failures.push(`Budget is missing a valid ${group}.${route}.maxBytes`);
+      } else if (actual.bytes > budget.maxBytes) {
+        failures.push(
+          `${route} first-screen ${label} is ${formatBytes(actual.bytes)}, ` +
+          `exceeds max ${formatBytes(budget.maxBytes)} ` +
+          `(+${formatBytes(actual.bytes - budget.maxBytes)})`
+        );
+      }
+    }
   }
+  if (failures.length === 0) return;
 
-  if (failures.length > 0) {
-    console.error('Frontend first-screen asset budget check failed:');
-    for (const failure of failures) {
-      console.error(`  - ${failure}`);
-    }
-    console.error(
-      'Re-measure with "npm run test:js-budget:baseline" only after intentional size changes, and explain regressions >10% in the PR.'
-    );
-    process.exit(1);
-  }
-}
-
-function validateAssetGroup(groupKey, label, expectedGroup, measuredGroup, failures) {
-  for (const route of Object.keys(routes)) {
-    const budget = expectedGroup[route];
-    const actual = measuredGroup[route];
-    if (!budget || typeof budget.maxBytes !== 'number') {
-      failures.push(`Budget is missing ${groupKey}.${route}.maxBytes`);
-      continue;
-    }
-    if (!actual) {
-      failures.push(`Measurement is missing route ${route}`);
-      continue;
-    }
-    if (actual.bytes > budget.maxBytes) {
-      failures.push(
-        `${route} first-screen ${label} is ${formatBytes(actual.bytes)}, exceeds max ${formatBytes(budget.maxBytes)} (+${formatBytes(actual.bytes - budget.maxBytes)})`
-      );
-    }
-  }
+  console.error('Frontend first-screen asset budget check failed:');
+  for (const failure of failures) console.error(`  - ${failure}`);
+  console.error(
+    'Re-measure with "npm run test:js-budget:baseline" only after intentional size changes, ' +
+    'and explain regressions >10% in the PR.'
+  );
+  process.exit(1);
 }
 
 function formatBytes(value) {

@@ -20,7 +20,8 @@ backend/data.db
 uploads/
 
 # Local backups
-backend/backups/
+/backups/
+/backend/backups/
 
 # Environment
 .env

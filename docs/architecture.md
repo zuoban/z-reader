@@ -8,18 +8,15 @@ Z Reader 是面向个人和家庭书架的单体、自部署应用。设计重�
 ```mermaid
 flowchart LR
     browser["浏览器 / PWA"]
-    caddy["Caddy\n公网入口、TLS 与安全响应头"]
-    frontend["Next.js\nReact UI、SSR 与静态资源"]
-    backend["Go + Gin\n认证、书库、阅读进度、TTS"]
+    proxy["外部反向代理\n公网 HTTPS、HSTS、压缩"]
+    backend["Go + Gin\n静态 SPA、认证、书库、阅读进度、TTS"]
     database["bbolt\ndata.db + data.db.sessions"]
     uploads["持久化文件\n上传图书、封面、TTS 缓存"]
     backups["已校验备份\n数据库、会话、上传文件"]
     tts["可选外部 TTS 服务"]
     monitoring["内网 Prometheus\n可选 /metrics"]
 
-    browser -->|"/"| caddy --> frontend
-    browser -->|"/api/*"| caddy --> backend
-    frontend -->|"SSR API 请求"| backend
+    browser -->|"页面、静态资源、/api/*"| proxy --> backend
     backend --> database
     backend --> uploads
     backend --> backups
@@ -27,23 +24,22 @@ flowchart LR
     monitoring -.->|"/metrics，显式启用"| backend
 ```
 
-Docker 镜像内有三个进程：Caddy 对外监听 80/443，Next.js 监听本地 3000，Go 服务监听本地
-8080。Caddy 将 `/api/*`、`/healthz` 和 `/readyz` 代理到 Go；其他请求交给
-Next.js。这样浏览器默认采用同源 API，部署时不必公开内部端口或配置跨域。
+Go 在容器内的 HTTP `8080` 同源提供 Vite 构建的静态 SPA、`/api/*`、`/healthz` 和 `/readyz`。
+Compose 默认只发布到宿主机 `127.0.0.1:8080`。公网部署由外部代理终止 TLS，经宿主机回环端口
+或共享 Docker 网络请求 Go。转发头与 `TRUSTED_PROXIES` 的设置见[运维手册](operations-runbook.md#外部反向代理)。
 
 ## 组件职责与边界
 
 | 组件 | 负责什么 | 不负责什么 |
 | --- | --- | --- |
 | 浏览器与 PWA | UI、按需渲染展示（Shadow DOM / 分页 PDF）和离线进度队列 | 不直接访问数据库、上传目录或下载整本电子书 |
-| Next.js | React 页面、SSR 和同源 API rewrite | 业务数据的权威写入 |
-| Go + Gin | 认证、授权、书籍、服务端渲染与缓存（EPUB/MOBI/AZW3/PDF）、书内搜索、进度、书签、上传、备份、健康检查 | TLS 终止、长期对象存储或多节点协调 |
+| Go + Gin | 静态 SPA、认证、授权、书籍、服务端渲染与缓存（EPUB/MOBI/AZW3/PDF）、书内搜索、进度、书签、上传、备份、健康检查 | TLS 终止、长期对象存储或多节点协调 |
 | bbolt 与上传目录 | 书库元数据、会话、进度及原始文件的持久化 | 多主复制或跨节点共享写入 |
-| Caddy | TLS、压缩、安全响应头和反向代理 | 用户认证、数据存储或指标公开 |
+| 外部反向代理 | HTTPS、HSTS、压缩、转发公网 Host 与请求协议、拦截诊断路径 | 用户认证或数据存储 |
 | Prometheus 等外部采集器 | 内网指标、磁盘和就绪探测 | 改变应用行为或保存用户数据 |
 
-信任边界很明确：只有 Caddy 暴露到公网；Go 对数据库和上传目录有写权限；指标默认关闭，
-即使启用也不经 Caddy 公开。外部 TTS 服务是可选依赖，应用不会在仓库或镜像中包含可用凭据。
+公网流量通过外部代理进入，Go 对数据库和上传目录有写权限。指标和 pprof 默认关闭，启用时只供
+内网访问，公网代理应在转发前拦截相应路径。外部 TTS 服务是可选依赖，应用不会在仓库或镜像中包含可用凭据。
 
 ## 数据与一致性
 
@@ -89,7 +85,7 @@ Next.js。这样浏览器默认采用同源 API，部署时不必公开内部端
 - 结构化日志带请求 ID，HTTP 指标仅使用方法、路由模板和状态码等低基数标签。
 - `METRICS_ENABLED=true` 才会开放 Prometheus 格式的 `/metrics`，并应只通过内网采集。
   备份失败、磁盘余量和外部就绪探测由日志、Node Exporter 与 Blackbox Exporter 等工具负责。
-- CI 构建镜像后会启动容器，验证健康、就绪、Caddy 路由与持久化卷在容器替换后仍可用。
+- CI 校验 Compose 配置。容器 smoke test 直接访问 Go，检查 SPA、静态资源、API、探针、诊断开关和容器替换后的卷持久性。镜像健康检查验证就绪端点、登录页及其 Vite 入口脚本。
 
 Prometheus、Grafana 和告警建议见[可观测性说明](observability.md)。
 

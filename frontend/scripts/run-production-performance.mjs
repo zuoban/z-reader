@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = await mkdtemp(path.join(os.tmpdir(), 'z-reader-perf-'));
 const children = [];
-const port = () => new Promise((resolve, reject) => {
+const port = await new Promise((resolve, reject) => {
   const server = createServer();
   server.on('error', reject);
   server.listen(0, '127.0.0.1', () => {
@@ -16,18 +16,13 @@ const port = () => new Promise((resolve, reject) => {
     server.close(() => resolve(value));
   });
 });
-const backendPort = await port();
-const frontendPort = await port();
-const baseURL = `http://127.0.0.1:${frontendPort}`;
+const baseURL = `http://127.0.0.1:${port}`;
 const env = {
   ...process.env,
-  NEXT_SERVER_API_URL: `http://127.0.0.1:${backendPort}`,
-  NEXT_PUBLIC_API_URL: '',
   Z_READER_PERF_BASE_URL: baseURL,
+  FRONTEND_DIR: path.join(root, 'dist'),
   ACCESS_PASSWORD: 'Production-perf-12345',
-  APP_PORT: String(backendPort),
-  PORT: String(frontendPort),
-  HOSTNAME: '127.0.0.1',
+  APP_PORT: String(port),
   DB_PATH: path.join(temp, 'library.db'),
   UPLOAD_DIR: path.join(temp, 'uploads'),
   RENDER_CACHE_DIR: path.join(temp, 'render-cache'),
@@ -49,14 +44,24 @@ function completed(child) {
       ? resolve() : reject(new Error(`Process failed: ${code ?? signal}`)));
   });
 }
-async function ready(url, child) {
+async function ready(url, child, contentType) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`Server exited: ${url}`);
-    try { if ((await fetch(url)).ok) return; } catch { /* Wait for server startup. */ }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Server exited: ${url}`);
+    }
+    try {
+      const response = await fetch(url, {
+        headers: { accept: contentType },
+        signal: AbortSignal.timeout(1000),
+      });
+      const actual = response.headers.get('content-type')?.split(';')[0];
+      await response.body?.cancel();
+      if (response.ok && actual === contentType) return;
+    } catch { /* Wait for server startup. */ }
     await new Promise(resolve => setTimeout(resolve, 250));
   }
-  throw new Error(`Server did not become ready: ${url}`);
+  throw new Error(`Server did not serve ${contentType}: ${url}`);
 }
 async function cleanup() {
   await Promise.all(children.filter(child => child.exitCode === null).map(child =>
@@ -81,12 +86,8 @@ try {
   await completed(start('npm', ['run', 'build']));
   await completed(start('npm', ['run', 'test:js-budget']));
   const backend = start(binary, [], temp);
-  await ready(`http://127.0.0.1:${backendPort}/readyz`, backend);
-  const standalone = path.join(root, '.next/standalone');
-  await cp(path.join(root, 'public'), path.join(standalone, 'public'), { recursive: true });
-  await cp(path.join(root, '.next/static'), path.join(standalone, '.next/static'), { recursive: true });
-  const frontend = start(process.execPath, [path.join(standalone, 'server.js')]);
-  await ready(`${baseURL}/login`, frontend);
+  await ready(`${baseURL}/readyz`, backend, 'application/json');
+  await ready(`${baseURL}/login`, backend, 'text/html');
   await completed(start(process.execPath, ['node_modules/@playwright/test/cli.js', 'test',
     '--config=playwright.performance.config.ts', ...process.argv.slice(2)]));
 } catch (error) {

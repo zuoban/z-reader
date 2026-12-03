@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { useRouter } from 'next/navigation';
+import { useAppNavigation } from '@/lib/navigation';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -94,7 +94,7 @@ function findResumeBook(
 }
 
 export default function ShelfPage() {
-  const router = useRouter();
+  const router = useAppNavigation();
   const prefetchedBookIdsRef = useRef<Set<string>>(new Set());
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {

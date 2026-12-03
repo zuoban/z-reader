@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN" class="h-full antialiased" data-mantine-color-scheme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f5f0" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141312" />
+    <title>Z Reader</title>
+    <meta name="description" content="安静的多格式电子书阅读器，私有书库与多端续读" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Z Reader" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Z Reader" />
+    <meta property="og:title" content="Z Reader" />
+    <meta property="og:description" content="安静的多格式电子书阅读器，私有书库与多端续读" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Z Reader" />
+    <meta name="twitter:description" content="安静的多格式电子书阅读器，私有书库与多端续读" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="/icons/icon-512.png" sizes="512x512" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <script>
+      try {
+        const preset = JSON.parse(localStorage.getItem('z-reader-theme'))?.preset;
+        const theme = ['dark', 'sepia', 'green', 'light'].includes(preset) ? preset : 'light';
+        const scheme = theme === 'dark' ? 'dark' : 'light';
+        const root = document.documentElement;
+        root.classList.toggle('dark', theme === 'dark');
+        root.dataset.readerPreset = theme;
+        root.setAttribute('data-mantine-color-scheme', scheme);
+        root.style.colorScheme = scheme;
+      } catch { /* Use the default theme if storage is unavailable. */ }
+    </script>
+  </head>
+  <body class="min-h-full flex flex-col bg-background font-sans">
+    <div id="root" class="flex flex-1 flex-col"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

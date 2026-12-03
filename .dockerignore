@@ -33,6 +33,8 @@ frontend/performance-results
 # Live and backup data
 data/
 uploads/
+backups/
+backend/backups/
 render-cache/
 backend/render-cache/
 

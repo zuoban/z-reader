@@ -1,6 +1,6 @@
 # ADR-0002：使用 Caddy 作为同源公网入口
 
-- 状态：Accepted
+- 状态：Superseded by [ADR-0004](0004-go-runtime-and-external-proxy.md)
 - 日期：2026-07-27
 
 ## 背景

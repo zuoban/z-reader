@@ -9,9 +9,8 @@ Compose 部署使用以下持久化目录；升级、重建容器和清理镜像
 
 | 路径 | 内容 | 处理原则 |
 | --- | --- | --- |
-| `./data/` | 主数据库、会话数据库和自动备份 | 不要用 `docker compose down -v` 或清理脚本删除 |
-| `./uploads/` | 原始图书（EPUB、PDF、MOBI、AZW3）与提取/上传的封面及缩略图 | 与 `data/` 一起备份和恢复 |
-| Caddy named volumes | HTTPS 证书和 Caddy 运行状态 | 域名部署时保留 |
+| `./data/` → `/app/data` | 主数据库、会话数据库和自动备份 | 不要用 `docker compose down -v` 或清理脚本删除 |
+| `./uploads/` → `/app/uploads` | 原始图书（EPUB、PDF、MOBI、AZW3）与提取/上传的封面及缩略图 | 与 `data/` 一起备份和恢复 |
 
 先确认 Compose 实际解析出的挂载和环境变量：
 
@@ -26,17 +25,46 @@ docker compose ps
 git clone https://github.com/zuoban/z-reader.git
 cd z-reader
 cp .env.example .env
-# 公网部署时，把 .env 中的 CADDY_SITE 改为自己的域名。
 docker compose up -d --build
 
 docker compose ps
-curl --fail --show-error http://127.0.0.1/healthz
-curl --fail --show-error http://127.0.0.1/readyz
+curl --fail --show-error http://127.0.0.1:8080/healthz
+curl --fail --show-error http://127.0.0.1:8080/readyz
 ```
 
 `/healthz` 仅代表进程存活；`/readyz` 还会检查数据库和上传目录。生产探测应使用
 `/readyz`。`/metrics` 只有设置 `METRICS_ENABLED=true` 才存在，且只应由内网采集器
 访问；详细配置见[可观测性说明](observability.md)。
+
+## 外部反向代理
+
+容器内的 Go 服务监听 HTTP `8080`，Compose 默认只发布到宿主机 `127.0.0.1:8080`。
+`Z_READER_HOST_PORT` 修改宿主机发布端口，`Z_READER_BIND_ADDRESS` 修改宿主机绑定地址。
+宿主机上的反向代理使用回环绑定即可；应用和诊断端点共用此端口。
+
+- 代理运行在 Docker 宿主机时，上游用 `http://127.0.0.1:8080`，或使用配置的宿主机端口。
+- 代理运行在容器里时，将代理和 Compose 的 `z-reader` 服务加入同一个用户定义的 Docker 网络，
+  上游用 `http://z-reader:8080`。跨 Compose 项目时，在各自配置中引用同一个已有的外部网络。
+  使用 `docker run` 时用 `--network <网络名> --name z-reader` 加入共享网络，可省略 `-p`。
+
+公网域名的 TLS 证书、HTTP 跳转 HTTPS、压缩和 HSTS 由外部代理负责。浏览器通过 HTTPS 访问，
+使 PWA 的 Service Worker 可以运行。代理保留公网 `Host`，并覆盖客户端传入的转发头，例如将
+`X-Forwarded-Host` 设为 `reader.example.com`、`X-Forwarded-Proto` 设为 `https`，再按可信代理链设置
+`X-Forwarded-For`。`TRUSTED_PROXIES` 只填 Go 实际看到的可信代理对端 IP，或仅包含可信代理的专用
+网段。即使代理连接宿主机回环端口，Go 在容器里也可能看到 Docker 网桥的网关地址。
+
+在公网代理的通用转发规则之前，拒绝 `/metrics`、`/debug/pprof` 及 `/debug/pprof/` 下的路径，
+例如直接返回 404。采集器从受信任的内网直连 Go，性能排障可从宿主机回环地址采集。
+
+```bash
+curl -fsS https://reader.example.com/readyz
+curl -sS -o /dev/null -w '%{http_code}\n' https://reader.example.com/metrics
+curl -sS -o /dev/null -w '%{http_code}\n' https://reader.example.com/debug/pprof
+curl -sS -o /dev/null -w '%{http_code}\n' https://reader.example.com/debug/pprof/
+curl -sS -o /dev/null -w '%{http_code}\n' https://reader.example.com/debug/pprof/heap
+```
+
+预期就绪探针返回 `{"status":"ready"}`，诊断路径均返回代理设置的拒绝状态。再通过公网域名验证登录和阅读。
 
 ## 备份与恢复演练
 
@@ -142,7 +170,7 @@ backup_dir="data.before-restore-$timestamp/backups/<backup-name>"
   --uploads ../uploads)
 
 docker compose up -d --build
-curl --fail --show-error http://127.0.0.1/readyz
+curl --fail --show-error http://127.0.0.1:8080/readyz
 ```
 
 只有最后一条命令成功，恢复才算完成。确认书库和登录正常前，不要删除
@@ -150,14 +178,19 @@ curl --fail --show-error http://127.0.0.1/readyz
 
 ## 升级与回滚
 
-每次升级前，先确认工作区没有意外修改、当前实例健康，并校验一份最新备份：
+每次升级前，先确认工作区没有意外修改、当前实例健康，并校验一份最新备份。探测当前实例时，
+使用当前版本的入口地址。
 
 ```bash
 git status --short
-curl --fail --show-error http://127.0.0.1/readyz
-# 按上一节执行备份校验。
+curl --fail --show-error http://127.0.0.1:8080/readyz
+# 按“备份与恢复演练”校验最近的备份。
 git rev-parse --short HEAD
 ```
+
+从内置 Caddy 的旧镜像升级时，保留挂到 `/app/data` 和 `/app/uploads` 的现有目录或卷，
+沿用原公网域名并把外部代理上游改为 Go 的 `8080`。旧 `CADDY_*` 变量可从 `.env` 移除。
+新版不挂载旧证书和代理配置卷，原卷留在原处供旧版回滚。
 
 记录当前提交或发布标签后，使用快进更新和 Compose 重建。不要在生产环境使用
 `git reset --hard` 或强推来“修复”升级：
@@ -166,17 +199,18 @@ git rev-parse --short HEAD
 git pull --ff-only origin main
 docker compose up -d --build --remove-orphans
 docker compose ps
-curl --fail --show-error http://127.0.0.1/healthz
-curl --fail --show-error http://127.0.0.1/readyz
+curl --fail --show-error http://127.0.0.1:8080/healthz
+curl --fail --show-error http://127.0.0.1:8080/readyz
 ```
 
-升级失败且尚未写入不兼容的数据时，可切回刚才记录的提交或正式版本标签，再重建容器：
+升级失败且尚未写入不兼容的数据时，可切回刚才记录的提交或正式版本标签，再重建容器。
+同时恢复该版本对应的代理上游和环境变量。
 
 ```bash
 docker compose down
 git checkout <known-good-commit-or-tag>
 docker compose up -d --build --remove-orphans
-curl --fail --show-error http://127.0.0.1/readyz
+# 经恢复后的入口访问 /readyz。
 ```
 
 如果数据库或上传内容已损坏，或者不确定版本兼容性，不要只回滚镜像；按“从备份恢复”恢复到
@@ -191,7 +225,8 @@ curl --fail --show-error http://127.0.0.1/readyz
 | 没有新备份或备份校验失败 | 停止升级与清理 | 保留最近可用备份，检查磁盘和 `Failed to create verified backup` 日志 |
 | 磁盘空间不足 | `df -h`，检查数据和 Docker 占用 | 确认异地备份可恢复后，再清理过期备份或无用镜像 |
 | 响应慢或 5xx 增加 | 查看日志与[可观测性说明](observability.md) | 检查 `/readyz`、磁盘空间、TTS 限流和外部依赖 |
-| HTTPS 证书异常 | 确认 `CADDY_SITE` 是公开域名，80/443 可达 | 保留 Caddy volumes，查看 Caddy 日志 |
+| HTTPS 证书异常 | 检查域名解析和外部代理的 HTTPS 监听 | 查看外部代理的证书续期和请求日志 |
+| 公网登录失败，回环访问正常 | 检查 `Host`、`X-Forwarded-Host` 和 `X-Forwarded-Proto` | 核对 `TRUSTED_PROXIES` 是否匹配 Go 看到的对端地址 |
 
 完成任何恢复、升级或故障处理后，记录影响范围、时间线、根因和下一步改进。这份简短记录会让
 下次操作更快，也能作为每月可靠性复盘的输入。

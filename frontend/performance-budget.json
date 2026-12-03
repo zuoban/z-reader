@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "First-screen JS and CSS budgets from production prerender HTML. maxBytes is ~10% headroom over the recorded baseline.",
+  "description": "First-screen JS and CSS budgets from the Vite entry and route chunks. maxBytes is ~10% headroom over the recorded baseline.",
   "firstScreenJs": {
     "home": {
       "bytes": 621505,

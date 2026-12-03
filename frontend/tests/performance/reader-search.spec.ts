@@ -142,8 +142,8 @@ test('measures first PDF page and next-page latency during full-book search', as
   });
 });
 
-async function completedSearches(backendURL: string) {
-  const response = await fetch(new URL('/metrics', backendURL));
+async function completedSearches(baseURL: string) {
+  const response = await fetch(new URL('/metrics', baseURL));
   expect(response.ok).toBeTruthy();
   const metrics = await response.text();
   const entry = metrics.match(
@@ -189,9 +189,9 @@ async function beginColdSearch(url: URL, cookie: string, signal: AbortSignal) {
 
 for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
   test(`measures a cold PDF page jump with ${scenario} search load`, async ({
-    page, context,
+    page, context, baseURL,
   }, testInfo) => {
-    const backendURL = process.env.NEXT_SERVER_API_URL!;
+    if (!baseURL) throw new Error('Production performance base URL is required');
     const variant = `${scenario}-${testInfo.repeatEachIndex}`;
     const bookID = await uploadBook(context.request, `cold-jump-${variant}.pdf`,
       'application/pdf', longPdf(`jump-${variant}`));
@@ -219,7 +219,7 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
           'application/pdf', longPdf(name));
         const manifest = await context.request.get(`/api/books/${id}/manifest`);
         expect(manifest.ok()).toBeTruthy();
-        const url = new URL(`/api/books/${id}/content-search`, backendURL);
+        const url = new URL(`/api/books/${id}/content-search`, baseURL);
         url.searchParams.set('q', missingQuery);
         searchURLs.push(url);
       }
@@ -237,7 +237,7 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
       });
     }, targetImage);
     const cookie = (await context.cookies()).map(({ name, value }) => `${name}=${value}`).join('; ');
-    const completedBefore = await completedSearches(backendURL);
+    const completedBefore = await completedSearches(baseURL);
     const controller = new AbortController();
     try {
       const searches = await Promise.all(searchURLs.map(url =>
@@ -254,10 +254,10 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
 
       let cancelToHandlersFinishedMs: number | undefined;
       if (scenario === 'cancel') {
-        expect(await completedSearches(backendURL)).toBe(completedBefore);
+        expect(await completedSearches(baseURL)).toBe(completedBefore);
         const canceledAt = performance.now();
         controller.abort();
-        await expect.poll(() => completedSearches(backendURL), {
+        await expect.poll(() => completedSearches(baseURL), {
           intervals: [20, 50, 100],
         }).toBe(completedBefore + searchConcurrency);
         cancelToHandlersFinishedMs = Math.round(performance.now() - canceledAt);

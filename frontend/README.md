@@ -1,6 +1,6 @@
 # Frontend
 
-这是 Z Reader 的 Next.js 前端工程。
+这是 Z Reader 的 Vite + React 前端工程。
 
 常用命令：
 
@@ -11,7 +11,11 @@ npm run lint
 npm run build
 ```
 
-默认开发地址为 [http://localhost:3000](http://localhost:3000)。
+默认开发地址为 [http://localhost:3000](http://localhost:3000)。开发服务器将同源 `/api/*`
+代理给 Go，默认目标是 `http://127.0.0.1:<APP_PORT>`。可用 `DEV_API_URL` 覆盖。
+
+构建产物位于 `dist/`，生产环境由 Go 提供。仓库根目录的 `make build-production` 与
+`make run` 可以在本地运行生产构建。
 
 ## Pretext 阅读排版
 

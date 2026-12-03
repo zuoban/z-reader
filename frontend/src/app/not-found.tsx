@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { AppLink as Link } from '@/lib/navigation';
 import { ArrowLeft, BookOpen, Home } from 'lucide-react';
 import { AppScreen, BrandLogo } from '@/components/AppShell';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';

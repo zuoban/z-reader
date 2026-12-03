@@ -1,4 +1,5 @@
-const CACHE_NAME = 'z-reader-v0.3.0';
+const CACHE_NAME = 'z-reader-spa-dev';
+const BUILD_ASSETS = /* build:precache */ [];
 const STATIC_ASSETS = [
   '/',
   '/login',
@@ -11,27 +12,19 @@ const STATIC_ASSETS = [
 // Network-First Strategy: Fetch from network first, fallback to a public cache.
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
+  const isNavigation = request.mode === 'navigate';
 
   try {
     const response = await fetch(request);
-    if (response && response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
+    // During a rollout the online document can reference a different build.
+    // Keep the installed shell and its precached assets together for offline use.
+    if (!isNavigation && response.status === 200 && response.type === 'basic') {
       cache.put(request, response.clone()).catch(() => {});
     }
     return response;
   } catch {
-    const cachedResponse = await caches.match(request);
-    if (cachedResponse) {
-      return cachedResponse;
-    }
-
-    if (request.mode === 'navigate') {
-      const fallback = await caches.match('/');
-      if (fallback) {
-        return fallback;
-      }
-    }
-
-    return new Response('Offline Content Unavailable', { status: 503 });
+    const cachedResponse = await cache.match(isNavigation ? '/' : request);
+    return cachedResponse ?? new Response('Offline Content Unavailable', { status: 503 });
   }
 }
 
@@ -55,25 +48,21 @@ async function cacheFirst(request) {
 }
 
 self.addEventListener('install', (event) => {
+  // Let an existing worker keep serving its open documents until they close.
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_ASSETS);
-    })
+    caches.open(CACHE_NAME).then((cache) => cache.addAll([...STATIC_ASSETS, ...BUILD_ASSETS]))
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME && /^z-reader-v\d+(?:\.\d+)*$/.test(name))
-          .map((name) => caches.delete(name))
-      );
-    })
+    caches.keys().then((cacheNames) => Promise.all(
+      cacheNames
+        .filter((name) => name !== CACHE_NAME &&
+          /^z-reader-(?:v\d+(?:\.\d+)*|spa-[a-f0-9]+)$/.test(name))
+        .map((name) => caches.delete(name))
+    )).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -85,8 +74,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Keep immutable Next.js static chunks available offline.
-  if (url.pathname.startsWith('/_next/static/')) {
+  // Keep content-hashed Vite bundles and fonts available offline.
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(cacheFirst(request));
     return;
   }
@@ -94,13 +83,16 @@ self.addEventListener('fetch', (event) => {
   // API responses and authenticated shelf views must skip shared Cache Storage
   // so revisiting always validates current library access.
   if (
+    url.pathname === '/api' ||
     url.pathname.startsWith('/api/') ||
+    ['/healthz', '/readyz', '/metrics', '/debug'].includes(url.pathname) ||
+    url.pathname.startsWith('/debug/') ||
     url.pathname === '/shelf' ||
     url.pathname.startsWith('/shelf/')
   ) {
     return;
   }
 
-  // Default Next.js pages, CSS, and public images: Network-First
+  // Refresh the app shell and public assets when online.
   event.respondWith(networkFirst(request));
 });

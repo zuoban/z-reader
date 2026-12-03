@@ -1,7 +1,6 @@
 'use client';
 
-import Image from 'next/image';
-import dynamic from 'next/dynamic';
+import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
 import { BookOpen, Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -11,11 +10,11 @@ import { HighlightedText } from '@/components/HighlightedText';
 import { cn } from '@/lib/utils';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
-const BookMetadataDialog = dynamic(() => import('@/components/BookMetadataDialog')
+const BookMetadataDialog = lazyComponent(() => import('@/components/BookMetadataDialog')
   .then((module) => module.BookMetadataDialog));
-const CategorySelector = dynamic(() => import('@/components/CategorySelector')
+const CategorySelector = lazyComponent(() => import('@/components/CategorySelector')
   .then((module) => module.CategorySelector));
-const ConfirmDialog = dynamic(() => import('@/components/ConfirmDialog')
+const ConfirmDialog = lazyComponent(() => import('@/components/ConfirmDialog')
   .then((module) => module.ConfirmDialog));
 
 interface BookCardProps {
@@ -73,10 +72,6 @@ function formatDateTime(dateString: string): string {
   return BOOK_DATE_TIME_FORMATTER.format(date);
 }
 
-/** Match shelf grid density: 2 cols mobile, ~3–4 sm, denser on desktop. */
-export const SHELF_COVER_SIZES =
-  '(max-width: 640px) 45vw, (max-width: 1024px) 28vw, (max-width: 1536px) 16vw, 200px';
-
 /** Prefer eager decode for the first row or two above the fold. */
 export const SHELF_COVER_PRIORITY_COUNT = 6;
 
@@ -107,17 +102,14 @@ function BookCoverFace({
 
   if (coverUrl && failedCoverUrl !== coverUrl) {
     return (
-      <Image
+      <img
         key={coverUrl}
         src={coverUrl}
         alt={titleLabel}
-        fill
-        unoptimized
-        priority={priority}
+        fetchPriority={priority ? 'high' : undefined}
         loading={priority ? 'eager' : 'lazy'}
         decoding={priority ? 'sync' : 'async'}
-        sizes={SHELF_COVER_SIZES}
-        className="shelf-book-cover-media object-cover"
+        className="shelf-book-cover-media absolute inset-0 size-full object-cover"
         onError={() => setFailedCoverUrl(coverUrl)}
       />
     );

@@ -1,5 +1,5 @@
 # Stage 1: Build Go backend
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS backend-builder
 
 WORKDIR /app/backend
 
@@ -14,7 +14,7 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-w -s" -o /app/z-reader main.go
 
 # Stage 2: Build Vite frontend
-FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:25-alpine AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -25,7 +25,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 3: Go runtime serving the API and static SPA
-FROM alpine:3.23 AS final
+FROM alpine:3.24 AS final
 
 LABEL maintainer="zuoban"
 LABEL org.opencontainers.image.source="https://github.com/zuoban/z-reader"

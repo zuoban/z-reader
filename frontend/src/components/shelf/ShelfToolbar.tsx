@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { ActionIcon, TextInput } from '@mantine/core';
-import { LayoutGrid, List, Loader2, Search, X } from 'lucide-react';
+import { Loader2, Search, X } from 'lucide-react';
 import { SortSelector } from '@/components/SortSelector';
 import type { SortOption } from '@/hooks/useShelfData';
 
@@ -27,10 +27,6 @@ export interface ShelfToolbarProps {
   isLoadingBooks: boolean;
   loadError: string | null;
   totalBookCount: number;
-  filteredBookCount: number;
-  selectedCategoryId: string | null;
-  hasSearchQuery: boolean;
-  hasStatusFilter?: boolean;
   showCategoryFilters: boolean;
   showShelfControlsSkeleton: boolean;
   searchQuery: string;
@@ -38,8 +34,6 @@ export interface ShelfToolbarProps {
   onSearchQueryChange: (value: string) => void;
   sortBy: SortOption;
   onSortChange: (value: SortOption) => void;
-  viewMode?: 'grid' | 'list';
-  onViewModeChange?: (mode: 'grid' | 'list') => void;
 }
 
 export function ShelfToolbar({
@@ -47,10 +41,6 @@ export function ShelfToolbar({
   isLoadingBooks,
   loadError,
   totalBookCount,
-  filteredBookCount,
-  selectedCategoryId,
-  hasSearchQuery,
-  hasStatusFilter = false,
   showCategoryFilters,
   showShelfControlsSkeleton,
   searchQuery,
@@ -58,8 +48,6 @@ export function ShelfToolbar({
   onSearchQueryChange,
   sortBy,
   onSortChange,
-  viewMode = 'grid',
-  onViewModeChange,
 }: ShelfToolbarProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -105,23 +93,17 @@ export function ShelfToolbar({
   }, [showCategoryFilters]);
 
   return (
-    <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className="inline-block h-5 w-1 rounded-full bg-primary" />
-          <h1 className="font-heading text-2xl font-normal leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
-            我的书库
-          </h1>
-        </div>
+        <h1 className="font-heading text-2xl leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
+          我的书库
+        </h1>
         {!isOffline && !isLoadingBooks && !loadError && (
           <p
-            className="inline-flex shrink-0 items-baseline gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground shadow-2xs"
+            className="shrink-0 text-xs tabular-nums text-muted-foreground"
             aria-label={`藏书共 ${totalBookCount} 本`}
           >
             <span>{totalBookCount} 本</span>
-            {(selectedCategoryId !== null || hasSearchQuery || hasStatusFilter) && (
-              <span className="text-primary font-medium">· 显示 {filteredBookCount} 本</span>
-            )}
           </p>
         )}
       </div>
@@ -200,37 +182,6 @@ export function ShelfToolbar({
           <div className="w-11 shrink-0 sm:w-36">
             <SortSelector value={sortBy} onChange={onSortChange} className="sm:h-9" />
           </div>
-
-          {onViewModeChange && (
-            <div
-              role="group"
-              aria-label="书架视图切换"
-              className="shelf-view-toggle hidden shrink-0 sm:inline-flex"
-            >
-              <button
-                type="button"
-                onClick={() => onViewModeChange('grid')}
-                aria-label="网格视图"
-                title="网格视图"
-                aria-pressed={viewMode === 'grid'}
-                data-active={viewMode === 'grid'}
-                className="shelf-view-toggle-btn cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <LayoutGrid className="size-4" strokeWidth={1.6} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onViewModeChange('list')}
-                aria-label="列表视图"
-                title="列表视图"
-                aria-pressed={viewMode === 'list'}
-                data-active={viewMode === 'list'}
-                className="shelf-view-toggle-btn cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <List className="size-4" strokeWidth={1.6} aria-hidden="true" />
-              </button>
-            </div>
-          )}
         </div>
       ) : showShelfControlsSkeleton ? (
         <div
@@ -240,7 +191,6 @@ export function ShelfToolbar({
         >
           <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 sm:w-56 lg:w-72" />
           <div className="skeleton-shimmer h-11 w-11 shrink-0 rounded-lg bg-secondary/70 sm:h-9 sm:w-36" />
-          <div className="skeleton-shimmer hidden h-9 w-[70px] shrink-0 rounded-lg bg-secondary/70 sm:block" />
         </div>
       ) : null}
     </div>

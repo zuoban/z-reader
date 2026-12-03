@@ -52,7 +52,7 @@ describe('ReaderToolbar', () => {
     expect(readAloud.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('collapses reader actions behind a mobile overflow trigger', async () => {
+  it('keeps compact reader actions keyboard-accessible from the overflow trigger', async () => {
     const { container } = render(
       <ReaderToolbar
         {...baseToolbarProps}
@@ -70,12 +70,10 @@ describe('ReaderToolbar', () => {
     );
 
     const moreButton = screen.getByTitle('更多阅读操作');
-    expect(moreButton.closest('.lg\\:hidden')).toBeInTheDocument();
     expect(container.querySelector('[data-reader-toolbar-actions="desktop"]')).toHaveClass('hidden');
 
     fireEvent.click(moreButton);
 
-    expect(screen.getByText('阅读操作')).toBeInTheDocument();
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
     expect(mobileActions).toBeInTheDocument();
     await waitFor(() => expect(within(mobileActions).getByRole('button', { name: '目录' })).toHaveFocus());
@@ -115,13 +113,10 @@ describe('ReaderToolbar', () => {
     };
 
     const { container, rerender } = render(<ReaderToolbar {...props} />);
-    const desktop = within(
-      document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
-    );
-    expect(desktop.getByRole('button', { name: '退出全屏' })).toHaveAttribute('aria-pressed', 'true');
-
     fireEvent.click(screen.getByTitle('更多阅读操作'));
-    expect(screen.getByRole('dialog', { name: '阅读操作' })).toBeInTheDocument();
+    const actions = screen.getByRole('dialog', { name: '阅读操作' });
+    expect(within(actions).getByRole('button', { name: '退出全屏' }))
+      .toHaveAttribute('aria-pressed', 'true');
 
     rerender(<ReaderToolbar {...props} visible={false} />);
 
@@ -236,97 +231,25 @@ describe('ReaderToolbar', () => {
     expect(moreButton).not.toHaveFocus();
   });
 
-  it('renders desktop and mobile in-book search triggers when onOpenSearch is provided', () => {
+  it('keeps in-book search directly available while overflow is closed', () => {
     const onOpenSearch = vi.fn();
-    const props = {
-      ...baseToolbarProps,
-      searchOpen: false,
-      onOpenSearch,
-    };
+    const props = { ...baseToolbarProps, searchOpen: false, onOpenSearch };
+    const { rerender } = render(<ReaderToolbar {...props} />);
 
-    const { container, rerender } = render(<ReaderToolbar {...props} />);
-
-    const desktop = within(
-      container.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
-    );
-    const desktopSearch = desktop.getByRole('button', { name: '书内搜索' });
-    expect(desktopSearch).toHaveAttribute('title', '书内搜索 (Ctrl/⌘+F)');
-    expect(desktopSearch).toHaveAttribute('aria-expanded', 'false');
-    expect(desktopSearch).toHaveAttribute('aria-haspopup', 'dialog');
-
-    fireEvent.click(desktopSearch);
-    expect(onOpenSearch).toHaveBeenCalledTimes(1);
+    const search = screen.getByRole('button', { name: '书内搜索' });
+    expect(search).toHaveAttribute('title', '书内搜索 (Ctrl/⌘+F)');
+    expect(search).toHaveAttribute('aria-expanded', 'false');
+    expect(search).toHaveAttribute('aria-haspopup', 'dialog');
 
     fireEvent.click(screen.getByTitle('更多阅读操作'));
-    const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
-    fireEvent.click(within(mobileActions).getByRole('button', { name: '书内搜索' }));
-    expect(onOpenSearch).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('dialog', { name: '阅读操作' })).not.toBeInTheDocument();
+    const actions = screen.getByRole('dialog', { name: '阅读操作' });
+    expect(within(actions).queryByRole('button', { name: '书内搜索' })).toBeNull();
+    fireEvent.click(search);
+    expect(onOpenSearch).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByTitle('更多阅读操作'));
-    expect(screen.getByRole('dialog', { name: '阅读操作' })).toBeInTheDocument();
     rerender(<ReaderToolbar {...props} searchOpen />);
+    expect(search).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('dialog', { name: '阅读操作' })).not.toBeInTheDocument();
-  });
-
-  it('renders quick preset switcher dots on desktop when onPresetChange is provided', () => {
-    const onPresetChange = vi.fn();
-    render(
-      <ReaderToolbar
-        {...baseToolbarProps}
-        activePreset="light"
-        onPresetChange={onPresetChange}
-      />,
-    );
-
-    const group = screen.getByRole('group', { name: '快捷切换纸面' });
-    const lightBtn = within(group).getByRole('button', { name: '切换为净白纸面' });
-    const sepiaBtn = within(group).getByRole('button', { name: '切换为旧书纸面' });
-    expect(lightBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(sepiaBtn).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(sepiaBtn);
-    expect(onPresetChange).toHaveBeenCalledWith('sepia');
-  });
-
-  it('steps font size from the desktop quick stepper and enforces bounds', () => {
-    const onFontSizeChange = vi.fn();
-    const { rerender } = render(
-      <ReaderToolbar
-        {...baseToolbarProps}
-        fontSize={17}
-        onFontSizeChange={onFontSizeChange}
-      />,
-    );
-
-    const group = screen.getByRole('group', { name: '快捷调节字号' });
-    const decBtn = within(group).getByRole('button', { name: '减小字号' });
-    const incBtn = within(group).getByRole('button', { name: '增大字号' });
-    expect(within(group).getByText('17')).toBeInTheDocument();
-
-    fireEvent.click(decBtn);
-    expect(onFontSizeChange).toHaveBeenCalledWith(16);
-
-    fireEvent.click(incBtn);
-    expect(onFontSizeChange).toHaveBeenCalledWith(18);
-
-    rerender(
-      <ReaderToolbar
-        {...baseToolbarProps}
-        fontSize={12}
-        onFontSizeChange={onFontSizeChange}
-      />,
-    );
-    expect(within(group).getByRole('button', { name: '减小字号' })).toBeDisabled();
-
-    rerender(
-      <ReaderToolbar
-        {...baseToolbarProps}
-        fontSize={32}
-        onFontSizeChange={onFontSizeChange}
-      />,
-    );
-    expect(within(group).getByRole('button', { name: '增大字号' })).toBeDisabled();
   });
 
   it('renders a live TTS dot on desktop-toolbar and status-bar triggers only while playing and ready', () => {

@@ -2,15 +2,9 @@
 
 import type { ChangeEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
-import { BookOpen, LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
+import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
 import { FileUploadAction } from '@/components/FileUploadAction';
-
-export interface ShelfResumeBook {
-  id: string;
-  title: string;
-  progress: number;
-}
 
 interface ShelfHeaderProps {
   uploadAccept: string;
@@ -19,9 +13,6 @@ interface ShelfHeaderProps {
   uploadStatusLabel?: string;
   isQuietUpload?: boolean;
   isDark: boolean;
-  resumeBook?: ShelfResumeBook | null;
-  onResumeBook?: (bookId: string) => void;
-  onPrefetchResumeBook?: (bookId: string) => void;
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
   onToggleTheme: () => void;
   onLogout?: () => void;
@@ -34,9 +25,6 @@ export function ShelfHeader({
   uploadStatusLabel,
   isQuietUpload = false,
   isDark,
-  resumeBook = null,
-  onResumeBook,
-  onPrefetchResumeBook,
   onUpload,
   onToggleTheme,
   onLogout,
@@ -67,31 +55,6 @@ export function ShelfHeader({
           <BrandLogo compact className="whitespace-nowrap" />
         </button>
 
-        {!isOffline && resumeBook && onResumeBook && (
-          <button
-            type="button"
-            onClick={() => onResumeBook(resumeBook.id)}
-            onPointerEnter={() => onPrefetchResumeBook?.(resumeBook.id)}
-            onFocus={() => onPrefetchResumeBook?.(resumeBook.id)}
-            aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
-            title={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
-            className="shelf-resume-pill group hidden min-w-0 max-w-[18rem] cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs md:inline-flex lg:max-w-[24rem]"
-          >
-            <BookOpen
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-primary"
-              strokeWidth={1.75}
-            />
-            <span className="shrink-0 font-medium text-muted-foreground">续读</span>
-            <span className="min-w-0 flex-1 truncate font-medium text-foreground transition-colors group-hover:text-primary">
-              {resumeBook.title}
-            </span>
-            <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-primary">
-              {resumeBook.progress}%
-            </span>
-          </button>
-        )}
-
         <div className="flex min-w-0 items-center gap-2">
           {isOffline ? (
             <span
@@ -117,18 +80,6 @@ export function ShelfHeader({
               <span className="sr-only" role="status" aria-atomic="true">{uploadStatusLabel}</span>
             </>
           )}
-
-          <ActionIcon
-            type="button"
-            variant="subtle"
-            size="md"
-            onClick={onToggleTheme}
-            className="size-11 shrink-0 cursor-pointer rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 sm:size-9"
-            aria-label="切换明暗外观"
-            title={isDark ? '切换为亮色模式' : '切换为暗色模式'}
-          >
-            <ThemeIcon aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
-          </ActionIcon>
 
           <Menu
             position="bottom-end"
@@ -160,28 +111,6 @@ export function ShelfHeader({
               <Menu.Label className="px-2.5 pb-1.5 pt-1 text-xs font-normal text-muted-foreground">
                 书架设置
               </Menu.Label>
-              {!isOffline && resumeBook && onResumeBook && (
-                <>
-                  <Menu.Item
-                    leftSection={
-                      <BookOpen aria-hidden="true" className="text-primary" strokeWidth={1.6} />
-                    }
-                    rightSection={
-                      <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-primary">
-                        {resumeBook.progress}%
-                      </span>
-                    }
-                    onPointerEnter={() => onPrefetchResumeBook?.(resumeBook.id)}
-                    onFocus={() => onPrefetchResumeBook?.(resumeBook.id)}
-                    onClick={() => onResumeBook(resumeBook.id)}
-                  >
-                    <span className="block truncate" title={`续读：${resumeBook.title}`}>
-                      续读：{resumeBook.title}
-                    </span>
-                  </Menu.Item>
-                  <Menu.Divider role="separator" className="mx-1.5 my-1 border-border/70" />
-                </>
-              )}
               <Menu.Item
                 leftSection={<ThemeIcon aria-hidden="true" strokeWidth={1.5} />}
                 onClick={onToggleTheme}

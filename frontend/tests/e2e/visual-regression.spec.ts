@@ -170,7 +170,8 @@ test.describe('visual regression', () => {
     await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeVisible({
       timeout: 15_000,
     });
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await expect(page.getByText('已选中')).toBeVisible();
     await expectStableScreenshot(page, 'shelf-selection-light.png', { fullPage: true });
   });

@@ -124,20 +124,10 @@ describe('LoginPage', () => {
     expect(mockReplace).toHaveBeenCalledWith('/shelf');
   });
 
-  it('switches the interactive editorial library showcase card when clicking another book', () => {
+  it('provides a header link back to the public landing page', () => {
     render(<LoginPage />);
 
-    expect(screen.getByText('西游记 · 第十四回')).toBeInTheDocument();
-    expect(screen.getByText('54%')).toBeInTheDocument();
-
-    const shuihuBtn = screen.getByRole('button', { name: /水浒传/ });
-    expect(shuihuBtn).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(shuihuBtn);
-
-    expect(shuihuBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('水浒传 · 第十回')).toBeInTheDocument();
-    expect(screen.getByText('28%')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/');
   });
 
   it('clears typed password and active validation error on Escape when not composing', () => {

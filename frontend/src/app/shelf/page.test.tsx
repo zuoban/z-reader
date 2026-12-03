@@ -5,7 +5,8 @@ import type { Book } from '@/lib/api';
 import ShelfPage from '@/app/shelf/page';
 
 const mockPush = vi.fn();
-const mockRouter = { push: mockPush };
+const mockPrefetch = vi.fn();
+const mockRouter = { push: mockPush, prefetch: mockPrefetch };
 const mockUploadFiles = vi.fn();
 
 const mockAuthState = {
@@ -182,7 +183,8 @@ describe('ShelfPage', () => {
   it('uses accurate select-all wording and locks batch bar controls while busy', () => {
     const { rerender } = render(<ShelfPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
     expect(screen.getByRole('button', { name: '全选' })).toBeEnabled();
 
     // When more pages exist, label clarifies only loaded books will be selected
@@ -202,7 +204,6 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('button', { name: '取消全选' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '批量分类' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '批量删除' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '取消选择' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '更多书库操作' })).toBeDisabled();
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -269,7 +270,8 @@ describe('ShelfPage', () => {
   it('keeps batch selection active when Escape dismisses an open shelf menu first', () => {
     render(<ShelfPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
 
@@ -327,7 +329,8 @@ describe('ShelfPage', () => {
     expect(initialBook1).toBeDefined();
 
     bookCardRenderProps.length = 0;
-    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
 
     const latestBook2 = [...bookCardRenderProps]
@@ -342,7 +345,8 @@ describe('ShelfPage', () => {
   it('triggers batch reparse and exits selection mode on full success', async () => {
     render(<ShelfPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
 
@@ -374,7 +378,8 @@ describe('ShelfPage', () => {
 
     const { rerender } = render(<ShelfPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '全选' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
 
@@ -432,37 +437,6 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
-  it('switches between grid and list view modes and persists the choice', () => {
-    const { container, unmount } = render(<ShelfPage />);
-
-    const gridButton = screen.getByRole('button', { name: '网格视图' });
-    const listButton = screen.getByRole('button', { name: '列表视图' });
-
-    expect(gridButton).toHaveAttribute('aria-pressed', 'true');
-    expect(listButton).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-1')).toHaveAttribute('data-layout', 'grid');
-
-    fireEvent.click(listButton);
-
-    expect(gridButton).toHaveAttribute('aria-pressed', 'false');
-    expect(listButton).toHaveAttribute('aria-pressed', 'true');
-    expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('list');
-    expect(screen.queryByTestId('mock-virtual-grid')).not.toBeInTheDocument();
-    expect(container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-1')).toHaveAttribute('data-layout', 'list');
-
-    unmount();
-
-    const remounted = render(<ShelfPage />);
-    expect(remounted.getByRole('button', { name: '列表视图' })).toHaveAttribute('aria-pressed', 'true');
-    expect(remounted.container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
-
-    fireEvent.click(remounted.getByRole('button', { name: '网格视图' }));
-    expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('grid');
-    expect(remounted.getByTestId('mock-virtual-grid')).toBeInTheDocument();
-  });
-
   it('filters visible books by reading status pills and resets via clear filters', () => {
     const unreadBook: Book = { ...sampleBook, id: 'book-2', title: '未读之书' };
     const finishedBook: Book = { ...sampleBook, id: 'book-3', title: '已完结之书' };
@@ -512,7 +486,7 @@ describe('ShelfPage', () => {
     expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
   });
 
-  it('displays header quick-resume pill for an in-progress book and navigates on click', () => {
+  it('offers one resume action in the main shelf and prefetches on keyboard focus', () => {
     mockShelfData = {
       ...mockShelfData,
       books: [sampleBook],
@@ -523,8 +497,11 @@ describe('ShelfPage', () => {
     render(<ShelfPage />);
 
     const resumeBtn = screen.getByRole('button', { name: `续读：${sampleBook.title}（57%）` });
-    expect(resumeBtn).toBeInTheDocument();
+    expect(screen.getByRole('main')).toContainElement(resumeBtn);
+    expect(resumeBtn).toHaveTextContent('57%');
 
+    fireEvent.focus(resumeBtn);
+    expect(mockPrefetch).toHaveBeenCalledWith(`/read/${sampleBook.id}`);
     fireEvent.click(resumeBtn);
     expect(mockPush).toHaveBeenCalledWith(`/read/${sampleBook.id}`);
   });
@@ -580,14 +557,20 @@ describe('ShelfPage', () => {
     expect(screen.getByText('搜索「百年」 · 文学 · 在读')).toBeInTheDocument();
   });
 
-  it('allows switching between list and grid views from the mobile shelf actions menu', () => {
-    const { container } = render(<ShelfPage />);
+  it('switches view via the shelf actions menu and persists it across remounts', () => {
+    const { container, unmount } = render(<ShelfPage />);
+    expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '切换为列表视图' }));
 
     expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('list');
     expect(container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-book-card-book-1')).toHaveAttribute('data-layout', 'list');
+
+    unmount();
+    const remounted = render(<ShelfPage />);
+    expect(remounted.container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '切换为网格视图' }));

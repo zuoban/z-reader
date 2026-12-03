@@ -28,12 +28,8 @@ test.describe('shelf batch operations', () => {
       const book = page.getByRole('button', { name: '阅读《红楼梦》' });
       await expect(book).toBeVisible();
 
-      if (width < 640) {
-        await page.getByRole('button', { name: '更多书库操作' }).click();
-        await page.getByRole('menuitem', { name: '管理分类' }).click();
-      } else {
-        await page.getByRole('button', { name: '管理', exact: true }).click();
-      }
+      await page.getByRole('button', { name: '更多书库操作' }).click();
+      await page.getByRole('menuitem', { name: '管理分类' }).click();
       const manager = page.getByRole('dialog', { name: '管理分类' });
       await expect(manager).toBeVisible();
       await expect(manager.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -70,7 +66,8 @@ test.describe('shelf batch operations', () => {
       timeout: 15_000,
     });
 
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await expect(page.getByText('已选中')).toBeVisible();
 
     await page.getByRole('button', { name: '选择《红楼梦》' }).click();
@@ -115,7 +112,8 @@ test.describe('shelf batch operations', () => {
     const searchBox = page.getByRole('searchbox', { name: '搜索书库' });
     await searchBox.fill('三体');
     await expect(page.getByText('共 1 本', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     const batchToolbar = page.getByRole('region', { name: '书籍批量操作' });
     await expect(batchToolbar).toBeVisible();
 
@@ -145,7 +143,8 @@ test.describe('shelf batch operations', () => {
     await expect.poll(() => mock.categoryCalls).toEqual([{ ids: ['book-1'], category: '科幻' }]);
     await expect(searchOnlyBook).toBeVisible();
 
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await page.getByRole('button', { name: '全选', exact: true }).click();
     await expect(selectedCount).toContainText('1 本');
     await page.getByRole('button', { name: '批量删除', exact: true }).click();
@@ -166,7 +165,8 @@ test.describe('shelf batch operations', () => {
       timeout: 15_000,
     });
 
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await page.getByRole('button', { name: '全选', exact: true }).click();
     await expect(page.getByText('已选中').locator('..')).toContainText('4');
 
@@ -201,7 +201,8 @@ test.describe('shelf batch operations', () => {
     await expect(page.getByRole('button', { name: '阅读《人类简史》' })).toBeVisible();
     await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toHaveCount(0);
 
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await page.getByRole('button', { name: '选择《人类简史》' }).click();
     await page.getByRole('button', { name: '批量删除', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click();
@@ -225,7 +226,8 @@ test.describe('shelf batch operations', () => {
       timeout: 15_000,
     });
 
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await page.getByRole('button', { name: '选择《三体》' }).click();
     await page.getByRole('button', { name: '批量删除', exact: true }).click();
     const deleteDialog = page.getByRole('alertdialog');
@@ -257,7 +259,8 @@ test.describe('shelf batch operations', () => {
     await expect(page.getByText('柏瑞尔·马卡姆')).toBeVisible({ timeout: 10_000 });
 
     // Batch reparse via selection mode
-    await page.getByRole('button', { name: /批量操作/ }).click();
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
     await page.getByRole('button', { name: '选择《红楼梦》' }).click();
     await page.getByRole('button', { name: '选择《三体》' }).click();
     await page.getByRole('button', { name: '重刷元数据', exact: true }).click();

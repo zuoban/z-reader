@@ -21,6 +21,9 @@ test.describe('responsive reading and shelf controls', () => {
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
       const search = page.getByRole('searchbox', { name: '搜索书库' });
       const sort = page.getByRole('button', { name: '书籍排序方式' });
+      const resume = page.getByRole('button', { name: '续读：红楼梦（43%）', exact: true });
+      await expect(resume).toBeInViewport({ ratio: 1 });
+      expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await expect(search).toHaveCSS('font-size', '16px');
       const searchBox = await search.boundingBox();
       const sortBox = await sort.boundingBox();
@@ -54,7 +57,7 @@ test.describe('responsive reading and shelf controls', () => {
     });
   }
 
-  for (const width of [390, 640, 768, 1023]) {
+  for (const width of [320, 390, 640, 768, 1023]) {
     test(`reader keeps the back and menu controls with a long title at ${width}px`, async ({
       page,
     }) => {
@@ -71,16 +74,19 @@ test.describe('responsive reading and shelf controls', () => {
       const contentBox = await page.locator('.reader-page-frame').boundingBox();
       expect(contentBox!.y).toBeGreaterThanOrEqual(toolbarBox!.y + toolbarBox!.height);
       const back = page.getByRole('button', { name: '返回书库', exact: true });
+      const search = page.getByRole('button', { name: '书内搜索', exact: true });
       const more = page.getByRole('button', { name: '更多阅读操作', exact: true });
+      await expect(search).toBeInViewport({ ratio: 1 });
+      expect((await search.boundingBox())!.width).toBeGreaterThanOrEqual(44);
       await expect(back).toBeInViewport({ ratio: 1 });
       await expect(more).toBeInViewport({ ratio: 1 });
       await expect(title).toHaveCSS('text-overflow', 'ellipsis');
       expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
         .toBe(true);
       const titleBox = await title.boundingBox();
-      const moreBox = await more.boundingBox();
+      const searchBox = await search.boundingBox();
       expect(titleBox!.width).toBeGreaterThanOrEqual(120);
-      expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(moreBox!.x);
+      expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(searchBox!.x);
       await more.click();
       const actions = page.getByRole('dialog', { name: '阅读操作' });
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toBeVisible();
@@ -105,7 +111,7 @@ test.describe('responsive reading and shelf controls', () => {
 
       async function expectAlignedMenu() {
         const buttons = actions.getByRole('button');
-        await expect(buttons).toHaveCount(8);
+        await expect(buttons).toHaveCount(7);
         const geometry = await buttons.evaluateAll((elements) => elements.map((button) => {
           const row = button.getBoundingClientRect();
           const icon = button.querySelector('svg')!.getBoundingClientRect();

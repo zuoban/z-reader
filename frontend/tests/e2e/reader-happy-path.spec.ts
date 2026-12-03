@@ -218,9 +218,7 @@ test.describe('reader happy path', () => {
       await waitForReaderReady(page);
       await ensureToolbarVisible(page);
 
-      if (width < 1024) {
-        await page.getByRole('button', { name: '更多阅读操作' }).click();
-      }
+      await page.getByRole('button', { name: '更多阅读操作' }).click();
       await page.getByRole('button', { name: '快捷键', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '键盘快捷键' });
       await expect(dialog).toBeVisible();

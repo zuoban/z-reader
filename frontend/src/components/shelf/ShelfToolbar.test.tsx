@@ -8,9 +8,6 @@ function renderToolbar(overrides: Partial<ShelfToolbarProps> = {}) {
     isLoadingBooks: false,
     loadError: null,
     totalBookCount: 12,
-    filteredBookCount: 12,
-    selectedCategoryId: null,
-    hasSearchQuery: false,
     showCategoryFilters: true,
     showShelfControlsSkeleton: false,
     searchQuery: '',
@@ -71,7 +68,7 @@ describe('ShelfToolbar', () => {
 
   it('clears search query on Escape and clear button click', () => {
     const onSearchQueryChange = vi.fn();
-    renderToolbar({ searchQuery: '鲁迅', hasSearchQuery: true, onSearchQueryChange });
+    renderToolbar({ searchQuery: '鲁迅', onSearchQueryChange });
     const searchInput = screen.getByRole('searchbox', { name: '搜索书库' });
 
     fireEvent.keyDown(searchInput, { key: 'Escape' });
@@ -85,7 +82,7 @@ describe('ShelfToolbar', () => {
 
   it('blurs search input when pressing Escape with an empty query', () => {
     const onSearchQueryChange = vi.fn();
-    renderToolbar({ searchQuery: '', hasSearchQuery: false, onSearchQueryChange });
+    renderToolbar({ searchQuery: '', onSearchQueryChange });
     const searchInput = screen.getByRole('searchbox', { name: '搜索书库' });
 
     searchInput.focus();

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
+import { ArrowRight, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -412,9 +413,6 @@ export default function ShelfPage() {
         uploadStatusLabel={uploadStatusLabel}
         isQuietUpload={!isLoadingBooks && !loadError && isLibraryEmpty}
         isDark={isDark}
-        resumeBook={resumeBook}
-        onResumeBook={handleReadBook}
-        onPrefetchResumeBook={handlePrefetchBook}
         onUpload={handleUpload}
         onToggleTheme={toggleTheme}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
@@ -434,10 +432,6 @@ export default function ShelfPage() {
           isLoadingBooks={isLoadingBooks}
           loadError={loadError}
           totalBookCount={bookCounts.all}
-          filteredBookCount={visibleBooks.length}
-          selectedCategoryId={selectedCategoryId}
-          hasSearchQuery={hasSearchQuery}
-          hasStatusFilter={readingStatus !== 'all'}
           showCategoryFilters={showCategoryFilters}
           showShelfControlsSkeleton={showShelfControlsSkeleton}
           searchQuery={searchQuery}
@@ -445,9 +439,29 @@ export default function ShelfPage() {
           onSearchQueryChange={changeSearchQuery}
           sortBy={sortBy}
           onSortChange={setSortBy}
-          viewMode={viewMode}
-          onViewModeChange={persistShelfViewMode}
         />
+
+        {!isOffline && resumeBook && (
+          <button
+            type="button"
+            onClick={() => handleReadBook(resumeBook.id)}
+            onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
+            onFocus={() => handlePrefetchBook(resumeBook.id)}
+            aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
+            title={resumeBook.title}
+            className="shelf-resume mb-4 flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-3 text-left sm:gap-3"
+          >
+            <BookOpen className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
+            <span className="shrink-0 text-sm font-medium text-primary">续读</span>
+            <span className="min-w-0 flex-1 truncate font-heading text-base text-foreground">
+              {resumeBook.title}
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {resumeBook.progress}%
+            </span>
+            <ArrowRight className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
+          </button>
+        )}
 
         {isOffline ? (
           <ShelfOfflineState

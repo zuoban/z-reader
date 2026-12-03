@@ -101,7 +101,7 @@ func main() {
 	}
 
 	server := &http.Server{
-		Addr:              ":" + cfg.AppPort,
+		Addr:              net.JoinHostPort(os.Getenv("APP_HOST"), cfg.AppPort),
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       10 * time.Minute,

@@ -89,8 +89,10 @@ make dev
 
 如需分别单独启动，可运行 `make dev-backend` 或 `make dev-frontend`。
 
-前端默认运行在 [http://localhost:3000](http://localhost:3000)，后端默认运行在
-[http://localhost:8080](http://localhost:8080)。浏览器向 Vite 请求同源 `/api/*`，由 Vite 转发给 Go。
+前端运行在 [http://localhost:3000](http://localhost:3000)，浏览器请求同源 `/api/*`，由 Vite 转发给 Go。
+`make dev` 按进程环境、`backend/.env`、根目录 `.env` 的顺序读取 `APP_PORT`，默认使用 `8080`。
+如果端口已被占用，启动器会打印并使用另一个可用的 `127.0.0.1` 端口，同时更新 Vite 的代理目标。
+如需代理到自行启动的后端，可通过 `DEV_API_URL` 配合 `make dev-frontend`。
 
 本地运行生产构建可用 `make build-production` 和 `make run`，然后访问 `http://localhost:8080`。
 Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要二进制和构建产物。

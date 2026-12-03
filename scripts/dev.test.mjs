@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { getDefaultServices, runDev } from './dev.mjs';
+import { getDefaultServices, resolveBackendPort, runDev } from './dev.mjs';
 
 const devModulePath = fileURLToPath(new URL('./dev.mjs', import.meta.url));
 
@@ -72,6 +74,42 @@ test('getDefaultServices points to backend and frontend dev commands', () => {
       cwd: path.join('/repo', 'frontend'),
     },
   ]);
+});
+
+test('falls back from an occupied APP_PORT on IPv4 loopback', async (t) => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'z-reader-dev-test-'));
+  t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+  const occupied = createServer();
+  occupied.listen(0, '127.0.0.1');
+  await once(occupied, 'listening');
+  t.after(() => new Promise((resolve) => occupied.close(resolve)));
+  const occupiedPort = occupied.address().port;
+  writeFileSync(path.join(tempDir, '.env'), `APP_PORT=${occupiedPort}\n`);
+
+  const { preferredPort, port } = await resolveBackendPort(tempDir, {});
+  assert.equal(preferredPort, occupiedPort);
+  assert.notEqual(port, occupiedPort);
+  assert.notEqual(port, 3000);
+  assert.equal(occupied.listening, true);
+
+  const replacement = createServer();
+  replacement.listen(port, '127.0.0.1');
+  await once(replacement, 'listening');
+  t.after(() => new Promise((resolve) => replacement.close(resolve)));
+});
+
+test('loads APP_PORT from the process, backend .env, then root .env', async (t) => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'z-reader-dev-test-'));
+  t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+  mkdirSync(path.join(tempDir, 'backend'));
+  writeFileSync(path.join(tempDir, '.env'), 'APP_PORT=8080\n');
+  writeFileSync(path.join(tempDir, 'backend', '.env'), 'export APP_PORT="3000" # Vite port\n');
+
+  const fromBackend = await resolveBackendPort(tempDir, {});
+  assert.equal(fromBackend.preferredPort, 3000);
+  assert.notEqual(fromBackend.port, 3000);
+  assert.equal((await resolveBackendPort(tempDir, { APP_PORT: '0' })).preferredPort, 0);
+  assert.equal((await resolveBackendPort(tempDir, { APP_PORT: '' })).preferredPort, 8080);
 });
 
 test('fails fast with a clear message when frontend/node_modules is missing', async () => {

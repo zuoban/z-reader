@@ -1,8 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseEnv } from 'node:util';
 
+const backendHost = '127.0.0.1';
+const frontendPort = 3000;
 const defaultRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultShutdownTimeoutMs = 5000;
 const forceKillDrainTimeoutMs = 1000;
@@ -25,6 +29,48 @@ export function getDefaultServices(rootDir = defaultRootDir, platform = process.
       ...(platform === 'win32' ? { shell: true } : {}),
     },
   ];
+}
+
+function readAppPort(filePath) {
+  try {
+    return parseEnv(readFileSync(filePath, 'utf8')).APP_PORT;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+function probePort(port) {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(port, backendHost, () => {
+      const availablePort = server.address().port;
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve(availablePort);
+      });
+    });
+  });
+}
+
+export async function resolveBackendPort(rootDir, env = process.env) {
+  // Match Go's .env loading order. An empty value selects the Go default.
+  const configured = env.APP_PORT ?? readAppPort(path.join(rootDir, 'backend', '.env'))
+    ?? readAppPort(path.join(rootDir, '.env'));
+  const port = configured || '8080';
+  if (!/^\d+$/.test(port) || Number(port) > 65535) {
+    throw new Error('APP_PORT must be a numeric TCP port between 0 and 65535.');
+  }
+
+  const preferredPort = Number(port);
+  if (preferredPort !== frontendPort) {
+    try {
+      return { preferredPort, port: await probePort(preferredPort) };
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+    }
+  }
+  return { preferredPort, port: await probePort(0) };
 }
 
 function delay(milliseconds) {
@@ -91,6 +137,20 @@ export async function runDev(options = {}) {
   }
 
   const serviceList = services ?? getDefaultServices(rootDir, platform);
+  if (!services) {
+    try {
+      const { preferredPort, port } = await resolveBackendPort(rootDir);
+      if (preferredPort !== 0 && preferredPort !== port) {
+        stderr.write(`[dev] Port ${preferredPort} unavailable for Go; using ${port} instead.\n`);
+      }
+      const [backend, frontend] = serviceList;
+      backend.env = { ...process.env, APP_PORT: String(port), APP_HOST: backendHost };
+      frontend.env = { ...process.env, DEV_API_URL: `http://${backendHost}:${port}` };
+    } catch (error) {
+      stderr.write(`[dev] Could not select a backend port: ${error.message}\n`);
+      return 1;
+    }
+  }
   if (serviceList.length === 0) {
     return 0;
   }

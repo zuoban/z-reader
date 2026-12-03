@@ -1,9 +1,10 @@
 import { api } from '@/lib/api';
 import { formatPagedLocator, type ParsedPagedLocator } from '@/lib/reader-locator';
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
-import type { ReaderTheme } from '@/hooks/useReaderTheme';
+import { FONT_FAMILY_OPTIONS, PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
+import { createPretextScrollLayout } from './pretextScrollLayout';
 
 export interface PagedRelocateDetail {
   pageIndex: number;
@@ -23,6 +24,8 @@ export interface PagedStageCallbacks {
 }
 
 const PDF_ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5];
+const EAST_ASIAN_BOUNDARY =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 export class PagedPDFStage {
   readonly host: HTMLDivElement;
@@ -31,6 +34,8 @@ export class PagedPDFStage {
   private readonly pagesWrapperEl: HTMLDivElement;
   private readonly zoomBarEl: HTMLDivElement;
   private readonly zoomLabelEl: HTMLSpanElement;
+  private readonly zoomControlsEl: HTMLDivElement;
+  private readonly textModeBtn: HTMLButtonElement;
 
   private readonly bookId: string;
   private readonly manifest: BookManifest;
@@ -39,13 +44,16 @@ export class PagedPDFStage {
   private theme: ReaderTheme;
   private currentPageIndex = 0;
   private zoomScale = 1;
+  private textMode = false;
   private destroyed = false;
   private highlightTarget: ParsedPagedLocator | null = null;
 
   private pageSlots = new Map<number, HTMLDivElement>();
   private mountedPages = new Set<number>();
   private loadedTexts = new Map<number, RenderedPDFPageText>();
+  private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
   private intersectionObserver: IntersectionObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private unbindControls: (() => void) | undefined;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -90,7 +98,23 @@ export class PagedPDFStage {
     zoomInBtn.textContent = '+';
     zoomInBtn.addEventListener('click', () => this.stepZoom(1));
 
-    this.zoomBarEl.append(zoomOutBtn, this.zoomLabelEl, zoomInBtn);
+    this.zoomControlsEl = document.createElement('div');
+    this.zoomControlsEl.className = 'flex items-center gap-1';
+    this.zoomControlsEl.append(zoomOutBtn, this.zoomLabelEl, zoomInBtn);
+
+    this.textModeBtn = document.createElement('button');
+    this.textModeBtn.type = 'button';
+    this.textModeBtn.className = 'cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
+    this.textModeBtn.textContent = '文本重排';
+    this.textModeBtn.setAttribute('aria-pressed', 'false');
+    this.textModeBtn.addEventListener('click', () => {
+      this.textMode = !this.textMode;
+      this.textModeBtn.setAttribute('aria-pressed', String(this.textMode));
+      this.zoomControlsEl.hidden = this.textMode;
+      this.rebuildMode();
+      this.goToPage(this.currentPageIndex, this.highlightTarget);
+    });
+    this.zoomBarEl.append(this.zoomControlsEl, this.textModeBtn);
 
     this.scrollEl.append(this.pagesWrapperEl);
     this.host.append(this.scrollEl, this.zoomBarEl);
@@ -98,6 +122,12 @@ export class PagedPDFStage {
 
     this.unbindControls = this.callbacks.bindReaderDocument(this.host);
     this.scrollEl.addEventListener('scroll', this.handleScroll, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.refreshTextLayouts());
+      this.resizeObserver.observe(this.host);
+    }
+    document.fonts?.addEventListener?.('loadingdone', this.handleFontLoad);
+    this.updateTextTheme();
     this.rebuildMode();
   }
 
@@ -111,11 +141,46 @@ export class PagedPDFStage {
 
   applyTheme(theme: ReaderTheme): void {
     const flowChanged = theme.flow !== this.theme.flow;
+    const textMetricsChanged = theme.fontSize !== this.theme.fontSize ||
+      theme.fontFamily !== this.theme.fontFamily || theme.lineHeight !== this.theme.lineHeight ||
+      theme.maxInlineSize !== this.theme.maxInlineSize || theme.pagePaddingX !== this.theme.pagePaddingX;
     this.theme = theme;
+    this.updateTextTheme();
     if (flowChanged) {
       this.rebuildMode();
       this.goToPage(this.currentPageIndex, this.highlightTarget);
+    } else if (this.textMode && textMetricsChanged) {
+      this.refreshTextLayouts();
     }
+  }
+
+  private updateTextTheme(): void {
+    const css = this.pagesWrapperEl.style;
+    const { fontSize, fontFamily, lineHeight, maxInlineSize, pagePaddingX, preset } = this.theme;
+    const style = PRESET_STYLES[preset];
+    const properties = {
+      '--zr-pdf-text-font': FONT_FAMILY_OPTIONS[fontFamily].stack,
+      '--zr-pdf-text-size': `${fontSize}px`,
+      '--zr-pdf-text-line-height': String(lineHeight),
+      '--zr-pdf-text-width': `${maxInlineSize}px`,
+      '--zr-pdf-text-padding': `${pagePaddingX}px`,
+      '--zr-pdf-text-bg': style.bg,
+      '--zr-pdf-text-fg': style.fg,
+    };
+    for (const [name, value] of Object.entries(properties)) {
+      if (css.getPropertyValue(name) !== value) css.setProperty(name, value);
+    }
+  }
+
+  private refreshTextLayouts(invalidateFonts = false): void {
+    for (const layout of this.textLayouts.values()) layout.refresh(invalidateFonts);
+  }
+
+  private handleFontLoad = (): void => this.refreshTextLayouts(true);
+
+  private resetTextLayouts(): void {
+    for (const layout of this.textLayouts.values()) layout.reset();
+    this.textLayouts.clear();
   }
 
   private stepZoom(direction: -1 | 1): void {
@@ -146,6 +211,9 @@ export class PagedPDFStage {
   }
 
   private rebuildMode(): void {
+    if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
+    this.scrollTimer = null;
+    this.resetTextLayouts();
     this.intersectionObserver?.disconnect();
     this.intersectionObserver = null;
     this.pageSlots.clear();
@@ -187,7 +255,7 @@ export class PagedPDFStage {
       'zr-pdf-page relative overflow-hidden rounded-sm bg-white shadow-md select-text';
     const w = this.computeTargetPageWidth(ptW);
     const ratio = ptW > 0 && ptH > 0 ? ptW / ptH : 612 / 792;
-    slot.style.width = `${w}px`;
+    slot.style.width = this.textMode ? 'min(100%, var(--zr-pdf-text-width))' : `${w}px`;
     slot.style.aspectRatio = `${ratio}`;
     return slot;
   }
@@ -208,11 +276,20 @@ export class PagedPDFStage {
     }
   }
 
-  private pruneOffscreenPages(anchorPage: number): void {
+  private pruneOffscreenPages(anchorPage: number, incomingPage: number): void {
     if (this.theme.flow !== 'scrolled' || this.mountedPages.size <= 12) return;
     for (const mountedIdx of Array.from(this.mountedPages)) {
-      if (Math.abs(mountedIdx - anchorPage) > 6) {
-        this.pageSlots.get(mountedIdx)?.replaceChildren();
+      if (mountedIdx !== incomingPage && Math.abs(mountedIdx - anchorPage) > 6) {
+        const slot = this.pageSlots.get(mountedIdx);
+        if (slot) {
+          if (slot.dataset.zrPdfText === 'ready') {
+            slot.style.minHeight = `${slot.offsetHeight}px`;
+          }
+          delete slot.dataset.zrPdfText;
+          slot.replaceChildren();
+        }
+        this.textLayouts.get(mountedIdx)?.reset();
+        this.textLayouts.delete(mountedIdx);
         this.mountedPages.delete(mountedIdx);
       }
     }
@@ -223,8 +300,91 @@ export class PagedPDFStage {
     const slot = this.pageSlots.get(pageIdx);
     if (!slot) return;
     this.mountedPages.add(pageIdx);
-    this.pruneOffscreenPages(this.currentPageIndex);
+    this.pruneOffscreenPages(this.currentPageIndex, pageIdx);
 
+    if (this.textMode) {
+      void this.mountReflowedPage(slot, pageIdx);
+    } else {
+      this.mountOriginalPage(slot, pageIdx);
+    }
+  }
+
+  private async mountReflowedPage(slot: HTMLDivElement, pageIdx: number): Promise<void> {
+    const pending = document.createComment('');
+    slot.append(pending);
+    const pageText = this.loadedTexts.get(pageIdx) ??
+      await this.callbacks.fetchPageText(pageIdx).catch(() => null);
+    if (this.destroyed || this.pageSlots.get(pageIdx) !== slot ||
+        pending.parentNode !== slot) return;
+    if (!pageText?.spans.some((span) => span.text.trim())) {
+      this.mountOriginalPage(slot, pageIdx, pageText);
+      return;
+    }
+
+    this.cachePageText(pageIdx, pageText);
+    const container = document.createElement('div');
+    container.className = 'zr-pdf-reflow-text';
+    container.style.background = 'var(--zr-pdf-text-bg)';
+    container.style.color = 'var(--zr-pdf-text-fg)';
+    container.style.fontFamily = 'var(--zr-pdf-text-font)';
+    container.style.fontSize = 'var(--zr-pdf-text-size)';
+    container.style.lineHeight = 'var(--zr-pdf-text-line-height)';
+    container.style.padding = 'var(--zr-pdf-text-padding)';
+    container.style.overflowWrap = 'anywhere';
+    container.dir = this.manifest.dir ?? 'auto';
+    if (this.manifest.language) container.lang = this.manifest.language;
+
+    const paragraph = document.createElement('p');
+    paragraph.dataset.zrBlock = '-1';
+    let previous = '';
+    for (const span of pageText.spans) {
+      const text = span.text.trim();
+      if (!text) continue;
+      if (previous && !EAST_ASIAN_BOUNDARY.test(previous.slice(-1) + text.charAt(0))) {
+        paragraph.append(' ');
+      }
+      const element = document.createElement('span');
+      element.dataset.zrBlock = String(span.index);
+      element.textContent = span.text;
+      paragraph.append(element);
+      previous = text;
+    }
+    container.append(paragraph);
+    slot.replaceChildren(container);
+    slot.style.aspectRatio = 'auto';
+    slot.style.minHeight = '';
+    slot.dataset.zrPdfText = 'ready';
+    const layout = createPretextScrollLayout(container, 1);
+    if (layout) {
+      this.textLayouts.set(pageIdx, layout);
+      layout.attach();
+    }
+    this.updateReflowHighlight(slot, pageIdx, pageIdx === this.currentPageIndex);
+    this.reportLoadedPage(pageIdx);
+  }
+
+  private updateReflowHighlight(slot: HTMLElement, pageIdx: number, scroll: boolean): void {
+    const old = slot.querySelector<HTMLElement>('.zr-pdf-reflow-highlight');
+    old?.classList.remove('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    const block = this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
+    if (block === undefined) return;
+    const target = slot.querySelector(`.zr-pdf-reflow-text span[data-zr-block="${block}"]`);
+    target?.classList.add('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    if (scroll) target?.scrollIntoView?.({ block: 'center' });
+  }
+
+  private cachePageText(pageIdx: number, pageText: RenderedPDFPageText): void {
+    this.loadedTexts.delete(pageIdx);
+    this.loadedTexts.set(pageIdx, pageText);
+    if (this.loadedTexts.size > 24) {
+      const oldest = this.loadedTexts.keys().next().value;
+      if (oldest !== undefined) this.loadedTexts.delete(oldest);
+    }
+  }
+
+  private mountOriginalPage(
+    slot: HTMLDivElement, pageIdx: number, text?: RenderedPDFPageText | null,
+  ): void {
     const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
     const img = document.createElement('img');
     img.alt = `第 ${pageIdx + 1} 页`;
@@ -238,22 +398,17 @@ export class PagedPDFStage {
     slot.replaceChildren(img, textLayer);
     this.loadPageImage(slot, img, pageIdx, api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW));
 
-    void this.callbacks.fetchPageText(pageIdx).then((pageText) => {
-      if (this.destroyed || !pageText || this.pageSlots.get(pageIdx) !== slot ||
-        textLayer.parentElement !== slot) return;
-      if (this.loadedTexts.has(pageIdx)) this.loadedTexts.delete(pageIdx);
-      this.loadedTexts.set(pageIdx, pageText);
-      while (this.loadedTexts.size > 24) {
-        const oldest = this.loadedTexts.keys().next().value;
-        if (oldest !== undefined) this.loadedTexts.delete(oldest);
-        else break;
-      }
-      this.renderTextLayer(textLayer, pageIdx, pageText);
-      this.reportLoadedPage(pageIdx);
-    });
+    void (text === undefined ? this.callbacks.fetchPageText(pageIdx) : Promise.resolve(text))
+      .then((pageText) => {
+        if (this.destroyed || !pageText || this.pageSlots.get(pageIdx) !== slot ||
+            textLayer.parentElement !== slot) return;
+        this.cachePageText(pageIdx, pageText);
+        this.renderTextLayer(textLayer, pageIdx, pageText);
+        this.reportLoadedPage(pageIdx);
+      });
 
     // Warm next page image silently.
-    if (pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
+    if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
       const pre = new Image();
       pre.src = api.getBookPDFPageImageUrl(this.bookId, pageIdx + 1, imageW);
     }
@@ -288,8 +443,9 @@ export class PagedPDFStage {
   }
 
   private reportLoadedPage(pageIdx: number): void {
-    const img = this.pageSlots.get(pageIdx)?.querySelector('img');
-    if (pageIdx === this.currentPageIndex && img?.dataset.loaded === 'true') {
+    const slot = this.pageSlots.get(pageIdx);
+    if (pageIdx === this.currentPageIndex && (slot?.dataset.zrPdfText === 'ready' ||
+        slot?.querySelector('img')?.dataset.loaded === 'true')) {
       this.emitRelocate();
     }
   }
@@ -331,14 +487,15 @@ export class PagedPDFStage {
     this.highlightTarget = highlight ?? null;
 
     if (this.theme.flow === 'paginated') {
+      this.resetTextLayouts();
       this.pageSlots.clear();
       this.mountedPages.clear();
       const sec = this.manifest.sections[clamped];
       const slot = this.createPageSlot(clamped, sec?.width || 612, sec?.height || 792);
       this.pageSlots.set(clamped, slot);
       this.pagesWrapperEl.replaceChildren(slot);
-      this.mountPageContent(clamped);
       this.scrollEl.scrollTop = 0;
+      this.mountPageContent(clamped);
     } else {
       const slot = this.pageSlots.get(clamped);
       this.mountPageContent(clamped);
@@ -351,6 +508,7 @@ export class PagedPDFStage {
         if (loaded && textLayer) {
           this.renderTextLayer(textLayer, clamped, loaded);
         }
+        if (slot.dataset.zrPdfText === 'ready') this.updateReflowHighlight(slot, clamped, true);
       }
     }
 
@@ -360,6 +518,7 @@ export class PagedPDFStage {
   clearHighlight(): void {
     this.highlightTarget = null;
     for (const [pageIdx, slot] of this.pageSlots) {
+      if (slot.dataset.zrPdfText === 'ready') this.updateReflowHighlight(slot, pageIdx, false);
       const loaded = this.loadedTexts.get(pageIdx);
       const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
       if (loaded && textLayer) {
@@ -439,6 +598,9 @@ export class PagedPDFStage {
     }
     this.intersectionObserver?.disconnect();
     this.intersectionObserver = null;
+    this.resizeObserver?.disconnect();
+    document.fonts?.removeEventListener?.('loadingdone', this.handleFontLoad);
+    this.resetTextLayouts();
     this.unbindControls?.();
     this.unbindControls = undefined;
     this.scrollEl.removeEventListener('scroll', this.handleScroll);

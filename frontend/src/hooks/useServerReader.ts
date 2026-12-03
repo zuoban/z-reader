@@ -676,7 +676,15 @@ export function useServerReader({
           });
           reflowStageRef.current = stage;
           stage.setSection(firstSection, mountOpts);
-          prefetchAdjacentSections(initialSection, manifest.sections.length);
+          const navGeneration = navGenerationRef.current;
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              if (!signal.aborted && reflowStageRef.current === stage &&
+                  navGenerationRef.current === navGeneration) {
+                prefetchAdjacentSections(initialSection, manifest.sections.length);
+              }
+            });
+          });
           const hostEl = containerRef.current.querySelector('[data-zr-reader]');
           if (hostEl) {
             Object.defineProperty(hostEl, '__zrHandle', { value: handle, configurable: true });

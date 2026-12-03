@@ -175,6 +175,9 @@ const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
   },
 };
 
+export const READER_TABLE_FONT_SCALE = 0.95;
+export const READER_TABLE_MARGIN_EM = 1.1;
+
 export const DEFAULT_READER_THEME: ReaderTheme = {
   preset: "light",
   fontFamily: "editorial",
@@ -419,7 +422,7 @@ export function useReaderTheme() {
       body, .zr-chapter-body {
         background: ${preset.bg} !important;
         color: ${preset.fg} !important;
-        font-size: ${theme.fontSize}px !important;
+        font-size: var(--zr-reader-font-size, ${DEFAULT_READER_THEME.fontSize}px) !important;
         line-height: ${theme.lineHeight} !important;
         ${bodyPaddingRules}
         font-family: ${fontStack} !important;
@@ -569,8 +572,8 @@ export function useReaderTheme() {
         width: 100%;
         max-width: 100%;
         box-sizing: border-box;
-        margin: 1.1em 0 !important;
-        font-size: 0.95em;
+        margin: ${READER_TABLE_MARGIN_EM}em 0 !important;
+        font-size: ${READER_TABLE_FONT_SCALE}em;
       }
       th, td {
         border: 1px solid ${withOpacity(preset.fg, isDark ? 0.16 : 0.12)};

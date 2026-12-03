@@ -612,6 +612,20 @@ func TestRestoreErrorBranches(t *testing.T) {
 	if err := Restore(backupDir, RestoreConfig{DBPath: filepath.Join(root, "d.db")}); err == nil || !strings.Contains(err.Error(), "upload directory") {
 		t.Fatalf("expected upload directory required error, got %v", err)
 	}
+	if !restorePlatformSupported {
+		targets := filepath.Join(root, "unsupported-restore")
+		err := Restore(backupDir, RestoreConfig{
+			DBPath:    filepath.Join(targets, "db", "data.db"),
+			UploadDir: filepath.Join(targets, "files", "uploads"),
+		})
+		if !errors.Is(err, errRestorePlatform) {
+			t.Fatalf("restore on unsupported platform = %v", err)
+		}
+		if _, err := os.Lstat(targets); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("restore created a destination parent: %v", err)
+		}
+		return
+	}
 	if err := Restore(filepath.Join(root, "nonexistent"), RestoreConfig{
 		DBPath:    filepath.Join(root, "r-none.db"),
 		UploadDir: filepath.Join(root, "r-none-u"),

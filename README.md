@@ -122,10 +122,11 @@ make dev
   `NEXT_PUBLIC_API_URL`
 - 公网部署请将 `CADDY_SITE` 设为域名（如 `reader.example.com`），并映射/开放 80/443；Caddy 会自动申请并续期 HTTPS 证书。
 - 服务启动后会立即生成一份在线备份，并按 `BACKUP_INTERVAL_HOURS` 周期执行。备份包含主数据库、会话数据库、上传文件、SHA-256 清单，并在发布前执行校验；请将 `BACKUP_DIR` 所在持久化目录同步到异地存储。
-- 恢复前先停止服务，并把当前 `data.db`、`data.db.sessions` 和 `uploads/` 移至安全位置。
+- 原生 `restore-backup` 支持 Linux、macOS 和 Windows。Windows 建议使用本地 NTFS 卷，运行账户需要有权创建符号链接。其他平台会在创建恢复目录或文件前拒绝恢复。
+  恢复前先停止服务，并把当前 `data.db`、`data.db.sessions` 和 `uploads/` 移至安全位置。
   本地开发可运行 `cd backend && go run ./cmd/restore-backup --dir <备份目录>`；Compose 部署可使用
   `cd backend && go run ./cmd/restore-backup --dir <备份目录> --db ../data/data.db --uploads ../uploads`。
-  该命令会先校验备份，且只写入不存在的目标。恢复后需要重新登录。启动服务后访问 `/readyz`，收到 `{"status":"ready"}` 才算恢复完成。
+  该命令会先校验备份，首次恢复要求目标均不存在。若恢复进程中断，保持服务停止并用原参数重试，详见[恢复运维手册](docs/operations-runbook.md#恢复进程中断后重试)。恢复后需要重新登录。启动服务后访问 `/readyz`，收到 `{"status":"ready"}` 才算恢复完成。
 - `/healthz` 是存活探针，`/readyz` 会检查数据库与上传目录；启用 `METRICS_ENABLED=true` 后可在内网采集 `/metrics`。
 - `PPROF_ENABLED=true` 只应在短时性能排障时启用。pprof 端点没有应用认证，Compose 的 Caddy 不会代理
   `/debug/pprof/*`；详细用法见 [`docs/performance-baseline.md`](docs/performance-baseline.md)。

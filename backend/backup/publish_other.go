@@ -1,12 +1,19 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package backup
 
 import "os"
 
-func publishUploadDirectory(source, target string) error {
-	if err := requireAbsent(target); err != nil {
-		return err
-	}
-	return os.Rename(source, target)
+const restorePlatformSupported = false
+
+func resolveRestoreSource(*os.Root) (string, error) {
+	return "", errRestorePlatform
+}
+
+func lockRestoreDirectory(string) (*os.File, error) {
+	return nil, errRestorePlatform
+}
+
+func renameRestoreNoReplace(string, string) error {
+	return errRestorePlatform
 }

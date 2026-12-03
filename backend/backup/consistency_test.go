@@ -230,6 +230,9 @@ func TestCreateRestoreEmptyLibrary(t *testing.T) {
 }
 
 func TestPublishRestoreLeavesAnExistingUploadDirectoryIntact(t *testing.T) {
+	if !restorePlatformSupported {
+		t.Skip(errRestorePlatform)
+	}
 	root := t.TempDir()
 	staged := filepath.Join(root, "staged")
 	uploads := filepath.Join(root, "uploads")
@@ -327,6 +330,9 @@ func serveBackupTestRequest(t *testing.T, router http.Handler, req *http.Request
 
 func restoreConsistencyFixture(t *testing.T, path string) (*storage.DB, string) {
 	t.Helper()
+	if !restorePlatformSupported {
+		t.Skip(errRestorePlatform)
+	}
 	root := t.TempDir()
 	cfg := RestoreConfig{DBPath: filepath.Join(root, "data.db"), UploadDir: filepath.Join(root, "uploads")}
 	if err := Restore(path, cfg); err != nil {

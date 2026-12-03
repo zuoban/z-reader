@@ -8,6 +8,47 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+### Added
+
+- Render EPUB, MOBI, and AZW3 chapters on demand on the server. PDF opens with
+  rendered pages and a searchable text layer, with reflow available for PDFs
+  with extractable text. The reader fetches chapters or pages as needed.
+- Improve reading of technical books with syntax-highlighted code blocks and
+  horizontal scrolling for long lines.
+
+### Changed
+
+- Serve the React and Vite frontend and API from one Go process. The container
+  serves both on port `8080`.
+- Simplify the bookshelf and reader. Reading status is a dropdown that combines
+  with search and categories. The mobile toolbar opens the table of contents
+  directly, and the first preferences tab includes paper tone, font size, and
+  reading mode.
+- Improve ebook reflow with Pretext and reduce the work done during in-book
+  search and PDF navigation.
+
+### Fixed
+
+- Restore saved reading locations, including legacy EPUB progress, and show
+  edited book metadata when reopening a book.
+- Retry failed book opens and jumps in place. Restore keyboard focus after
+  closing a reader panel and improve read-aloud startup.
+- Resume interrupted backup restores and keep library data intact when running
+  `make clean`.
+
+### Upgrade notes
+
+- Verify a current backup and preserve your existing `/app/data` and
+  `/app/uploads` mounts. The image no longer includes Caddy. Compose now binds
+  the Go service to `127.0.0.1:8080` by default. For public access, configure an
+  external HTTPS reverse proxy with the Go service as its upstream. See the
+  [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.4.0/docs/operations-runbook.md#升级与回滚).
+- Refresh open tabs after upgrading so browsers load the new frontend assets.
+  The reader can replay locally saved progress after reconnecting. Opening new
+  chapters and pages requires a connection to the server.
+
 ## [0.3.0] - 2026-11-27
 
 ### Added
@@ -359,7 +400,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/zuoban/z-reader/releases/tag/v0.4.0
 [0.3.0]: https://github.com/zuoban/z-reader/releases/tag/v0.3.0
 [0.2.0]: https://github.com/zuoban/z-reader/releases/tag/v0.2.0
 [0.1.5]: https://github.com/zuoban/z-reader/releases/tag/v0.1.5

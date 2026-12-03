@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type CDPSession, type Page } from '@
 import { readFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
-import { unlockLibrary, uploadBook } from './library';
+import { test as libraryTest, uploadBook } from './library';
 
 const budgets = JSON.parse(readFileSync('performance-budget.json', 'utf8')).production;
 const sessions = new Map<Page, CDPSession>();
@@ -148,11 +148,10 @@ test('production mobile login has bounded font transfers and long tasks', async 
 });
 
 async function uploadPerformanceBook(context: BrowserContext, file: Buffer): Promise<string> {
-  await unlockLibrary(context.request);
   return uploadBook(context.request, 'performance.epub', 'application/epub+zip', file);
 }
 
-test('real backend persists reading progress across reload without duplicate conflicts', async ({ page, context }) => {
+libraryTest('real backend persists reading progress across reload without duplicate conflicts', async ({ page, context }) => {
   const bookID = await uploadPerformanceBook(context, largeEpub(0));
   const progressSaveStatuses: number[] = [];
   page.on('response', response => {
@@ -181,7 +180,7 @@ test('real backend persists reading progress across reload without duplicate con
   }
 });
 
-test('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
+libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
   const bookID = await uploadPerformanceBook(context, largeEpub());
   await observe(page);
   const shelfStarted = Date.now();

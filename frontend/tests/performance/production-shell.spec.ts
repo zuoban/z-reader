@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { unlockLibrary } from './library';
 
 const smoke = { tag: '@reader-smoke' };
@@ -32,8 +32,20 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
   expect((await request.get('/api/auth/verify')).status()).toBe(401);
 
   await openControlledHome(page);
+  const origin = new URL(page.url()).origin;
+  const sameOrigin = (url: URL) => url.origin === origin;
+  // Chromium can still perform network requests from the worker while the page is offline.
+  const disconnectWorker = async (route: Route) => {
+    if (route.request().serviceWorker()) {
+      await route.abort('internetdisconnected');
+    } else {
+      await route.fallback();
+    }
+  };
+  await context.route(sameOrigin, disconnectWorker);
   await context.setOffline(true);
-  await page.goto('/login');
+  const login = await page.goto('/login');
+  expect(login?.fromServiceWorker()).toBe(true);
   await expect(page.getByRole('heading', { name: '解锁书库' })).toBeVisible();
 
   await page.addInitScript(() => {
@@ -43,12 +55,14 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
     }
   });
   const readerDocumentCount = () => page.evaluate(() => sessionStorage.getItem('test:reader-documents'));
-  await page.goto(readerPath);
+  const reader = await page.goto(readerPath);
+  expect(reader?.fromServiceWorker()).toBe(true);
   await expect(page.getByRole('heading', { name: '此页面暂无法离线打开' })).toBeVisible();
   await expect(page.getByRole('button', { name: '刷新页面' })).toBeDisabled();
   await expect(page.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/');
   expect(await readerDocumentCount()).toBe('1');
 
+  await context.unroute(sameOrigin, disconnectWorker);
   await context.setOffline(false);
   await expect(page.getByRole('button', { name: '刷新页面' })).toBeEnabled();
   expect(await readerDocumentCount()).toBe('1');

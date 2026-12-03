@@ -20,6 +20,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 const env = {
   ...process.env,
   Z_READER_PERF_BASE_URL: baseURL,
+  Z_READER_PERF_STORAGE_STATE: path.join(temp, 'library-state.json'),
   FRONTEND_DIR: path.join(root, 'dist'),
   ACCESS_PASSWORD: 'Production-perf-12345',
   APP_PORT: String(port),

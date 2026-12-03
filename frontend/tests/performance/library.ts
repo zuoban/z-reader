@@ -1,22 +1,7 @@
 import { expect, test as base, type APIRequestContext } from '@playwright/test';
 
-type LibraryState = Awaited<ReturnType<APIRequestContext['storageState']>>;
-
-export const test = base.extend<object, { libraryState: LibraryState }>({
-  libraryState: [async ({ playwright }, provideState) => {
-    const request = await playwright.request.newContext({
-      baseURL: process.env.Z_READER_PERF_BASE_URL,
-    });
-    try {
-      await unlockLibrary(request);
-      await provideState(await request.storageState());
-    } finally {
-      await request.dispose();
-    }
-  }, { scope: 'worker' }],
-  storageState: async ({ libraryState }, provideState) => {
-    await provideState(libraryState);
-  },
+export const test = base.extend({
+  storageState: process.env.Z_READER_PERF_STORAGE_STATE,
 });
 
 export async function unlockLibrary(request: APIRequestContext) {

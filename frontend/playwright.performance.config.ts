@@ -1,11 +1,12 @@
 import { defineConfig } from '@playwright/test';
 
-if (!process.env.Z_READER_PERF_BASE_URL) {
+if (!process.env.Z_READER_PERF_BASE_URL || !process.env.Z_READER_PERF_STORAGE_STATE) {
   throw new Error('Run npm run test:perf:production to start isolated production servers.');
 }
 
 export default defineConfig({
   testDir: './tests/performance',
+  globalSetup: './tests/performance/library.setup.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

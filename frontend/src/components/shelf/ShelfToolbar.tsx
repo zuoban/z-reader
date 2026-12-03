@@ -110,7 +110,7 @@ export function ShelfToolbar({
 
       {showCategoryFilters ? (
         <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 sm:w-56 lg:w-72">
+          <div className="min-w-0 flex-1 sm:w-64 lg:w-96">
             <TextInput
               ref={searchInputRef}
               type="search"
@@ -174,7 +174,7 @@ export function ShelfToolbar({
               rightSectionPointerEvents={searchQuery ? 'all' : 'none'}
               rightSectionWidth={36}
               classNames={{
-                input: 'shelf-search app-field pl-9 pr-9 shadow-2xs sm:h-9 sm:text-sm',
+                input: 'shelf-search app-field pl-9 pr-9 sm:h-9 sm:text-sm',
               }}
             />
           </div>
@@ -189,7 +189,7 @@ export function ShelfToolbar({
           aria-hidden="true"
           data-testid="shelf-controls-skeleton"
         >
-          <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 sm:w-56 lg:w-72" />
+          <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 sm:w-64 lg:w-96" />
           <div className="skeleton-shimmer h-11 w-11 shrink-0 rounded-lg bg-secondary/70 sm:h-9 sm:w-36" />
         </div>
       ) : null}

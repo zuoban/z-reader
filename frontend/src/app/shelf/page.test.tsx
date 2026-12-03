@@ -222,6 +222,9 @@ describe('ShelfPage', () => {
     mockAuthState.isOffline = true;
     const { rerender } = render(<ShelfPage />);
     const main = screen.getByRole('main', { name: '书库' });
+    expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '阅读状态' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '更多书库操作' })).not.toBeInTheDocument();
 
     fireEvent.dragEnter(main, { dataTransfer });
     expect(screen.queryByText('松开即可批量导入')).not.toBeInTheDocument();
@@ -437,7 +440,7 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
-  it('filters visible books by reading status pills and resets via clear filters', () => {
+  it('filters visible books by reading status and resets via clear filters', () => {
     const unreadBook: Book = { ...sampleBook, id: 'book-2', title: '未读之书' };
     const finishedBook: Book = { ...sampleBook, id: 'book-3', title: '已完结之书' };
     mockShelfData = {
@@ -454,16 +457,14 @@ describe('ShelfPage', () => {
 
     render(<ShelfPage />);
 
-    const statusGroup = screen.getByRole('group', { name: '阅读状态筛选' });
-    expect(within(statusGroup).getByRole('button', { name: /全部状态/ })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-    expect(within(statusGroup).getByRole('button', { name: /在读/ })).toBeInTheDocument();
-    expect(within(statusGroup).getByRole('button', { name: /未读/ })).toBeInTheDocument();
-    expect(within(statusGroup).getByRole('button', { name: /已读完/ })).toBeInTheDocument();
+    const status = screen.getByRole('combobox', { name: '阅读状态' });
+    expect(status).toHaveDisplayValue('全部状态');
+    expect(within(status).getByRole('option', { name: '在读 1' })).toBeInTheDocument();
+    expect(within(status).getByRole('option', { name: '未读 1' })).toBeInTheDocument();
+    expect(within(status).getByRole('option', { name: '已读完 1' })).toBeInTheDocument();
 
-    fireEvent.click(within(statusGroup).getByRole('button', { name: /在读/ }));
+    fireEvent.change(status, { target: { value: 'reading' } });
+    expect(status).toHaveDisplayValue('在读 1');
     expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
     expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-book-card-book-3')).not.toBeInTheDocument();
@@ -471,16 +472,14 @@ describe('ShelfPage', () => {
     const clearBtn = screen.getByRole('button', { name: '清除筛选' });
     expect(clearBtn).toBeInTheDocument();
 
-    fireEvent.click(within(statusGroup).getByRole('button', { name: /已读完/ }));
+    fireEvent.change(status, { target: { value: 'finished' } });
+    expect(status).toHaveDisplayValue('已读完 1');
     expect(screen.queryByTestId('mock-book-card-book-1')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
     expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(within(statusGroup).getByRole('button', { name: /全部状态/ })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    expect(status).toHaveDisplayValue('全部状态');
     expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
     expect(screen.getByTestId('mock-book-card-book-2')).toBeInTheDocument();
     expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
@@ -522,11 +521,11 @@ describe('ShelfPage', () => {
     expect(listSkeleton?.querySelectorAll('.shelf-book-row')).toHaveLength(6);
   });
 
-  it('displays category book count badges without altering accessible button names', () => {
+  it('shows only populated category shortcuts and preserves their accessible button names', () => {
     mockShelfData = {
       ...mockShelfData,
-      categories: ['文学', '科幻'],
-      bookCounts: { all: 5, uncategorized: 1, 文学: 3, 科幻: 1 },
+      categories: ['文学', '科幻', '空分类'],
+      bookCounts: { all: 5, uncategorized: 1, 文学: 3, 科幻: 1, 空分类: 0 },
     };
 
     render(<ShelfPage />);
@@ -541,6 +540,7 @@ describe('ShelfPage', () => {
     expect(uncatBtn.querySelector('[data-category-count="1"]')).toHaveTextContent('1');
     expect(litBtn.querySelector('[data-category-count="3"]')).toHaveTextContent('3');
     expect(scifiBtn.querySelector('[data-category-count="1"]')).toHaveTextContent('1');
+    expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
   });
 
   it('combines search query, category, and reading status in the filtered bar summary', () => {
@@ -553,7 +553,9 @@ describe('ShelfPage', () => {
 
     render(<ShelfPage />);
 
-    fireEvent.click(within(screen.getByRole('group', { name: '阅读状态筛选' })).getByRole('button', { name: /在读/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: '阅读状态' }), {
+      target: { value: 'reading' },
+    });
     expect(screen.getByText('搜索「百年」 · 文学 · 在读')).toBeInTheDocument();
   });
 

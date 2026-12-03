@@ -75,8 +75,9 @@ describe('ReaderToolbar', () => {
     fireEvent.click(moreButton);
 
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
-    expect(mobileActions).toBeInTheDocument();
-    await waitFor(() => expect(within(mobileActions).getByRole('button', { name: '目录' })).toHaveFocus());
+    expect(within(mobileActions).queryByRole('button', { name: '目录' })).toBeNull();
+    expect(screen.getByRole('button', { name: '目录' })).toHaveClass('reader-toolbar-toc');
+    await waitFor(() => expect(within(mobileActions).getByRole('button', { name: '书签' })).toHaveFocus());
 
     fireEvent.keyDown(mobileActions, { key: 'Escape' });
 
@@ -143,20 +144,20 @@ describe('ReaderToolbar', () => {
 
     fireEvent.click(screen.getByTitle('更多阅读操作'));
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
-    const tocButton = within(mobileActions).getByRole('button', { name: '目录' });
     const bookmarksButton = within(mobileActions).getByRole('button', { name: '书签' });
+    const addBookmarkButton = within(mobileActions).getByRole('button', { name: '添加书签' });
     const settingsButton = within(mobileActions).getByRole('button', { name: '设置' });
 
-    await waitFor(() => expect(tocButton).toHaveFocus());
+    await waitFor(() => expect(bookmarksButton).toHaveFocus());
 
     fireEvent.keyDown(mobileActions, { key: 'ArrowDown' });
-    expect(bookmarksButton).toHaveFocus();
+    expect(addBookmarkButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'End' });
     expect(settingsButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'ArrowDown' });
-    expect(tocButton).toHaveFocus();
+    expect(bookmarksButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'ArrowUp' });
     expect(settingsButton).toHaveFocus();
@@ -181,7 +182,7 @@ describe('ReaderToolbar', () => {
     expect(settingsButton).toHaveAttribute('aria-expanded', 'false');
     expect(settingsButton).toHaveAttribute('aria-haspopup', 'dialog');
 
-    const tocButton = desktop.getByTitle('目录');
+    const tocButton = screen.getByRole('button', { name: '目录' });
     expect(tocButton).toHaveAttribute('aria-expanded', 'false');
     expect(tocButton).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.click(tocButton);

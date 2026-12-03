@@ -41,6 +41,96 @@ test.describe('reader happy path', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
   }
 
+  for (const preset of ['light', 'dark'] as const) {
+    test(`keeps mobile TOC, search, and common preferences within reach in ${preset}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.emulateMedia({ colorScheme: preset, reducedMotion: 'reduce' });
+      await installBrowserStubs(page, { authenticated: true, preset });
+      const { book } = await mockReaderHappyPath(page, 'book-1', {
+        filename: 'long-title.epub',
+        title: '移动端阅读时仍应看到书名与章节入口'.repeat(4),
+      });
+      await gotoStable(page, '/read/book-1');
+      const title = page.getByRole('heading', { name: book.title, exact: true });
+      await expect(title).toBeVisible();
+      await expect(title).toHaveCSS('text-overflow', 'ellipsis');
+      expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
+        .toBe(true);
+      expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(120);
+
+      const header = page.locator('header.reader-chrome');
+      const toc = header.getByRole('button', { name: '目录', exact: true });
+      const search = header.getByRole('button', { name: '书内搜索' });
+      const more = header.getByRole('button', { name: '更多阅读操作' });
+      for (const control of [header.getByRole('button', { name: '返回书库' }), search, toc, more]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const box = (await control.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+
+      await toc.press('Enter');
+      const tocSheet = page.getByRole('dialog', { name: '目录', exact: true });
+      await expect(tocSheet.locator('button:focus')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(toc).toBeFocused();
+      await expect(tocSheet).toBeHidden();
+
+      await search.press('Enter');
+      const searchSheet = page.getByRole('dialog', { name: '书内搜索' });
+      await expect(searchSheet.getByRole('searchbox', { name: '书内全文搜索' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(search).toBeFocused();
+      await expect(searchSheet).toBeHidden();
+
+      await more.press('Enter');
+      const actions = page.getByRole('dialog', { name: '阅读操作' });
+      await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
+      await expect(actions.getByRole('button', { name: '书签', exact: true })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await page.keyboard.press('Enter');
+      await actions.getByRole('button', { name: '设置', exact: true }).press('Enter');
+
+      const preferences = page.getByRole('dialog', { name: '阅读偏好' });
+      const common = preferences.getByRole('tabpanel', { name: '常用设置' });
+      const size = common.getByRole('slider', { name: '字号大小' });
+      const flow = common.getByRole('button', { name: '滚动模式' });
+      const paper = common.getByRole('button', { name: preset === 'dark' ? '夜读' : '净白' });
+      await expect(paper).toHaveAttribute('aria-pressed', 'true');
+      for (const control of [paper, size, flow]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+
+      const preview = preferences.getByRole('region', { name: '阅读效果预览' });
+      const expand = preview.getByRole('button', { name: '展开预览' });
+      const passage = preview.getByText('文字应该安静地留在页面里。');
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expect(passage).toBeHidden();
+      await size.press('ArrowRight');
+      await flow.click();
+      await expect(flow).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body'))
+        .toHaveCSS('font-size', '18px');
+      await expand.click();
+      await expect(passage).toHaveCSS('font-size', '18px');
+      await expect(passage).toBeInViewport();
+      await preferences.getByRole('tab', { name: '高级' }).press('Enter');
+      await expect(preferences.getByRole('tabpanel', { name: '高级排版设置' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await expect(preferences).toBeHidden();
+
+      await page.keyboard.press('Enter');
+      await actions.getByRole('button', { name: '设置', exact: true }).press('Enter');
+      await expect(common).toBeVisible();
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expect(size).toHaveAttribute('aria-valuenow', '18');
+    });
+  }
+
   test('opens a book, shows chrome, and returns to the shelf', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     const mock = await mockReaderHappyPath(page, 'book-1');
@@ -299,14 +389,16 @@ test.describe('reader happy path', () => {
 
     await ensureToolbarVisible(page);
     await page.getByTitle('阅读设置').click();
-    await page.getByRole('tab', { name: '排版', exact: true }).click();
-    const fontSize = page.getByRole('tabpanel', { name: '排版设置' }).getByRole('slider').first();
+    const fontSize = page.getByRole('tabpanel', { name: '常用设置' })
+      .getByRole('slider', { name: '字号大小' });
     const initialSize = Number(await fontSize.getAttribute('aria-valuenow'));
     await fontSize.press('ArrowRight');
     await expect(fontSize).toHaveAttribute('aria-valuenow', String(initialSize + 1));
     await expect(reader).toHaveAttribute('data-page-shortcut', 'none');
     await page.keyboard.press('Escape');
     await expect(fontSize).toBeHidden();
+    await expect(page.getByTitle('阅读设置')).toBeFocused();
+    await expect(page).toHaveURL(/\/read\/book-1$/);
 
     await reader.evaluate((element) => {
       const body = element.shadowRoot?.querySelector('.zr-chapter-body') as HTMLElement | null;

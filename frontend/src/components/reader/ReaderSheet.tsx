@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { ActionIcon, Drawer } from '@mantine/core';
 import '@/app/styles/mantine-drawer.css';
@@ -71,6 +72,38 @@ export function ReaderSheet({
   children,
 }: ReaderSheetProps) {
   useComposingEscapeGuard(open && guardComposingEscape);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (open) {
+      // Reader sheets can mount already open, before Mantine traps focus.
+      triggerRef.current = active instanceof HTMLElement ? active : null;
+      return;
+    }
+
+    const trigger = triggerRef.current;
+    triggerRef.current = null;
+    if (trigger?.isConnected && (active === document.body || contentRef.current?.contains(active))) {
+      trigger.focus({ preventScroll: true });
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !closeOnEscape) return;
+
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      // Closing the sheet must consume Escape before the reader handles it as Back.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+
+    window.addEventListener('keydown', handleEscape, true);
+    return () => window.removeEventListener('keydown', handleEscape, true);
+  }, [open, closeOnEscape, onClose]);
 
   const surface = getModernReaderSurface(uiScheme);
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
@@ -82,7 +115,7 @@ export function ReaderSheet({
       position="bottom"
       size="auto"
       returnFocus={false}
-      closeOnEscape={closeOnEscape}
+      closeOnEscape={false}
       portalProps={{ target: overlayContainer ?? undefined }}
       classNames={{
         inner:
@@ -105,7 +138,7 @@ export function ReaderSheet({
       }}
     >
       <Drawer.Overlay backgroundOpacity={0.36} blur={3} />
-      <Drawer.Content data-reader-interactive="true" {...contentDataAttributes}>
+      <Drawer.Content ref={contentRef} data-reader-interactive="true" {...contentDataAttributes}>
         <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
           <div aria-hidden="true" className="flex shrink-0 justify-center pt-2.5 pb-0.5">
             <span className="reader-sheet-handle" />

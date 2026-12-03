@@ -113,7 +113,7 @@ const PRESETS = [
 }>;
 
 const SETTINGS_SECTIONS = [
-  { id: "appearance", label: "外观" },
+  { id: "appearance", label: "常用" },
   { id: "layout", label: "排版" },
   { id: "advanced", label: "高级" },
 ] as const;
@@ -121,8 +121,8 @@ const SETTINGS_SECTIONS = [
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 const SECTION_THEME_KEYS: Record<SettingsSection, ReadonlyArray<keyof ReaderTheme>> = {
-  appearance: ["preset", "flow"],
-  layout: ["fontFamily", "fontSize", "lineHeight"],
+  appearance: ["preset", "fontSize", "flow"],
+  layout: ["fontFamily", "lineHeight"],
   advanced: [
     "pagePaddingX",
     "pagePaddingY",
@@ -337,17 +337,16 @@ function ReaderPreview({
   const fontOption = FONT_FAMILY_OPTIONS[theme.fontFamily];
   const fontStack = fontOption.stack;
   const passageId = useId();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   return (
     <section
-      className="relative mb-5 overflow-hidden rounded-xl border px-4 py-0.5 transition-colors duration-200"
+      className="relative overflow-hidden rounded-xl border px-3 transition-colors duration-200 motion-reduce:transition-none"
       aria-label="阅读效果预览"
       style={{
         background: preset.bg,
         color: preset.fg,
         borderColor: withOpacity(preset.fg, 0.14),
-        boxShadow: `0 6px 18px -12px ${withOpacity(preset.fg, 0.25)}`,
         "--reader-preview-fg": preset.fg,
         "--reader-preview-accent": preset.link,
       } as CSSProperties}
@@ -360,20 +359,11 @@ function ReaderPreview({
           clipPath: "polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%)",
         }}
       />
-      <div className="flex flex-wrap items-center gap-x-2 pr-4">
-        <span
-          className="text-xs font-medium"
-          style={{ color: withOpacity(preset.fg, 0.72) }}
-        >
-          阅读预览
-        </span>
+      <div className="flex items-center gap-1 pr-1 sm:gap-2">
         <span
           data-preview-summary="true"
-          className="mr-auto truncate rounded-full px-2 py-0.5 font-mono text-[11px] tabular-nums"
-          style={{
-            background: withOpacity(preset.fg, 0.06),
-            color: withOpacity(preset.fg, 0.78),
-          }}
+          className="min-w-0 flex-1 truncate text-xs tabular-nums"
+          style={{ color: withOpacity(preset.fg, 0.8) }}
         >
           {presetLabel} · {fontOption.label} · {theme.fontSize}px / {theme.lineHeight.toFixed(2)}
         </span>
@@ -382,7 +372,7 @@ function ReaderPreview({
           aria-expanded={expanded}
           aria-controls={passageId}
           onClick={() => setExpanded((value) => !value)}
-          className="reader-preview-toggle"
+          className="reader-preview-toggle shrink-0"
         >
           {expanded ? "收起预览" : "展开预览"}
           {expanded ? (
@@ -428,7 +418,6 @@ export function ThemeSettings({
   const resetFeedbackTimeoutRef = useRef<number | null>(null);
   const [isResetFeedbackVisible, setIsResetFeedbackVisible] = useState(false);
   const [resetFeedbackCount, setResetFeedbackCount] = useState(0);
-  const [activeSection, setActiveSection] = useState<SettingsSection>("appearance");
   const appearancePanelLabelId = useId();
   const layoutPanelLabelId = useId();
   const advancedPanelLabelId = useId();
@@ -497,11 +486,6 @@ export function ThemeSettings({
           </span>
         ) : null
       }
-      subtitle={
-        <p className="mt-0.5 text-xs" style={{ color: surface.muted }}>
-          调整纸色、字号与版式细节
-        </p>
-      }
       headerActions={
         <ActionIcon
           type="button"
@@ -528,10 +512,7 @@ export function ThemeSettings({
       overlayContainer={overlayContainer}
     >
       <Tabs
-        value={activeSection}
-        onChange={(value) => {
-          if (value) setActiveSection(value as SettingsSection);
-        }}
+        defaultValue="appearance"
         keepMounted={false}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
         styles={{
@@ -572,14 +553,12 @@ export function ThemeSettings({
             </Tabs.List>
 
             <div className="reader-panel-body custom-scrollbar px-4 pb-5 pt-4 sm:px-6">
-              <ReaderPreview theme={theme} />
-
               <Tabs.Panel
                 value="appearance"
                 aria-labelledby={appearancePanelLabelId}
-                className="space-y-5"
+                className="space-y-4 pb-4"
               >
-                <span id={appearancePanelLabelId} className="sr-only">外观设置</span>
+                <span id={appearancePanelLabelId} className="sr-only">常用设置</span>
                 <section className="space-y-2.5">
                   <h3 className="text-sm font-medium">纸面色调</h3>
                   <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
@@ -624,7 +603,20 @@ export function ThemeSettings({
                   </div>
                 </section>
 
-                <section className="space-y-2.5 border-t pt-4" style={{ borderColor: surface.hairline }}>
+                <SliderField
+                  label="字号大小"
+                  valueLabel={`${theme.fontSize}px`}
+                  minLabel="12"
+                  maxLabel="32"
+                  value={theme.fontSize}
+                  onChange={(value) => setTheme({ fontSize: value })}
+                  min={12}
+                  max={32}
+                  step={1}
+                  uiScheme={uiScheme}
+                />
+
+                <section className="space-y-2 border-t pt-3" style={{ borderColor: surface.hairline }}>
                   <h3 className="text-sm font-medium">阅读方式</h3>
                   <div className="flex gap-2">
                     {(["paginated", "scrolled"] as const).map((flow) => (
@@ -639,10 +631,12 @@ export function ThemeSettings({
                 </section>
               </Tabs.Panel>
 
+              <ReaderPreview theme={theme} />
+
               <Tabs.Panel
                 value="layout"
                 aria-labelledby={layoutPanelLabelId}
-                className="space-y-5"
+                className="space-y-5 pt-4"
               >
                 <span id={layoutPanelLabelId} className="sr-only">排版设置</span>
                 <PresetGridSection
@@ -706,19 +700,6 @@ export function ThemeSettings({
                 </section>
 
                 <SliderField
-                  label="字号大小"
-                  valueLabel={`${theme.fontSize}px`}
-                  minLabel="12"
-                  maxLabel="32"
-                  value={theme.fontSize}
-                  onChange={(value) => setTheme({ fontSize: value })}
-                  min={12}
-                  max={32}
-                  step={1}
-                  uiScheme={uiScheme}
-                />
-
-                <SliderField
                   label="行间距"
                   valueLabel={theme.lineHeight.toFixed(2)}
                   minLabel="1.2"
@@ -735,7 +716,7 @@ export function ThemeSettings({
               <Tabs.Panel
                 value="advanced"
                 aria-labelledby={advancedPanelLabelId}
-                className="space-y-5"
+                className="space-y-5 pt-4"
               >
                 <span id={advancedPanelLabelId} className="sr-only">高级排版设置</span>
                 <PresetGridSection

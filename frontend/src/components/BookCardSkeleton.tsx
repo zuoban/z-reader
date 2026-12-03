@@ -21,7 +21,7 @@ export function BookCardSkeleton() {
           <div className="skeleton-shimmer h-4 w-4/5 rounded-xs" aria-hidden="true" />
           <div className="skeleton-shimmer h-3 w-1/2 rounded-xs" aria-hidden="true" />
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex h-5 items-center justify-between gap-2">
             <div className="skeleton-shimmer h-4 w-12 rounded-md bg-secondary/70" aria-hidden="true" />
             <div className="skeleton-shimmer h-3 w-8 rounded-xs" aria-hidden="true" />

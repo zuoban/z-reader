@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { ActionIcon, Menu } from '@mantine/core';
-import { CheckSquare, LayoutGrid, List, MoreHorizontal, Settings2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { useEffect, useId, useRef } from 'react';
+import { Menu } from '@mantine/core';
+import { CheckSquare, ChevronDown, LayoutGrid, List, Settings2, SlidersHorizontal } from 'lucide-react';
 import { UNCATEGORIZED_FILTER_ID, type ShelfReadingStatus } from './constants';
 
 export type { ShelfReadingStatus };
@@ -25,13 +24,13 @@ export interface ShelfCategoryBarProps {
   bookCounts: Record<string, number>;
   selectedCategoryId: string | null;
   onSelectCategory: (categoryId: string | null) => void;
-  readingStatus?: ShelfReadingStatus;
-  onSelectReadingStatus?: (status: ShelfReadingStatus) => void;
-  readingCounts?: { reading: number; unread: number; finished: number };
+  readingStatus: ShelfReadingStatus;
+  onSelectReadingStatus: (status: ShelfReadingStatus) => void;
+  readingCounts: { reading: number; unread: number; finished: number };
   selectionMode: boolean;
   isBatchBusy: boolean;
-  viewMode?: 'grid' | 'list';
-  onViewModeChange?: (mode: 'grid' | 'list') => void;
+  viewMode: 'grid' | 'list';
+  onViewModeChange: (mode: 'grid' | 'list') => void;
   onOpenCategoryManager: () => void;
   onToggleSelectionMode: () => void;
 }
@@ -43,17 +42,18 @@ export function ShelfCategoryBar({
   bookCounts,
   selectedCategoryId,
   onSelectCategory,
-  readingStatus = 'all',
+  readingStatus,
   onSelectReadingStatus,
   readingCounts,
   selectionMode,
   isBatchBusy,
-  viewMode = 'grid',
+  viewMode,
   onViewModeChange,
   onOpenCategoryManager,
   onToggleSelectionMode,
 }: ShelfCategoryBarProps) {
   const categoryStripRef = useRef<HTMLDivElement>(null);
+  const readingStatusId = useId();
 
   useEffect(() => {
     const strip = categoryStripRef.current;
@@ -91,182 +91,114 @@ export function ShelfCategoryBar({
     };
   }, [showCategoryFilters, categories, bookCounts]);
 
-  const showStatusFilters =
-    Boolean(onSelectReadingStatus) &&
-    Boolean(readingCounts && (readingCounts.reading > 0 || readingCounts.finished > 0));
-
   if (showCategoryFilters) {
+    const shortcuts = [
+      { id: null, label: '全部', count: bookCounts.all },
+      { id: UNCATEGORIZED_FILTER_ID, label: '未分类', count: bookCounts[UNCATEGORIZED_FILTER_ID] },
+      ...categories.map((category) => ({ id: category, label: category, count: bookCounts[category] })),
+    ].filter(({ id, count }) => id === null || count > 0);
+
     return (
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 items-center justify-between gap-2 sm:gap-3">
-          <div className="shelf-category-strip relative min-w-0 flex-1">
-            <div
-              ref={categoryStripRef}
-              role="group"
-              aria-label="书籍分类筛选"
-              className="scrollbar-none flex min-w-0 snap-x items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
-            >
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <div className="shelf-category-strip relative min-w-0 flex-1">
+          <div
+            ref={categoryStripRef}
+            role="group"
+            aria-label="书籍分类筛选"
+            className="scrollbar-none flex min-w-0 snap-x items-center gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible"
+          >
+            {shortcuts.map(({ id, label, count }) => (
               <button
+                key={id ?? ''}
                 type="button"
-                onClick={() => onSelectCategory(null)}
-                aria-pressed={selectedCategoryId === null}
-                data-active={selectedCategoryId === null}
-                className="shelf-filter-chip snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                onClick={() => onSelectCategory(id)}
+                aria-pressed={selectedCategoryId === id}
+                className="shelf-filter-chip max-w-36 snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
+                title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
               >
-                {typeof bookCounts.all === 'number' && bookCounts.all > 0 ? (
-                  <>
-                    <span>全部</span>
-                    <span
-                      aria-hidden="true"
-                      data-category-count={bookCounts.all}
-                      className="shrink-0 font-mono text-[11px] tabular-nums opacity-75"
-                    >
-                      {bookCounts.all}
-                    </span>
-                  </>
-                ) : (
-                  '全部'
-                )}
-              </button>
-              {bookCounts[UNCATEGORIZED_FILTER_ID] > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onSelectCategory(UNCATEGORIZED_FILTER_ID)}
-                  aria-pressed={selectedCategoryId === UNCATEGORIZED_FILTER_ID}
-                  data-active={selectedCategoryId === UNCATEGORIZED_FILTER_ID}
-                  className="shelf-filter-chip snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  <span>未分类</span>
+                <span className="truncate">{label}</span>
+                {count > 0 && (
                   <span
                     aria-hidden="true"
-                    data-category-count={bookCounts[UNCATEGORIZED_FILTER_ID]}
+                    data-category-count={count}
                     className="shrink-0 font-mono text-[11px] tabular-nums opacity-75"
                   >
-                    {bookCounts[UNCATEGORIZED_FILTER_ID]}
+                    {count}
                   </span>
-                </button>
-              )}
-              {categories.map((category) => {
-                const count = bookCounts[category] || 0;
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => onSelectCategory(category)}
-                    aria-pressed={selectedCategoryId === category}
-                    data-active={selectedCategoryId === category}
-                    className="shelf-filter-chip max-w-[9rem] snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-[10rem]"
-                    title={category}
-                  >
-                    <span className="truncate">{category}</span>
-                    {count > 0 && (
-                      <span
-                        aria-hidden="true"
-                        data-category-count={count}
-                        className="shrink-0 font-mono text-[11px] tabular-nums opacity-75"
-                      >
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="shrink-0">
-            <Menu
-              position="bottom-end"
-              offset={6}
-              width={184}
-              radius="lg"
-              shadow="md"
-              zIndex={60}
-              withinPortal
-              classNames={{ item: 'shelf-settings-item' }}
-            >
-              <Menu.Target>
-                <ActionIcon
-                  variant={selectionMode ? 'filled' : 'subtle'}
-                  size="md"
-                  disabled={isBatchBusy}
-                  aria-label="更多书库操作"
-                  title="更多书库操作"
-                  className={cn(
-                    'flex h-11 w-11 min-h-0 min-w-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-foreground transition-[background-color,color,border-color,transform] duration-150 hover:bg-secondary data-[expanded]:bg-secondary active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-50',
-                    selectionMode &&
-                      'border-primary bg-primary text-primary-foreground hover:bg-primary/92 data-[expanded]:bg-primary'
-                  )}
-                >
-                  <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
-                </ActionIcon>
-              </Menu.Target>
-              <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
-                <Menu.Label className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium tracking-wide text-muted-foreground">
-                  书库操作
-                </Menu.Label>
-                <Menu.Item
-                  disabled={isBatchBusy}
-                  leftSection={<Settings2 strokeWidth={1.5} aria-hidden="true" />}
-                  onClick={onOpenCategoryManager}
-                >
-                  管理分类
-                </Menu.Item>
-                <Menu.Item
-                  disabled={isBatchBusy}
-                  leftSection={<CheckSquare strokeWidth={1.5} aria-hidden="true" />}
-                  onClick={onToggleSelectionMode}
-                >
-                  {selectionMode ? '取消选择' : '批量操作'}
-                </Menu.Item>
-                {onViewModeChange && (
-                  <Menu.Item
-                    disabled={isBatchBusy}
-                    leftSection={
-                      viewMode === 'list' ? (
-                        <LayoutGrid strokeWidth={1.5} aria-hidden="true" />
-                      ) : (
-                        <List strokeWidth={1.5} aria-hidden="true" />
-                      )
-                    }
-                    onClick={() => onViewModeChange(viewMode === 'list' ? 'grid' : 'list')}
-                  >
-                    {viewMode === 'list' ? '切换为网格视图' : '切换为列表视图'}
-                  </Menu.Item>
                 )}
-              </Menu.Dropdown>
-            </Menu>
+              </button>
+            ))}
           </div>
         </div>
-        {showStatusFilters && onSelectReadingStatus && readingCounts && (
-          <div
-            role="group"
-            aria-label="阅读状态筛选"
-            className="scrollbar-none flex min-w-0 items-center gap-1.5 overflow-x-auto"
-          >
-            {READING_STATUS_OPTIONS.map((option) => {
-              const isActive = readingStatus === option.id;
-              const count =
-                option.id === 'all' ? null : readingCounts[option.id];
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  onClick={() => onSelectReadingStatus(option.id)}
-                  aria-pressed={isActive}
-                  data-active={isActive}
-                  className="shelf-status-pill"
-                >
-                  <span>{option.label}</span>
-                  {count !== null && (
-                    <span className="font-mono text-[11px] tabular-nums opacity-75">
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+
+        <div className="flex shrink-0 items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
+            <label htmlFor={readingStatusId}>阅读状态</label>
+            <span className="relative inline-flex items-center">
+              <select
+                id={readingStatusId}
+                value={readingStatus}
+                onChange={(event) => onSelectReadingStatus(event.currentTarget.value as ShelfReadingStatus)}
+                data-filtered={readingStatus !== 'all'}
+                className="shelf-browse-control w-24 appearance-none pl-2.5 pr-6 text-[13px] tabular-nums"
+              >
+                {READING_STATUS_OPTIONS.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {id === 'all' ? label : `${label} ${readingCounts[id]}`}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 size-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </span>
           </div>
-        )}
+
+          <Menu
+            position="bottom-end"
+            offset={6}
+            width={184}
+            radius="lg"
+            shadow="md"
+            zIndex={60}
+            withinPortal
+            classNames={{ item: 'shelf-settings-item' }}
+          >
+            <Menu.Target>
+              <button
+                type="button"
+                disabled={isBatchBusy}
+                aria-label="更多书库操作"
+                data-filtered={selectionMode}
+                className="shelf-browse-control inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs"
+              >
+                <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                书库操作
+              </button>
+            </Menu.Target>
+            <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+              <Menu.Item
+                disabled={isBatchBusy}
+                leftSection={<Settings2 strokeWidth={1.5} aria-hidden="true" />}
+                onClick={onOpenCategoryManager}
+              >
+                管理分类
+              </Menu.Item>
+              <Menu.Item
+                disabled={isBatchBusy}
+                leftSection={<CheckSquare strokeWidth={1.5} aria-hidden="true" />}
+                onClick={onToggleSelectionMode}
+              >
+                {selectionMode ? '取消选择' : '批量操作'}
+              </Menu.Item>
+              <Menu.Item
+                disabled={isBatchBusy}
+                leftSection={viewMode === 'list' ? <LayoutGrid strokeWidth={1.5} aria-hidden="true" /> : <List strokeWidth={1.5} aria-hidden="true" />}
+                onClick={() => onViewModeChange(viewMode === 'list' ? 'grid' : 'list')}
+              >
+                {viewMode === 'list' ? '切换为网格视图' : '切换为列表视图'}
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </div>
       </div>
     );
   }
@@ -274,16 +206,19 @@ export function ShelfCategoryBar({
   if (showShelfControlsSkeleton) {
     return (
       <div
-        className="flex min-w-0 items-center justify-between gap-2"
+        className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4"
         aria-hidden="true"
         data-testid="shelf-category-skeleton"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <div className="skeleton-shimmer h-11 w-14 shrink-0 rounded-full bg-secondary/70 sm:h-8" />
-          <div className="skeleton-shimmer h-11 w-16 shrink-0 rounded-full bg-secondary/70 sm:h-8" />
-          <div className="skeleton-shimmer h-11 w-20 shrink-0 rounded-full bg-secondary/70 sm:h-8" />
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          <div className="skeleton-shimmer h-11 w-14 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
+          <div className="skeleton-shimmer h-11 w-16 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
+          <div className="skeleton-shimmer h-11 w-20 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
         </div>
-        <div className="skeleton-shimmer h-11 w-11 shrink-0 rounded-lg bg-secondary/70" />
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <div className="skeleton-shimmer h-11 w-36 rounded-lg bg-secondary/70 sm:h-9" />
+          <div className="skeleton-shimmer h-11 w-20 rounded-lg bg-secondary/70 sm:h-9" />
+        </div>
       </div>
     );
   }

@@ -12,9 +12,9 @@ export const SHELF_GRID_MIN_COL_PX = {
 } as const;
 
 /**
- * Non-cover body of BookCard: 136px details and 44px actions in shelf.css.
+ * Non-cover body of BookCard: 120px details and 44px actions in shelf.css.
  */
-export const SHELF_CARD_BODY_HEIGHT_PX = 180;
+export const SHELF_CARD_BODY_HEIGHT_PX = 164;
 
 /**
  * Column count aligned with shelf CSS:

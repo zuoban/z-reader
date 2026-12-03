@@ -12,6 +12,13 @@
       transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
+  @media (width < 64rem) {
+    .reader-toolbar-toc {
+      @apply size-11;
+      --button-height: 2.75rem;
+    }
+  }
+
   .reader-chrome-btn-expanded {
     @apply w-auto gap-1.5 px-2 tabular-nums;
     --button-padding-x: 0.5rem;

@@ -49,9 +49,6 @@ export default function LandingPage() {
         <div className="app-container flex h-16 items-center justify-between gap-4">
           <BrandLogo compact />
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="主导航">
-            <a href="#features" className="entry-nav-link hidden sm:inline-flex">
-              功能
-            </a>
             <LandingThemeToggle />
             <Link href="/shelf" className="entry-header-cta">
               进入书架
@@ -118,11 +115,8 @@ export default function LandingPage() {
       </main>
 
       <footer className="border-t border-border">
-        <div className="app-container flex items-center justify-between gap-3 py-5 text-xs text-muted-foreground">
-          <span>Z Reader · 开源自托管书库</span>
-          <Link href="/shelf" className="entry-nav-link inline-flex">
-            进入书架
-          </Link>
+        <div className="app-container py-5 text-xs text-muted-foreground">
+          Z Reader · 开源自托管书库
         </div>
       </footer>
     </AppScreen>

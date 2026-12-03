@@ -404,7 +404,7 @@ export default function ShelfPage() {
   return (
     <AppScreen
       className="overflow-clip bg-[var(--shelf-app-bg)] font-sans"
-      contentClassName="shelf-atmosphere flex min-h-dvh w-full flex-col"
+      contentClassName="flex min-h-dvh w-full flex-col"
     >
       <ShelfHeader
         uploadAccept={SUPPORTED_FORMATS_ACCEPT}
@@ -449,7 +449,7 @@ export default function ShelfPage() {
             onFocus={() => handlePrefetchBook(resumeBook.id)}
             aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
             title={resumeBook.title}
-            className="shelf-resume mb-4 flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-3 text-left sm:gap-3"
+            className="shelf-resume mb-4 flex min-h-11 w-fit min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:max-w-md sm:gap-3"
           >
             <BookOpen className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
             <span className="shrink-0 text-sm font-medium text-primary">续读</span>

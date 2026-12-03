@@ -102,6 +102,34 @@ test.describe('multi-format reader E2E', () => {
     },
   ];
 
+  test('applies common preferences to PDF scrolling and text reflow', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    const { bookId, filename, title } = formatCases[0];
+    await mockReaderHappyPath(page, bookId, { filename, title, format: 'pdf' });
+    await gotoStable(page, `/read/${bookId}`);
+    await waitForFormatReaderReady(page, title);
+
+    const pdf = page.locator('[data-zr-reader="paged"]');
+    const firstPage = pdf.locator('[data-page-index="0"]');
+    await expect(firstPage.locator('img')).toBeVisible();
+    const textMode = pdf.getByRole('button', { name: '文本重排' });
+    await expect(textMode).toHaveAttribute('aria-pressed', 'false');
+    const toggleToolbar = page.getByRole('button', { name: '展开操作栏' });
+    if (await toggleToolbar.isVisible()) await toggleToolbar.click();
+    await page.getByTitle('阅读设置').press('Enter');
+    const common = page.getByRole('tabpanel', { name: '常用设置' });
+    await common.getByRole('slider', { name: '字号大小' }).press('ArrowRight');
+    await common.getByRole('button', { name: '滚动模式' }).click();
+    await page.keyboard.press('Escape');
+
+    await expect(pdf.locator('.zr-pdf-page')).toHaveCount(2);
+    await expect(firstPage.locator('img')).toBeVisible();
+    await textMode.click();
+    await expect(textMode).toHaveAttribute('aria-pressed', 'true');
+    await expect(firstPage.locator('.zr-pdf-reflow-text')).toHaveCSS('font-size', '18px');
+    await expect(firstPage.locator('img')).toHaveCount(0);
+  });
+
   for (const tc of formatCases) {
     test(`opens, renders, navigates, and persists progress for ${tc.format.toUpperCase()}`, async ({
       page,

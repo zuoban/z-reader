@@ -22,6 +22,7 @@ describe('ThemeSettings preview', () => {
   it.each([12, 32])('previews the actual selected %ipx font size', (fontSize) => {
     renderSettings({ fontSize, fontFamily: 'classic', lineHeight: 1.85 });
     const preview = screen.getByRole('region', { name: '阅读效果预览' });
+    fireEvent.click(within(preview).getByRole('button', { name: '展开预览' }));
     const passage = within(preview).getByText(/文字应该安静地留在页面里/);
 
     expect(passage).toHaveStyle({
@@ -35,18 +36,28 @@ describe('ThemeSettings preview', () => {
   it('offers an accessible collapse control and keeps all settings reachable', () => {
     const { setTheme } = renderSettings({ fontSize: 24 });
     const preview = screen.getByRole('region', { name: '阅读效果预览' });
+    const expand = within(preview).getByRole('button', { name: '展开预览' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    const passageId = expand.getAttribute('aria-controls')!;
+    const passage = document.getElementById(passageId);
+    expect(passage).not.toBeVisible();
+
+    fireEvent.click(expand);
     const collapse = within(preview).getByRole('button', { name: '收起预览' });
     expect(collapse).toHaveAttribute('aria-expanded', 'true');
-    const passageId = collapse.getAttribute('aria-controls');
-    expect(passageId).toBeTruthy();
-    expect(document.getElementById(passageId!)).toBeVisible();
-
+    expect(passage).toBeVisible();
     fireEvent.click(collapse);
-    expect(within(preview).getByRole('button', { name: '展开预览' }))
-      .toHaveAttribute('aria-expanded', 'false');
-    expect(within(preview).queryByText(/文字应该安静地留在页面里/)).not.toBeVisible();
+    expect(passage).not.toBeVisible();
+
+    const common = within(screen.getByRole('tabpanel', { name: '常用设置' }));
+    expect(common.getByRole('slider', { name: '字号大小' })).toBeVisible();
+    fireEvent.click(common.getByRole('button', { name: '旧书' }));
+    expect(setTheme).toHaveBeenCalledWith({ preset: 'sepia' });
+    fireEvent.click(common.getByRole('button', { name: '滚动模式' }));
+    expect(setTheme).toHaveBeenCalledWith({ flow: 'scrolled' });
 
     fireEvent.click(screen.getByRole('tab', { name: '排版' }));
+    expect(screen.queryByRole('slider', { name: '字号大小' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /书卷楷体/ }));
     expect(setTheme).toHaveBeenCalledWith({ fontFamily: 'classic' });
     fireEvent.click(screen.getByRole('tab', { name: '高级' }));
@@ -65,11 +76,8 @@ describe('ThemeSettings preview', () => {
       lineHeight: 1.6,
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: '排版' }));
-
     const decreaseFont = screen.getByRole('button', { name: '减小字号大小' });
     const increaseFont = screen.getByRole('button', { name: '增大字号大小' });
-    const increaseLineHeight = screen.getByRole('button', { name: '增大行间距' });
 
     expect(decreaseFont).toBeDisabled();
     expect(increaseFont).toBeEnabled();
@@ -77,7 +85,8 @@ describe('ThemeSettings preview', () => {
     fireEvent.click(increaseFont);
     expect(setTheme).toHaveBeenCalledWith({ fontSize: 13 });
 
-    fireEvent.click(increaseLineHeight);
+    fireEvent.click(screen.getByRole('tab', { name: '排版' }));
+    fireEvent.click(screen.getByRole('button', { name: '增大行间距' }));
     expect(setTheme).toHaveBeenCalledWith({ lineHeight: 1.65 });
 
     rerender(
@@ -89,8 +98,9 @@ describe('ThemeSettings preview', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: '增大字号大小' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '增大行间距' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: '常用' }));
+    expect(screen.getByRole('button', { name: '增大字号大小' })).toBeDisabled();
   });
 
   it('applies quick typography presets in the layout tab', () => {

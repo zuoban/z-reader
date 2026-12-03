@@ -171,7 +171,6 @@ export function ReaderToolbar({
     disabled,
     busy,
     pressed,
-    returnFocus = false,
   }: {
     label: string;
     icon: ReactNode;
@@ -179,7 +178,6 @@ export function ReaderToolbar({
     disabled?: boolean;
     busy?: boolean;
     pressed?: boolean;
-    returnFocus?: boolean;
   }) {
     return (
       <button
@@ -188,7 +186,7 @@ export function ReaderToolbar({
         aria-busy={busy || undefined}
         aria-pressed={pressed}
         onClick={() => {
-          closeActions(returnFocus);
+          closeActions(false);
           onAction();
         }}
         type="button"
@@ -243,7 +241,10 @@ export function ReaderToolbar({
         data-bookmarked={dataBookmarked ? "true" : undefined}
         className={cn(chromeBtnClass, className)}
         classNames={{ label: labelClassName }}
-        onClick={onClick}
+        onClick={(event) => {
+          if (hasPopup) event.currentTarget.focus({ preventScroll: true });
+          onClick();
+        }}
       >
         {children}
         {srLabel && <span className="sr-only">{srLabel}</span>}
@@ -274,11 +275,11 @@ export function ReaderToolbar({
     >
       <div
         className={cn(
-          "mx-auto flex h-[calc(var(--reader-toolbar-height)-1px)] max-w-6xl items-center pl-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))]",
+          "mx-auto flex h-[calc(var(--reader-toolbar-height)-1px)] max-w-6xl items-center pl-[max(0.25rem,env(safe-area-inset-left,0px))] pr-[max(0.25rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))]",
           visible ? "pointer-events-auto" : "pointer-events-none"
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-2 sm:gap-2 sm:pr-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1 pr-1 sm:gap-2 sm:pr-4">
           <ActionIcon
             variant="subtle"
             size={44}
@@ -317,24 +318,27 @@ export function ReaderToolbar({
               aria-expanded={searchOpen}
               aria-haspopup="dialog"
               className="reader-chrome-icon reader-toolbar-edge"
-              onClick={onOpenSearch}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                onOpenSearch();
+              }}
             >
               <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />
             </ActionIcon>
           )}
+          {renderToolbarButton({
+            title: "目录",
+            srLabel: "目录",
+            expanded: tocOpen,
+            hasPopup: "dialog",
+            className: "reader-toolbar-toc",
+            onClick: () => onTocOpenChange(!tocOpen),
+            children: <List className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+          })}
           <div
             data-reader-toolbar-actions="desktop"
             className="hidden items-center gap-0.5 lg:flex"
           >
-            {renderToolbarButton({
-              title: "目录",
-              srLabel: "目录",
-              expanded: tocOpen,
-              hasPopup: "dialog",
-              onClick: () => onTocOpenChange(!tocOpen),
-              children: <List className="size-4" strokeWidth={1.5} aria-hidden="true" />,
-            })}
-
             {showBookmarks && (
               <>
                 {renderToolbarButton({
@@ -425,16 +429,16 @@ export function ReaderToolbar({
                   : "pointer-events-none invisible -translate-y-1 opacity-0"
               )}
               data-reader-interactive="true"
+              onClickCapture={(event) => {
+                if (event.target instanceof Element && event.target.closest("button")) {
+                  actionsButtonRef.current?.focus({ preventScroll: true });
+                }
+              }}
               onKeyDown={handleActionsKeyDown}
               role="dialog"
             >
               {!isDesktop && (
                 <>
-                  {renderMenuItem({
-                    label: "目录",
-                    icon: <List className="h-4 w-4 opacity-80" aria-hidden="true" />,
-                    onAction: () => onTocOpenChange(true),
-                  })}
                   {showBookmarks && (
                     <>
                       {renderMenuItem({
@@ -452,7 +456,6 @@ export function ReaderToolbar({
                           <BookmarkPlus className="h-4 w-4 opacity-80" aria-hidden="true" />
                         ),
                         onAction: onCreateBookmark,
-                        returnFocus: true,
                       })}
                     </>
                   )}
@@ -476,7 +479,6 @@ export function ReaderToolbar({
                   <Maximize className="h-4 w-4 opacity-80" aria-hidden="true" />
                 ),
                 onAction: onToggleFullscreen,
-                returnFocus: true,
               })}
               {onOpenShortcuts && renderMenuItem({
                 label: "快捷键",

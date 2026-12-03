@@ -2,7 +2,7 @@
 
 import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
-import { BookOpen, Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
@@ -109,7 +109,7 @@ function BookCoverFace({
         fetchPriority={priority ? 'high' : undefined}
         loading={priority ? 'eager' : 'lazy'}
         decoding={priority ? 'sync' : 'async'}
-        className="shelf-book-cover-media absolute inset-0 size-full object-cover"
+        className="absolute inset-0 size-full object-cover"
         onError={() => setFailedCoverUrl(coverUrl)}
       />
     );
@@ -127,7 +127,7 @@ function BookCoverFace({
       <div
         aria-hidden="true"
         data-compact="true"
-        className="book-cover-fallback shelf-book-cover-media relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
+        className="book-cover-fallback relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
         style={{ '--cover-color': coverColor } as CSSProperties}
       >
         <p className="line-clamp-3 [overflow-wrap:anywhere] font-heading text-[10px] font-medium leading-tight">
@@ -140,7 +140,7 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback shelf-book-cover-media relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-1.5 py-4 pl-[calc(11%+6px)] pr-[11%] text-center"
+      className="book-cover-fallback relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-1.5 py-4 pl-[calc(11%+6px)] pr-[11%] text-center"
       style={{ '--cover-color': coverColor } as CSSProperties}
     >
       <span className="mx-auto h-px w-5 bg-current/35" />
@@ -306,14 +306,12 @@ export const BookCard = memo(function BookCard({
       aria-label={isDeleting ? `正在删除：${titleLabel}` : `${readActionLabel}：${titleLabel}`}
       className="shelf-book-action"
     >
-      {isDeleting ? (
+      {isDeleting && (
         <Loader2
           className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
           strokeWidth={1.5}
           aria-hidden="true"
         />
-      ) : (
-        <BookOpen className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
       )}
       <span className="truncate">{isDeleting ? '删除中…' : readActionLabel}</span>
     </button>
@@ -529,7 +527,7 @@ export const BookCard = memo(function BookCard({
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}
             aria-pressed={selectionMode ? selected : undefined}
-            className="shelf-book-open group/card flex min-w-0 cursor-pointer flex-col rounded-t-2xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
+            className="group/card flex min-w-0 cursor-pointer flex-col rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
           >
             <div className="shelf-book-cover book-cover-spine">
               <BookCoverFace
@@ -583,7 +581,7 @@ export const BookCard = memo(function BookCard({
                 </h2>
                 <p
                   className={cn(
-                    'mt-1.5 truncate text-xs leading-4',
+                    'mt-1 truncate text-xs leading-4',
                     hasAuthor ? 'text-subtle-foreground' : 'text-muted-foreground'
                   )}
                   title={authorLabel}
@@ -592,16 +590,11 @@ export const BookCard = memo(function BookCard({
                 </p>
               </div>
 
-              <div className="min-w-0 space-y-1.5" title={progressMetaLabel}>
+              <div className="min-w-0 space-y-1" title={progressMetaLabel}>
                 <div className="flex h-5 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
                   <span className="min-w-0 flex-1 truncate">
                     <span
-                      className={cn(
-                        'inline-flex max-w-full items-center truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-3',
-                        hasCategory
-                          ? 'border border-primary/20 bg-accent/70 text-accent-foreground'
-                          : 'bg-secondary/80 text-muted-foreground'
-                      )}
+                      className="text-[11px] leading-4 text-subtle-foreground"
                       title={categoryLabel}
                     >
                       {categoryLabel}

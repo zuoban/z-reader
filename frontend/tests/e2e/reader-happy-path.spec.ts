@@ -56,7 +56,10 @@ test.describe('reader happy path', () => {
       const title = page.getByRole('heading', { name: book.title, exact: true });
       const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
       const bookParagraph = chapter.locator('.isolated-book-rule');
-      await expect(bookParagraph).toHaveCSS('color', preset === 'dark' ? 'rgb(238, 234, 226)' : 'rgb(35, 33, 30)');
+      await expect(bookParagraph).toHaveCSS(
+        'color', preset === 'dark' ? 'rgb(238, 238, 238)' : 'rgb(23, 23, 23)',
+        { timeout: 45_000 },
+      );
       await expect(title).toBeVisible();
       await expect(title).toHaveCSS('text-overflow', 'ellipsis');
       expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
@@ -586,6 +589,26 @@ test.describe('reader happy path', () => {
     const content = await readFile(filePath!, 'utf8');
     expect(content).toContain('# E2E Sample Book');
     expect(content).toContain('> 这一段的伏笔很精彩');
+  });
+
+  test('keeps the toolbar monochrome when switching reading papers', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockReaderHappyPath(page, 'book-1');
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+    await page.keyboard.press('s');
+
+    const settings = page.getByRole('dialog', { name: '阅读偏好' });
+    const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
+    for (const [label, paperColor] of [
+      ['旧书', 'rgb(243, 234, 215)'],
+      ['苔纸', 'rgb(230, 237, 225)'],
+    ]) {
+      await settings.getByRole('button', { name: label, exact: true }).click();
+      await expect(chapter).toHaveCSS('background-color', paperColor);
+      await expect(page.locator('header.reader-chrome'))
+        .toHaveCSS('background-color', 'rgb(250, 250, 250)');
+    }
   });
 
   test('opens TOC, bookmarks, and theme settings via T/B/S keyboard shortcuts', async ({

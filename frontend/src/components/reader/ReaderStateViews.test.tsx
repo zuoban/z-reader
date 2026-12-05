@@ -35,7 +35,7 @@ describe('ReaderStateViews', () => {
     );
 
     const alert = screen.getByRole('alert');
-    expect(alert.style.getPropertyValue('--reader-panel-danger')).toBe('#f08078');
+    expect(alert.style.getPropertyValue('--reader-panel-danger')).toBe(darkUiScheme.fg);
     expect(screen.getByText('无法打开本书')).toBeInTheDocument();
     expect(
       screen.getByText('当前处于离线状态，本书尚未保存到离线缓存'),

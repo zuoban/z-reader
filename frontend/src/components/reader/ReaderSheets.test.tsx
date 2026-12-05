@@ -90,7 +90,7 @@ describe('ReaderTOCSheet', () => {
     const dialog = screen.getByRole('dialog', { name: '目录' });
     expect(dialog).toHaveStyle({
       '--reader-panel-accent': PRESET_STYLES.dark.link,
-      '--reader-panel-danger': '#f08078',
+      '--reader-panel-danger': PRESET_STYLES.dark.fg,
     });
 
     const searchInput = screen.getByRole('searchbox', { name: '筛选目录章节' });
@@ -367,7 +367,7 @@ describe('ReaderBookmarksSheet', () => {
     const dialog = screen.getByRole('dialog', { name: '书签' });
     expect(dialog).toHaveStyle({
       '--reader-panel-accent': PRESET_STYLES.green.link,
-      '--reader-panel-danger': '#c23b33',
+      '--reader-panel-danger': PRESET_STYLES.green.fg,
     });
 
     fireEvent.click(screen.getByRole('button', { name: '添加当前位置' }));

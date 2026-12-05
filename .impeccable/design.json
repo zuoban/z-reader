@@ -4,7 +4,7 @@
   "title": "Design System: Z Reader",
   "extensions": {
     "shadows": [
-      { "name": "paper-shadow-floating", "value": "0 8px 24px rgb(34 40 34 / 9%)", "purpose": "Floating menus and action bars in the light theme." }
+      { "name": "paper-shadow-floating", "value": "0 8px 24px rgb(0 0 0 / 9%)", "purpose": "Floating menus and action bars in the light theme." }
     ],
     "motion": [
       { "name": "paper-duration-fast", "value": "150ms", "purpose": "Control feedback." },
@@ -23,40 +23,40 @@
       "refersTo": "button-primary",
       "description": "Use for entering the library or adding the first book.",
       "html": "<button class=\"ds-primary\" type=\"button\">进入书架</button>",
-      "css": ".ds-primary { min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--primary, #285744); color: var(--primary-foreground, #fffef9); font: inherit; font-weight: 500; cursor: pointer; } .ds-primary:hover { background: var(--primary-hover, #1d4535); } .ds-primary:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
+      "css": ".ds-primary { min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--primary, #202020); color: var(--primary-foreground, #ffffff); font: inherit; font-weight: 500; cursor: pointer; } .ds-primary:hover { background: var(--primary-hover, #383838); } .ds-primary:focus-visible { outline: 2px solid var(--ring, #202020); outline-offset: 2px; }"
     },
     {
       "name": "Secondary action",
       "kind": "button",
       "description": "Use for supporting actions such as uploading from the library heading.",
       "html": "<button class=\"ds-secondary\" type=\"button\">上传书籍</button>",
-      "css": ".ds-secondary { min-height: 44px; padding: 0 20px; border: 1px solid var(--border, #d9ded2); border-radius: 8px; background: var(--card, #fffef9); color: var(--foreground, #222822); font: inherit; cursor: pointer; } .ds-secondary:hover { background: var(--secondary, #e9ebe1); border-color: var(--input, #838e80); } .ds-secondary:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
+      "css": ".ds-secondary { min-height: 44px; padding: 0 20px; border: 1px solid var(--border, #dadada); border-radius: 8px; background: var(--card, #ffffff); color: var(--foreground, #171717); font: inherit; cursor: pointer; } .ds-secondary:hover { background: var(--secondary, #eaeaea); border-color: var(--input, #858585); } .ds-secondary:focus-visible { outline: 2px solid var(--ring, #202020); outline-offset: 2px; }"
     },
     {
       "name": "Search field",
       "kind": "input",
       "description": "Use a visible field boundary and a distinct focus ring.",
       "html": "<input class=\"ds-search\" type=\"search\" aria-label=\"搜索书库\" placeholder=\"搜索书名或作者\">",
-      "css": ".ds-search { box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--input, #838e80); border-radius: 8px; background: var(--card, #fffef9); color: var(--foreground, #222822); font: inherit; } .ds-search::placeholder { color: var(--muted-foreground, #60675e); } .ds-search:hover { border-color: var(--muted-foreground, #60675e); } .ds-search:focus-visible { border-color: var(--primary, #285744); outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
+      "css": ".ds-search { box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--input, #858585); border-radius: 8px; background: var(--card, #ffffff); color: var(--foreground, #171717); font: inherit; } .ds-search::placeholder { color: var(--muted-foreground, #606060); } .ds-search:hover { border-color: var(--muted-foreground, #606060); } .ds-search:focus-visible { border-color: var(--primary, #202020); outline: 2px solid var(--ring, #202020); outline-offset: 2px; }"
     },
     {
       "name": "Selected category",
       "kind": "chip",
       "refersTo": "filter-selected",
-      "description": "Use a pine tint to mark the active category.",
+      "description": "Use contrasting ink to mark the active category.",
       "html": "<button class=\"ds-category\" type=\"button\" aria-pressed=\"true\">全部</button>",
-      "css": ".ds-category { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--accent, #e2ebdf); color: var(--accent-foreground, #285744); font: inherit; font-weight: 600; cursor: pointer; } .ds-category:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: -2px; }"
+      "css": ".ds-category { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--accent, #e8e8e8); color: var(--accent-foreground, #202020); font: inherit; font-weight: 600; cursor: pointer; } .ds-category:focus-visible { outline: 2px solid var(--ring, #202020); outline-offset: -2px; }"
     },
     {
       "name": "Continue reading",
       "kind": "button",
       "description": "Show the book title and saved percentage in a single action.",
       "html": "<button class=\"ds-resume\" type=\"button\" aria-label=\"续读：西游记（54%）\"><span>继续阅读</span><strong>西游记</strong><span>54%</span></button>",
-      "css": ".ds-resume { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface-subtle, #eff0e8); color: var(--foreground, #222822); text-align: left; font: inherit; cursor: pointer; } .ds-resume strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; } .ds-resume span { font-size: 12px; color: var(--muted-foreground, #60675e); } .ds-resume span:last-child { color: var(--primary, #285744); font-variant-numeric: tabular-nums; } .ds-resume:hover { background: var(--accent, #e2ebdf); } .ds-resume:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
+      "css": ".ds-resume { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface-subtle, #f2f2f2); color: var(--foreground, #171717); text-align: left; font: inherit; cursor: pointer; } .ds-resume strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; } .ds-resume span { font-size: 12px; color: var(--muted-foreground, #606060); } .ds-resume span:last-child { color: var(--primary, #202020); font-variant-numeric: tabular-nums; } .ds-resume:hover { background: var(--accent, #e8e8e8); } .ds-resume:focus-visible { outline: 2px solid var(--ring, #202020); outline-offset: 2px; }"
     }
   ],
   "narrative": {
     "northStar": "Keep the library easy to browse and the text easy to read.",
-    "keyCharacteristics": ["Warm paper and graphite", "Pine for actions and selection", "Search near the library heading"]
+    "keyCharacteristics": ["White paper and graphite", "Contrasting ink for actions and selection", "Search near the library heading"]
   }
 }

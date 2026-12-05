@@ -12,12 +12,12 @@
 <style>
   :root {
     color-scheme: light dark;
-    --paper: light-dark(#f5f5ee, #191d1b);
-    --ink: light-dark(#222822, #edf0e7);
-    --muted: light-dark(#60675e, #adb7ab);
-    --line: light-dark(#d9ded2, #3a453c);
-    --pine: light-dark(#285744, #a9ccad);
-    --on-pine: light-dark(#fffef9, #182b21);
+    --paper: light-dark(#fafafa, #171717);
+    --ink: light-dark(#171717, #eeeeee);
+    --muted: light-dark(#606060, #b3b3b3);
+    --line: light-dark(#dadada, #404040);
+    --action: light-dark(#202020, #e4e4e4);
+    --on-action: light-dark(#ffffff, #171717);
     --serif: 'Songti SC', 'Noto Serif CJK SC', Georgia, serif;
   }
 
@@ -29,9 +29,9 @@
     font: 1rem/1.7 system-ui, sans-serif;
   }
   .page { max-width: 64rem; margin: auto; padding: 0 1.25rem 3rem; }
-  a { color: var(--pine); text-underline-offset: .22em; }
+  a { color: var(--action); text-underline-offset: .22em; }
   a:hover { text-decoration-thickness: 2px; }
-  a:focus-visible { outline: 2px solid var(--pine); outline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
   header nav, footer, .hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
   header nav { min-height: 3.5rem; border-bottom: 1px solid var(--line); }
   header nav a, footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
@@ -44,7 +44,7 @@
   .hero-cta { margin: 1.5rem 0 2.5rem; }
   .btn-primary {
     display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1.25rem;
-    border-radius: .5rem; background: var(--pine); color: var(--on-pine);
+    border-radius: .5rem; background: var(--action); color: var(--on-action);
     font-size: .9rem; font-weight: 600; text-decoration: none;
   }
   .btn-primary:hover { text-decoration: underline; }

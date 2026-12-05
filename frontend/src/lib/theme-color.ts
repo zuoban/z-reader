@@ -28,14 +28,15 @@ export function applyThemeColor(color: string) {
     meta = document.createElement('meta');
     meta.setAttribute('name', META_NAME);
     meta.setAttribute(DYNAMIC_ATTR, 'true');
-    document.head.appendChild(meta);
+    const firstThemeColor = document.head.querySelector(`meta[name="${META_NAME}"]`);
+    document.head.insertBefore(meta, firstThemeColor);
   }
 
   meta.setAttribute('content', color);
 }
 
 export function themeColorForPreset(preset: ReaderThemePreset): string {
-  return PRESET_STYLES[preset]?.bg ?? APP_THEME_COLORS.light;
+  return themeColorForAppMode(preset === 'dark');
 }
 
 export function themeColorForAppMode(isDark: boolean): string {

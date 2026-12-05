@@ -368,11 +368,11 @@ export class PagedPDFStage {
 
   private updateReflowHighlight(slot: HTMLElement, pageIdx: number, scroll: boolean): void {
     const old = slot.querySelector<HTMLElement>('.zr-pdf-reflow-highlight');
-    old?.classList.remove('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    old?.classList.remove('zr-pdf-reflow-highlight');
     const block = this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
     if (block === undefined) return;
     const target = slot.querySelector(`.zr-pdf-reflow-text span[data-zr-block="${block}"]`);
-    target?.classList.add('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    target?.classList.add('zr-pdf-reflow-highlight');
     if (scroll) target?.scrollIntoView?.({ block: 'center' });
   }
 
@@ -487,8 +487,7 @@ export class PagedPDFStage {
       el.style.lineHeight = '1';
       el.style.userSelect = 'text';
       if (highlightedBlock !== undefined && span.index === highlightedBlock) {
-        el.style.background = 'rgba(250, 204, 21, 0.42)';
-        el.style.borderRadius = '2px';
+        el.classList.add('zr-pdf-image-highlight');
       }
       container.append(el);
     }

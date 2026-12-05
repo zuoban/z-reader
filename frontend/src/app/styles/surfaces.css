@@ -7,9 +7,17 @@
     inset-inline-end: 0.75rem;
     width: 0.5rem;
     height: 1.25rem;
-    background: var(--paper-accent, var(--primary));
+    background: #222;
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
     pointer-events: none;
+  }
+
+  .shelf-book-ribbon::after {
+    content: "";
+    position: absolute;
+    inset: 0 1px 2px;
+    background: #eee;
+    clip-path: inherit;
   }
 
   .book-cover-spine::before {

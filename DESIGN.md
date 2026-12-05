@@ -1,30 +1,30 @@
 ---
 name: Z Reader
-description: Warm paper, graphite, and pine for a personal reading library.
+description: White paper and graphite for a personal reading library.
 colors:
-  background: "#f5f5ee"
-  foreground: "#222822"
-  card: "#fffef9"
-  primary: "#285744"
-  primary-hover: "#1d4535"
-  primary-foreground: "#fffef9"
-  accent: "#e2ebdf"
-  accent-foreground: "#285744"
-  muted-foreground: "#60675e"
-  border: "#d9ded2"
-  input: "#838e80"
-  destructive: "#ab342e"
-  dark-background: "#191d1b"
-  dark-foreground: "#edf0e7"
-  dark-card: "#222825"
-  dark-primary: "#a9ccad"
-  dark-primary-foreground: "#182b21"
-  dark-accent: "#2f4035"
-  dark-accent-foreground: "#b7d8ba"
-  dark-muted-foreground: "#adb7ab"
-  dark-border: "#3a453c"
-  dark-input: "#738175"
-  dark-destructive: "#f19a92"
+  background: "#fafafa"
+  foreground: "#171717"
+  card: "#ffffff"
+  primary: "#202020"
+  primary-hover: "#383838"
+  primary-foreground: "#ffffff"
+  accent: "#e8e8e8"
+  accent-foreground: "#202020"
+  muted-foreground: "#606060"
+  border: "#dadada"
+  input: "#858585"
+  destructive: "#262626"
+  dark-background: "#171717"
+  dark-foreground: "#eeeeee"
+  dark-card: "#222222"
+  dark-primary: "#e4e4e4"
+  dark-primary-foreground: "#171717"
+  dark-accent: "#343434"
+  dark-accent-foreground: "#eeeeee"
+  dark-muted-foreground: "#b3b3b3"
+  dark-border: "#404040"
+  dark-input: "#828282"
+  dark-destructive: "#e4e4e4"
 rounded:
   control: "8px"
   panel: "16px"
@@ -48,7 +48,7 @@ Z Reader puts the library and the text first. The landing page demonstrates read
 
 ## Colors
 
-Use the pine accent for primary actions, reading progress, and selection. Use the field border to distinguish inputs from their surroundings. Keep sepia and moss as distinct reading papers. The light and dark papers share the app palette. Runtime colors live in `frontend/src/app/styles/theme.css` and `frontend/src/lib/reader-theme-presets.ts`.
+Use contrasting ink for primary actions, reading progress, and selection. Use the field border to distinguish inputs from their surroundings. Keep sepia and moss as distinct reading papers. The light and dark papers share the app palette. Runtime colors live in `frontend/src/app/styles/theme.css` and `frontend/src/lib/reader-theme-presets.ts`.
 
 ## Typography
 

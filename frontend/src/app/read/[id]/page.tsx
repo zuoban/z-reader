@@ -32,7 +32,7 @@ import "../../styles/mantine-buttons.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
 import { isAbortLikeError } from "@/lib/config";
-import type { ReaderThemePreset } from "@/lib/reader-theme-presets";
+import { PRESET_STYLES, type ReaderThemePreset } from "@/lib/reader-theme-presets";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
 import type { ReaderViewHandle } from "@/lib/types";
 
@@ -408,7 +408,7 @@ function Reader({ bookId }: { bookId: string }) {
       tabIndex={-1}
       className="fixed inset-0 overflow-hidden overscroll-none"
       style={{
-        background: uiScheme.bg,
+        background: PRESET_STYLES[theme.preset].bg,
       }}
     >
       <div className="relative flex h-full min-h-0 flex-col">

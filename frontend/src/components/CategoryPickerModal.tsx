@@ -298,7 +298,7 @@ export function CategoryPickerModal({
               <Button
                 type="button"
                 variant="subtle"
-                color="red"
+                color="ink"
                 size="xs"
                 onClick={() => void runSave(null, 'clear')}
                 disabled={isBusy}

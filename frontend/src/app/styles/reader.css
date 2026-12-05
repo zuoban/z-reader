@@ -58,12 +58,19 @@
     @apply cursor-not-allowed opacity-50;
   }
 
-  .reader-page-surface {
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft);
+  .zr-pdf-reflow-highlight {
+    background: color-mix(in srgb, var(--zr-pdf-text-fg) 20%, transparent);
+    outline: 1px solid currentColor;
+  }
+
+  .zr-pdf-image-highlight {
+    background: rgb(128 128 128 / 28%);
+    outline: 1px solid #777;
+    border-radius: 2px;
   }
 
   .reader-image-overlay {
-    background: #181715;
+    background: #181818;
     padding: calc(max(0.75rem, env(safe-area-inset-top, 0px)) + 3rem)
       max(0.75rem, env(safe-area-inset-right, 0px))
       max(0.75rem, env(safe-area-inset-bottom, 0px))
@@ -87,7 +94,7 @@
 
   .reader-image-close {
     @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border text-white/90 sm:size-10;
-    background: #22211f;
+    background: #222222;
     border-color: rgba(255, 255, 255, 0.16);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -96,7 +103,7 @@
   }
 
   .reader-image-close:hover {
-    background: rgba(38, 36, 32, 0.86);
+    background: rgba(36, 36, 36, 0.86);
     border-color: rgba(255, 255, 255, 0.28);
     color: #fff;
   }
@@ -109,7 +116,7 @@
 
   .reader-image-dock {
     @apply inline-flex items-center gap-1 rounded-xl border p-1;
-    background: #22211f;
+    background: #222222;
     border-color: rgba(255, 255, 255, 0.16);
   }
 

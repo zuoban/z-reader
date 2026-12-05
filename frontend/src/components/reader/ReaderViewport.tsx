@@ -103,9 +103,6 @@ export function ReaderViewport({
           <div
             ref={containerRef}
             className="reader-page-surface h-full w-full overflow-hidden"
-            style={{
-              background: uiScheme.bg,
-            }}
           />
         </div>
         {showDesktopEdgeNav && (

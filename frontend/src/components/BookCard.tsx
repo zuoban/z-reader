@@ -86,8 +86,8 @@ interface BookCoverFaceProps {
 
 // Pair each cloth color with the same warm paper lettering in both themes.
 const fallbackCoverColors = [
-  '#2e5249', '#3e5368', '#775035', '#713e49',
-  '#505837', '#365c61', '#66513f', '#524665',
+  '#292929', '#474747', '#363636', '#585858',
+  '#434343', '#505050', '#393939', '#606060',
 ];
 
 function BookCoverFace({

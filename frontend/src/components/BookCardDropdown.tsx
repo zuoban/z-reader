@@ -232,7 +232,7 @@ export function BookCardDropdown({
           <Menu.Divider className="mx-1.5 my-1 border-border/65" />
 
           <Menu.Item
-            color="red"
+            color="ink"
             onClick={(e) => {
               e.stopPropagation();
               onDeleteClick();

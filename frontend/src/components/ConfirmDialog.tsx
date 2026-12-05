@@ -144,7 +144,6 @@ export function ConfirmDialog({
           <Button
             type="button"
             variant="filled"
-            color={isDestructive ? 'red' : undefined}
             leftSection={
               isBusy ? (
                 <Loader2

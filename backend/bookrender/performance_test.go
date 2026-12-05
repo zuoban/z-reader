@@ -154,8 +154,8 @@ func BenchmarkReaderWarmPDFSearch(b *testing.B) {
 	}
 }
 
-func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
-	const chapters = 24
+func benchmarkEPUBWithStylesheet(b *testing.B, chapters int, chapter string) *os.File {
+	b.Helper()
 	var opf, css strings.Builder
 	opf.WriteString(`<package><manifest>`)
 	for index := range chapters {
@@ -169,8 +169,7 @@ func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
 	for index := range 500 {
 		fmt.Fprintf(&css, ".line%d {margin-left: 1em; text-indent: 2em; text-align: left; color: red;}\n", index)
 	}
-	const chapter = `<html><head><link rel="stylesheet" href="style.css"/></head>` +
-		`<body><p class="line0">章节正文。</p></body></html>`
+	chapter = `<html><head><link rel="stylesheet" href="style.css"/></head><body>` + chapter + `</body></html>`
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
 	writeEntry := func(name, content string) {
@@ -198,7 +197,13 @@ func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer file.Close()
+	b.Cleanup(func() { _ = file.Close() })
+	return file
+}
+
+func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
+	const chapters = 24
+	file := benchmarkEPUBWithStylesheet(b, chapters, `<p class="line0">章节正文。</p>`)
 	book := &models.Book{ID: "shared-styles", Format: "epub"}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -213,6 +218,48 @@ func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func BenchmarkReaderEPUBSearch(b *testing.B) {
+	const chapters = 24
+	const paragraph = `<p class="line0" style="font-style: italic">段落正文 ` +
+		`<a href="#start">链接</a> mixed with English and emoji 📖.</p>`
+	file := benchmarkEPUBWithStylesheet(b, chapters, strings.Repeat(paragraph, 180))
+	book := &models.Book{ID: "search-epub", Format: "epub"}
+	search := func(b *testing.B, engine *Engine) {
+		b.Helper()
+		err := engine.SearchContent(context.Background(), book, file, "absent", func(ContentSearchEvent) error {
+			return nil
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("Cold", func(b *testing.B) {
+		dir := b.TempDir()
+		b.ReportAllocs()
+		for b.Loop() {
+			engine := NewEngine(dir, 64*1024*1024)
+			search(b, engine)
+			b.StopTimer()
+			if err := engine.Close(); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+		}
+	})
+	b.Run("Warm", func(b *testing.B) {
+		engine := NewEngine(b.TempDir(), 64*1024*1024)
+		defer engine.Close()
+		search(b, engine)
+		b.ReportAllocs()
+		for b.Loop() {
+			search(b, engine)
+		}
+	})
 }
 
 func BenchmarkReaderEPUBResource(b *testing.B) {

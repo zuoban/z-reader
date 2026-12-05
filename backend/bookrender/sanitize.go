@@ -1,6 +1,7 @@
 package bookrender
 
 import (
+	"fmt"
 	"iter"
 	"net/url"
 	"regexp"
@@ -191,8 +192,7 @@ func SanitizeAndIndexChapter(
 	rawHTML string,
 	opts SanitizeOptions,
 ) (*SectionCachePayload, error) {
-	normalized := normalizeXHTMLSelfClosingTags(rawHTML)
-	doc, err := html.Parse(strings.NewReader(normalized))
+	doc, err := parseChapter(rawHTML)
 	if err != nil {
 		return nil, err
 	}
@@ -206,21 +206,7 @@ func SanitizeAndIndexChapter(
 		}
 	}
 
-	body := findElement(doc, "body")
-	if body == nil {
-		body = doc
-	}
-
-	sanitizeChildren(body, false, opts)
-	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
-	for child := body.FirstChild; child != nil; child = body.FirstChild {
-		body.RemoveChild(child)
-		container.AppendChild(child)
-	}
-
-	wrapMixedInlineRuns(container, true)
-	normalizePreBlocks(container)
-
+	container := normalizeChapterBody(doc, &opts)
 	anchors := make(map[string]int)
 	var blocks []PlainBlock
 	stampBlocksAndCollect(container, anchors, &blocks)
@@ -257,6 +243,45 @@ func SanitizeAndIndexChapter(
 		},
 		Blocks: blocks,
 	}, nil
+}
+
+func parseChapter(rawHTML string) (*html.Node, error) {
+	return html.Parse(strings.NewReader(normalizeXHTMLSelfClosingTags(rawHTML)))
+}
+
+func normalizeChapterBody(doc *html.Node, opts *SanitizeOptions) *html.Node {
+	body := findElement(doc, "body")
+	if body == nil {
+		body = doc
+	}
+
+	sanitizeChildren(body, false, opts)
+	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
+	for child := body.FirstChild; child != nil; child = body.FirstChild {
+		body.RemoveChild(child)
+		container.AppendChild(child)
+	}
+	wrapMixedInlineRuns(container, true)
+	normalizePreBlocks(container)
+	return container
+}
+
+func indexChapterText(rawHTML string) ([]PlainBlock, error) {
+	doc, err := parseChapter(rawHTML)
+	if err != nil {
+		return nil, err
+	}
+	container := normalizeChapterBody(doc, nil)
+	// Like the renderer, reject malformed trees such as void HTML tags with
+	// children inside foreign markup.
+	for node := range container.Descendants() {
+		if node.FirstChild != nil && voidHTMLTags[node.Data] {
+			return nil, fmt.Errorf("html: void element <%s> has child nodes", node.Data)
+		}
+	}
+	var blocks []PlainBlock
+	stampBlocksAndCollect(container, nil, &blocks)
+	return blocks, nil
 }
 
 func collectDocumentStyles(
@@ -328,7 +353,7 @@ func getAttr(node *html.Node, name string) string {
 }
 
 // sanitizeChildren edits the parser's private tree, keeping the original node order.
-func sanitizeChildren(parent *html.Node, inSVG bool, opts SanitizeOptions) {
+func sanitizeChildren(parent *html.Node, inSVG bool, opts *SanitizeOptions) {
 	for node := parent.FirstChild; node != nil; {
 		next := node.NextSibling
 		switch node.Type {
@@ -344,7 +369,11 @@ func sanitizeChildren(parent *html.Node, inSVG bool, opts SanitizeOptions) {
 			if allowedHTMLTags[tag] || (childInSVG && allowedSVGTags[tag]) {
 				node.Data = tag
 				node.DataAtom = atom.Lookup([]byte(tag))
-				node.Attr = sanitizeAttributes(tag, node.Attr, childInSVG, opts)
+				if opts == nil {
+					node.Attr = nil
+				} else {
+					node.Attr = sanitizeAttributes(tag, node.Attr, childInSVG, *opts)
+				}
 				sanitizeChildren(node, childInSVG, opts)
 				break
 			}
@@ -1172,11 +1201,13 @@ func stampBlocksAndCollect(
 
 		if isLeafCandidate || isContainerLeaf {
 			blockIdx := len(*blocks)
-			node.Attr = append(node.Attr, html.Attribute{
-				Key: "data-zr-block",
-				Val: strconv.Itoa(blockIdx),
-			})
-			collectIDs(node, blockIdx, anchors)
+			if anchors != nil {
+				node.Attr = append(node.Attr, html.Attribute{
+					Key: "data-zr-block",
+					Val: strconv.Itoa(blockIdx),
+				})
+				collectIDs(node, blockIdx, anchors)
+			}
 			*blocks = append(*blocks, PlainBlock{
 				Index: blockIdx,
 				Text:  extractNodeText(node),
@@ -1185,7 +1216,7 @@ func stampBlocksAndCollect(
 		}
 
 		// Record anchor on wrapper container pointing to the upcoming block index.
-		if id := getAttr(node, "id"); id != "" {
+		if id := getAttr(node, "id"); anchors != nil && id != "" {
 			if _, exists := anchors[id]; !exists {
 				anchors[id] = len(*blocks)
 			}

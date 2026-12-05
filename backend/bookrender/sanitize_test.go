@@ -119,6 +119,28 @@ func TestSanitizePreservesBlockOrderAcrossUnwrappedMarkup(t *testing.T) {
 	}
 }
 
+func TestChapterTextIndexMatchesRenderedBlocks(t *testing.T) {
+	raw := `<body>开头<custom>😀<em style="color: red">行内</em></custom>` +
+		`<p><img src="image.png"/>混排<br/>换行<a href="#end">链接</a></p>` +
+		"<pre>\n\tfirst\n\tsecond\n</pre>" +
+		`<aside><p hidden>隐藏文本</p></aside><p id="end">结束</p><script>drop</script></body>`
+	full, err := SanitizeAndIndexChapter(0, raw, SanitizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := indexChapterText(raw)
+	if err != nil || !slices.Equal(blocks, full.Blocks) {
+		t.Fatalf("text-only blocks = %+v, want %+v (%v)", blocks, full.Blocks, err)
+	}
+
+	const malformed = `<svg><wbr>unexpected children</wbr></svg>`
+	_, renderErr := SanitizeAndIndexChapter(0, malformed, SanitizeOptions{})
+	_, searchErr := indexChapterText(malformed)
+	if renderErr == nil || searchErr == nil || renderErr.Error() != searchErr.Error() {
+		t.Fatalf("expected the same error for malformed markup: render=%v, search=%v", renderErr, searchErr)
+	}
+}
+
 func TestNormalizeXHTMLPreservesOtherClosingSuffixes(t *testing.T) {
 	const raw = `<span title="a>b"/><br /><svg><path d="M0 0"/></svg><span id="next"/>end`
 	const want = `<span title="a>b"/><br /><svg><path d="M0 0"/></svg><span id="next"></span>end`

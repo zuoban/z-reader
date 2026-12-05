@@ -548,17 +548,28 @@ func (e *Engine) SearchContent(
 		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) {
 			blocks = cached.Blocks
 		} else {
-			var payload *SectionCachePayload
 			var secErr error
 			switch format {
 			case "epub":
+				textCacheFile := fmt.Sprintf("sec-%d-search.json", i)
+				if e.cache.ReadSearchJSON(cacheKey, textCacheFile, &blocks) {
+					break
+				}
 				if openedEPUB == nil {
 					openedEPUB, secErr = openEPUBBook(file, size)
 					if secErr != nil {
 						return secErr
 					}
 				}
-				payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i, &e.epubStyles)
+				raw, err := openedEPUB.readSectionHTML(i)
+				if err != nil {
+					secErr = err
+					break
+				}
+				blocks, secErr = indexChapterText(raw)
+				if secErr == nil {
+					_ = e.cache.WriteJSON(cacheKey, textCacheFile, blocks)
+				}
 			case "mobi", "azw3":
 				if openedMOBI == nil {
 					openedMOBI, secErr = openMOBIBook(file, size)
@@ -566,15 +577,18 @@ func (e *Engine) SearchContent(
 						return secErr
 					}
 				}
+				var payload *SectionCachePayload
 				payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
+				if secErr == nil && payload != nil {
+					blocks = payload.Blocks
+					_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+				}
 			default:
 				return ErrUnsupportedFormat
 			}
 			if secErr != nil {
 				skipped++
-			} else if payload != nil {
-				blocks = payload.Blocks
-				_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+				blocks = nil
 			}
 		}
 

@@ -551,20 +551,27 @@ func (b *epubBook) resolveInternalTarget(baseDir, rawHref string) (int, string, 
 	return 0, "", false
 }
 
-func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, styles *stylesheetMemo) (*SectionCachePayload, error) {
+func (b *epubBook) readSectionHTML(sectionIndex int) (string, error) {
 	if sectionIndex < 0 || sectionIndex >= len(b.spinePaths) {
-		return nil, ErrSectionNotFound
+		return "", ErrSectionNotFound
+	}
+	entry := b.lookup(b.spinePaths[sectionIndex])
+	if entry == nil {
+		return "", ErrSectionNotFound
+	}
+	raw, err := readZipLimited(entry, maxEPUBTextEntryBytes)
+	if err != nil {
+		return "", fmt.Errorf("read epub section %d: %w", sectionIndex, err)
+	}
+	return string(raw), nil
+}
+
+func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, styles *stylesheetMemo) (*SectionCachePayload, error) {
+	rawHTML, err := b.readSectionHTML(sectionIndex)
+	if err != nil {
+		return nil, err
 	}
 	sectionPath := b.spinePaths[sectionIndex]
-	entry := b.lookup(sectionPath)
-	if entry == nil {
-		return nil, ErrSectionNotFound
-	}
-	rawBytes, err := readZipLimited(entry, maxEPUBTextEntryBytes)
-	if err != nil {
-		return nil, fmt.Errorf("read epub section %d: %w", sectionIndex, err)
-	}
-
 	opts := SanitizeOptions{
 		DocumentPath:   sectionPath,
 		stylesheetMemo: styles,
@@ -610,7 +617,7 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, st
 		},
 	}
 
-	return SanitizeAndIndexChapter(sectionIndex, string(rawBytes), opts)
+	return SanitizeAndIndexChapter(sectionIndex, rawHTML, opts)
 }
 
 func (a epubArchive) readResource(relPath string) (*ResourceData, error) {

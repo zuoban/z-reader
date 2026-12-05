@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -258,5 +260,43 @@ func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	}
 	if !foundMatch {
 		t.Fatalf("expected search result in section 1, got events=%+v", events)
+	}
+
+	cachedSection, err := engine.GetSection(book, file, 0)
+	if err != nil {
+		t.Fatalf("read cached section: %v", err)
+	}
+	renderedJSON, err := json.Marshal(sec0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedJSON, err := json.Marshal(cachedSection)
+	if err != nil || !bytes.Equal(cachedJSON, renderedJSON) {
+		t.Fatalf("cached section response differs from rendered section: %v", err)
+	}
+
+	// Keep the matched section in the original escaped JSON format for the warm search.
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sectionPayload SectionCachePayload
+	if !engine.cache.ReadJSON(cacheKey, "sec-1.json", &sectionPayload) {
+		t.Fatal("read cached search section")
+	}
+	legacyJSON, err := json.Marshal(sectionPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.cache.WriteBytes(cacheKey, "sec-1.json", legacyJSON); err != nil {
+		t.Fatal(err)
+	}
+	var cachedEvents []ContentSearchEvent
+	err = engine.SearchContent(context.Background(), book, file, "样例书第二章", func(ev ContentSearchEvent) error {
+		cachedEvents = append(cachedEvents, ev)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(cachedEvents, events) {
+		t.Fatalf("cached search differs from initial search: %v, events=%+v", err, cachedEvents)
 	}
 }

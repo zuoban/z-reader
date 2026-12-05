@@ -28,7 +28,7 @@ type Engine struct {
 	cache            *diskCache
 	pdf              *pdfRuntime
 	manifestSF       singleflight.Group[*BookManifest]
-	sectionSF        singleflight.Group[*SectionCachePayload]
+	sectionSF        singleflight.Group[*RenderedSection]
 	pdfImgSF         singleflight.Group[[]byte]
 	pdfTextSF        singleflight.Group[*RenderedPDFPageText]
 }
@@ -155,7 +155,7 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 	})
 }
 
-func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionIndex int) (*SectionCachePayload, error) {
+func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) (*RenderedSection, error) {
 	if sectionIndex < 0 {
 		return nil, ErrSectionNotFound
 	}
@@ -164,16 +164,23 @@ func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionInde
 		return nil, err
 	}
 	cacheFile := fmt.Sprintf("sec-%d.json", sectionIndex)
-	var cached SectionCachePayload
-	if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-		return &cached, nil
+	readSection := func() *RenderedSection {
+		var cached struct {
+			Section *RenderedSection `json:"section"`
+		}
+		if !e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+			return nil
+		}
+		return cached.Section
+	}
+	if section := readSection(); section != nil {
+		return section, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:%d", cacheKey, sectionIndex)
-	return e.sectionSF.Do(sfKey, func() (*SectionCachePayload, error) {
-		var rechecked SectionCachePayload
-		if e.cache.ReadJSON(cacheKey, cacheFile, &rechecked) {
-			return &rechecked, nil
+	section, err := e.sectionSF.Do(sfKey, func() (*RenderedSection, error) {
+		if section := readSection(); section != nil {
+			return section, nil
 		}
 
 		format := strings.ToLower(strings.TrimSpace(book.Format))
@@ -203,17 +210,13 @@ func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionInde
 		}
 
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
-		return payload, nil
+		return &payload.Section, nil
 	})
-}
-
-func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) (*RenderedSection, error) {
-	payload, err := e.getSectionPayload(book, file, sectionIndex)
 	if err != nil {
 		return nil, err
 	}
-	sec := payload.Section
-	return &sec, nil
+	result := *section
+	return &result, nil
 }
 
 func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (*ResourceData, error) {
@@ -520,11 +523,14 @@ func (e *Engine) SearchContent(
 		}
 
 		cacheFile := fmt.Sprintf("sec-%d.json", i)
-		var payload *SectionCachePayload
-		var cached SectionCachePayload
+		var cached struct {
+			Blocks []PlainBlock `json:"blocks"`
+		}
+		var blocks []PlainBlock
 		if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-			payload = &cached
+			blocks = cached.Blocks
 		} else {
+			var payload *SectionCachePayload
 			var secErr error
 			switch format {
 			case "epub":
@@ -548,28 +554,26 @@ func (e *Engine) SearchContent(
 			}
 			if secErr != nil {
 				skipped++
-				payload = nil
 			} else if payload != nil {
+				blocks = payload.Blocks
 				_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
 			}
 		}
 
 		var items []SearchMatchItem
-		if payload != nil {
-			for _, blk := range payload.Blocks {
-				for m := range matcher.matches(blk.Text) {
-					items = append(items, SearchMatchItem{
-						CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
-						Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
-					})
-					if totalMatches+len(items) >= MaxSearchResults {
-						truncated = true
-						break
-					}
-				}
-				if truncated {
+		for _, blk := range blocks {
+			for m := range matcher.matches(blk.Text) {
+				items = append(items, SearchMatchItem{
+					CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+					Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+				})
+				if totalMatches+len(items) >= MaxSearchResults {
+					truncated = true
 					break
 				}
+			}
+			if truncated {
+				break
 			}
 		}
 

@@ -1,6 +1,7 @@
 package bookrender
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -158,11 +159,14 @@ func (c *diskCache) WriteJSON(bookKey, filename string, value any) error {
 	if !c.enabled() {
 		return nil
 	}
-	data, err := json.Marshal(value)
-	if err != nil {
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	// These files are decoded by the engine before any response is serialized.
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return err
 	}
-	return c.WriteBytes(bookKey, filename, data)
+	return c.WriteBytes(bookKey, filename, data.Bytes())
 }
 
 func (c *diskCache) PurgeBook(bookID string) error {

@@ -3,6 +3,7 @@ package bookrender
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -32,6 +33,60 @@ func BenchmarkReaderTextMatching(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkReaderWarmSections(b *testing.B) {
+	const sectionCount = 32
+	engine := NewEngine(b.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	file, err := os.CreateTemp(b.TempDir(), "sections-*.epub")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "sections", Format: "epub"}
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		b.Fatal(err)
+	}
+	manifest := BookManifest{Mode: ModeReflow, Sections: make([]ManifestSection, sectionCount)}
+	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
+		b.Fatal(err)
+	}
+	const text = "中英文混排的一段内容。Text with enough words to fill a few lines."
+	const paragraph = `<p class="line"><span class="note">` + text + `</span></p>`
+	section := SectionCachePayload{
+		Section: RenderedSection{HTML: strings.Repeat(paragraph, 400), CSS: ".line{margin:0}"},
+		Blocks:  make([]PlainBlock, 400),
+	}
+	for index := range section.Blocks {
+		section.Blocks[index] = PlainBlock{Index: index, Text: text}
+	}
+	for index := range sectionCount {
+		if err := engine.cache.WriteJSON(cacheKey, fmt.Sprintf("sec-%d.json", index), &section); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("OpenSection", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := engine.GetSection(book, file, 0); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("SearchBook", func(b *testing.B) {
+		b.ReportAllocs()
+		ctx := context.Background()
+		for b.Loop() {
+			err := engine.SearchContent(ctx, book, file, "absent", func(ContentSearchEvent) error {
+				return nil
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 func BenchmarkReaderEPUBResource(b *testing.B) {

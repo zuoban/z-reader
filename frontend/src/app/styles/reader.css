@@ -680,13 +680,16 @@
   }
 
   .reader-segmented-list {
-    border-bottom: 1px solid var(--reader-panel-rule);
+    padding: 0.1875rem;
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--reader-panel-hover) 65%, var(--reader-panel-bg));
   }
 
   .reader-segmented-tab {
-    @apply flex min-h-11 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent px-2 text-sm font-medium lg:min-h-9;
+    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent px-2 text-sm font-medium lg:min-h-9;
     color: var(--reader-panel-muted);
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
@@ -696,7 +699,8 @@
 
   .reader-segmented-tab[data-active="true"],
   .reader-segmented-tab[aria-selected="true"] {
-    border-bottom-color: var(--reader-panel-accent);
+    border-color: var(--reader-panel-border);
+    background: var(--reader-panel-bg);
     color: var(--reader-panel-accent);
   }
 

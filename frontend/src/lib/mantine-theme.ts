@@ -4,35 +4,35 @@ import {
   type MantineColorsTuple,
 } from '@mantine/core';
 
-const terracotta: MantineColorsTuple = [
-  '#fcf2ed',
-  '#f6e0d5',
-  '#edb69f',
-  '#e4a186',
-  '#d4886c',
-  '#be6d50',
-  '#a5563e',
-  '#8e4934',
-  '#743925',
-  '#592b1e',
+const pine: MantineColorsTuple = [
+  '#eff5ec',
+  '#e2ebdf',
+  '#bfdbc1',
+  '#a9ccad',
+  '#88af91',
+  '#649171',
+  '#487659',
+  '#285744',
+  '#1d4535',
+  '#143326',
 ];
 
 // Use plain component extension objects instead of `Component.extend(...)`
 // so root layout does not eagerly bundle Modal/Drawer/Select/Menu on every route.
 export const mantineTheme = createTheme({
-  primaryColor: 'terracotta',
+  primaryColor: 'pine',
   primaryShade: { light: 7, dark: 3 },
   autoContrast: true,
   luminanceThreshold: 0.35,
   respectReducedMotion: true,
   colors: {
-    terracotta,
+    pine,
   },
   fontFamily: 'var(--font-sans)',
   fontFamilyMonospace: 'var(--font-mono)',
   headings: {
     fontFamily: 'var(--font-heading)',
-    fontWeight: '500',
+    fontWeight: '600',
   },
   defaultRadius: 'md',
   components: {

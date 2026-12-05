@@ -500,7 +500,7 @@ export function ThemeSettings({
             <Tabs.List
               grow
               aria-label="阅读设置分类"
-              className="reader-segmented-list mx-4 grid shrink-0 grid-cols-3 gap-1 sm:mx-6"
+              className="reader-segmented-list mx-4 mt-2 grid shrink-0 grid-cols-3 gap-1 sm:mx-6"
             >
               {SETTINGS_SECTIONS.map((section) => {
                 const isSectionCustomized = SECTION_THEME_KEYS[section.id].some(

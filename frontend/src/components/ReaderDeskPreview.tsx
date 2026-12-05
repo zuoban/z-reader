@@ -1,9 +1,8 @@
 'use client';
 
 import { useState, type CSSProperties } from 'react';
-import { cn } from '@/lib/utils';
-
-type PaperPreset = 'light' | 'sepia' | 'green' | 'dark';
+import { useShelfTheme } from '@/hooks/useShelfTheme';
+import { PRESET_STYLES, type ReaderThemePreset } from '@/lib/reader-theme-presets';
 
 interface PreviewBook {
   id: string;
@@ -62,28 +61,37 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
   },
 ];
 
-const PAPER_PRESETS: readonly {
-  id: PaperPreset;
-  label: string;
-  swatch: string;
-  border: string;
-}[] = [
-  { id: 'light', label: '净白', swatch: '#f7f5f0', border: '#d6d1c6' },
-  { id: 'sepia', label: '旧书', swatch: '#f3ead7', border: '#cbb58d' },
-  { id: 'green', label: '苔纸', swatch: '#e6ede1', border: '#b6c7b0' },
-  { id: 'dark', label: '夜读', swatch: '#1c1b19', border: '#5a5852' },
-];
+const PAPER_LABELS: Record<ReaderThemePreset, string> = {
+  light: '净白',
+  sepia: '旧书',
+  green: '苔纸',
+  dark: '夜读',
+};
+
+const PAPER_PRESETS = Object.keys(PAPER_LABELS) as ReaderThemePreset[];
 
 export function ReaderDeskPreview() {
   const [activeBookId, setActiveBookId] = useState<string>(PREVIEW_BOOKS[0].id);
-  const [selectedPreset, setSelectedPreset] = useState<PaperPreset | null>(null);
+  const [selectedPreset, setSelectedPreset] = useState<ReaderThemePreset | null>(null);
+  const { isDark } = useShelfTheme();
+  const activePreset = selectedPreset ?? (isDark ? 'dark' : 'light');
+  const paper = PRESET_STYLES[activePreset];
 
   const activeBook =
     PREVIEW_BOOKS.find((book) => book.id === activeBookId) ?? PREVIEW_BOOKS[0];
 
   return (
     <figure className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card" aria-label="书页排版与书架续读示例">
-      <div className="reader-desk-page" data-paper-preset={selectedPreset ?? 'auto'}>
+      <div
+        className="reader-desk-page"
+        style={{
+          '--paper-bg': paper.cardBg,
+          '--paper-fg': paper.fg,
+          '--paper-muted': paper.mutedText,
+          '--paper-border': paper.cardBorder,
+          '--paper-accent': paper.link,
+        } as CSSProperties}
+      >
         <span aria-hidden="true" className="book-page-ribbon" />
         <div className="reader-desk-page-header">
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
@@ -117,37 +125,27 @@ export function ReaderDeskPreview() {
         <div
           role="group"
           aria-label="切换书页纸面"
-          data-paper-mode={selectedPreset ?? 'auto'}
           className="grid max-w-full grid-cols-4 items-center gap-1"
         >
-          {PAPER_PRESETS.map((preset) => {
-            const isSelected = selectedPreset === preset.id;
-            const defaultFor =
-              preset.id === 'light' || preset.id === 'dark' ? preset.id : undefined;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                aria-pressed={selectedPreset ? isSelected : undefined}
-                data-default-for={defaultFor}
-                onClick={() => setSelectedPreset(preset.id)}
-                className={cn(
-                  'reader-desk-swatch-btn',
-                  isSelected && 'reader-desk-swatch-btn-active'
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className="size-3 shrink-0 rounded-full border"
-                  style={{
-                    backgroundColor: preset.swatch,
-                    borderColor: preset.border,
-                  }}
-                />
-                <span>{preset.label}</span>
-              </button>
-            );
-          })}
+          {PAPER_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={preset === activePreset}
+              onClick={() => setSelectedPreset(preset)}
+              className="reader-desk-swatch-btn"
+            >
+              <span
+                aria-hidden="true"
+                className="size-3 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: PRESET_STYLES[preset].bg,
+                  borderColor: PRESET_STYLES[preset].cardBorder,
+                }}
+              />
+              <span>{PAPER_LABELS[preset]}</span>
+            </button>
+          ))}
         </div>
         <ul role="list" className="grid grid-cols-3 gap-1" aria-label="示例藏书切换">
           {PREVIEW_BOOKS.map((book) => {
@@ -158,10 +156,7 @@ export function ReaderDeskPreview() {
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => setActiveBookId(book.id)}
-                  className={cn(
-                    'reader-desk-book-tab',
-                    isActive && 'reader-desk-book-tab-active'
-                  )}
+                  className="reader-desk-book-tab"
                 >
                   <span
                     aria-hidden="true"

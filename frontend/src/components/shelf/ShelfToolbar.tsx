@@ -97,29 +97,26 @@ export function ShelfToolbar({
   }, [showCategoryFilters]);
 
   return (
-    <div className="mb-3 grid min-w-0 gap-3 sm:mb-5 sm:gap-6">
-      <header className="grid min-w-0 items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-8">
-        <div className="flex min-w-0 items-center justify-between gap-3 md:justify-start md:gap-6">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="font-serif text-3xl leading-tight text-foreground sm:text-4xl">
-              我的书库
-            </h1>
-            {!isOffline && !isLoadingBooks && !loadError && (
-              <p
-                className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
-                aria-label={`藏书共 ${totalBookCount} 本`}
-              >
-                {totalBookCount} 本
-              </p>
-            )}
-          </div>
-          {uploadAction}
+    <div className="mb-4 grid min-w-0 items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] md:gap-x-6 md:gap-y-4">
+      <header className="flex min-w-0 items-center justify-between gap-3 md:col-span-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="font-heading text-2xl font-semibold leading-tight text-foreground sm:text-3xl">
+            我的书库
+          </h1>
+          {!isOffline && !isLoadingBooks && !loadError && (
+            <p
+              className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
+              aria-label={`藏书共 ${totalBookCount} 本`}
+            >
+              {totalBookCount} 本
+            </p>
+          )}
         </div>
-        {resumeAction}
+        {uploadAction}
       </header>
 
       {showCategoryFilters ? (
-        <div className="flex w-full min-w-0 items-center gap-2 sm:max-w-xl">
+        <div className="flex w-full min-w-0 items-center gap-2" role="search" aria-label="书库搜索">
           <div className="min-w-0 flex-1">
             <TextInput
               ref={searchInputRef}
@@ -195,7 +192,7 @@ export function ShelfToolbar({
         </div>
       ) : showShelfControlsSkeleton ? (
         <div
-          className="flex w-full min-w-0 items-center gap-2 sm:max-w-xl"
+          className="flex w-full min-w-0 items-center gap-2"
           aria-hidden="true"
           data-testid="shelf-controls-skeleton"
         >
@@ -203,6 +200,7 @@ export function ShelfToolbar({
           <div className="paper-placeholder h-11 w-11 shrink-0 rounded-lg sm:h-10 sm:w-36" />
         </div>
       ) : null}
+      {resumeAction}
     </div>
   );
 }

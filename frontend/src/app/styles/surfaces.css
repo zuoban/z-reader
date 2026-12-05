@@ -82,13 +82,13 @@
   }
 
   .app-field {
-    @apply h-11 rounded-lg border border-border bg-card text-base shadow-none sm:h-9 sm:text-sm;
+    @apply h-11 rounded-lg border border-input bg-card text-base shadow-none sm:h-9 sm:text-sm;
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .app-field:hover {
-    border-color: var(--input);
+    border-color: var(--muted-foreground);
   }
 
   .app-field::placeholder {
@@ -152,8 +152,8 @@
   }
 
   .app-sheet-icon {
-    background: var(--secondary);
-    color: var(--subtle-foreground);
+    background: var(--accent);
+    color: var(--accent-foreground);
   }
 
   .app-surface-panel {

@@ -191,7 +191,7 @@ describe('reader font stylesheets', () => {
 
     expect(darkCss).toContain('color-scheme: dark;');
     expect(darkCss).toContain('a:focus-visible');
-    expect(darkCss).toContain('outline: 2px solid #e4a186;');
+    expect(darkCss).toContain('outline: 2px solid #a9ccad;');
     unmount();
 
     localStorage.setItem('z-reader-theme', JSON.stringify({ preset: 'sepia' }));

@@ -4,8 +4,8 @@
   "description": "安静的多格式电子书阅读器，私有书库与多端续读",
   "start_url": "/shelf",
   "display": "standalone",
-  "background_color": "#f7f6f2",
-  "theme_color": "#f7f6f2",
+  "background_color": "#f5f5ee",
+  "theme_color": "#f5f5ee",
   "orientation": "any",
   "lang": "zh-CN",
   "icons": [

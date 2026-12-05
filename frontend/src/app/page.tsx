@@ -60,8 +60,8 @@ export default function LandingPage() {
           <div className="min-w-0">
             <h1 className="entry-title landing-title">
               <span className="sr-only">Z Reader </span>
-              把自己的书<br />
-              接着读下去
+              把自己的书
+              <span className="block text-primary">接着读下去</span>
             </h1>
             <p className="mt-4 max-w-[22em] text-pretty leading-7 text-subtle-foreground">
               把电子书放在自己的服务器，换到手机、平板或电脑，也能从上次停下的段落继续读
@@ -78,22 +78,22 @@ export default function LandingPage() {
         <section
           id="features"
           aria-labelledby="features-title"
-          className="scroll-mt-16 border-t border-border bg-card py-8 sm:py-12"
+          className="scroll-mt-14 border-t border-border bg-card py-9 sm:py-12"
         >
           <div className="app-container entry-container">
             <h2 id="features-title" className="entry-title text-2xl sm:text-3xl">
               书库与阅读
             </h2>
-            <div className="mt-6 grid gap-8 sm:mt-8 sm:grid-cols-2 lg:gap-16">
+            <div className="mt-5 grid gap-6 sm:mt-7 sm:gap-8">
               {featureGroups.map((group) => (
-                <div key={group.heading}>
-                  <h3 className="border-b border-border pb-3 text-base font-medium text-foreground">
+                <div key={group.heading} className="grid gap-3 border-t border-border pt-4 sm:grid-cols-[9rem_minmax(0,1fr)] lg:gap-8">
+                  <h3 className="text-sm font-semibold text-foreground">
                     {group.heading}
                   </h3>
-                  <dl className="divide-y divide-border">
+                  <dl className="grid gap-x-6 gap-y-3 md:grid-cols-3">
                     {group.items.map((item) => (
-                      <div key={item.title} className="py-3">
-                        <dt className="text-sm font-medium text-foreground">{item.title}</dt>
+                      <div key={item.title}>
+                        <dt className="text-sm font-semibold text-foreground">{item.title}</dt>
                         <dd className="mt-1 text-pretty text-sm leading-6 text-subtle-foreground">
                           {item.description}
                         </dd>

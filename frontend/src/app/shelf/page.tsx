@@ -422,7 +422,7 @@ export default function ShelfPage() {
       <main
         id="shelf-main"
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-8"
+        className="shelf-main app-container relative z-10 flex-1 pt-5 sm:pt-8"
         data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
@@ -449,7 +449,7 @@ export default function ShelfPage() {
               label="上传书籍"
               statusLabel={uploadStatusLabel}
               density="compact"
-              emphasis="secondary"
+              emphasis="primary"
               multiple
               wrapperClassName="shrink-0"
             />
@@ -462,25 +462,27 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
               title={resumeBook.title}
-              className="shelf-resume grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border px-4 py-3 text-left"
+              className="shelf-resume grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border px-3 py-2.5 text-left sm:px-4"
             >
-              <span className="grid min-w-0 gap-1">
-                <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Bookmark className="size-4 text-primary" strokeWidth={1.5} aria-hidden="true" />
-                  继续阅读
+              <Bookmark className="size-[18px] text-primary" strokeWidth={1.6} aria-hidden="true" />
+              <span className="grid min-w-0 gap-0.5">
+                <span className="text-xs leading-4 text-muted-foreground">继续阅读</span>
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-sm font-semibold leading-5 text-foreground">
+                    {resumeBook.title}
+                  </span>
+                  {resumeBook.author && (
+                    <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">
+                      {resumeBook.author}
+                    </span>
+                  )}
                 </span>
-                <span className="truncate font-serif text-xl leading-6 text-foreground">
-                  {resumeBook.title}
-                </span>
-                {resumeBook.author && (
-                  <span className="truncate text-xs text-muted-foreground">{resumeBook.author}</span>
-                )}
               </span>
               <span className="flex shrink-0 items-center gap-2 text-primary" aria-hidden="true">
                 <span className="text-sm tabular-nums">{resumeBook.progress}%</span>
                 <ArrowRight className="size-4" strokeWidth={1.5} />
               </span>
-              <span className="col-span-2 h-0.5 overflow-hidden bg-border" aria-hidden="true">
+              <span className="col-span-3 h-0.5 overflow-hidden rounded-full bg-border" aria-hidden="true">
                 <span
                   className="block h-full w-full origin-left bg-primary"
                   style={{ transform: `scaleX(${resumeBook.progress / 100})` }}

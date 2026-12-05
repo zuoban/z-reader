@@ -86,9 +86,9 @@ export default function LoginPage() {
       </header>
       <main className="app-container auth-main">
         <form onSubmit={handleSubmit} className="auth-form-panel">
-          <div className="space-y-2">
+          <div className="mb-1 space-y-3">
             <h1 className="entry-title text-3xl sm:text-4xl">解锁书库</h1>
-            <p className="text-sm leading-5 text-muted-foreground">输入访问密码，打开你的私人书架</p>
+            <p className="text-sm leading-6 text-muted-foreground">输入访问密码，打开你的私人书架</p>
           </div>
           <PasswordInput
             id="password"

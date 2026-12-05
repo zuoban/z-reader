@@ -111,7 +111,7 @@ const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
     tokFn: "#683ea8",
     tokType: "#9a4d12",
     tokProp: "#0f5c78",
-    tokMeta: "#8e4934",
+    tokMeta: PRESET_STYLES.light.link,
   },
   sepia: {
     bg: "#ebe0c9",
@@ -171,7 +171,7 @@ const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
     tokFn: "#cfa6f8",
     tokType: "#f0b975",
     tokProp: "#7ed0db",
-    tokMeta: "#e4a186",
+    tokMeta: PRESET_STYLES.dark.link,
   },
 };
 

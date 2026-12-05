@@ -16,9 +16,9 @@
   }
 
   .category-chip-pill-active {
-    border-color: var(--border);
-    background: var(--secondary);
-    color: var(--primary);
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-foreground);
   }
 
   .category-chip-pill:focus-visible {
@@ -31,7 +31,7 @@
   }
 
   .shelf-filter-chip {
-    @apply relative inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-md px-3 text-sm sm:min-h-9;
+    @apply inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg px-3 text-sm sm:min-h-9;
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
@@ -43,17 +43,18 @@
   }
 
   .shelf-filter-chip[aria-pressed="true"] {
-    color: var(--primary);
-    font-weight: 500;
+    background: var(--accent);
+    color: var(--accent-foreground);
+    font-weight: 600;
   }
 
-  .shelf-filter-chip[aria-pressed="true"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0.75rem;
-    bottom: 0;
-    height: 2px;
-    background: currentColor;
+  .shelf-filter-chip[aria-pressed="true"] [data-category-count] {
+    color: inherit;
+  }
+
+  .shelf-main.app-container,
+  .shelf-header > .app-container {
+    max-width: var(--library-width);
   }
 
   .shelf-main {
@@ -107,9 +108,9 @@
   }
 
   .shelf-browse-control[data-filtered='true'] {
-    border-color: var(--input);
-    background: var(--secondary);
-    color: var(--primary);
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-foreground);
   }
 
   .shelf-browse-control:focus-visible {
@@ -129,7 +130,7 @@
 
   @media (hover: hover) and (pointer: fine) {
     .shelf-resume:hover {
-      background: var(--surface-subtle);
+      background: var(--accent);
       border-color: var(--input);
     }
   }
@@ -291,7 +292,7 @@
   }
 
   .shelf-header {
-    background: var(--background);
+    background: var(--card);
   }
 
   .shelf-book-card {

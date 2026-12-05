@@ -17,16 +17,6 @@
   font-family: var(--font-sans);
 }
 
-html[data-reader-active-preset="light"] [data-sonner-toaster] {
-  --toast-bg: #fcfbf8;
-  --toast-fg: #1c1a17;
-  --toast-muted: #6b675e;
-  --toast-border: #e5e1d8;
-  --toast-accent: #8e4934;
-  --toast-accent-fg: #fcfbf8;
-  --toast-danger: #bd3830;
-}
-
 html[data-reader-active-preset="sepia"] [data-sonner-toaster] {
   --toast-bg: #f8f1e2;
   --toast-fg: #3f3124;
@@ -45,16 +35,6 @@ html[data-reader-active-preset="green"] [data-sonner-toaster] {
   --toast-accent: #3d6349;
   --toast-accent-fg: #eef3e9;
   --toast-danger: #c23b33;
-}
-
-html[data-reader-active-preset="dark"] [data-sonner-toaster] {
-  --toast-bg: #1b1a18;
-  --toast-fg: #edeae3;
-  --toast-muted: #9b978d;
-  --toast-border: #2a2926;
-  --toast-accent: #e4a186;
-  --toast-accent-fg: #26140c;
-  --toast-danger: #f08078;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {

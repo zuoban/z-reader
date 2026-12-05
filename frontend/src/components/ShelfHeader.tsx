@@ -32,7 +32,7 @@ export function ShelfHeader({
 
   return (
     <header className="shelf-header sticky top-0 z-50 w-full border-b border-border pt-[env(safe-area-inset-top,0px)]">
-      <div className="app-container flex h-14 items-center justify-between gap-2 sm:gap-3 lg:h-16">
+      <div className="app-container flex h-14 items-center justify-between gap-2 sm:gap-3">
         <button
           type="button"
           onClick={handleScrollToTop}

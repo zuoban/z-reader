@@ -145,7 +145,7 @@ export function ReaderSheet({
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <Drawer.Title
-                    className="font-serif text-xl font-normal leading-tight sm:text-2xl"
+                    className="font-heading text-lg font-semibold leading-tight sm:text-xl"
                     style={{ color: surface.fg }}
                   >
                     {title}

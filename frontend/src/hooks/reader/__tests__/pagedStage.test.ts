@@ -58,6 +58,62 @@ it('keeps the last loaded PDF position when the next page fails and reports it a
   }
 });
 
+it('locates the closest of 1,000 mixed-height pages with logarithmic geometry reads', () => {
+  vi.useFakeTimers();
+  const container = document.createElement('div');
+  const template = manifest.sections[0];
+  const sections = Array.from({ length: 1_000 }, (_, index) => ({
+    ...template, index, width: 612, height: 600 + (index % 3) * 100,
+  }));
+  const stage = new PagedPDFStage(container, {
+    bookId: manifest.book_id,
+    manifest: { ...manifest, sections },
+    theme: { ...DEFAULT_READER_THEME, flow: 'scrolled' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    stage.goToPage(0);
+    const scroll = container.querySelector('.zr-pdf-scroll')!;
+    const slots = Array.from(container.querySelectorAll('[data-page-index]'));
+    let top = 0;
+    const centers = sections.map(({ height }) => {
+      const center = top + height / 2;
+      top += height + 16;
+      return center;
+    });
+    let reference = 0;
+    let reads = 0;
+    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 800));
+    slots.forEach((slot, index) => {
+      const height = sections[index].height;
+      vi.spyOn(slot, 'getBoundingClientRect').mockImplementation(() => {
+        reads += 1;
+        return new DOMRect(0, centers[index] - height / 2 - reference + 280, 612, height);
+      });
+    });
+
+    for (const [position, expected] of [
+      [centers[999] + 800, 999],
+      [(centers[750] + centers[751]) / 2, 750],
+      [centers[750] + (centers[751] - centers[750]) * 0.6, 751],
+      [centers[0] - 800, 0],
+    ]) {
+      reads = 0;
+      reference = position;
+      scroll.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(100);
+      expect(stage.pageIndex).toBe(expected);
+      expect(reads).toBeLessThanOrEqual(12);
+    }
+  } finally {
+    stage.destroy();
+    vi.useRealTimers();
+  }
+});
+
 it('keeps PDF page and span locators across text mode and falls back on a scan', async () => {
   const container = document.createElement('div');
   const pageText = {

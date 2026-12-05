@@ -6,7 +6,7 @@ const pageCount = 320;
 const missingQuery = 'z-reader benchmark phrase absent from all pages';
 const searchConcurrency = 4;
 
-function longPdf(variant: string): Buffer {
+function longPdf(variant: string, mixedPageHeights = false): Buffer {
   const catalog = 1;
   const pageTree = 2;
   const font = 3;
@@ -26,8 +26,9 @@ function longPdf(variant: string): Buffer {
       `(Page ${index + 1}, line ${line + 1}: first edition reference text.) Tj T*`,
     );
     const content = `BT\n/F1 12 Tf\n22 TL\n72 720 Td\n${lines.join('\n')}\nET\n`;
+    const height = mixedPageHeights ? 792 + (index % 3) * 80 : 792;
     objects.push(
-      `<< /Type /Page /Parent ${pageTree} 0 R /MediaBox [0 0 612 792] ` +
+      `<< /Type /Page /Parent ${pageTree} 0 R /MediaBox [0 0 612 ${height}] ` +
         `/Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${streamID} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}endstream`,
     );
@@ -93,6 +94,38 @@ async function startContentSearch(page: Page, bookID: string) {
   }, { bookID, query: missingQuery });
   expect(status).toBe(200);
 }
+
+test('restores a distant page after scrolling and zooming a mixed-height PDF', async ({
+  page, context,
+}) => {
+  const bookID = await uploadBook(context.request, 'mixed-height.pdf', 'application/pdf',
+    longPdf('mixed-height', true));
+  await page.addInitScript(() => {
+    localStorage.setItem('z-reader-theme', JSON.stringify({ flow: 'scrolled' }));
+  });
+  await page.goto(`/read/${bookID}`);
+  await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeInViewport();
+
+  const scrollToPage = (index: number) => page.locator('.zr-pdf-scroll').evaluate((scroll, i) => {
+    const viewport = scroll.getBoundingClientRect();
+    const slot = scroll.querySelector(`[data-page-index="${i}"]`)!.getBoundingClientRect();
+    scroll.scrollTop += slot.top + slot.height / 2 - (viewport.top + viewport.height * 0.35);
+  }, index);
+
+  await scrollToPage(160);
+  await expect(page.getByText('161 / 320', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '放大页面' }).click();
+  await scrollToPage(249);
+  await expect(page.getByText('250 / 320', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const response = await context.request.get(`/api/progress/${bookID}`);
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).cfi;
+  }, { timeout: 12_000 }).toMatch(/^zr:v1:page=249(?:&|$)/);
+
+  await page.reload();
+  await expect(page.locator('[data-page-index="249"] img[data-loaded="true"]')).toBeInViewport();
+});
 
 test('measures first PDF page and next-page latency during full-book search', async ({
   page, context,

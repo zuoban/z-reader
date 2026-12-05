@@ -643,15 +643,22 @@ export class PagedPDFStage {
       if (this.destroyed) return;
       const scrollRect = this.scrollEl.getBoundingClientRect();
       const midY = scrollRect.top + scrollRect.height * 0.35;
-      let bestIdx = this.currentPageIndex;
-      let bestDist = Infinity;
-      for (const [idx, slot] of this.pageSlots) {
-        const r = slot.getBoundingClientRect();
-        const dist = Math.abs(r.top + r.height / 2 - midY);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = idx;
-        }
+      // Scroll mode lays out one slot per page in order, even before its content loads.
+      const pageCenter = (index: number) => {
+        const rect = this.pageSlots.get(index)!.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      let low = 0;
+      let high = this.pageSlots.size - 1;
+      if (high < 0) return;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (pageCenter(mid) < midY) low = mid + 1;
+        else high = mid;
+      }
+      let bestIdx = low;
+      if (low > 0 && midY - pageCenter(low - 1) <= pageCenter(low) - midY) {
+        bestIdx = low - 1;
       }
       if (bestIdx !== this.currentPageIndex) {
         this.pageJump?.abort();

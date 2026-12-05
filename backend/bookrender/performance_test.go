@@ -35,6 +35,29 @@ func BenchmarkReaderTextMatching(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderRenderChapter(b *testing.B) {
+	for _, fixture := range []struct {
+		name, paragraph string
+	}{
+		{"Plain", `<p class="line">Chapter text with mixed scripts. 段落包含中文与表情 😀。</p>`},
+		{"InlineMarkup", `<p class="line">正文 <em>强调</em> <span>inline text</span><br/>` +
+			`<unknown>保留文字</unknown><a href="#start">跳转</a>。</p>`},
+	} {
+		b.Run(fixture.name, func(b *testing.B) {
+			raw := `<html><head><style>.line { text-indent: 2em; }</style></head>` +
+				`<body><h1 id="start">Chapter</h1>` + strings.Repeat(fixture.paragraph, 2_000) + `</body></html>`
+			opts := SanitizeOptions{ResolveHref: func(_, _ string) string { return "zr:v1:sec=0#start" }}
+			b.ReportAllocs()
+			for b.Loop() {
+				payload, err := SanitizeAndIndexChapter(0, raw, opts)
+				if err != nil || len(payload.Blocks) != 2_001 {
+					b.Fatalf("render chapter: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkReaderWarmSections(b *testing.B) {
 	const sectionCount = 32
 	engine := NewEngine(b.TempDir(), 64*1024*1024)

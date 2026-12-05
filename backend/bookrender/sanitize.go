@@ -1,7 +1,6 @@
 package bookrender
 
 import (
-	"bytes"
 	"iter"
 	"net/url"
 	"regexp"
@@ -149,18 +148,39 @@ var (
 
 func normalizeXHTMLSelfClosingTags(raw string) string {
 	raw = xmlDeclRe.ReplaceAllString(raw, "")
-	return selfClosingTagRe.ReplaceAllStringFunc(raw, func(match string) string {
-		sub := selfClosingTagRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return match
+	var out strings.Builder
+	written := 0
+	for start := 0; start < len(raw); {
+		closingOffset := strings.IndexByte(raw[start:], '>')
+		if closingOffset < 0 {
+			break
 		}
-		tag := strings.ToLower(sub[1])
-		if voidHTMLTags[tag] || allowedSVGTags[tag] {
-			return match
+		closing := start + closingOffset
+		slash := closing - 1
+		for slash >= start && strings.ContainsRune(" \t\n\f\r", rune(raw[slash])) {
+			slash--
 		}
-		attrs := sub[2]
-		return "<" + sub[1] + attrs + "></" + sub[1] + ">"
-	})
+		// The pattern cannot cross '>'. Only run it on spans with a self-closing suffix.
+		if slash >= start && raw[slash] == '/' {
+			if match := selfClosingTagRe.FindStringSubmatchIndex(raw[start : closing+1]); match != nil {
+				name := raw[start+match[2] : start+match[3]]
+				tag := strings.ToLower(name)
+				if !voidHTMLTags[tag] && !allowedSVGTags[tag] {
+					out.WriteString(raw[written:slash])
+					out.WriteString("></")
+					out.WriteString(name)
+					out.WriteByte('>')
+					written = closing + 1
+				}
+			}
+		}
+		start = closing + 1
+	}
+	if written == 0 {
+		return raw
+	}
+	out.WriteString(raw[written:])
+	return out.String()
 }
 
 // SanitizeAndIndexChapter cleans raw book HTML + stylesheets, rewrites resource/internal links,
@@ -190,9 +210,11 @@ func SanitizeAndIndexChapter(
 		body = doc
 	}
 
+	sanitizeChildren(body, false, opts)
 	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
-	for child := body.FirstChild; child != nil; child = child.NextSibling {
-		sanitizeInto(container, child, false, opts)
+	for child := body.FirstChild; child != nil; child = body.FirstChild {
+		body.RemoveChild(child)
+		container.AppendChild(child)
 	}
 
 	wrapMixedInlineRuns(container, true)
@@ -211,7 +233,7 @@ func SanitizeAndIndexChapter(
 	}
 
 	// Ensure even an image-only or empty section still produces clean HTML.
-	var out bytes.Buffer
+	var out strings.Builder
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
 		if err := html.Render(&out, child); err != nil {
 			return nil, err
@@ -304,46 +326,38 @@ func getAttr(node *html.Node, name string) string {
 	return ""
 }
 
-func sanitizeInto(parent, src *html.Node, inSVG bool, opts SanitizeOptions) {
-	switch src.Type {
-	case html.TextNode:
-		parent.AppendChild(&html.Node{
-			Type: html.TextNode,
-			Data: src.Data,
-		})
-	case html.ElementNode:
-		tag := strings.ToLower(src.Data)
-		if droppedTags[tag] {
-			return
-		}
-		if tag == "svg" {
-			inSVG = true
-		}
-		allowed := (inSVG && allowedSVGTags[tag]) || allowedHTMLTags[tag]
-		if !allowed {
-			// Unwrap unknown/container tags (e.g. mbp:frameset) while keeping inner content.
-			for c := src.FirstChild; c != nil; c = c.NextSibling {
-				sanitizeInto(parent, c, inSVG, opts)
+// sanitizeChildren edits the parser's private tree, keeping the original node order.
+func sanitizeChildren(parent *html.Node, inSVG bool, opts SanitizeOptions) {
+	for node := parent.FirstChild; node != nil; {
+		next := node.NextSibling
+		switch node.Type {
+		case html.TextNode:
+			// Parsed text contains no attributes or child nodes.
+		case html.ElementNode:
+			tag := strings.ToLower(node.Data)
+			if droppedTags[tag] {
+				parent.RemoveChild(node)
+				break
 			}
-			return
+			childInSVG := inSVG || tag == "svg"
+			if allowedHTMLTags[tag] || (childInSVG && allowedSVGTags[tag]) {
+				node.Data = tag
+				node.DataAtom = atom.Lookup([]byte(tag))
+				node.Attr = sanitizeAttributes(tag, node.Attr, childInSVG, opts)
+				sanitizeChildren(node, childInSVG, opts)
+				break
+			}
+			// Unwrap unknown tags only after sanitizing their descendants.
+			sanitizeChildren(node, childInSVG, opts)
+			for child := node.FirstChild; child != nil; child = node.FirstChild {
+				node.RemoveChild(child)
+				parent.InsertBefore(child, node)
+			}
+			parent.RemoveChild(node)
+		default:
+			parent.RemoveChild(node)
 		}
-
-		dst := &html.Node{
-			Type:      html.ElementNode,
-			Data:      tag,
-			DataAtom:  atom.Lookup([]byte(tag)),
-			Namespace: src.Namespace,
-		}
-		dst.Attr = sanitizeAttributes(tag, src.Attr, inSVG, opts)
-
-		for c := src.FirstChild; c != nil; c = c.NextSibling {
-			sanitizeInto(dst, c, inSVG, opts)
-		}
-		parent.AppendChild(dst)
-	case html.DocumentNode:
-		for c := src.FirstChild; c != nil; c = c.NextSibling {
-			sanitizeInto(parent, c, inSVG, opts)
-		}
+		node = next
 	}
 }
 
@@ -1199,6 +1213,12 @@ func collectIDs(node *html.Node, blockIdx int, anchors map[string]int) {
 }
 
 func extractNodeText(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	if child := node.FirstChild; child != nil && child == node.LastChild && child.Type == html.TextNode {
+		return child.Data
+	}
 	var b strings.Builder
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {

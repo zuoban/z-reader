@@ -208,7 +208,6 @@ export function ReaderToolbar({
     busy,
     dataBookmarked,
     className,
-    labelClassName = "flex items-center justify-center",
     onClick,
     children,
   }: {
@@ -222,7 +221,6 @@ export function ReaderToolbar({
     busy?: boolean;
     dataBookmarked?: boolean;
     className?: string;
-    labelClassName?: string;
     onClick: () => void;
     children: ReactNode;
   }) {
@@ -240,7 +238,7 @@ export function ReaderToolbar({
         aria-busy={busy || undefined}
         data-bookmarked={dataBookmarked ? "true" : undefined}
         className={cn(chromeBtnClass, className)}
-        classNames={{ label: labelClassName }}
+        classNames={{ label: "flex items-center justify-center" }}
         onClick={(event) => {
           if (hasPopup) event.currentTarget.focus({ preventScroll: true });
           onClick();
@@ -331,15 +329,9 @@ export function ReaderToolbar({
             ariaLabel: "目录",
             expanded: tocOpen,
             hasPopup: "dialog",
-            className: "reader-toolbar-toc lg:w-auto lg:px-2",
-            labelClassName: "flex items-center justify-center gap-1.5",
+            className: "reader-toolbar-toc",
             onClick: () => onTocOpenChange(!tocOpen),
-            children: (
-              <>
-                <List className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                <span aria-hidden="true" className="hidden lg:inline">目录</span>
-              </>
-            ),
+            children: <List className="size-4" strokeWidth={1.5} aria-hidden="true" />,
           })}
           <div
             data-reader-toolbar-actions="desktop"
@@ -397,15 +389,8 @@ export function ReaderToolbar({
               ariaLabel: "设置",
               expanded: themeSettingsOpen,
               hasPopup: "dialog",
-              className: "reader-chrome-btn-expanded",
-              labelClassName: "flex items-center justify-center gap-2",
               onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
-              children: (
-                <>
-                  <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                  <span aria-hidden="true">设置</span>
-                </>
-              ),
+              children: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
             })}
           </div>
           <div>

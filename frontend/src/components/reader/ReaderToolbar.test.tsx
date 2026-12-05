@@ -46,7 +46,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(desktopActions as HTMLElement);
     const add = desktop.getByText('添加');
     const readAloud = desktop.getByText('朗读');
-    const settings = desktop.getByText('设置');
+    const settings = desktop.getByRole('button', { name: '设置' });
 
     expect(add.compareDocumentPosition(readAloud)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(readAloud.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -85,7 +85,7 @@ describe('ReaderToolbar', () => {
     await waitFor(() => expect(moreButton).toHaveFocus());
   });
 
-  it('blends the header into the paper background and labels desktop settings', () => {
+  it('blends the header into the paper background and renders icon-only toolbar buttons', () => {
     const props = {
       ...baseToolbarProps,
       bookTitle: '中国近代史',
@@ -103,7 +103,8 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    expect(desktop.getByRole('button', { name: '设置' })).toHaveTextContent('设置');
+    expect(desktop.getByRole('button', { name: '设置' })).toHaveTextContent(/^$/);
+    expect(screen.getByRole('button', { name: '目录' })).toHaveTextContent(/^$/);
     expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
 

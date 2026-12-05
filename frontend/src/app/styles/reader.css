@@ -19,11 +19,6 @@
     }
   }
 
-  .reader-chrome-btn-expanded {
-    @apply w-auto gap-1.5 px-2 tabular-nums;
-    --button-padding-x: 0.5rem;
-  }
-
   .reader-chrome-btn:disabled {
     @apply cursor-not-allowed opacity-45;
   }

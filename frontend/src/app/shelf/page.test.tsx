@@ -223,7 +223,6 @@ describe('ShelfPage', () => {
     const { rerender } = render(<ShelfPage />);
     const main = screen.getByRole('main', { name: '书库' });
     expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: '阅读状态' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '更多书库操作' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
 
@@ -441,51 +440,6 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
-  it('filters visible books by reading status and resets via clear filters', () => {
-    const unreadBook: Book = { ...sampleBook, id: 'book-2', title: '未读之书' };
-    const finishedBook: Book = { ...sampleBook, id: 'book-3', title: '已完结之书' };
-    mockShelfData = {
-      ...mockShelfData,
-      books: [sampleBook, unreadBook, finishedBook],
-      filteredBooks: [sampleBook, unreadBook, finishedBook],
-      bookCounts: { all: 3, uncategorized: 0, 文学: 3 },
-      progressByBookId: {
-        'book-1': 42,
-        'book-2': 0,
-        'book-3': 100,
-      },
-    };
-
-    render(<ShelfPage />);
-
-    const status = screen.getByRole('combobox', { name: '阅读状态' });
-    expect(status).toHaveDisplayValue('全部状态');
-    expect(within(status).getByRole('option', { name: '在读 1' })).toBeInTheDocument();
-    expect(within(status).getByRole('option', { name: '未读 1' })).toBeInTheDocument();
-    expect(within(status).getByRole('option', { name: '已读完 1' })).toBeInTheDocument();
-
-    fireEvent.change(status, { target: { value: 'reading' } });
-    expect(status).toHaveDisplayValue('在读 1');
-    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-3')).not.toBeInTheDocument();
-
-    const clearBtn = screen.getByRole('button', { name: '清除筛选' });
-    expect(clearBtn).toBeInTheDocument();
-
-    fireEvent.change(status, { target: { value: 'finished' } });
-    expect(status).toHaveDisplayValue('已读完 1');
-    expect(screen.queryByTestId('mock-book-card-book-1')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(status).toHaveDisplayValue('全部状态');
-    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-2')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
-  });
-
   it('resumes the most recently read unfinished book, independent of shelf order', () => {
     const olderBook = {
       ...sampleBook,
@@ -551,20 +505,16 @@ describe('ShelfPage', () => {
     expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
   });
 
-  it('combines search query, category, and reading status in the filtered bar summary', () => {
+  it('combines search query and category in the filtered bar summary', () => {
     mockShelfData = {
       ...mockShelfData,
       searchQuery: '百年',
       selectedCategoryId: '文学',
-      progressByBookId: { 'book-1': 35 },
     };
 
     render(<ShelfPage />);
 
-    fireEvent.change(screen.getByRole('combobox', { name: '阅读状态' }), {
-      target: { value: 'reading' },
-    });
-    expect(screen.getByText('搜索「百年」 · 文学 · 在读')).toBeInTheDocument();
+    expect(screen.getByText('搜索「百年」 · 文学')).toBeInTheDocument();
   });
 
   it('switches view via the shelf actions menu and persists it across remounts', () => {

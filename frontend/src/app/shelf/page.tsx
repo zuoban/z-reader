@@ -29,7 +29,6 @@ import { ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
   SUPPORTED_FORMATS_ACCEPT,
   UNCATEGORIZED_FILTER_ID,
-  type ShelfReadingStatus,
 } from '@/components/shelf/constants';
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
@@ -113,7 +112,6 @@ export default function ShelfPage() {
     getShelfViewModeSnapshot,
     getServerShelfViewModeSnapshot
   );
-  const [readingStatus, setReadingStatus] = useState<ShelfReadingStatus>('all');
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [isRetryingAuth, setIsRetryingAuth] = useState(false);
 
@@ -162,33 +160,6 @@ export default function ShelfPage() {
     bookCounts.all === 0 &&
     selectedCategoryId === null &&
     !hasSearchQuery;
-  const readingCounts = useMemo(() => {
-    let reading = 0;
-    let unread = 0;
-    let finished = 0;
-    for (const book of filteredBooks) {
-      const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-      if (pct >= 100) {
-        finished += 1;
-      } else if (pct > 0) {
-        reading += 1;
-      } else {
-        unread += 1;
-      }
-    }
-    return { reading, unread, finished };
-  }, [filteredBooks, progressByBookId]);
-
-  const visibleBooks = useMemo(() => {
-    if (readingStatus === 'all') return filteredBooks;
-    return filteredBooks.filter((book) => {
-      const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-      if (readingStatus === 'finished') return pct >= 100;
-      if (readingStatus === 'reading') return pct > 0 && pct < 100;
-      return pct <= 0;
-    });
-  }, [filteredBooks, progressByBookId, readingStatus]);
-
   const trimmedSearchQuery = searchQuery.trim();
   const categoryResultsLabel =
     selectedCategoryId === UNCATEGORIZED_FILTER_ID
@@ -196,21 +167,12 @@ export default function ShelfPage() {
         ? '未分类'
         : '未分类书籍'
       : selectedCategoryId;
-  const statusResultsLabel =
-    readingStatus === 'reading'
-      ? '在读'
-      : readingStatus === 'unread'
-        ? '未读'
-        : readingStatus === 'finished'
-          ? '已读完'
-          : null;
   const resultParts = [
     hasSearchQuery ? `搜索「${trimmedSearchQuery}」` : null,
     categoryResultsLabel,
-    statusResultsLabel,
   ].filter((part): part is string => Boolean(part));
   const resultsLabel = resultParts.length > 0 ? resultParts.join(' · ') : '全部书籍';
-  const isFiltered = Boolean(hasSearchQuery || selectedCategoryId !== null || readingStatus !== 'all');
+  const isFiltered = hasSearchQuery || selectedCategoryId !== null;
   const uploadStatusLabel = uploadProgress
     ? `上传 ${uploadProgress.current}/${uploadProgress.total}`
     : isUploading
@@ -228,7 +190,7 @@ export default function ShelfPage() {
     }
   }, [isLoading, isAuthenticated, isOffline, router]);
 
-  const filteredBookIds = useMemo(() => visibleBooks.map((book) => book.id), [visibleBooks]);
+  const filteredBookIds = useMemo(() => filteredBooks.map((book) => book.id), [filteredBooks]);
 
   const {
     selectionMode,
@@ -253,7 +215,7 @@ export default function ShelfPage() {
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
   const showBatchBar =
-    showCategoryFilters && selectionMode && !isSearching && visibleBooks.length > 0;
+    showCategoryFilters && selectionMode && !isSearching && filteredBooks.length > 0;
 
   const canDropBookFiles =
     !isOffline &&
@@ -369,15 +331,10 @@ export default function ShelfPage() {
     clearSelectionWhenFiltering();
   }
 
-  function changeReadingStatus(nextStatus: ShelfReadingStatus) {
-    setReadingStatus(nextStatus);
-    clearSelectionWhenFiltering();
-  }
-
   function clearShelfFilters() {
-    changeSearchQuery('');
-    changeSelectedCategory(null);
-    setReadingStatus('all');
+    setSearchQuery('');
+    setSelectedCategoryId(null);
+    clearSelectionWhenFiltering();
   }
 
   async function saveManagedCategory(category: string, nextCategory: string | null) {
@@ -503,9 +460,6 @@ export default function ShelfPage() {
               bookCounts={bookCounts}
               selectedCategoryId={selectedCategoryId}
               onSelectCategory={changeSelectedCategory}
-              readingStatus={readingStatus}
-              onSelectReadingStatus={changeReadingStatus}
-              readingCounts={readingCounts}
               selectionMode={selectionMode}
               isBatchBusy={isBatchBusy}
               viewMode={viewMode}
@@ -516,7 +470,7 @@ export default function ShelfPage() {
 
             <ShelfBookGrid
               books={books}
-              filteredBooks={visibleBooks}
+              filteredBooks={filteredBooks}
               totalBookCount={bookCounts.all}
               selectedCategoryId={selectedCategoryId}
               searchQuery={searchQuery}
@@ -541,7 +495,7 @@ export default function ShelfPage() {
             {showBatchBar && (
               <ShelfBatchBar
                 selectedCount={selectedCount}
-                totalVisibleCount={visibleBooks.length}
+                totalVisibleCount={filteredBooks.length}
                 allVisibleSelected={allVisibleSelected}
                 hasMoreBooks={hasMoreBooks}
                 isBatchBusy={isBatchBusy}

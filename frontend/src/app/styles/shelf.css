@@ -86,29 +86,29 @@
     background: color-mix(in srgb, var(--shelf-app-bg) 92%, transparent);
   }
 
-  .shelf-browse-control {
+  .shelf-organize-trigger {
     @apply h-11 cursor-pointer rounded-lg sm:h-9;
     color: var(--subtle-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  .shelf-browse-control:enabled:hover,
-  .shelf-browse-control[data-expanded] {
+  .shelf-organize-trigger:enabled:hover,
+  .shelf-organize-trigger[data-expanded] {
     background: var(--secondary);
   }
 
-  .shelf-browse-control[data-filtered='true'] {
+  .shelf-organize-trigger[data-selection-mode='true'] {
     background: var(--accent);
     color: var(--accent-foreground);
   }
 
-  .shelf-browse-control:focus-visible {
+  .shelf-organize-trigger:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
-  .shelf-browse-control:disabled {
+  .shelf-organize-trigger:disabled {
     @apply cursor-not-allowed opacity-50;
   }
 

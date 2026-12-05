@@ -236,10 +236,6 @@
     }
   }
 
-  .shelf-search::-webkit-search-cancel-button {
-    appearance: none;
-  }
-
   .category-input {
     background: var(--card);
     border-color: var(--border);

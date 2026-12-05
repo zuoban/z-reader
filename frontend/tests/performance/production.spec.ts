@@ -285,7 +285,7 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
   expect(shelfMs).toBeLessThan(budgets.shelfContentMs);
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(async () => (await metrics(page)).lcp).toBeGreaterThan(0);
-  await page.getByRole('button', { name: '书籍排序方式' }).click();
+  await page.getByRole('button', { name: '更多书库操作' }).click();
   await page.keyboard.press('Escape');
   const shelf = await metrics(page);
   expect(shelf.lcp).toBeLessThan(budgets.shelfContentMs);

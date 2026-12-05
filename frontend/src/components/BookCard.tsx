@@ -6,7 +6,6 @@ import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
-import { HighlightedText } from '@/components/HighlightedText';
 import { cn } from '@/lib/utils';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
@@ -29,7 +28,6 @@ interface BookCardProps {
   isDeleting: boolean;
   formatSize: (bytes: number) => string;
   progressPercentage?: number | null;
-  searchQuery?: string;
   selectionMode?: boolean;
   selected?: boolean;
   onSelectionToggle?: (bookId: string) => void;
@@ -165,7 +163,6 @@ export const BookCard = memo(function BookCard({
   isDeleting,
   formatSize,
   progressPercentage = null,
-  searchQuery,
   selectionMode = false,
   selected = false,
   onSelectionToggle,
@@ -249,22 +246,6 @@ export const BookCard = memo(function BookCard({
   const cardAriaLabel = selectionMode
     ? `${selected ? '取消选择' : '选择'}《${titleLabel}》`
     : `阅读《${titleLabel}》`;
-
-  const highlightedTitle = (
-    <HighlightedText
-      text={titleLabel}
-      query={searchQuery}
-      markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
-    />
-  );
-
-  const highlightedAuthor = (
-    <HighlightedText
-      text={authorLabel}
-      query={searchQuery}
-      markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
-    />
-  );
 
   const dropdownMenu = !selectionMode && (
     <BookCardDropdown
@@ -352,7 +333,7 @@ export const BookCard = memo(function BookCard({
                   className="truncate font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
                   title={titleLabel}
                 >
-                  {highlightedTitle}
+                  {titleLabel}
                 </h2>
                 {book.processing_state === 'pending' && (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
@@ -372,7 +353,7 @@ export const BookCard = memo(function BookCard({
                 )}
                 title={authorLabel}
               >
-                {highlightedAuthor}
+                {authorLabel}
               </p>
             </div>
 
@@ -523,7 +504,7 @@ export const BookCard = memo(function BookCard({
                   className="line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-base"
                   title={titleLabel}
                 >
-                  {highlightedTitle}
+                  {titleLabel}
                 </h2>
                 <p
                   className={cn(
@@ -532,7 +513,7 @@ export const BookCard = memo(function BookCard({
                   )}
                   title={authorLabel}
                 >
-                  {highlightedAuthor}
+                  {authorLabel}
                 </p>
               </div>
 

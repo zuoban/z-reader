@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { Button } from '@mantine/core';
-import { AlertCircle, Search, X } from 'lucide-react';
+import { BookOpen, X } from 'lucide-react';
 import { LoadingSpinner } from '@/components/AppShell';
 import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
@@ -14,18 +14,12 @@ export interface ShelfBookGridProps {
   filteredBooks: Book[];
   totalBookCount: number;
   selectedCategoryId: string | null;
-  searchQuery: string;
-  sortBy: string;
   resultsLabel: string;
   isFiltered: boolean;
-  hasSearchQuery: boolean;
   isLoadingBooks: boolean;
-  isSearching: boolean;
-  searchError: string | null;
   hasMoreBooks: boolean;
   isLoadingMoreBooks: boolean;
   viewMode?: 'grid' | 'list';
-  onRetrySearch: () => void;
   onClearFilters: () => void;
   onLoadMore: () => void | Promise<void>;
   onEndReached: () => void;
@@ -38,18 +32,12 @@ export function ShelfBookGrid({
   filteredBooks,
   totalBookCount,
   selectedCategoryId,
-  searchQuery,
-  sortBy,
   resultsLabel,
   isFiltered,
-  hasSearchQuery,
   isLoadingBooks,
-  isSearching,
-  searchError,
   hasMoreBooks,
   isLoadingMoreBooks,
   viewMode = 'grid',
-  onRetrySearch,
   onClearFilters,
   onLoadMore,
   onEndReached,
@@ -60,7 +48,7 @@ export function ShelfBookGrid({
     <VirtualBookGrid
       items={filteredBooks}
       layout={viewMode}
-      resetKey={`${selectedCategoryId ?? 'all'}:${searchQuery}:${sortBy}:${resultsLabel}`}
+      resetKey={`category:${selectedCategoryId ?? ''}`}
       canLoadMore={hasMoreBooks}
       isLoadingMore={isLoadingMoreBooks}
       onEndReached={onEndReached}
@@ -76,65 +64,33 @@ export function ShelfBookGrid({
           <p className="min-w-0 truncate text-subtle-foreground" title={resultsLabel}>
             {resultsLabel}
           </p>
-          {!searchError && (
-            <div className="flex shrink-0 items-center gap-2">
-              <p className="text-xs tabular-nums text-muted-foreground" role="status">
-                {isSearching
-                  ? '正在搜索…'
-                  : `${hasMoreBooks ? '已显示 ' : '共 '}${filteredBooks.length} 本`}
-              </p>
-              {!isSearching && filteredBooks.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onClearFilters}
-                  className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8"
-                >
-                  <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                  <span>清除筛选</span>
-                </button>
-              )}
-            </div>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            <p className="text-xs tabular-nums text-muted-foreground" role="status">
+              {`${hasMoreBooks ? '已显示 ' : '共 '}${filteredBooks.length} 本`}
+            </p>
+            {filteredBooks.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8"
+              >
+                <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                <span>清除筛选</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {isLoadingBooks || isSearching ? (
+      {isLoadingBooks ? (
         <div>
           <BookCardSkeletonGrid count={6} viewMode={viewMode} />
         </div>
-      ) : searchError ? (
-        <EmptyState
-          icon={AlertCircle}
-          tone="error"
-          title="搜索书籍失败"
-          description="请稍后重试，或重置当前筛选。"
-          detail={`错误信息：${searchError}`}
-          action={
-            <>
-              <Button
-                type="button"
-                variant="filled"
-                className="min-h-11 cursor-pointer rounded-lg"
-                onClick={onRetrySearch}
-              >
-                重试搜索
-              </Button>
-              <Button
-                type="button"
-                variant="default"
-                className="min-h-11 cursor-pointer rounded-lg"
-                onClick={onClearFilters}
-              >
-                重置所有筛选
-              </Button>
-            </>
-          }
-        />
       ) : filteredBooks.length === 0 ? (
         <EmptyState
-          icon={Search}
+          icon={BookOpen}
           title="未找到相关书籍"
-          description={hasSearchQuery ? '换个关键词试试，或重置当前筛选。' : '当前筛选条件下没有书籍。'}
+          description="当前筛选条件下没有书籍。"
           action={
             <Button
               type="button"
@@ -202,8 +158,6 @@ export function ShelfBookGrid({
       {!hasMoreBooks &&
         !isLoadingMoreBooks &&
         !isLoadingBooks &&
-        !isSearching &&
-        !searchError &&
         !isFiltered &&
         filteredBooks.length >= 4 && (
           <div

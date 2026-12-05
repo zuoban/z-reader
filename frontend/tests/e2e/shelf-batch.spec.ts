@@ -96,40 +96,28 @@ test.describe('shelf batch operations', () => {
     await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeVisible();
   });
 
-  test('categorizes and deletes a search result outside the loaded shelf page', async ({ page }) => {
+  test('categorizes and deletes a category result outside the loaded shelf page', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockAuthVerified(page);
     const mock = await mockMutableShelfApis(page);
     await page.route('**/api/books?*', async (route) => {
+      if (new URL(route.request().url()).searchParams.has('category')) {
+        await route.fallback();
+        return;
+      }
       await route.fulfill({ json: { books: mock.books.filter((book) => book.id !== 'book-1') } });
     });
 
     await gotoStable(page, '/shelf');
     await expect(page.getByRole('button', { name: '阅读《三体》' })).toBeVisible();
-    const searchOnlyBook = page.getByRole('button', { name: '阅读《红楼梦》' });
-    await expect(searchOnlyBook).toHaveCount(0);
+    const remoteBook = page.getByRole('button', { name: '阅读《红楼梦》' });
+    await expect(remoteBook).toHaveCount(0);
 
-    const searchBox = page.getByRole('searchbox', { name: '搜索书库' });
-    await searchBox.fill('三体');
-    await expect(page.getByText('共 1 本', { exact: true })).toBeVisible();
+    const categories = page.getByRole('group', { name: '书籍分类筛选' });
+    await categories.getByRole('button', { name: '古典', exact: true }).click();
+    await expect(remoteBook).toBeVisible();
     await page.getByRole('button', { name: '更多书库操作' }).click();
     await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
-    const batchToolbar = page.getByRole('region', { name: '书籍批量操作' });
-    await expect(batchToolbar).toBeVisible();
-
-    let releaseSearch!: () => void;
-    const pendingSearch = new Promise<void>((resolve) => { releaseSearch = resolve; });
-    await page.route('**/api/books/search?*', async (route) => {
-      await pendingSearch;
-      await route.fallback();
-    });
-    await searchBox.fill('红楼梦');
-    try {
-      await expect(page.getByText('正在搜索…')).toBeVisible();
-      await expect(batchToolbar).toBeHidden();
-    } finally {
-      releaseSearch();
-    }
 
     const selectBook = page.getByRole('button', { name: '选择《红楼梦》' });
     await selectBook.click();
@@ -141,18 +129,19 @@ test.describe('shelf batch operations', () => {
     await categoryDialog.getByRole('button', { name: /科幻/ }).click();
     await categoryDialog.getByRole('button', { name: '保存' }).click();
     await expect.poll(() => mock.categoryCalls).toEqual([{ ids: ['book-1'], category: '科幻' }]);
-    await expect(searchOnlyBook).toBeVisible();
+    await categories.getByRole('button', { name: '科幻', exact: true }).click();
+    await expect(remoteBook).toBeVisible();
 
     await page.getByRole('button', { name: '更多书库操作' }).click();
     await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
-    await page.getByRole('button', { name: '全选', exact: true }).click();
+    await selectBook.click();
     await expect(selectedCount).toContainText('1 本');
     await page.getByRole('button', { name: '批量删除', exact: true }).click();
     const deleteDialog = page.getByRole('alertdialog', { name: '删除所选图书' });
     await expect(deleteDialog.getByText(/确定删除选中的 1 本图书/)).toBeVisible();
     await deleteDialog.getByRole('button', { name: '确认删除' }).click();
     await expect.poll(() => mock.deleteCalls).toEqual([['book-1']]);
-    await expect(searchOnlyBook).toHaveCount(0);
+    await expect(remoteBook).toHaveCount(0);
   });
 
   test('selects all loaded books and batch-deletes them', async ({ page }) => {
@@ -294,7 +283,7 @@ test.describe('shelf batch operations', () => {
     });
   }
 
-  test('edits book metadata, uploads a custom cover, and focuses search with /', async ({
+  test('edits book metadata, uploads a custom cover', async ({
     page,
   }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
@@ -305,12 +294,6 @@ test.describe('shelf batch operations', () => {
     await expect(page.getByRole('button', { name: '阅读《夜航西飞》' })).toBeVisible({
       timeout: 15_000,
     });
-
-    // Press / to focus the shelf search input
-    await page.keyboard.press('/');
-    const searchBox = page.getByRole('searchbox', { name: '搜索书库' });
-    await expect(searchBox).toBeFocused();
-    await searchBox.blur();
 
     // Open metadata dialog via card menu and update title + upload custom PNG cover
     await page.getByRole('button', { name: '更多操作：《夜航西飞》' }).click();

@@ -35,12 +35,9 @@ const createShelfDataState = () => ({
   progressByBookId: {} as Record<string, number>,
   categories: ['文学'],
   isLoadingBooks: false,
-  isSearching: false,
   isLoadingMoreBooks: false,
   hasMoreBooks: false,
   loadError: null as string | null,
-  searchError: null as string | null,
-  retrySearch: vi.fn(),
   selectedCategoryId: null as string | null,
   setSelectedCategoryId: vi.fn(),
   isUploading: false,
@@ -63,12 +60,8 @@ const createShelfDataState = () => ({
     failedCount: 0,
     updatedIds: ['book-1'],
   }),
-  searchQuery: '',
-  setSearchQuery: vi.fn(),
   uploadFiles: mockUploadFiles,
   formatFileSize: (size: number) => `${Math.round(size / 1024)} KB`,
-  sortBy: 'recent' as const,
-  setSortBy: vi.fn(),
 });
 
 let mockShelfData = createShelfDataState();
@@ -254,25 +247,6 @@ describe('ShelfPage', () => {
     expect(mockUploadFiles).not.toHaveBeenCalled();
   });
 
-  it('ignores Escape during IME composition in shelf search and clears only when not composing', () => {
-    mockShelfData = { ...mockShelfData, searchQuery: '百年' };
-    render(<ShelfPage />);
-
-    const searchInput = screen.getByRole('searchbox', { name: '搜索书库' });
-
-    const composingEscape = new KeyboardEvent('keydown', {
-      key: 'Escape',
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(composingEscape, 'isComposing', { value: true });
-    fireEvent(searchInput, composingEscape);
-    expect(mockShelfData.setSearchQuery).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(searchInput, { key: 'Escape' });
-    expect(mockShelfData.setSearchQuery).toHaveBeenCalledWith('');
-  });
-
   it('keeps batch selection active when Escape dismisses an open shelf menu first', () => {
     render(<ShelfPage />);
 
@@ -281,8 +255,8 @@ describe('ShelfPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
 
-    // Open sort dropdown while in selection mode
-    fireEvent.click(screen.getByRole('button', { name: '书籍排序方式' }));
+    // Open the shelf actions menu while in selection mode
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     expect(screen.getByRole('menu')).toBeVisible();
 
     // First Escape closes the dropdown without exiting selection mode
@@ -291,13 +265,13 @@ describe('ShelfPage', () => {
 
     // Second Escape (when no menu is open) exits selection mode
     if (screen.queryByRole('menu')) {
-      fireEvent.click(screen.getByRole('button', { name: '书籍排序方式' }));
+      fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     }
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: '书籍批量操作' })).not.toBeInTheDocument();
   });
 
-  it('reserves search, sort, and category bar space while books are loading to avoid CLS', () => {
+  it('reserves category bar space while books are loading to avoid CLS', () => {
     mockShelfData = {
       ...mockShelfData,
       books: [],
@@ -306,15 +280,15 @@ describe('ShelfPage', () => {
     };
     const { rerender } = render(<ShelfPage />);
 
-    expect(screen.getByTestId('shelf-controls-skeleton')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByTestId('shelf-category-skeleton')).toHaveAttribute('aria-hidden', 'true');
 
     mockShelfData = createShelfDataState();
     rerender(<ShelfPage />);
 
-    expect(screen.queryByTestId('shelf-controls-skeleton')).not.toBeInTheDocument();
     expect(screen.queryByTestId('shelf-category-skeleton')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: '搜索书库' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '书籍分类筛选' })).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '书籍排序方式' })).not.toBeInTheDocument();
   });
 
   it('passes referentially stable callbacks to BookCard across selection toggles', () => {
@@ -508,16 +482,15 @@ describe('ShelfPage', () => {
     expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
   });
 
-  it('combines search query and category in the filtered bar summary', () => {
+  it('shows the selected category in the filtered bar summary', () => {
     mockShelfData = {
       ...mockShelfData,
-      searchQuery: '百年',
       selectedCategoryId: '文学',
     };
 
     render(<ShelfPage />);
 
-    expect(screen.getByText('搜索「百年」 · 文学')).toBeInTheDocument();
+    expect(screen.getByText('文学', { selector: 'p' })).toBeInTheDocument();
   });
 
   it('switches view via the shelf actions menu and persists it across remounts', () => {

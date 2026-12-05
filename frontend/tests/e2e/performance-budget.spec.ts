@@ -143,12 +143,12 @@ test.describe('frontend performance budgets', () => {
     const vitals = await readVitals(page);
     const lcpMax = budget.webVitals.shelf.lcpMsMax * DEV_LCP_MULTIPLIER;
 
-    // Proxy for INP: open the sort control and measure click-to-frame latency.
-    const sortTrigger = page.getByRole('button', { name: '书籍排序方式' });
+    // Proxy for INP: open the shelf actions menu and measure click-to-frame latency.
+    const actionsTrigger = page.getByRole('button', { name: '更多书库操作' });
     let inpMs = 0;
-    if (await sortTrigger.isVisible().catch(() => false)) {
+    if (await actionsTrigger.isVisible().catch(() => false)) {
       inpMs = await measureClickLatency(page, async () => {
-        await sortTrigger.click();
+        await actionsTrigger.click();
       });
     }
 

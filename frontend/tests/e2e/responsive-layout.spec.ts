@@ -24,8 +24,6 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(0);
       const uploadBox = (await upload.boundingBox())!;
       expect(uploadBox.height).toBeGreaterThanOrEqual(44);
-      const search = page.getByRole('searchbox', { name: '搜索书库' });
-      const sort = page.getByRole('button', { name: '书籍排序方式' });
       const resume = page.getByRole('button', { name: '续读：红楼梦（43%）', exact: true });
       await expect(resume).toBeInViewport({ ratio: 1 });
       expect(uploadBox.y + uploadBox.height).toBeLessThan((await resume.boundingBox())!.y);
@@ -33,11 +31,6 @@ test.describe('responsive reading and shelf controls', () => {
       const firstCover = page.locator('.shelf-book-cover').first();
       await expect(firstCover).toBeInViewport({ ratio: 1 });
       expect((await firstCover.boundingBox())!.y).toBeLessThan(305);
-      await expect(search).toHaveCSS('font-size', '16px');
-      const searchBox = await search.boundingBox();
-      const sortBox = await sort.boundingBox();
-      expect(searchBox!.y).toBe(sortBox!.y);
-      expect(searchBox!.x + searchBox!.width).toBeLessThan(sortBox!.x);
       const category = page.getByRole('group', { name: '书籍分类筛选' });
       await expect(page.getByRole('combobox', { name: '阅读状态' })).toHaveCount(0);
       const organize = page.getByRole('button', { name: '更多书库操作' });
@@ -78,7 +71,7 @@ test.describe('responsive reading and shelf controls', () => {
         expect(fits).toBe(true);
       }
 
-      await page.setViewportSize({ width, height: 600 });
+      await page.setViewportSize({ width, height: 500 });
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       const scrollToTop = page.getByRole('button', { name: '回到顶部', exact: true });
       await expect(scrollToTop).toBeInViewport({ ratio: 1 });
@@ -242,13 +235,7 @@ test.describe('responsive reading and shelf controls', () => {
     expect(heading.y + heading.height).toBeLessThan(resume.y);
     const upload = (await page.getByRole('button', { name: '上传书籍', exact: true }).boundingBox())!;
     expect(heading.x + heading.width).toBeLessThan(upload.x);
-    const search = (await page.getByRole('searchbox', { name: '搜索书库' }).boundingBox())!;
-    const sort = (await page.getByRole('button', { name: '书籍排序方式' }).boundingBox())!;
-    expect(upload.y + upload.height).toBeLessThan(search.y);
-    expect(sort.x + sort.width).toBeLessThan(resume.x);
-    expect(search.y).toBe(resume.y);
-    expect(search.height).toBe(resume.height);
-    expect(sort.x - search.x - search.width).toBeLessThanOrEqual(12);
+    expect(upload.y + upload.height).toBeLessThan(resume.y);
     await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toHaveCount(1);
     const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });
     await expect(read.getByText('曹雪芹', { exact: true })).toBeVisible();

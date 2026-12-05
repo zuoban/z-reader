@@ -6,58 +6,14 @@ import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { api } from '@/lib/api';
 import type { Book, BookLibrarySummary } from '@/lib/api';
 
-const STORAGE_KEY = 'z-reader-shelf-sort';
 const BOOK_PAGE_SIZE = 50;
-const SEARCH_DEBOUNCE_MS = 250;
 const MAX_CONCURRENT_UPLOADS = 3;
 const BOOK_PROCESSING_POLL_MS = 1500;
 
-export type SortOption = 'recent_read' | 'title' | 'recent_added' | 'author';
 export interface UploadProgress {
   current: number;
   total: number;
 }
-
-const VALID_SORT_OPTIONS: SortOption[] = ['recent_read', 'title', 'recent_added', 'author'];
-
-function readShelfSort(): SortOption {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (typeof parsed === 'string' && VALID_SORT_OPTIONS.includes(parsed as SortOption)) {
-        return parsed as SortOption;
-      }
-      if (
-        typeof parsed === 'object' &&
-        parsed !== null &&
-        'sortBy' in parsed &&
-        typeof parsed.sortBy === 'string' &&
-        VALID_SORT_OPTIONS.includes(parsed.sortBy as SortOption)
-      ) {
-        return parsed.sortBy as SortOption;
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return 'recent_read';
-}
-
-function writeShelfSort(sortBy: SortOption) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sortBy));
-  } catch {
-    // ignore
-  }
-}
-
-export const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: 'recent_read', label: '最近阅读' },
-  { value: 'title', label: '书名' },
-  { value: 'recent_added', label: '最近添加' },
-  { value: 'author', label: '作者' },
-];
 
 function deriveCategories(items: Book[]): string[] {
   return Array.from(
@@ -90,28 +46,15 @@ export function useShelfData(isAuthenticated: boolean) {
   const [isDeletingMany, setIsDeletingMany] = useState(false);
   const [isUpdatingManyCategories, setIsUpdatingManyCategories] = useState(false);
   const [isReparsingMany, setIsReparsingMany] = useState(false);
-  const [sortBy, setSortByState] = useState<SortOption>(readShelfSort);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<Book[] | null>(null);
-  const [searchNextCursor, setSearchNextCursor] = useState<string | undefined>();
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searchRetryRevision, setSearchRetryRevision] = useState(0);
   const [queryRevision, setQueryRevision] = useState(0);
   const loadGenerationRef = useRef(0);
   const loadingMoreRef = useRef(false);
-  const searchGenerationRef = useRef(0);
   const summaryGenerationRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const moreAbortRef = useRef<AbortController | null>(null);
   const categoryOptions = useMemo(() => selectedCategoryId === UNCATEGORIZED_FILTER_ID
     ? { uncategorized: true }
     : selectedCategoryId ? { category: selectedCategoryId } : {}, [selectedCategoryId]);
-
-  const setSortBy = useCallback((option: SortOption) => {
-    setSortByState(option);
-    writeShelfSort(option);
-  }, []);
 
   const loadLibrarySummary = useCallback(async () => {
     const generation = ++summaryGenerationRef.current;
@@ -143,11 +86,6 @@ export function useShelfData(isAuthenticated: boolean) {
     },
     [],
   );
-
-  const updateBookLists = useCallback((transform: (items: Book[]) => Book[]) => {
-    setBooks(transform);
-    setSearchResults((prev) => (prev === null ? null : transform(prev)));
-  }, []);
 
   const omitProgressIds = useCallback((ids: Iterable<string>) => {
     const removedSet = new Set(ids);
@@ -185,7 +123,7 @@ export function useShelfData(isAuthenticated: boolean) {
       setLibrarySummary({ ...summary, categories: summary.categories ?? {} });
     }).catch(() => {});
     try {
-      const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, sortBy, {
+      const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, 'recent_read', {
         ...categoryOptions, signal: controller.signal,
       });
       if (loadGeneration !== loadGenerationRef.current || controller.signal.aborted) return;
@@ -209,24 +147,17 @@ export function useShelfData(isAuthenticated: boolean) {
         setIsLoadingBooks(false);
       }
     }
-  }, [categoryOptions, hydrateBooksProgress, sortBy]);
+  }, [categoryOptions, hydrateBooksProgress]);
 
   const refreshBooks = useCallback(() => {
     setQueryRevision((revision) => revision + 1);
   }, []);
 
-  const retrySearch = useCallback(() => {
-    setSearchRetryRevision((revision) => revision + 1);
-  }, []);
-
   const loadMoreBooks = useCallback(async () => {
-    const query = searchQuery.trim();
-    const isSearch = query.length > 0;
-    const cursor = isSearch ? searchNextCursor : nextCursor;
-    if (!cursor || loadingMoreRef.current || (isSearch && isSearching)) return;
+    const cursor = nextCursor;
+    if (!cursor || loadingMoreRef.current) return;
 
     const loadGeneration = loadGenerationRef.current;
-    const searchGeneration = searchGenerationRef.current;
     // Progress for earlier pages can still be loading when the next page starts.
     const previousController = moreAbortRef.current;
     const controller = previousController && !previousController.signal.aborted
@@ -236,30 +167,19 @@ export function useShelfData(isAuthenticated: boolean) {
     loadingMoreRef.current = true;
     setIsLoadingMoreBooks(true);
     try {
-      const page = isSearch
-        ? await api.searchBooks(query, cursor, BOOK_PAGE_SIZE, sortBy, {
-          ...categoryOptions, signal: controller.signal,
-        })
-        : await api.listBooksPage(cursor, BOOK_PAGE_SIZE, sortBy, {
-          ...categoryOptions, signal: controller.signal,
-        });
+      const page = await api.listBooksPage(cursor, BOOK_PAGE_SIZE, 'recent_read', {
+        ...categoryOptions, signal: controller.signal,
+      });
       const isCurrent = () => !controller.signal.aborted &&
-        loadGeneration === loadGenerationRef.current &&
-        searchGeneration === searchGenerationRef.current;
+        loadGeneration === loadGenerationRef.current;
       if (!isCurrent()) return;
 
-      const mergeBooks = (currentBooks: Book[]) => {
+      setBooks((currentBooks) => {
         const byID = new Map(currentBooks.map((book) => [book.id, book]));
         page.books.forEach((book) => byID.set(book.id, book));
         return Array.from(byID.values());
-      };
-      if (isSearch) {
-        setSearchResults((currentBooks) => mergeBooks(currentBooks ?? []));
-        setSearchNextCursor(page.next_cursor);
-      } else {
-        setBooks(mergeBooks);
-        setNextCursor(page.next_cursor);
-      }
+      });
+      setNextCursor(page.next_cursor);
       hydrateBooksProgress(page.books, controller.signal, isCurrent);
     } catch (err) {
       if (!controller.signal.aborted && loadGeneration === loadGenerationRef.current) {
@@ -271,18 +191,15 @@ export function useShelfData(isAuthenticated: boolean) {
         setIsLoadingMoreBooks(false);
       }
     }
-  }, [categoryOptions, hydrateBooksProgress, isSearching, nextCursor, searchNextCursor, searchQuery, sortBy]);
+  }, [categoryOptions, hydrateBooksProgress, nextCursor]);
 
   useEffect(() => {
     if (!isAuthenticated) {
       loadGenerationRef.current += 1;
-      searchGenerationRef.current += 1;
       summaryGenerationRef.current += 1;
       loadingMoreRef.current = false;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private data on logout.
       setNextCursor(undefined);
-      setSearchResults(null);
-      setSearchNextCursor(undefined);
       setLibrarySummary(null);
       setBooks([]);
       setProgressByBookId({});
@@ -302,61 +219,12 @@ export function useShelfData(isAuthenticated: boolean) {
     };
   }, [isAuthenticated, loadBooks, queryRevision]);
 
-  useEffect(() => {
-    const query = searchQuery.trim();
-    const generation = ++searchGenerationRef.current;
-    moreAbortRef.current?.abort();
-    loadingMoreRef.current = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Invalidate pending pagination.
-    setIsLoadingMoreBooks(false);
-    setSearchError(null);
-    setSearchNextCursor(undefined);
-    if (!isAuthenticated || !query) {
-      setSearchResults(null);
-      setIsSearching(false);
-      return;
-    }
-
-    setIsSearching(true);
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => {
-      void api.searchBooks(query, undefined, BOOK_PAGE_SIZE, sortBy, {
-        ...categoryOptions, signal: controller.signal,
-      })
-        .then((page) => {
-          if (generation !== searchGenerationRef.current || controller.signal.aborted) return;
-          setSearchResults(page.books ?? []);
-          setSearchNextCursor(page.next_cursor);
-          hydrateBooksProgress(
-            page.books,
-            controller.signal,
-            () => generation === searchGenerationRef.current && !controller.signal.aborted,
-          );
-        })
-        .catch((err) => {
-          if (generation !== searchGenerationRef.current || controller.signal.aborted) return;
-          setSearchResults([]);
-          setSearchError(err instanceof Error && err.message ? err.message : '搜索图书失败');
-        })
-        .finally(() => {
-          if (generation === searchGenerationRef.current && !controller.signal.aborted) {
-            setIsSearching(false);
-          }
-        });
-    }, SEARCH_DEBOUNCE_MS);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-      controller.abort();
-    };
-  }, [categoryOptions, hydrateBooksProgress, isAuthenticated, queryRevision, searchQuery, searchRetryRevision, sortBy]);
-
   const pendingBookIDs = useMemo(
-    () => [...new Map([...books, ...(searchResults ?? [])].map((book) => [book.id, book])).values()]
+    () => books
       .filter((book) => book.processing_state === 'pending')
       .map((book) => book.id)
       .join(','),
-    [books, searchResults]
+    [books]
   );
 
   useEffect(() => {
@@ -398,7 +266,7 @@ export function useShelfData(isAuthenticated: boolean) {
           return changed ? next : current;
         };
 
-        updateBookLists(applyStatusUpdate);
+        setBooks(applyStatusUpdate);
         if (missingIDs.length > 0) {
           omitProgressIds(missingIDs);
           void loadLibrarySummary();
@@ -447,7 +315,7 @@ export function useShelfData(isAuthenticated: boolean) {
       cancelScheduledPoll();
       controller.abort();
     };
-  }, [isAuthenticated, loadLibrarySummary, omitProgressIds, pendingBookIDs, updateBookLists]);
+  }, [isAuthenticated, loadLibrarySummary, omitProgressIds, pendingBookIDs]);
 
   const categories = useMemo(() => {
     if (!librarySummary) return deriveCategories(books);
@@ -466,30 +334,12 @@ export function useShelfData(isAuthenticated: boolean) {
   }, [categories, librarySummary, selectedCategoryId]);
 
   const filteredBooks = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    const sourceBooks = query ? (searchResults ?? []) : books;
-    const searched = query && searchResults === null
-      ? books.filter((book) => {
-          const haystack = [
-            book.title,
-            book.author,
-            book.filename,
-            book.category,
-            book.format,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-
-          return haystack.includes(query);
-        })
-      : sourceBooks;
-    if (!selectedCategoryId) return searched;
+    if (!selectedCategoryId) return books;
     if (selectedCategoryId === UNCATEGORIZED_FILTER_ID) {
-      return searched.filter((book) => !book.category?.trim());
+      return books.filter((book) => !book.category?.trim());
     }
-    return searched.filter((book) => book.category?.trim() === selectedCategoryId);
-  }, [books, searchQuery, searchResults, selectedCategoryId]);
+    return books.filter((book) => book.category?.trim() === selectedCategoryId);
+  }, [books, selectedCategoryId]);
 
   const bookCounts = useMemo(() => {
     if (librarySummary) {
@@ -583,7 +433,7 @@ export function useShelfData(isAuthenticated: boolean) {
     setDeletingId(id);
     try {
       await api.deleteBook(id);
-      updateBookLists((prev) => prev.filter((book) => book.id !== id));
+      setBooks((prev) => prev.filter((book) => book.id !== id));
       omitProgressIds([id]);
       void loadLibrarySummary();
       toast.success('图书已删除');
@@ -592,7 +442,7 @@ export function useShelfData(isAuthenticated: boolean) {
     } finally {
       setDeletingId(null);
     }
-  }, [loadLibrarySummary, omitProgressIds, updateBookLists]);
+  }, [loadLibrarySummary, omitProgressIds]);
 
   const handleDeleteMany = useCallback(async (ids: string[]) => {
     const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
@@ -603,7 +453,7 @@ export function useShelfData(isAuthenticated: boolean) {
       const result = await api.deleteBooks(uniqueIds);
       const deletedIds = result.deleted_ids ?? uniqueIds;
       const deletedSet = new Set(deletedIds);
-      updateBookLists((prev) => prev.filter((book) => !deletedSet.has(book.id)));
+      setBooks((prev) => prev.filter((book) => !deletedSet.has(book.id)));
       omitProgressIds(deletedSet);
       void loadLibrarySummary();
       toast.success(`已删除 ${deletedIds.length} 本图书`);
@@ -614,7 +464,7 @@ export function useShelfData(isAuthenticated: boolean) {
     } finally {
       setIsDeletingMany(false);
     }
-  }, [loadLibrarySummary, omitProgressIds, updateBookLists]);
+  }, [loadLibrarySummary, omitProgressIds]);
 
   const handleUpdateCategoryMany = useCallback(async (ids: string[], category: string | null) => {
     const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
@@ -631,7 +481,7 @@ export function useShelfData(isAuthenticated: boolean) {
       const result = await api.updateBooksCategory(uniqueIds, nextCategory);
       const updatedBooks = result.books ?? [];
       const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
-      updateBookLists((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
       void loadLibrarySummary();
       toast.success(nextCategory ? `已设置为「${nextCategory}」` : '已清空所选分类');
       return { successCount: updatedBooks.length, failedCount: 0 };
@@ -641,7 +491,7 @@ export function useShelfData(isAuthenticated: boolean) {
     } finally {
       setIsUpdatingManyCategories(false);
     }
-  }, [loadLibrarySummary, updateBookLists]);
+  }, [loadLibrarySummary]);
 
   const handleRenameCategory = useCallback(async (category: string, nextCategory: string | null) => {
     const currentCategory = category.trim();
@@ -652,12 +502,11 @@ export function useShelfData(isAuthenticated: boolean) {
       const result = await api.renameBookCategory(currentCategory, normalized);
       // Invalidate pages and summaries captured before the mutation committed.
       loadGenerationRef.current += 1;
-      searchGenerationRef.current += 1;
       summaryGenerationRef.current += 1;
       loadAbortRef.current?.abort();
       moreAbortRef.current?.abort();
       const ids = new Set(result.updated_ids);
-      updateBookLists((items) => items.map((book) => (ids.has(book.id)
+      setBooks((items) => items.map((book) => (ids.has(book.id)
         ? { ...book, category: normalized ?? undefined }
         : book)));
       setLibrarySummary(summary => {
@@ -679,7 +528,7 @@ export function useShelfData(isAuthenticated: boolean) {
     } finally {
       setIsUpdatingManyCategories(false);
     }
-  }, [refreshBooks, selectedCategoryId, updateBookLists]);
+  }, [refreshBooks, selectedCategoryId]);
 
   const handleReparseMany = useCallback(async (ids: string[]) => {
     const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
@@ -696,7 +545,7 @@ export function useShelfData(isAuthenticated: boolean) {
       const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
 
       if (updatedById.size > 0) {
-        updateBookLists((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+        setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
       }
 
       const successCount = updatedIds.length;
@@ -721,19 +570,16 @@ export function useShelfData(isAuthenticated: boolean) {
     } finally {
       setIsReparsingMany(false);
     }
-  }, [refreshBooks, updateBookLists]);
+  }, [refreshBooks]);
 
   return {
     books,
     progressByBookId,
     categories,
     isLoadingBooks,
-    isSearching,
     isLoadingMoreBooks,
-    hasMoreBooks: Boolean(searchQuery.trim() ? !isSearching && searchNextCursor : nextCursor),
+    hasMoreBooks: Boolean(nextCursor),
     loadError,
-    searchError,
-    retrySearch,
     selectedCategoryId,
     setSelectedCategoryId,
     isUploading,
@@ -746,8 +592,6 @@ export function useShelfData(isAuthenticated: boolean) {
     bookCounts,
     refreshBooks,
     loadMoreBooks,
-    searchQuery,
-    setSearchQuery,
     uploadFiles,
     handleUpload,
     handleDelete,
@@ -756,8 +600,6 @@ export function useShelfData(isAuthenticated: boolean) {
     handleRenameCategory,
     handleReparseMany,
     formatFileSize,
-    sortBy,
-    setSortBy,
     uncategorizedFilterId: UNCATEGORIZED_FILTER_ID,
   };
 }

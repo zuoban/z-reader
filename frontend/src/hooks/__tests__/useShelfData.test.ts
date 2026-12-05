@@ -11,7 +11,6 @@ vi.mock('@/lib/api', () => ({
   api: {
     listBooks: vi.fn(),
     listBooksPage: vi.fn(),
-    searchBooks: vi.fn(),
     getBooksStatus: vi.fn(),
     getBookLibrarySummary: vi.fn(),
     listProgress: vi.fn(),
@@ -125,12 +124,11 @@ describe('useShelfData', () => {
 
   it('cancels processing polls when pending books change or the shelf unmounts', async () => {
     const shelvedBook = mockBook({ processing_state: 'pending' });
-    const searchBook = mockBook({ id: 'search-book', processing_state: 'pending' });
+    const newPendingBook = mockBook({ id: 'new-pending-book', processing_state: 'pending' });
     const firstPoll = deferred<Book[]>();
     const secondPoll = deferred<Book[]>();
     vi.mocked(api.listBooks).mockResolvedValue([shelvedBook]);
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.searchBooks).mockResolvedValue({ books: [searchBook] });
     const getStatus = vi.mocked(api.getBooksStatus)
       .mockReturnValueOnce(firstPoll.promise)
       .mockReturnValueOnce(secondPoll.promise);
@@ -142,21 +140,22 @@ describe('useShelfData', () => {
     const firstSignal = getStatus.mock.calls[0][1];
     expect(firstSignal?.aborted).toBe(false);
 
-    act(() => result.current.setSearchQuery('search book'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    vi.mocked(api.listBooks).mockResolvedValue([shelvedBook, newPendingBook]);
+    act(() => result.current.refreshBooks());
+    await waitFor(() => expect(result.current.books).toEqual([shelvedBook, newPendingBook]));
     expect(firstSignal?.aborted).toBe(true);
 
     await act(async () => { firstPoll.resolve([{ ...shelvedBook, processing_state: 'ready' }]); });
-    expect(result.current.books).toEqual([shelvedBook]);
+    expect(result.current.books).toEqual([shelvedBook, newPendingBook]);
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
-    expect(getStatus).toHaveBeenLastCalledWith([shelvedBook.id, searchBook.id], expect.any(AbortSignal));
+    expect(getStatus).toHaveBeenLastCalledWith([shelvedBook.id, newPendingBook.id], expect.any(AbortSignal));
 
     unmount();
     expect(getStatus.mock.lastCall?.[1]?.aborted).toBe(true);
     secondPoll.resolve([]);
   });
 
-  it('removes remotely deleted pending books from shelf and search results, refreshes counts, and stops polling', async () => {
+  it('removes remotely deleted pending books from shelf, refreshes counts, and stops polling', async () => {
     const deletedPending = mockBook({ id: 'deleted-pending', title: 'Deleted Book', processing_state: 'pending' });
     const readyBook = mockBook({ id: 'ready-book', title: 'Ready Book', processing_state: 'ready' });
     vi.mocked(api.listBooks).mockResolvedValue([deletedPending, readyBook]);
@@ -164,7 +163,6 @@ describe('useShelfData', () => {
       { book_id: deletedPending.id, user_id: 'user-1', cfi: 'cfi-1', percentage: 15, updated_at: '' },
       { book_id: readyBook.id, user_id: 'user-1', cfi: 'cfi-2', percentage: 60, updated_at: '' },
     ]);
-    vi.mocked(api.searchBooks).mockResolvedValue({ books: [deletedPending, readyBook] });
     vi.mocked(api.getBookLibrarySummary)
       .mockResolvedValueOnce({ total: 2, uncategorized: 2, categories: {} })
       .mockResolvedValueOnce({ total: 1, uncategorized: 1, categories: {} });
@@ -174,10 +172,6 @@ describe('useShelfData', () => {
     await waitFor(() => expect(result.current.books).toHaveLength(2));
     expect(result.current.bookCounts.all).toBe(2);
     expect(result.current.progressByBookId[deletedPending.id]).toBe(15);
-
-    act(() => result.current.setSearchQuery('Book'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(result.current.filteredBooks).toHaveLength(2);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
     expect(getStatus).toHaveBeenCalledExactlyOnceWith([deletedPending.id], expect.any(AbortSignal));
@@ -290,7 +284,7 @@ describe('useShelfData', () => {
     expect(listProgress.mock.calls[0][0]?.signal).toBe(firstSignal);
     expect(getSummary.mock.calls[0][0]).toBe(firstSignal);
 
-    act(() => result.current.setSortBy('title'));
+    act(() => result.current.setSelectedCategoryId('科幻'));
     expect(firstSignal?.aborted).toBe(true);
     await waitFor(() => expect(result.current.progressByBookId).toEqual({ new: 42 }));
     const currentSignal = vi.mocked(api.listBooksPage).mock.calls[1][3]?.signal;
@@ -371,7 +365,7 @@ describe('useShelfData', () => {
     expect(secondSignal?.aborted).toBe(false);
     expect(thirdSignal?.aborted).toBe(false);
 
-    act(() => result.current.setSortBy('title'));
+    act(() => result.current.setSelectedCategoryId('科幻'));
     expect(secondSignal?.aborted).toBe(true);
     expect(thirdSignal?.aborted).toBe(true);
     await waitFor(() => expect(result.current.books.map((book) => book.id)).toEqual(['replacement']));
@@ -417,88 +411,6 @@ describe('useShelfData', () => {
     expect(api.listProgress).toHaveBeenNthCalledWith(2, {
       bookIds: ['second'], signal: vi.mocked(api.listBooksPage).mock.calls[1][3]?.signal,
     });
-  });
-
-  it('uses server-side search so unloaded library books can be found', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook({ id: 'loaded', title: 'Loaded book' })]);
-    vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.searchBooks).mockResolvedValue({
-      books: [mockBook({ id: 'remote', title: 'Remote library book' })],
-    });
-
-    const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => {
-      expect(result.current.isLoadingBooks).toBe(false);
-    });
-
-    await act(async () => {
-      result.current.setSearchQuery('Remote');
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    await waitFor(() => {
-      expect(result.current.isSearching).toBe(false);
-    });
-
-    expect(api.searchBooks).toHaveBeenCalledWith('Remote', undefined, 50, 'recent_read',
-      expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(result.current.filteredBooks.map((book) => book.id)).toEqual(['remote']);
-  });
-
-  it('ignores a late failure from a previous search and drops its pagination cursor', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
-    vi.mocked(api.listProgress).mockResolvedValue([]);
-    const late = deferred<Awaited<ReturnType<typeof api.searchBooks>>>();
-    vi.mocked(api.searchBooks)
-      .mockResolvedValueOnce({ books: [mockBook({ title: 'First' })], next_cursor: 'first-cursor' })
-      .mockReturnValueOnce(late.promise)
-      .mockResolvedValueOnce({ books: [mockBook({ title: 'Current' })] });
-
-    const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
-    act(() => result.current.setSearchQuery('First'));
-    await waitFor(() => expect(result.current.hasMoreBooks).toBe(true));
-
-    act(() => result.current.setSearchQuery('Old'));
-    expect(result.current.hasMoreBooks).toBe(false);
-    await act(() => result.current.loadMoreBooks());
-    await waitFor(() => expect(api.searchBooks).toHaveBeenCalledTimes(2));
-    const previousRequest = vi.mocked(api.searchBooks).mock.calls[1];
-    expect(previousRequest.slice(0, 2)).toEqual(['Old', undefined]);
-
-    act(() => result.current.setSearchQuery('Current'));
-    await waitFor(() => expect(result.current.isSearching).toBe(false));
-    await act(async () => { late.reject(new Error('old search failed')); });
-
-    expect(previousRequest[4]?.signal?.aborted).toBe(true);
-    expect(result.current.searchError).toBeNull();
-    expect(result.current.filteredBooks.map((book) => book.title)).toEqual(['Current']);
-    expect(api.searchBooks).toHaveBeenCalledTimes(3);
-  });
-
-  it('cancels pending progress when a new search replaces the first page', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
-    vi.mocked(api.searchBooks)
-      .mockResolvedValueOnce({ books: [mockBook({ id: 'old', title: 'Old book' })] })
-      .mockResolvedValueOnce({ books: [mockBook({ id: 'new', title: 'New book' })] });
-    const oldProgress = deferred<Awaited<ReturnType<typeof api.listProgress>>>();
-    const progress = { book_id: 'new', user_id: 'user-1', cfi: '', percentage: 42, updated_at: '' };
-    const listProgress = vi.mocked(api.listProgress)
-      .mockReturnValueOnce(oldProgress.promise)
-      .mockResolvedValueOnce([progress]);
-
-    const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
-    act(() => result.current.setSearchQuery('Old'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    const oldSignal = listProgress.mock.calls[0]?.[0]?.signal;
-    expect(oldSignal).toBe(vi.mocked(api.searchBooks).mock.calls[0][4]?.signal);
-    expect(oldSignal?.aborted).toBe(false);
-
-    act(() => result.current.setSearchQuery('New'));
-    expect(oldSignal?.aborted).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    await act(async () => { oldProgress.resolve([{ ...progress, book_id: 'old', percentage: 90 }]); });
-    expect(result.current.progressByBookId).toEqual({ new: 42 });
   });
 
   it('does not load books when not authenticated', async () => {
@@ -557,41 +469,6 @@ describe('useShelfData', () => {
     expect(result.current.filteredBooks[0].title).toBe('No Category');
   });
 
-  it('searches books by title, author, and filename', async () => {
-    const books = [
-      mockBook({ id: '1', title: '三体', author: '刘慈欣', filename: 'three-body.epub' }),
-      mockBook({ id: '2', title: 'Clean Code', author: 'Robert Martin', filename: 'clean.pdf' }),
-      mockBook({ id: '3', title: '写作是门手艺', author: '刘军强', filename: 'writing.epub' }),
-    ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
-    vi.mocked(api.listProgress).mockResolvedValue([]);
-
-    const { result } = renderHook(() => useShelfData(true));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingBooks).toBe(false);
-    });
-
-    act(() => {
-      result.current.setSearchQuery('liu');
-    });
-
-    expect(result.current.filteredBooks).toHaveLength(0);
-
-    act(() => {
-      result.current.setSearchQuery('刘');
-    });
-
-    expect(result.current.filteredBooks.map((book) => book.title)).toEqual(['三体', '写作是门手艺']);
-
-    act(() => {
-      result.current.setSearchQuery('clean.pdf');
-    });
-
-    expect(result.current.filteredBooks).toHaveLength(1);
-    expect(result.current.filteredBooks[0].title).toBe('Clean Code');
-  });
-
   it('derives categories from books', async () => {
     const books = [
       mockBook({ id: '1', category: '科幻' }),
@@ -632,7 +509,8 @@ describe('useShelfData', () => {
     expect(result.current.bookCounts[result.current.uncategorizedFilterId]).toBe(1);
   });
 
-  it('preserves the server-provided recent-read order', async () => {
+  it('preserves the server-provided recent-read order despite a saved sort preference', async () => {
+    localStorage.setItem('z-reader-shelf-sort', JSON.stringify('title'));
     const books = [
       mockBook({ id: '1', title: 'Old', last_read_at: '2023-01-01', created_at: '2023-01-01' }),
       mockBook({ id: '2', title: 'Recent', last_read_at: '2024-01-01', created_at: '2023-01-01' }),
@@ -646,31 +524,10 @@ describe('useShelfData', () => {
       expect(result.current.isLoadingBooks).toBe(false);
     });
 
+    expect(api.listBooksPage).toHaveBeenCalledWith(
+      undefined, 50, 'recent_read', expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
     expect(result.current.filteredBooks.map((book) => book.title)).toEqual(['Old', 'Recent']);
-  });
-
-  it('requests title ordering from the server', async () => {
-    const books = [
-      mockBook({ id: '1', title: 'Zebra' }),
-      mockBook({ id: '2', title: 'Alpha' }),
-    ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
-    vi.mocked(api.listProgress).mockResolvedValue([]);
-
-    const { result } = renderHook(() => useShelfData(true));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingBooks).toBe(false);
-    });
-
-    act(() => {
-      result.current.setSortBy('title');
-    });
-
-    await waitFor(() => {
-      expect(api.listBooksPage).toHaveBeenLastCalledWith(undefined, 50, 'title',
-        expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    });
   });
 
   it('handles upload success', async () => {
@@ -697,7 +554,7 @@ describe('useShelfData', () => {
     expect(api.uploadBook).toHaveBeenCalledWith(fakeFile);
   });
 
-  it('refreshes the current category, sort and search after a pending upload', async () => {
+  it('refreshes the current category after a pending upload', async () => {
     const oldBook = mockBook({ id: 'old-book', title: '新书一', category: '科幻' });
     const newBook = mockBook({ id: 'new-book', title: '新书二', category: '科幻' });
     let resolveUpload!: (book: Book) => void;
@@ -706,7 +563,7 @@ describe('useShelfData', () => {
       resolveUpload = resolve;
     }));
     vi.mocked(api.listBooksPage).mockImplementation(async (_cursor, _limit, sort, options) => ({
-      books: sort === 'title' && options?.category === '科幻' && uploaded
+      books: sort === 'recent_read' && options?.category === '科幻' && uploaded
         ? [newBook, oldBook]
         : [oldBook],
     }));
@@ -714,26 +571,14 @@ describe('useShelfData', () => {
       total: 1, uncategorized: 0, categories: { 科幻: 1 },
     });
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    let resolveOldSearch!: (page: Awaited<ReturnType<typeof api.searchBooks>>) => void;
-    vi.mocked(api.searchBooks)
-      .mockReturnValueOnce(new Promise((resolve) => { resolveOldSearch = resolve; }))
-      .mockResolvedValue({ books: [newBook] });
-
     const { result } = renderHook(() => useShelfData(true));
     await waitFor(() => expect(result.current.books).toEqual([oldBook]));
     const fakeFile = new File(['test'], 'test.epub', { type: 'application/epub+zip' });
     let uploadPromise!: Promise<void>;
     act(() => { uploadPromise = result.current.uploadFiles([fakeFile]); });
 
-    act(() => {
-      result.current.setSelectedCategoryId('科幻');
-      result.current.setSortBy('title');
-      result.current.setSearchQuery('新书');
-    });
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(result.current.isSearching).toBe(true);
-    expect(api.searchBooks).toHaveBeenCalledTimes(1);
-    const previousSearchSignal = vi.mocked(api.searchBooks).mock.calls[0][4]?.signal;
+    act(() => result.current.setSelectedCategoryId('科幻'));
+    await waitFor(() => expect(result.current.filteredBooks).toEqual([oldBook]));
 
     await act(async () => {
       uploaded = true;
@@ -743,18 +588,9 @@ describe('useShelfData', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(api.listBooksPage).toHaveBeenCalledTimes(3);
     expect(api.listBooksPage).toHaveBeenLastCalledWith(
-      undefined, 50, 'title', expect.objectContaining({ category: '科幻' }),
+      undefined, 50, 'recent_read', expect.objectContaining({ category: '科幻' }),
     );
-    expect(api.searchBooks).toHaveBeenCalledTimes(2);
-    expect(api.searchBooks).toHaveBeenLastCalledWith(
-      '新书', undefined, 50, 'title', expect.objectContaining({ category: '科幻' }),
-    );
-    expect(previousSearchSignal?.aborted).toBe(true);
-    expect(result.current.books).toEqual([newBook, oldBook]);
-    expect(result.current.isSearching).toBe(false);
-
-    await act(async () => { resolveOldSearch({ books: [oldBook], next_cursor: 'stale' }); });
-    expect(result.current.filteredBooks).toEqual([newBook]);
+    expect(result.current.filteredBooks).toEqual([newBook, oldBook]);
     expect(result.current.hasMoreBooks).toBe(false);
   });
 
@@ -1220,26 +1056,6 @@ describe('useShelfData', () => {
     await waitFor(() => expect(result.current.selectedCategoryId).toBeNull());
   });
 
-  it('does not erase search progress when the slower background page arrives', async () => {
-    let resolvePage!: (value: Awaited<ReturnType<typeof api.listBooksPage>>) => void;
-    vi.mocked(api.listBooksPage).mockResolvedValueOnce({ books: [mockBook()] })
-      .mockReturnValue(new Promise(resolve => { resolvePage = resolve; }));
-    vi.mocked(api.searchBooks).mockResolvedValue({ books: [mockBook({ id: 'found' })] });
-    vi.mocked(api.listProgress).mockImplementation(async ({ bookIds } = {}) =>
-      bookIds?.includes('found') ? [
-        { book_id: 'found', user_id: 'u', cfi: '', percentage: 88, updated_at: '' },
-      ] : []);
-    const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
-    act(() => result.current.setSearchQuery('star'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    act(() => result.current.setSortBy('title'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(result.current.progressByBookId.found).toBe(88);
-    await act(async () => resolvePage({ books: [mockBook()] }));
-    expect(result.current.progressByBookId.found).toBe(88);
-  });
-
   it('renames all category books even when none are in the selected page', async () => {
     vi.mocked(api.listBooks).mockResolvedValue([mockBook({ category: 'A' })]);
     vi.mocked(api.listProgress).mockResolvedValue([]);
@@ -1374,22 +1190,5 @@ describe('useShelfData', () => {
     });
     expect(toast.error).toHaveBeenCalledWith('服务不可用');
 
-    // Also updates active searchResults when search query is active
-    vi.mocked(api.searchBooks).mockResolvedValueOnce({ books: [book1], next_cursor: undefined });
-    act(() => {
-      result.current.setSearchQuery('Old');
-    });
-    await waitFor(() => {
-      expect(result.current.filteredBooks.map((b) => b.id)).toEqual(['book-1']);
-    });
-    vi.mocked(api.batchReparseBooks).mockResolvedValueOnce({
-      updated_ids: ['book-1'],
-      failed_ids: [],
-      books: [{ ...book1, title: 'Search Refreshed' }],
-    });
-    await act(async () => {
-      await result.current.handleReparseMany(['book-1']);
-    });
-    expect(result.current.filteredBooks[0].title).toBe('Search Refreshed');
   });
 });

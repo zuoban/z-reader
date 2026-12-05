@@ -225,6 +225,7 @@ describe('ShelfPage', () => {
     expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: '阅读状态' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '更多书库操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
 
     fireEvent.dragEnter(main, { dataTransfer });
     expect(screen.queryByText('松开即可批量导入')).not.toBeInTheDocument();

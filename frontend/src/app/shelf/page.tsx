@@ -11,6 +11,7 @@ import { useShelfData } from '@/hooks/useShelfData';
 import { useShelfTheme } from '@/hooks/useShelfTheme';
 import { AppScreen } from '@/components/AppShell';
 import { BookCard } from '@/components/BookCard';
+import { FileUploadAction } from '@/components/FileUploadAction';
 import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
 import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
@@ -215,6 +216,7 @@ export default function ShelfPage() {
     : isUploading
       ? '上传中'
       : undefined;
+  const showEmptyLibrary = !isLoadingBooks && !loadError && isLibraryEmpty;
   const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
   const showShelfControlsSkeleton = !isOffline && !loadError && isLoadingBooks;
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
@@ -411,13 +413,8 @@ export default function ShelfPage() {
       contentClassName="flex min-h-dvh w-full flex-col"
     >
       <ShelfHeader
-        uploadAccept={SUPPORTED_FORMATS_ACCEPT}
         isOffline={isOffline}
-        isUploading={isUploading}
-        uploadStatusLabel={uploadStatusLabel}
-        isQuietUpload={!isLoadingBooks && !loadError && isLibraryEmpty}
         isDark={isDark}
-        onUpload={handleUpload}
         onToggleTheme={toggleTheme}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
       />
@@ -444,6 +441,19 @@ export default function ShelfPage() {
           onSearchQueryChange={changeSearchQuery}
           sortBy={sortBy}
           onSortChange={setSortBy}
+          uploadAction={!isOffline && !showEmptyLibrary && (
+            <FileUploadAction
+              accept={SUPPORTED_FORMATS_ACCEPT}
+              onChange={handleUpload}
+              disabled={isUploading}
+              label="上传书籍"
+              statusLabel={uploadStatusLabel}
+              density="compact"
+              emphasis="secondary"
+              multiple
+              wrapperClassName="shrink-0"
+            />
+          )}
           resumeAction={!isOffline && resumeBook && (
             <button
               type="button"
@@ -487,7 +497,7 @@ export default function ShelfPage() {
           />
         ) : !isLoadingBooks && loadError ? (
           <ShelfLoadErrorState loadError={loadError} onRetry={refreshBooks} />
-        ) : !isLoadingBooks && isLibraryEmpty ? (
+        ) : showEmptyLibrary ? (
           <ShelfEmptyLibraryState
             isUploading={isUploading}
             uploadStatusLabel={uploadStatusLabel}

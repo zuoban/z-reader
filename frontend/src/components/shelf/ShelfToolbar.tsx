@@ -34,6 +34,7 @@ export interface ShelfToolbarProps {
   onSearchQueryChange: (value: string) => void;
   sortBy: SortOption;
   onSortChange: (value: SortOption) => void;
+  uploadAction?: ReactNode;
   resumeAction?: ReactNode;
 }
 
@@ -49,6 +50,7 @@ export function ShelfToolbar({
   onSearchQueryChange,
   sortBy,
   onSortChange,
+  uploadAction,
   resumeAction,
 }: ShelfToolbarProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -97,18 +99,21 @@ export function ShelfToolbar({
   return (
     <div className="mb-3 grid min-w-0 gap-3 sm:mb-5 sm:gap-6">
       <header className="grid min-w-0 items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-8">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="font-serif text-3xl leading-tight text-foreground sm:text-4xl">
-            我的书库
-          </h1>
-          {!isOffline && !isLoadingBooks && !loadError && (
-            <p
-              className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
-              aria-label={`藏书共 ${totalBookCount} 本`}
-            >
-              {totalBookCount} 本
-            </p>
-          )}
+        <div className="flex min-w-0 items-center justify-between gap-3 md:justify-start md:gap-6">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="font-serif text-3xl leading-tight text-foreground sm:text-4xl">
+              我的书库
+            </h1>
+            {!isOffline && !isLoadingBooks && !loadError && (
+              <p
+                className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
+                aria-label={`藏书共 ${totalBookCount} 本`}
+              >
+                {totalBookCount} 本
+              </p>
+            )}
+          </div>
+          {uploadAction}
         </div>
         {resumeAction}
       </header>

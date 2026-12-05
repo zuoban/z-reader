@@ -8,11 +8,10 @@ import { cn } from '@/lib/utils';
 interface FileUploadActionProps {
   accept: string;
   disabled?: boolean;
-  title: string;
   label: string;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
   statusLabel?: string;
-  density?: 'header' | 'prominent';
+  density?: 'compact' | 'prominent';
   emphasis?: 'primary' | 'secondary';
   wrapperClassName?: string;
   buttonClassName?: string;
@@ -22,7 +21,6 @@ interface FileUploadActionProps {
 export function FileUploadAction({
   accept,
   disabled = false,
-  title,
   label,
   onChange,
   statusLabel,
@@ -47,8 +45,7 @@ export function FileUploadAction({
       />
       <button
         type="button"
-        title={title}
-        aria-label={title}
+        aria-label={label}
         aria-busy={disabled}
         disabled={disabled}
         data-density={density}
@@ -81,6 +78,7 @@ export function FileUploadAction({
           <span className="truncate tabular-nums">{statusLabel ?? label}</span>
         </span>
       </button>
+      <span className="sr-only" role="status" aria-atomic="true">{statusLabel}</span>
     </div>
   );
 }

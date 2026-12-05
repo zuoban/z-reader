@@ -105,7 +105,8 @@ test('opens the shared shelf and its settings on a narrow phone', async ({ page 
   await expect(page.getByText('书架还是空的')).toBeVisible();
 
   const header = page.getByRole('banner');
-  const upload = header.getByRole('button', { name: '上传书籍', exact: true });
+  const upload = page.getByRole('button', { name: '添加第一本书', exact: true });
+  await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toHaveCount(0);
   const trigger = header.getByRole('button', { name: '书架设置' });
   for (const action of [upload, trigger]) {
     await expect(action).toBeInViewport({ ratio: 1 });

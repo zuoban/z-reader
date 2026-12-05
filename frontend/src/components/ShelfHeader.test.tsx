@@ -6,23 +6,19 @@ describe('ShelfHeader', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-  it('renders upload action and settings menu items when online', () => {
+  it('renders theme and logout settings when online', () => {
     const onToggleTheme = vi.fn();
     const onLogout = vi.fn();
 
     render(
       <ShelfHeader
-        uploadAccept=".epub,.pdf"
         isOffline={false}
-        isUploading={false}
         isDark={false}
-        onUpload={vi.fn()}
         onToggleTheme={onToggleTheme}
         onLogout={onLogout}
       />,
     );
 
-    expect(screen.getByRole('button', { name: '上传书籍' })).toBeInTheDocument();
     expect(screen.queryByText('离线模式')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
@@ -35,20 +31,16 @@ describe('ShelfHeader', () => {
     expect(onLogout).toHaveBeenCalledOnce();
   });
 
-  it('shows an offline status badge instead of upload when offline', () => {
+  it('announces offline mode and offers theme settings', () => {
     render(
       <ShelfHeader
-        uploadAccept=".epub,.pdf"
         isOffline
-        isUploading={false}
         isDark
-        onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
       />,
     );
 
     expect(screen.getByRole('status')).toHaveTextContent('离线模式');
-    expect(screen.queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
     expect(screen.getByRole('menuitem', { name: '亮色模式' })).toBeInTheDocument();
@@ -60,11 +52,8 @@ describe('ShelfHeader', () => {
 
     render(
       <ShelfHeader
-        uploadAccept=".epub,.pdf"
         isOffline={false}
-        isUploading={false}
         isDark={false}
-        onUpload={vi.fn()}
         onToggleTheme={vi.fn()}
       />,
     );

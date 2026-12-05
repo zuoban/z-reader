@@ -1,31 +1,19 @@
 'use client';
 
-import type { ChangeEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
 import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
-import { FileUploadAction } from '@/components/FileUploadAction';
 
 interface ShelfHeaderProps {
-  uploadAccept: string;
   isOffline: boolean;
-  isUploading: boolean;
-  uploadStatusLabel?: string;
-  isQuietUpload?: boolean;
   isDark: boolean;
-  onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
   onToggleTheme: () => void;
   onLogout?: () => void;
 }
 
 export function ShelfHeader({
-  uploadAccept,
   isOffline,
-  isUploading,
-  uploadStatusLabel,
-  isQuietUpload = false,
   isDark,
-  onUpload,
   onToggleTheme,
   onLogout,
 }: ShelfHeaderProps) {
@@ -56,7 +44,7 @@ export function ShelfHeader({
         </button>
 
         <div className="flex min-w-0 items-center gap-2">
-          {isOffline ? (
+          {isOffline && (
             <span
               role="status"
               className="inline-flex h-9 shrink-0 items-center gap-2 px-2 text-xs text-muted-foreground"
@@ -64,21 +52,6 @@ export function ShelfHeader({
               <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.5} />
               <span>离线模式</span>
             </span>
-          ) : (
-            <>
-              <FileUploadAction
-                accept={uploadAccept}
-                onChange={onUpload}
-                disabled={isUploading}
-                title="上传书籍"
-                label="上传"
-                statusLabel={uploadStatusLabel}
-                density="header"
-                emphasis={isQuietUpload ? 'secondary' : 'primary'}
-                multiple
-              />
-              <span className="sr-only" role="status" aria-atomic="true">{uploadStatusLabel}</span>
-            </>
           )}
 
           <Menu

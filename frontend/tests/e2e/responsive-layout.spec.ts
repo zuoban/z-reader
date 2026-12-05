@@ -19,10 +19,16 @@ test.describe('responsive reading and shelf controls', () => {
       await mockPopulatedShelfApis(page);
       await gotoStable(page, '/shelf');
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      const upload = page.getByRole('button', { name: '上传书籍', exact: true });
+      await expect(upload).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(0);
+      const uploadBox = (await upload.boundingBox())!;
+      expect(uploadBox.height).toBeGreaterThanOrEqual(44);
       const search = page.getByRole('searchbox', { name: '搜索书库' });
       const sort = page.getByRole('button', { name: '书籍排序方式' });
       const resume = page.getByRole('button', { name: '续读：红楼梦（43%）', exact: true });
       await expect(resume).toBeInViewport({ ratio: 1 });
+      expect(uploadBox.y + uploadBox.height).toBeLessThan((await resume.boundingBox())!.y);
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const firstCover = page.locator('.shelf-book-cover').first();
       await expect(firstCover).toBeInViewport({ ratio: 1 });
@@ -242,6 +248,9 @@ test.describe('responsive reading and shelf controls', () => {
     expect(heading.x + heading.width).toBeLessThan(resume.x);
     expect(heading.y).toBeGreaterThan(resume.y);
     expect(heading.y + heading.height).toBeLessThan(resume.y + resume.height);
+    const upload = (await page.getByRole('button', { name: '上传书籍', exact: true }).boundingBox())!;
+    expect(heading.x + heading.width).toBeLessThan(upload.x);
+    expect(upload.x + upload.width).toBeLessThan(resume.x);
     const search = (await page.getByRole('searchbox', { name: '搜索书库' }).boundingBox())!;
     const sort = (await page.getByRole('button', { name: '书籍排序方式' }).boundingBox())!;
     expect(sort.x - search.x - search.width).toBeLessThanOrEqual(12);

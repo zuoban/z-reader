@@ -122,10 +122,8 @@ export function ShelfEmptyLibraryState({
             accept={SUPPORTED_FORMATS_ACCEPT}
             onChange={onUpload}
             disabled={isUploading}
-            title="上传书籍"
             label="添加第一本书"
             statusLabel={uploadStatusLabel}
-            density="prominent"
             multiple
             wrapperClassName="w-full sm:w-auto"
             buttonClassName="w-full sm:w-auto"

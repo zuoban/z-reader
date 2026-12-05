@@ -5,8 +5,12 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"z-reader/backend/models"
 )
 
 func BenchmarkReaderTextMatching(b *testing.B) {
@@ -50,7 +54,13 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 	}
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
-	for name, content := range map[string][]byte{"OEBPS/content.opf": []byte(opf.String()), resource: data} {
+	entries := map[string][]byte{"OEBPS/content.opf": []byte(opf.String()), resource: data}
+	var imagePaths [8]string
+	for index := range imagePaths {
+		imagePaths[index] = fmt.Sprintf("OEBPS/Images/fig-%d.png", index)
+		entries[imagePaths[index]] = data
+	}
+	for name, content := range entries {
 		entry, err := writer.Create(name)
 		if err != nil {
 			b.Fatal(err)
@@ -63,7 +73,7 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 		b.Fatal(err)
 	}
 	reader := bytes.NewReader(archive.Bytes())
-	book, err := openEPUBBook(reader, reader.Size())
+	openedArchive, err := openEPUBArchive(reader, reader.Size())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -78,7 +88,31 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 	b.Run("Read", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := book.readResource(resource); err != nil {
+			if _, err := openedArchive.readResource(resource); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("EightImages", func(b *testing.B) {
+		name := filepath.Join(b.TempDir(), "images.epub")
+		if err := os.WriteFile(name, archive.Bytes(), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		file, err := os.Open(name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer file.Close()
+		metadata := &models.Book{ID: "images", Format: "epub"}
+		b.ReportAllocs()
+		for b.Loop() {
+			engine := NewEngine("", 0)
+			for _, imagePath := range imagePaths {
+				if _, err := engine.GetResource(metadata, file, imagePath); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := engine.Close(); err != nil {
 				b.Fatal(err)
 			}
 		}

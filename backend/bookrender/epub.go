@@ -74,8 +74,13 @@ type epubNavPoint struct {
 	Children []epubNavPoint `xml:"navPoint"`
 }
 
+type epubArchive struct {
+	lookup  func(string) *zip.File
+	opfPath string
+	opf     []byte
+}
+
 type epubBook struct {
-	reader         *zip.Reader
 	lookup         func(string) *zip.File
 	opfDir         string
 	pkg            *epubOPF
@@ -87,31 +92,42 @@ type epubBook struct {
 }
 
 func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
+	archive, err := openEPUBArchive(r, size)
+	if err != nil {
+		return nil, err
+	}
+	return archive.parsePackage()
+}
+
+func openEPUBArchive(r io.ReaderAt, size int64) (epubArchive, error) {
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return nil, fmt.Errorf("invalid epub zip: %w", err)
+		return epubArchive{}, fmt.Errorf("invalid epub zip: %w", err)
 	}
 	if err := validateEPUBZip(zr); err != nil {
-		return nil, err
+		return epubArchive{}, err
 	}
 
 	lookup := indexZipEntries(zr)
 	opfFile := findOPFEntry(zr, lookup)
 	if opfFile == nil {
-		return nil, fmt.Errorf("epub missing package opf document")
+		return epubArchive{}, fmt.Errorf("epub missing package opf document")
 	}
 
 	opfBytes, err := readZipLimited(opfFile, maxEPUBTextEntryBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read epub opf: %w", err)
+		return epubArchive{}, fmt.Errorf("read epub opf: %w", err)
 	}
+	return epubArchive{lookup: lookup, opfPath: cleanZipPath(opfFile.Name), opf: opfBytes}, nil
+}
+
+func (a epubArchive) parsePackage() (*epubBook, error) {
 	var pkg epubOPF
-	if err := xml.Unmarshal(opfBytes, &pkg); err != nil {
+	if err := xml.Unmarshal(a.opf, &pkg); err != nil {
 		return nil, fmt.Errorf("parse epub opf: %w", err)
 	}
 
-	cleanOPF := cleanZipPath(opfFile.Name)
-	opfDir := path.Dir(cleanOPF)
+	opfDir := path.Dir(a.opfPath)
 	if opfDir == "." {
 		opfDir = ""
 	}
@@ -122,8 +138,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 	}
 
 	book := &epubBook{
-		reader:         zr,
-		lookup:         lookup,
+		lookup:         a.lookup,
 		opfDir:         opfDir,
 		pkg:            &pkg,
 		itemsByID:      itemsByID,
@@ -597,12 +612,12 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 	return SanitizeAndIndexChapter(sectionIndex, string(rawBytes), opts)
 }
 
-func (b *epubBook) readResource(relPath string) (*ResourceData, error) {
+func (a epubArchive) readResource(relPath string) (*ResourceData, error) {
 	cleaned := cleanZipPath(relPath)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, ErrResourceNotFound
 	}
-	entry := b.lookup(cleaned)
+	entry := a.lookup(cleaned)
 	if entry == nil {
 		return nil, ErrResourceNotFound
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/klippa-app/go-pdfium"
 	"github.com/klippa-app/go-pdfium/responses"
@@ -17,13 +18,19 @@ import (
 
 const MaxSearchResults = 500
 
+type epubPackageKey struct {
+	path string
+	hash [sha256.Size]byte
+}
+
 type Engine struct {
-	cache      *diskCache
-	pdf        *pdfRuntime
-	manifestSF singleflight.Group[*BookManifest]
-	sectionSF  singleflight.Group[*SectionCachePayload]
-	pdfImgSF   singleflight.Group[[]byte]
-	pdfTextSF  singleflight.Group[*RenderedPDFPageText]
+	resourcePackages [16]atomic.Pointer[epubPackageKey]
+	cache            *diskCache
+	pdf              *pdfRuntime
+	manifestSF       singleflight.Group[*BookManifest]
+	sectionSF        singleflight.Group[*SectionCachePayload]
+	pdfImgSF         singleflight.Group[[]byte]
+	pdfTextSF        singleflight.Group[*RenderedPDFPageText]
 }
 
 func NewEngine(cacheDir string, maxCacheBytes int64) *Engine {
@@ -218,11 +225,14 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	var res *ResourceData
 	switch format {
 	case "epub":
-		eb, err := openEPUBBook(file, size)
+		archive, err := openEPUBArchive(file, size)
 		if err != nil {
 			return nil, err
 		}
-		res, err = eb.readResource(relPath)
+		if err := e.validateResourcePackage(archive); err != nil {
+			return nil, err
+		}
+		res, err = archive.readResource(relPath)
 		if err != nil {
 			return nil, err
 		}
@@ -236,6 +246,21 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	}
 	res.ETag = resourceETagForTag(versionTagForBook(book, cacheKey), relPath)
 	return res, nil
+}
+
+// Cache successful OPF validation by path and contents. ZIP validation and
+// resource reads always use the current request's file.
+func (e *Engine) validateResourcePackage(archive epubArchive) error {
+	key := epubPackageKey{path: archive.opfPath, hash: sha256.Sum256(archive.opf)}
+	slot := &e.resourcePackages[int(key.hash[0])%len(e.resourcePackages)]
+	if cached := slot.Load(); cached != nil && *cached == key {
+		return nil
+	}
+	if _, err := archive.parsePackage(); err != nil {
+		return err
+	}
+	slot.Store(&key)
+	return nil
 }
 
 func (e *Engine) GetPDFPageImage(book *models.Book, file *os.File, pageIndex, requestedWidth int) ([]byte, string, error) {

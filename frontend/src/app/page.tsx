@@ -46,7 +46,7 @@ export default function LandingPage() {
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
       <header className="entry-sticky-header">
-        <div className="app-container flex h-16 items-center justify-between gap-4">
+        <div className="app-container flex h-14 items-center justify-between gap-4">
           <BrandLogo compact />
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="主导航">
             <LandingThemeToggle />
@@ -63,12 +63,12 @@ export default function LandingPage() {
             <h1 className="entry-title landing-title">
               <span className="sr-only">Z Reader </span>
               你的私人书库<br />
-              <span className="text-primary">打开就是上次那页</span>
+              打开就是上次那页
             </h1>
-            <p className="mt-5 max-w-[25em] text-pretty leading-7 text-subtle-foreground sm:text-[17px] sm:leading-8">
+            <p className="mt-4 max-w-[25em] text-pretty leading-7 text-subtle-foreground">
               自托管你的藏书，在手机、平板与电脑上接着读。
             </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3 sm:gap-4">
+            <div className="mt-6 flex flex-wrap items-center gap-3 sm:gap-4">
               <Link href="/shelf" className="app-primary-link entry-action">
                 进入我的书架
                 <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
@@ -85,7 +85,7 @@ export default function LandingPage() {
         <section
           id="features"
           aria-labelledby="features-title"
-          className="scroll-mt-16 border-t border-border py-12 sm:py-16"
+          className="scroll-mt-14 border-t border-border py-8 sm:py-12"
         >
           <div className="app-container">
             <h2 id="features-title" className="entry-title text-2xl sm:text-3xl">
@@ -99,8 +99,8 @@ export default function LandingPage() {
                   </h3>
                   <dl className="divide-y divide-border">
                     {group.items.map((item) => (
-                      <div key={item.title} className="py-3.5">
-                        <dt className="text-sm font-semibold text-foreground">{item.title}</dt>
+                      <div key={item.title} className="py-3">
+                        <dt className="text-sm font-medium text-foreground">{item.title}</dt>
                         <dd className="mt-1 text-pretty text-sm leading-6 text-subtle-foreground">
                           {item.description}
                         </dd>

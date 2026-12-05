@@ -83,7 +83,7 @@ export function ReaderDeskPreview() {
 
   return (
     <figure
-      className="reader-desk-shell"
+      className="min-w-0"
       aria-label="书页排版与书架续读示例"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
@@ -134,9 +134,9 @@ export function ReaderDeskPreview() {
         className="reader-desk-page"
         data-paper-preset={selectedPreset ?? 'auto'}
       >
-        <span aria-hidden="true" className="reader-desk-bookmark" />
+        <span aria-hidden="true" className="book-page-ribbon" />
 
-        <div key={activeBook.id} className="paper-fade-content">
+        <div key={activeBook.id} className="paper-reveal-soft">
           <div className="reader-desk-page-header">
             <span className="font-heading text-xs">{activeBook.title}</span>
             <span className="truncate text-xs">{activeBook.chapter}</span>

@@ -1,21 +1,26 @@
 /* Shared paper surfaces and reusable controls. */
 
 @layer components {
+  .book-page-ribbon,
+  .shelf-book-ribbon {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0.75rem;
+    width: 0.5rem;
+    height: 1.25rem;
+    background: var(--paper-accent, var(--primary));
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+    pointer-events: none;
+  }
+
   .book-cover-spine::before {
     content: "";
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 2;
-    width: 14px;
-    background: linear-gradient(
-      90deg,
-      rgb(0 0 0 / 26%) 0%,
-      rgb(0 0 0 / 10%) 20%,
-      rgb(255 255 255 / 26%) 34%,
-      rgb(0 0 0 / 12%) 52%,
-      rgb(255 255 255 / 6%) 68%,
-      transparent 100%
-    );
+    width: 0.5rem;
+    border-inline-end: 1px solid rgb(255 255 255 / 16%);
+    background: rgb(0 0 0 / 13%);
     pointer-events: none;
   }
 
@@ -77,7 +82,7 @@
   }
 
   .app-field {
-    @apply h-11 rounded-[10px] border border-border bg-card text-base shadow-none sm:h-9 sm:text-sm;
+    @apply h-11 rounded-lg border border-border bg-card text-base shadow-none sm:h-9 sm:text-sm;
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft),
       box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
@@ -107,11 +112,10 @@
 
   .paper-panel {
     @apply border border-border bg-card;
-    box-shadow: var(--paper-shadow-panel);
-    transition: border-color var(--paper-duration-base) var(--paper-ease-soft),
-      background-color var(--paper-duration-base) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-base) var(--paper-ease-soft),
-      opacity var(--paper-duration-base) var(--paper-ease-soft);
+  }
+
+  .paper-placeholder {
+    background: color-mix(in srgb, currentColor 8%, transparent);
   }
 
   .app-dialog-shell {

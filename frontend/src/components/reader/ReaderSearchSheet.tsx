@@ -460,7 +460,7 @@ export function ReaderSearchSheet({
                 }}
               >
                 <div
-                  className="h-full rounded-full transition-[width] duration-150 ease-out"
+                  className="h-full rounded-full"
                   style={{
                     width: `${progressPercent}%`,
                     background: "var(--reader-panel-accent)",
@@ -584,22 +584,16 @@ export function ReaderSearchSheet({
               >
                 {group.sectionLabel ? (
                   <h3
-                    className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium backdrop-blur-md"
+                    className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b px-2 py-2 text-xs font-medium"
                     style={{
                       color: surface.muted,
-                      background:
-                        "color-mix(in srgb, var(--reader-panel-bg) 90%, transparent)",
+                      borderColor: "var(--reader-panel-rule)",
+                      background: "var(--reader-panel-bg)",
                     }}
                     title={group.sectionLabel}
                   >
                     <span className="min-w-0 truncate">{group.sectionLabel}</span>
-                    <span
-                      className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums"
-                      style={{
-                        background:
-                          "color-mix(in srgb, var(--reader-panel-hover) 72%, transparent)",
-                      }}
-                    >
+                    <span className="shrink-0 font-mono text-xs tabular-nums">
                       {group.items.length}
                     </span>
                   </h3>

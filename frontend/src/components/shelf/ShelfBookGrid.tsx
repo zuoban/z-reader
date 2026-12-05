@@ -233,7 +233,7 @@ export function ShelfBookGrid({
             <Button
               type="button"
               variant="default"
-              className="min-h-11 cursor-pointer rounded-full px-6 shadow-[var(--paper-shadow-control)]"
+              className="min-h-11 cursor-pointer rounded-lg px-5"
               onClick={() => void onLoadMore()}
             >
               加载更多图书

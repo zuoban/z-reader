@@ -381,10 +381,8 @@ export const BookCard = memo(function BookCard({
               <span
                 data-categorized={hasCategory ? 'true' : 'false'}
                 className={cn(
-                  'inline-flex max-w-full truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-4',
-                  hasCategory
-                    ? 'border-primary/20 bg-accent/70 text-accent-foreground'
-                    : 'border-border/80 bg-surface-subtle/80 text-muted-foreground'
+                  'truncate text-xs leading-4',
+                  hasCategory ? 'text-subtle-foreground' : 'text-muted-foreground'
                 )}
                 title={categoryLabel}
               >
@@ -397,7 +395,7 @@ export const BookCard = memo(function BookCard({
               style={{ gridArea: 'format' }}
             >
               {book.processing_state !== 'pending' && (
-                <span className="shrink-0 rounded border border-border/80 bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase leading-none tracking-wide text-subtle-foreground">
+                <span className="shrink-0 font-mono text-xs text-subtle-foreground">
                   {formatLabel}
                 </span>
               )}
@@ -416,7 +414,7 @@ export const BookCard = memo(function BookCard({
               <div className="flex items-center gap-2">
                 <div
                   className={cn(
-                    'h-1 flex-1 overflow-hidden rounded-full',
+                    'h-0.5 flex-1 overflow-hidden rounded-full',
                     progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
                   )}
                   aria-hidden="true"
@@ -570,7 +568,7 @@ export const BookCard = memo(function BookCard({
                 <div className="flex h-4 items-center gap-2">
                   <div
                     className={cn(
-                      'h-1 flex-1 overflow-hidden rounded-full',
+                      'h-0.5 flex-1 overflow-hidden rounded-full',
                       progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
                     )}
                     aria-hidden="true"

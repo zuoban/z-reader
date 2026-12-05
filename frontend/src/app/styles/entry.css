@@ -8,8 +8,7 @@
   }
 
   .entry-sticky-header {
-    @apply sticky top-0 z-40 border-b border-border/80;
-    background: var(--background);
+    @apply sticky top-0 z-40 border-b border-border bg-background;
   }
 
   .entry-title {
@@ -36,10 +35,9 @@
   }
 
   .entry-icon-btn {
-    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-lg text-muted-foreground sm:size-9;
+    @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground sm:size-9;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .entry-icon-btn:hover {
@@ -107,8 +105,7 @@
   .entry-password-toggle {
     @apply cursor-pointer justify-center enabled:hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
     outline-offset: -3px;
   }
 
@@ -117,26 +114,13 @@
     outline-offset: -3px;
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .entry-password-toggle:enabled:active,
-    .entry-icon-btn:active {
-      transform: scale(0.97);
-    }
-  }
-
   .landing-hero {
-    @apply grid items-center gap-8 py-10 sm:gap-10 sm:py-14 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14 lg:py-20 xl:gap-20;
+    @apply grid items-center gap-8 py-8 sm:py-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-12 lg:py-16 xl:gap-16;
   }
 
   .landing-title {
-    font-size: clamp(2.125rem, 4.4vw, 3.75rem);
-    line-height: 1.15;
-    letter-spacing: -0.025em;
-  }
-
-  /* Interactive reading desk preview on landing page */
-  .reader-desk-shell {
-    @apply rounded-2xl border border-border bg-card p-3 sm:p-4;
+    font-size: clamp(2rem, 4vw, 3.25rem);
+    line-height: 1.2;
   }
 
   .reader-desk-swatch-btn {
@@ -204,18 +188,6 @@
     --paper-accent: #3d6349;
   }
 
-  .reader-desk-bookmark {
-    position: absolute;
-    top: 0;
-    right: 1.5rem;
-    width: 8px;
-    height: 18px;
-    background-color: var(--paper-accent);
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
-    opacity: 0.9;
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft);
-  }
-
   .reader-desk-page-header {
     @apply flex items-baseline justify-between gap-4 border-b pb-2 pr-4;
     border-color: var(--paper-border);
@@ -255,10 +227,9 @@
   }
 
   .reader-desk-book-tab {
-    @apply flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent bg-surface-subtle p-2;
+    @apply flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent p-2;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+      border-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-desk-book-tab:hover {
@@ -266,20 +237,13 @@
   }
 
   .reader-desk-book-tab-active {
-    @apply border-primary/35 bg-card;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .reader-desk-book-tab:active {
-      transform: scale(0.98);
-    }
+    @apply border-border bg-card;
   }
 
   .reader-desk-book-swatch {
     --cover-bg: var(--cover-color-light, #37584b);
-    @apply relative hidden h-9 w-6 shrink-0 overflow-hidden rounded-[3px] min-[420px]:block;
+    @apply relative hidden h-8 w-5 shrink-0 overflow-hidden rounded-sm min-[360px]:block sm:h-9 sm:w-6;
     background: var(--cover-bg);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
   }
 
   .dark .reader-desk-book-swatch {
@@ -291,6 +255,6 @@
   }
 
   .auth-form-panel {
-    @apply w-full max-w-[27rem] rounded-2xl p-6 sm:p-9;
+    @apply grid w-full max-w-sm gap-4;
   }
 }

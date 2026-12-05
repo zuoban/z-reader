@@ -80,7 +80,7 @@ export class PagedPDFStage {
     this.zoomBarEl = document.createElement('div');
     this.zoomBarEl.dataset.readerInteractive = 'true';
     this.zoomBarEl.className =
-      'fixed bottom-12 right-4 z-30 flex items-center gap-1 rounded-full border border-black/15 bg-white/90 px-2 py-1 text-xs text-neutral-800 shadow-sm backdrop-blur-sm dark:border-white/15 dark:bg-neutral-900/90 dark:text-neutral-100';
+      'fixed bottom-12 right-4 z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
 
     const zoomOutBtn = document.createElement('button');
     zoomOutBtn.type = 'button';

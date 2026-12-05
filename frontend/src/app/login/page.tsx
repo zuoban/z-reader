@@ -70,9 +70,9 @@ export default function LoginPage() {
 
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
-      <header className="border-b border-border/80">
-        <div className="app-container flex h-16 items-center justify-between gap-4">
-          <Link href="/" aria-label="Z Reader 首页" className="entry-nav-link inline-flex">
+      <header className="border-b border-border">
+        <div className="app-container flex h-14 items-center justify-between gap-4">
+          <Link href="/" aria-label="Z Reader 首页" className="entry-nav-link inline-flex px-0">
             <BrandLogo compact />
           </Link>
           <div className="flex items-center gap-2 sm:gap-3">
@@ -85,8 +85,8 @@ export default function LoginPage() {
         </div>
       </header>
       <main className="app-container auth-main">
-        <form onSubmit={handleSubmit} className="auth-form-panel paper-panel space-y-5">
-          <h1 className="entry-title mb-7 text-3xl sm:text-4xl">
+        <form onSubmit={handleSubmit} className="auth-form-panel">
+          <h1 className="entry-title mb-2 text-3xl sm:text-4xl">
             解锁书库
           </h1>
           <PasswordInput

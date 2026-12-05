@@ -1,40 +1,10 @@
-/* Shared reveal and loading motion, including reduced-motion preferences. */
+/* Shared reveal motion and reduced-motion preferences. */
 
 @layer utilities {
-  @keyframes shimmer {
-    0% {
-      transform: translateX(-120%);
-    }
-
-    100% {
-      transform: translateX(220%);
-    }
-  }
-
-  .skeleton-shimmer {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .skeleton-shimmer::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 0%,
-      color-mix(in srgb, var(--foreground) 6%, transparent) 45%,
-      transparent 90%
-    );
-    transform: translateX(-120%);
-    animation: shimmer 1.8s var(--paper-ease-soft) infinite;
-    pointer-events: none;
-  }
-
-  @keyframes paperShelfRevealSoft {
+  @keyframes paperReveal {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(4px);
     }
 
     to {
@@ -44,23 +14,7 @@
   }
 
   .paper-reveal-soft {
-    animation: paperShelfRevealSoft var(--paper-duration-base) var(--paper-ease-soft) both;
-  }
-
-  @keyframes paperFadeContent {
-    from {
-      opacity: 0;
-      transform: translateY(3px);
-    }
-
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  .paper-fade-content {
-    animation: paperFadeContent var(--paper-duration-base) var(--paper-ease-soft) both;
+    animation: paperReveal var(--paper-duration-base) var(--paper-ease-soft) both;
   }
 }
 
@@ -74,15 +28,7 @@
     scroll-behavior: auto !important;
   }
 
-  .paper-reveal-soft,
-  .paper-fade-content,
-  .skeleton-shimmer::after {
+  .paper-reveal-soft {
     animation: none !important;
-  }
-
-  .paper-reveal-soft,
-  .paper-fade-content {
-    opacity: 1;
-    filter: none;
   }
 }

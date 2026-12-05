@@ -168,37 +168,16 @@
 
   .reader-edge-nav-zone {
     @apply pointer-events-auto absolute inset-y-12 z-10 w-14 items-center justify-center;
-    transition: background var(--paper-duration-base) var(--paper-ease-soft);
-  }
-
-  .reader-edge-nav-zone.left-0:hover {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--reader-chrome-ink) 4%, transparent),
-      transparent
-    );
-  }
-
-  .reader-edge-nav-zone.right-0:hover {
-    background: linear-gradient(
-      270deg,
-      color-mix(in srgb, var(--reader-chrome-ink) 4%, transparent),
-      transparent
-    );
   }
 
   .reader-edge-nav-btn {
-    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-full border opacity-0;
-    border-color: color-mix(in srgb, var(--reader-chrome-rule) 75%, transparent);
-    background: color-mix(in srgb, var(--reader-chrome-bg) 82%, transparent);
+    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-lg border opacity-0;
+    border-color: var(--reader-chrome-rule);
+    background: var(--reader-chrome-bg);
     color: var(--reader-chrome-ink);
-    box-shadow: var(--paper-shadow-floating);
-    backdrop-filter: blur(12px) saturate(140%);
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
     transition: opacity var(--paper-duration-base) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-edge-nav-zone:hover .reader-edge-nav-btn,
@@ -214,12 +193,6 @@
   .reader-edge-nav-btn:focus-visible {
     outline: 2px solid var(--reader-chrome-accent);
     outline-offset: 2px;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .reader-edge-nav-btn:active {
-      transform: scale(0.93);
-    }
   }
 
   .reader-chrome .reader-toolbar-edge {
@@ -416,11 +389,10 @@
     background: var(--reader-panel-bg);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
-    box-shadow: var(--paper-shadow-floating);
   }
 
   .reader-resume-card {
-    background: color-mix(in srgb, var(--reader-panel-bg) 98%, transparent);
+    background: var(--reader-panel-bg);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
     box-shadow: var(--paper-shadow-floating);
@@ -852,24 +824,21 @@
   }
 
   .reader-status-pill {
-    @apply relative inline-flex h-7 items-center rounded-full px-1;
-    background: color-mix(in srgb, var(--reader-status-bg) 78%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--reader-status-rule) 36%, transparent);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    @apply relative inline-flex h-7 items-center rounded-lg border px-1;
+    background: var(--reader-status-bg);
+    border-color: color-mix(in srgb, var(--reader-status-rule) 58%, transparent);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+      border-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-status-pill:hover,
   .reader-status-pill:has(:focus-visible) {
     background: color-mix(in srgb, var(--reader-status-hover) 68%, var(--reader-status-bg));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--reader-status-rule) 62%, transparent),
-      0 4px 14px -6px rgb(0 0 0 / 16%);
+    border-color: var(--reader-status-rule);
   }
 
   .reader-status-trigger {
-    @apply relative flex h-7 min-w-10 cursor-pointer items-center justify-center rounded-full px-2.5 font-mono text-xs font-normal tracking-normal tabular-nums;
+    @apply relative flex h-7 min-w-10 cursor-pointer items-center justify-center rounded-md px-2 font-mono text-xs font-normal tabular-nums;
     color: var(--reader-status-muted);
     transition: color var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft);
@@ -895,7 +864,7 @@
   }
 
   .reader-status-action {
-    @apply relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 shadow-none;
+    @apply relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 shadow-none;
     --ai-size: 1.75rem;
     width: 1.75rem;
     height: 1.75rem;
@@ -912,7 +881,7 @@
     .reader-status-trigger:active,
     .reader-jump-back-return:active,
     .reader-jump-back-dismiss:active {
-      transform: scale(0.95);
+      transform: scale(0.98);
     }
   }
 
@@ -955,7 +924,6 @@
 
   .reader-immersive-progress-fill {
     background: color-mix(in srgb, var(--reader-status-accent) 55%, transparent);
-    transition: width var(--paper-duration-base) var(--paper-ease-soft);
   }
 
   .reader-status-progress-track {
@@ -963,12 +931,7 @@
   }
 
   .reader-status-progress-fill {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--reader-status-accent) 58%, transparent),
-      var(--reader-status-accent)
-    );
-    transition: width var(--paper-duration-base) var(--paper-ease-soft);
+    background: var(--reader-status-accent);
   }
 
   .reader-tts-live-dot {
@@ -983,36 +946,11 @@
     pointer-events: none;
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .reader-tts-live-dot {
-      animation: reader-tts-dot-pulse 1.8s ease-in-out infinite;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .reader-immersive-progress-fill {
-      transition: none;
-    }
-  }
-
-  @keyframes reader-tts-dot-pulse {
-    0%, 100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-    50% {
-      opacity: 0.55;
-      transform: scale(0.82);
-    }
-  }
-
   .reader-jump-back-pill {
-    background: color-mix(in srgb, var(--reader-panel-bg) 97%, transparent);
+    background: var(--reader-panel-bg);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
     box-shadow: var(--paper-shadow-floating);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
   }
 
   .reader-jump-back-return {

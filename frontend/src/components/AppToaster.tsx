@@ -23,7 +23,7 @@ export function AppToaster() {
           border: '1px solid var(--toast-border)',
           borderRadius: 'var(--radius-xl)',
           paddingRight: '3.25rem',
-          boxShadow: 'var(--paper-shadow-floating), inset 0 1px 0 var(--paper-highlight-top)',
+          boxShadow: 'var(--paper-shadow-floating)',
         },
       }}
     />

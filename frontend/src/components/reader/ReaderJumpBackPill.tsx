@@ -42,7 +42,7 @@ export function ReaderJumpBackPill({
         role="group"
         aria-label="返回原位"
         data-reader-interactive="true"
-        className="reader-jump-back-pill paper-reveal-soft pointer-events-auto inline-flex items-center overflow-hidden rounded-full"
+        className="reader-jump-back-pill paper-reveal-soft pointer-events-auto inline-flex items-center overflow-hidden rounded-lg"
         style={panelThemeVars}
       >
         <button

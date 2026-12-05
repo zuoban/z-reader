@@ -3,39 +3,21 @@
 
 @layer components {
   .category-chip-pill {
-    @apply inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-1 text-left text-[13px] font-medium sm:min-h-9;
-    border-color: var(--border);
-    background: var(--card);
+    @apply inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent px-3 py-1 text-left text-[13px] font-medium sm:min-h-9;
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .category-chip-pill:enabled:active {
-      transform: scale(0.98);
-    }
-  }
-
-  .category-chip-pill:enabled:hover {
-    border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
+  .category-chip-pill:where(:enabled:hover) {
     color: var(--foreground);
     background: var(--secondary);
   }
 
-  .category-chip-pill[data-active="true"],
   .category-chip-pill-active {
-    border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
-    background: color-mix(in srgb, var(--primary) 12%, var(--card));
-    color: var(--primary);
-  }
-
-  .category-chip-pill[data-active="true"]:enabled:hover,
-  .category-chip-pill-active:enabled:hover {
-    border-color: color-mix(in srgb, var(--primary) 58%, var(--border));
-    background: color-mix(in srgb, var(--primary) 14%, var(--card));
+    border-color: var(--border);
+    background: var(--secondary);
     color: var(--primary);
   }
 
@@ -95,9 +77,7 @@
   }
 
   .shelf-dropzone-overlay {
-    background: color-mix(in srgb, var(--shelf-app-bg) 78%, transparent);
-    backdrop-filter: blur(10px) saturate(130%);
-    -webkit-backdrop-filter: blur(10px) saturate(130%);
+    background: color-mix(in srgb, var(--shelf-app-bg) 92%, transparent);
   }
 
   .shelf-browse-control {
@@ -122,8 +102,7 @@
   }
 
   .shelf-browse-control[data-filtered='true'] {
-    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
-    background: color-mix(in srgb, var(--primary) 12%, var(--card));
+    background: var(--secondary);
     color: var(--primary);
   }
 
@@ -143,15 +122,13 @@
   }
 
   .shelf-resume {
-    background: var(--secondary);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft);
+    border: 1px solid var(--border);
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .shelf-resume:hover {
-      border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
-      background: color-mix(in srgb, var(--primary) 10%, var(--card));
+      background: var(--secondary);
     }
   }
 
@@ -160,17 +137,10 @@
     outline-offset: 2px;
   }
 
-  .shelf-format-pill {
-    @apply inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-muted-foreground;
-    border-color: color-mix(in srgb, var(--border) 82%, transparent);
-    background: color-mix(in srgb, var(--secondary) 75%, transparent);
-  }
-
   .shelf-book-ledger {
     border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
     background: var(--card);
-    box-shadow: var(--paper-shadow-panel);
     overflow: hidden;
   }
 
@@ -221,7 +191,7 @@
       "cover identity identity"
       "cover category format"
       "cover progress progress";
-    column-gap: 0.625rem;
+    column-gap: 0.75rem;
     row-gap: 0.25rem;
     align-items: center;
   }
@@ -254,9 +224,8 @@
   .shelf-book-row-cover {
     position: relative;
     overflow: hidden;
-    border-radius: 0.4375rem;
+    border-radius: var(--radius-md);
     background: var(--shelf-card-media);
-    box-shadow: 0 2px 6px -2px var(--paper-shadow);
   }
 
   .shelf-book-row-cover.book-cover-spine::before {
@@ -281,13 +250,6 @@
     inset: 3px 3px 3px 6px;
     border-radius: 1px 3px 3px 1px;
     box-shadow: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .shelf-view-toggle-btn,
-    .shelf-book-row {
-      transition: none;
-    }
   }
 
   @media (width < 40rem) {
@@ -333,7 +295,7 @@
   .shelf-book-card {
     --shelf-card-details-size: 7.25rem;
     position: relative;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
   }
 
   .shelf-book-card[data-deleting="true"] {
@@ -349,7 +311,7 @@
 
   .shelf-book-cover {
     @apply relative aspect-[5/7] w-full overflow-hidden;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
     background: var(--shelf-card-media);
   }
 
@@ -381,15 +343,7 @@
   }
 
   .shelf-book-ribbon {
-    position: absolute;
-    top: 0;
-    right: 0.75rem;
     z-index: 4;
-    width: 8px;
-    height: 20px;
-    background: var(--primary);
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
-    pointer-events: none;
   }
 
   .shelf-book-format-badge {

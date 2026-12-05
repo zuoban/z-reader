@@ -208,13 +208,13 @@ export function ReaderLoadingOverlay({
         aria-hidden="true"
       >
         <div
-          className="skeleton-shimmer mb-6 h-3 w-1/3 rounded-full"
+          className="mb-6 h-3 w-1/3 rounded-xs"
           style={{ background: withOpacity(uiScheme.fg, 0.08) }}
         />
         {Array.from({ length: 8 }).map((_, i) => (
           <div
             key={i}
-            className="skeleton-shimmer mb-3 h-2.5 rounded-full"
+            className="mb-3 h-2 rounded-xs"
             style={{
               width: `${72 + ((i * 13) % 28)}%`,
               background: withOpacity(uiScheme.fg, 0.06 + (i % 3) * 0.015),

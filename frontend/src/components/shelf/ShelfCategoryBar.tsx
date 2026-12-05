@@ -211,13 +211,13 @@ export function ShelfCategoryBar({
         data-testid="shelf-category-skeleton"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          <div className="skeleton-shimmer h-11 w-14 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
-          <div className="skeleton-shimmer h-11 w-16 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
-          <div className="skeleton-shimmer h-11 w-20 shrink-0 rounded-lg bg-secondary/70 sm:h-9" />
+          <div className="paper-placeholder h-11 w-14 shrink-0 rounded-lg sm:h-9" />
+          <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9" />
+          <div className="paper-placeholder h-11 w-20 shrink-0 rounded-lg sm:h-9" />
         </div>
         <div className="flex items-center justify-between gap-2 sm:gap-3">
-          <div className="skeleton-shimmer h-11 w-36 rounded-lg bg-secondary/70 sm:h-9" />
-          <div className="skeleton-shimmer h-11 w-20 rounded-lg bg-secondary/70 sm:h-9" />
+          <div className="paper-placeholder h-11 w-36 rounded-lg sm:h-9" />
+          <div className="paper-placeholder h-11 w-20 rounded-lg sm:h-9" />
         </div>
       </div>
     );

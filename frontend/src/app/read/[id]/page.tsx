@@ -546,7 +546,7 @@ function Reader({ bookId }: { bookId: string }) {
             <div
               role="status"
               aria-live="polite"
-              className="reader-jump-back-pill paper-reveal-soft rounded-full px-3.5 py-1.5 text-xs font-medium tracking-wide"
+              className="reader-jump-back-pill paper-reveal-soft rounded-lg px-3 py-2 text-xs font-medium"
               style={getReaderPanelThemeVars(uiScheme)}
             >
               {hudMessage}

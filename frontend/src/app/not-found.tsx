@@ -6,7 +6,7 @@ import { LandingThemeToggle } from '@/components/LandingThemeToggle';
 export default function NotFound() {
   return (
     <AppScreen contentClassName="flex flex-col">
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-[var(--paper-surface-glass)] backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-border bg-background">
         <div className="app-container flex h-16 items-center justify-between gap-4">
           <Link
             href="/"

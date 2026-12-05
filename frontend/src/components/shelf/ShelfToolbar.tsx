@@ -194,8 +194,8 @@ export function ShelfToolbar({
           aria-hidden="true"
           data-testid="shelf-controls-skeleton"
         >
-          <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 lg:w-72 xl:w-96" />
-          <div className="skeleton-shimmer h-11 w-11 shrink-0 rounded-lg bg-secondary/70 sm:h-9 sm:w-36" />
+          <div className="paper-placeholder h-11 min-w-0 flex-1 rounded-lg sm:h-9 lg:w-72 xl:w-96" />
+          <div className="paper-placeholder h-11 w-11 shrink-0 rounded-lg sm:h-9 sm:w-36" />
         </div>
       ) : null}
     </div>

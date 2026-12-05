@@ -679,36 +679,6 @@
     outline-offset: -2px;
   }
 
-  .reader-segmented-list {
-    padding: 0.1875rem;
-    border-radius: var(--radius-lg);
-    background: color-mix(in srgb, var(--reader-panel-hover) 65%, var(--reader-panel-bg));
-  }
-
-  .reader-segmented-tab {
-    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent px-2 text-sm font-medium lg:min-h-9;
-    color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .reader-segmented-tab:hover {
-    color: var(--reader-panel-fg);
-  }
-
-  .reader-segmented-tab[data-active="true"],
-  .reader-segmented-tab[aria-selected="true"] {
-    border-color: var(--reader-panel-border);
-    background: var(--reader-panel-bg);
-    color: var(--reader-panel-accent);
-  }
-
-  .reader-segmented-tab:focus-visible {
-    outline: 2px solid var(--reader-panel-accent);
-    outline-offset: -2px;
-  }
-
   .reader-range-scrubber {
     -webkit-appearance: none;
     appearance: none;
@@ -753,10 +723,9 @@
   .reader-panel-stepper {
     @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center bg-transparent p-0 lg:size-9;
     border-radius: var(--paper-radius-control);
-    border: 1px solid var(--reader-panel-rule);
+    background: var(--reader-panel-hover);
     color: var(--reader-panel-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft);
@@ -764,7 +733,6 @@
 
   .reader-panel-stepper:enabled:hover {
     background: color-mix(in srgb, var(--reader-panel-hover) 72%, transparent);
-    border-color: var(--reader-panel-border);
     color: var(--reader-panel-fg);
   }
 
@@ -792,6 +760,21 @@
   .reader-preview-toggle:focus-visible {
     outline: 2px solid var(--reader-preview-accent);
     outline-offset: -2px;
+  }
+
+  .reader-paper-choice {
+    cursor: pointer;
+    border-color: var(--reader-panel-border);
+  }
+
+  .reader-paper-choice[aria-pressed='true'],
+  .reader-paper-choice:hover {
+    border-color: currentColor;
+  }
+
+  .reader-paper-choice:focus-visible {
+    outline: 2px solid var(--reader-panel-accent);
+    outline-offset: 2px;
   }
 
   .reader-settings-option {

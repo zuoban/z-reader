@@ -8,7 +8,7 @@
   }
 
   .entry-sticky-header {
-    @apply sticky top-0 z-40 border-b border-border bg-card;
+    @apply sticky top-0 z-40 border-b border-border bg-background;
   }
 
   .entry-header-row {
@@ -17,10 +17,6 @@
 
   .entry-title {
     @apply font-serif font-normal leading-tight text-foreground;
-  }
-
-  .entry-container {
-    max-width: var(--library-width);
   }
 
   .entry-nav-link,
@@ -35,14 +31,13 @@
 
   .entry-nav-link:focus-visible,
   .entry-icon-btn:focus-visible,
-  .reader-desk-swatch-btn:focus-visible,
-  .reader-desk-book-tab:focus-visible {
+  .reader-desk-swatch-btn:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
   .entry-icon-btn {
-    @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground sm:size-9;
+    @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
@@ -113,23 +108,21 @@
   }
 
   .landing-hero {
-    @apply grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)] lg:gap-16 lg:py-16;
-    max-width: var(--library-width);
+    @apply grid items-center gap-8 py-8 sm:py-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)] lg:gap-16 lg:py-14;
   }
 
   .landing-title {
-    font-size: clamp(2.375rem, 5vw, 4rem);
+    font-size: clamp(2.375rem, 4.5vw, 3.75rem);
     line-height: 1.15;
     text-wrap: balance;
   }
 
   .reader-desk-controls {
-    @apply grid gap-x-4 gap-y-2 border-t border-border bg-surface-subtle p-2 sm:px-3;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+    @apply flex items-center justify-between gap-2 border-t border-border px-3 sm:px-5;
   }
 
   .reader-desk-swatch-btn {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-xs text-muted-foreground sm:min-h-9;
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground sm:px-3;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
@@ -139,11 +132,11 @@
   }
 
   .reader-desk-swatch-btn[aria-pressed='true'] {
-    @apply bg-accent font-medium text-accent-foreground;
+    @apply font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4;
   }
 
   .reader-desk-page {
-    @apply relative overflow-hidden px-5 pb-5 pt-6 sm:px-8 sm:pb-7 sm:pt-8;
+    @apply relative overflow-hidden px-5 py-5 sm:px-8 sm:py-7;
     background-color: var(--paper-bg);
     color: var(--paper-fg);
     transition: background-color var(--paper-duration-base) var(--paper-ease-soft),
@@ -156,7 +149,7 @@
   }
 
   .reader-desk-chapter {
-    @apply mt-2 font-serif text-2xl leading-snug sm:text-3xl;
+    @apply font-serif text-2xl leading-snug sm:text-3xl;
     color: var(--paper-fg);
   }
 
@@ -170,8 +163,7 @@
   }
 
   .reader-desk-page-footer {
-    @apply mt-4 border-t pt-2;
-    border-color: var(--paper-border);
+    @apply mt-5;
     color: var(--paper-muted);
   }
 
@@ -193,35 +185,11 @@
     transition: transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  .reader-desk-book-tab {
-    @apply flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md p-1.5 text-subtle-foreground;
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .reader-desk-book-tab:hover {
-    @apply bg-secondary;
-  }
-
-  .reader-desk-book-tab[aria-pressed='true'] {
-    @apply bg-accent text-accent-foreground;
-  }
-
-  .reader-desk-book-swatch {
-    --cover-bg: var(--cover-color-light, #37584b);
-    @apply relative h-7 w-4 shrink-0 overflow-hidden rounded-sm;
-    background: var(--cover-bg);
-  }
-
-  .dark .reader-desk-book-swatch {
-    --cover-bg: var(--cover-color-dark, #2d473d);
-  }
-
   .auth-main {
-    @apply flex flex-1 items-start justify-center pb-12 pt-14 sm:pt-24 lg:pt-28;
+    @apply flex flex-1 items-start justify-center py-12 sm:pt-24;
   }
 
   .auth-form-panel {
-    @apply grid w-full max-w-sm gap-5;
+    @apply grid w-full max-w-sm gap-6;
   }
 }

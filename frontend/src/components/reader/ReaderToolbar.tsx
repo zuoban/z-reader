@@ -328,12 +328,18 @@ export function ReaderToolbar({
           )}
           {renderToolbarButton({
             title: "目录",
-            srLabel: "目录",
+            ariaLabel: "目录",
             expanded: tocOpen,
             hasPopup: "dialog",
-            className: "reader-toolbar-toc",
+            className: "reader-toolbar-toc lg:w-auto lg:px-2",
+            labelClassName: "flex items-center justify-center gap-1.5",
             onClick: () => onTocOpenChange(!tocOpen),
-            children: <List className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+            children: (
+              <>
+                <List className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                <span aria-hidden="true" className="hidden lg:inline">目录</span>
+              </>
+            ),
           })}
           <div
             data-reader-toolbar-actions="desktop"

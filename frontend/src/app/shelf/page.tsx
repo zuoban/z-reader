@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -421,8 +421,9 @@ export default function ShelfPage() {
               title={resumeBook.title}
               className="shelf-resume flex h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:h-10 sm:gap-3"
             >
-              <span className="shrink-0 text-xs text-muted-foreground">继续阅读</span>
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              <BookOpen className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span className="shrink-0 text-xs font-medium">继续阅读</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                 {resumeBook.title}
                 {resumeBook.author && (
                   <span className="ml-2 hidden text-xs font-normal text-muted-foreground lg:inline">

@@ -1,7 +1,6 @@
 /* Shared paper surfaces and reusable controls. */
 
 @layer components {
-  .book-page-ribbon,
   .shelf-book-ribbon {
     position: absolute;
     inset-block-start: 0;
@@ -25,7 +24,8 @@
   }
 
   .app-container {
-    @apply mx-auto w-full max-w-[1440px];
+    @apply mx-auto w-full;
+    max-width: var(--library-width);
     padding-inline-start: max(1.25rem, env(safe-area-inset-left, 0px));
     padding-inline-end: max(1.25rem, env(safe-area-inset-right, 0px));
   }
@@ -46,7 +46,7 @@
 
   .app-primary-link,
   .app-secondary-link {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 px-5 text-sm font-medium sm:min-h-10;
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 px-5 text-sm font-medium;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -79,6 +79,23 @@
 
   .app-secondary-link {
     @apply border border-border bg-card text-foreground hover:border-input hover:bg-secondary;
+  }
+
+  .app-section-tab {
+    @apply inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-muted-foreground;
+  }
+
+  .app-section-tab:hover {
+    @apply bg-secondary text-foreground;
+  }
+
+  .app-section-tab[aria-pressed='true'] {
+    @apply border-primary font-semibold text-primary;
+  }
+
+  .app-section-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
 
   .app-field {

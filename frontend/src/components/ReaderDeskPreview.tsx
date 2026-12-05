@@ -11,8 +11,6 @@ interface PreviewBook {
   chapter: string;
   progress: number;
   remaining: string;
-  colorLight: string;
-  colorDark: string;
   paragraphs: readonly [string, string];
 }
 
@@ -24,8 +22,6 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第十四回 · 心猿归正',
     progress: 54,
     remaining: '约剩 12 分钟',
-    colorLight: '#37584b',
-    colorDark: '#2d473d',
     paragraphs: [
       '三藏闻言，满心欢喜，道：「徒弟呀，你姓什么？」猴王道：「我姓孙。」三藏道：「我与你起个法名，却好呼唤。」',
       '猴王道：「不劳师父费心，我已有了法名，叫做孙悟空。」三藏欢喜道：「正合我们的宗派，再与你起个混名，称为行者，好么？」',
@@ -38,8 +34,6 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第十回 · 风雪山神庙',
     progress: 28,
     remaining: '约剩 18 分钟',
-    colorLight: '#81563d',
-    colorDark: '#694531',
     paragraphs: [
       '正是严冬天气，彤云密布，朔风渐起，却早纷纷扬扬卷下一天大雪来。林冲和差拨两个在路上，又没买酒吃处，早来到草料场外。',
       '看时，一周遭有些黄土墙，两扇大门。推开看里面时，七八间草屋做着仓廒，四下里都是马草堆，中间两座草厅。',
@@ -52,8 +46,6 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第三十八回 · 隆中决策',
     progress: 76,
     remaining: '约剩 8 分钟',
-    colorLight: '#465c6a',
-    colorDark: '#384a56',
     paragraphs: [
       '玄德见孔明身长八尺，面如冠玉，头戴纶巾，身披鹤氅，飘飘然有神仙之概。玄德下拜曰：「汉室末胄，久闻先生大名，如雷贯耳。」',
       '孔明答礼曰：「南阳野人，疏懒性成，屡蒙将军枉临，不胜愧赧。」二人叙礼毕，分宾主而坐，童子献茶。',
@@ -81,7 +73,20 @@ export function ReaderDeskPreview() {
     PREVIEW_BOOKS.find((book) => book.id === activeBookId) ?? PREVIEW_BOOKS[0];
 
   return (
-    <figure className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card" aria-label="书页排版与书架续读示例">
+    <figure id="preview" className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card" aria-label="书页排版与书架续读示例">
+      <div role="group" aria-label="示例藏书切换" className="flex gap-2 border-b border-border px-3 sm:gap-4 sm:px-5">
+        {PREVIEW_BOOKS.map((book) => (
+          <button
+            key={book.id}
+            type="button"
+            aria-pressed={book.id === activeBookId}
+            onClick={() => setActiveBookId(book.id)}
+            className="app-section-tab"
+          >
+            {book.title}
+          </button>
+        ))}
+      </div>
       <div
         className="reader-desk-page"
         style={{
@@ -92,12 +97,8 @@ export function ReaderDeskPreview() {
           '--paper-accent': paper.link,
         } as CSSProperties}
       >
-        <span aria-hidden="true" className="book-page-ribbon" />
         <div className="reader-desk-page-header">
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
-            <span className="font-medium">{activeBook.title}</span>
-            <span>{activeBook.author}</span>
-          </p>
+          <p className="mb-1 text-xs">{activeBook.author}</p>
           <h2 className="reader-desk-chapter">{activeBook.chapter}</h2>
         </div>
 
@@ -122,10 +123,11 @@ export function ReaderDeskPreview() {
       </div>
 
       <div className="reader-desk-controls">
+        <span className="shrink-0 text-xs text-muted-foreground">纸面</span>
         <div
           role="group"
           aria-label="切换书页纸面"
-          className="grid max-w-full grid-cols-4 items-center gap-1"
+          className="flex min-w-0 items-center"
         >
           {PAPER_PRESETS.map((preset) => (
             <button
@@ -147,36 +149,6 @@ export function ReaderDeskPreview() {
             </button>
           ))}
         </div>
-        <ul role="list" className="grid grid-cols-3 gap-1" aria-label="示例藏书切换">
-          {PREVIEW_BOOKS.map((book) => {
-            const isActive = book.id === activeBook.id;
-            return (
-              <li key={book.id}>
-                <button
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => setActiveBookId(book.id)}
-                  className="reader-desk-book-tab"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="reader-desk-book-swatch book-cover-spine"
-                    style={
-                      {
-                        '--cover-color-light': book.colorLight,
-                        '--cover-color-dark': book.colorDark,
-                      } as CSSProperties
-                    }
-                  />
-                  <span className="min-w-0 flex-1 text-left text-xs leading-4">
-                    <span className="block truncate">{book.title}</span>
-                    <span className="block text-muted-foreground tabular-nums">{book.progress}%</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
       </div>
     </figure>
   );

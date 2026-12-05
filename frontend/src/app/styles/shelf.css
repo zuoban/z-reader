@@ -30,33 +30,6 @@
     @apply cursor-not-allowed opacity-50;
   }
 
-  .shelf-filter-chip {
-    @apply inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg px-2.5 text-sm sm:min-h-9;
-    color: var(--muted-foreground);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .shelf-filter-chip:hover {
-    background: var(--secondary);
-    color: var(--foreground);
-  }
-
-  .shelf-filter-chip[aria-pressed="true"] {
-    background: var(--accent);
-    color: var(--accent-foreground);
-    font-weight: 600;
-  }
-
-  .shelf-filter-chip[aria-pressed="true"] [data-category-count] {
-    color: inherit;
-  }
-
-  .shelf-main.app-container,
-  .shelf-header > .app-container {
-    max-width: var(--library-width);
-  }
-
   .shelf-main {
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
   }
@@ -113,13 +86,14 @@
   }
 
   .shelf-resume {
-    background: var(--surface-subtle);
+    background: var(--accent);
+    color: var(--accent-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .shelf-resume:hover {
-      background: var(--accent);
+      background: color-mix(in srgb, var(--accent) 90%, var(--primary));
     }
   }
 
@@ -129,10 +103,7 @@
   }
 
   .shelf-book-ledger {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
-    background: var(--card);
-    overflow: hidden;
+    border-bottom: 1px solid var(--border);
   }
 
   .shelf-book-ledger-head {
@@ -280,7 +251,7 @@
   }
 
   .shelf-header {
-    background: var(--card);
+    background: var(--background);
   }
 
   .shelf-book-card {
@@ -338,7 +309,7 @@
   }
 
   .shelf-book-details {
-    @apply flex w-full flex-col justify-between px-1 py-1;
+    @apply flex w-full flex-col justify-between pb-1 pt-1.5;
     height: var(--shelf-card-details-size);
   }
 

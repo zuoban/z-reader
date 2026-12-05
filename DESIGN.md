@@ -38,9 +38,8 @@ components:
     textColor: "{colors.primary-foreground}"
     rounded: "{rounded.control}"
   filter-selected:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.accent-foreground}"
-    rounded: "{rounded.control}"
+    textColor: "{colors.primary}"
+    borderBottom: "2px solid {colors.primary}"
 ---
 
 ## Overview
@@ -57,7 +56,7 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 ## Layout
 
-Align the masthead and content with the shared 76rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the organization menu at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
+Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the organization menu at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
 
 ## Elevation & Depth
 
@@ -65,4 +64,4 @@ Use fine borders for fields and the book preview and a subtle fill for the singl
 
 ## Components
 
-Use a filled button to enter the library and add the first book. Use an outlined upload button in the library heading. Use a tinted fill with readable text for selected filters. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.
+Use a filled button to enter the library and add the first book. Use an outlined upload button in the library heading. Underline the selected example book, library category, and preference tab. Each paper choice shows the color it applies. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.

@@ -100,7 +100,7 @@ export function ShelfCategoryBar({
                   }
                 }}
                 aria-pressed={selectedCategoryId === id}
-                className="shelf-filter-chip max-w-36 gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
+                className="app-section-tab max-w-36 sm:min-h-9 sm:max-w-40"
                 title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
               >
                 <span className="truncate">{label}</span>
@@ -108,7 +108,7 @@ export function ShelfCategoryBar({
                   <span
                     aria-hidden="true"
                     data-category-count={count}
-                    className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                    className="shrink-0 text-xs tabular-nums"
                   >
                     {count}
                   </span>

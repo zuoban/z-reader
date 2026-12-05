@@ -97,7 +97,7 @@ export function ShelfToolbar({
   }, [showCategoryFilters]);
 
   return (
-    <div className="mb-2 grid min-w-0 items-center gap-2 sm:mb-3 sm:gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] md:gap-x-5">
+    <div className="mb-2 grid min-w-0 items-center gap-2 sm:mb-3 sm:gap-y-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-x-5">
       <header className="flex min-w-0 items-center justify-between gap-3 md:col-span-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="font-heading text-2xl font-semibold leading-tight text-foreground sm:text-3xl">

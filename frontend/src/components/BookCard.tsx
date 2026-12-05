@@ -140,13 +140,13 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative grid size-full grid-rows-[minmax(0,1fr)_auto] gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-8 sm:pr-5"
+      className="book-cover-fallback relative flex size-full flex-col justify-between gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-7 sm:pr-5"
       style={{ '--cover-color': coverColor } as CSSProperties}
     >
-      <p className="line-clamp-4 min-h-0 max-h-full self-center wrap-anywhere text-pretty font-serif text-lg leading-snug sm:text-2xl">
+      <p className="line-clamp-4 min-h-0 wrap-anywhere text-pretty font-serif text-xl leading-snug sm:text-2xl">
         {titleLabel}
       </p>
-      <span className="max-w-full justify-self-start truncate border-t border-current/30 pt-1.5 text-xs leading-4 text-current/85">
+      <span className="shrink-0 truncate border-t border-current/30 pt-2 text-xs leading-4 text-current/85">
         {formatLabel}
       </span>
     </div>
@@ -520,7 +520,7 @@ export const BookCard = memo(function BookCard({
             <div className="shelf-book-details">
               <div className={cn('min-w-0', !selectionMode && 'pr-10')}>
                 <h2
-                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
+                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-base"
                   title={titleLabel}
                 >
                   {highlightedTitle}

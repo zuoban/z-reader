@@ -339,11 +339,6 @@ function ReaderPreview({
         "--reader-preview-accent": preset.link,
       } as CSSProperties}
     >
-      <span
-        aria-hidden="true"
-        className="book-page-ribbon"
-        style={{ "--paper-accent": preset.link } as CSSProperties}
-      />
       <div className="flex items-center gap-1 pr-1 sm:gap-2">
         <span
           data-preview-summary="true"
@@ -491,16 +486,12 @@ export function ThemeSettings({
         }}
         keepMounted={false}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
-        styles={{
-          list: {
-            "--tabs-list-border-width": "0px",
-          },
-            }}
-          >
+        styles={{ list: { "--tabs-list-border-width": "0px" } }}
+      >
             <Tabs.List
               grow
               aria-label="阅读设置分类"
-              className="reader-segmented-list mx-4 mt-2 grid shrink-0 grid-cols-3 gap-1 sm:mx-6"
+              className="mx-4 grid shrink-0 grid-cols-3 border-b border-[var(--reader-panel-rule)] sm:mx-6"
             >
               {SETTINGS_SECTIONS.map((section) => {
                 const isSectionCustomized = SECTION_THEME_KEYS[section.id].some(
@@ -510,7 +501,7 @@ export function ThemeSettings({
                   <Tabs.Tab
                     key={section.id}
                     value={section.id}
-                    className="reader-segmented-tab"
+                    className="reader-panel-tab"
                   >
                     <span className="inline-flex items-center justify-center gap-2">
                       <span>{section.label}</span>
@@ -547,20 +538,11 @@ export function ThemeSettings({
                           type="button"
                           onClick={() => setTheme({ preset: preset.key })}
                           aria-pressed={isActive}
-                          className="reader-settings-option grid min-h-11 min-w-0 justify-items-center gap-1 border p-1 text-xs"
+                          className="reader-paper-choice relative grid min-h-11 min-w-0 place-items-center rounded-lg border px-1 text-sm font-medium"
+                          style={{ backgroundColor: preset.bg, color: preset.fg }}
                         >
-                          <span
-                            aria-hidden="true"
-                            className="grid h-10 w-full place-items-center rounded-md border font-serif text-lg"
-                            style={{
-                              background: preset.bg,
-                              color: preset.fg,
-                              borderColor: withOpacity(preset.fg, 0.16),
-                            }}
-                          >
-                            文
-                          </span>
-                          <span>{preset.label}</span>
+                          {preset.label}
+                          {isActive && <Check aria-hidden="true" className="absolute end-1 top-1 size-3" />}
                         </button>
                       );
                     })}

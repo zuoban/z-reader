@@ -73,8 +73,8 @@ export function BrandLogo({
       </svg>
       <span
         className={cn(
-          'font-medium leading-none text-foreground',
-          compact ? 'text-base' : 'text-lg'
+          'font-serif font-semibold leading-none text-foreground',
+          compact ? 'text-xl' : 'text-2xl'
         )}
       >
         Z Reader

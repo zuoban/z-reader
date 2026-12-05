@@ -63,7 +63,7 @@
   --input: #838e80;
   --ring: var(--primary);
   --control-touch-size: 2.75rem;
-  --library-width: 76rem;
+  --library-width: 72rem;
   --paper-duration-base: 200ms;
   --paper-duration-fast: 150ms;
   --paper-ease-soft: cubic-bezier(0.22, 1, 0.36, 1);

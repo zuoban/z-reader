@@ -19,15 +19,9 @@ export function BookCardSkeleton() {
           <div className="paper-placeholder h-4 w-4/5 rounded-xs" aria-hidden="true" />
           <div className="paper-placeholder h-3 w-1/2 rounded-xs" aria-hidden="true" />
         </div>
-        <div className="space-y-1">
-          <div className="flex h-4 items-center justify-between gap-2">
-            <div className="paper-placeholder h-3 w-12 rounded-xs" aria-hidden="true" />
-            <div className="paper-placeholder h-3 w-8 rounded-xs" aria-hidden="true" />
-          </div>
-          <div className="flex h-4 items-center gap-2">
-            <div className="paper-placeholder h-0.5 flex-1 rounded-full" aria-hidden="true" />
-            <div className="paper-placeholder h-3 w-7 shrink-0 rounded-xs" aria-hidden="true" />
-          </div>
+        <div className="flex h-6 items-center justify-between gap-2">
+          <div className="paper-placeholder h-3 w-12 rounded-xs" aria-hidden="true" />
+          <div className="paper-placeholder h-3 w-8 rounded-xs" aria-hidden="true" />
         </div>
       </div>
     </div>

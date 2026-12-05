@@ -130,7 +130,7 @@ function BookCoverFace({
         className="book-cover-fallback relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
         style={{ '--cover-color': coverColor } as CSSProperties}
       >
-        <p className="line-clamp-3 [overflow-wrap:anywhere] font-heading text-[10px] font-medium leading-tight">
+        <p className="line-clamp-3 [overflow-wrap:anywhere] font-serif text-[10px] leading-tight">
           {titleLabel}
         </p>
       </div>
@@ -140,11 +140,11 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-1.5 py-4 pl-[calc(11%+6px)] pr-[11%] text-center"
+      className="book-cover-fallback relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-2 py-4 pl-5 pr-3 text-center sm:pl-6 sm:pr-4"
       style={{ '--cover-color': coverColor } as CSSProperties}
     >
       <span className="mx-auto h-px w-5 bg-current/35" />
-      <p className="line-clamp-4 min-h-0 max-h-full [overflow-wrap:anywhere] text-balance font-heading text-base font-normal leading-[1.38] sm:text-lg">
+      <p className="line-clamp-4 min-h-0 max-h-full [overflow-wrap:anywhere] text-balance font-serif text-base leading-snug sm:text-lg">
         {titleLabel}
       </p>
       <span className="mx-auto max-w-full truncate border-t border-current/20 px-2 pt-1 text-[11px] leading-4 opacity-80">
@@ -339,9 +339,9 @@ export const BookCard = memo(function BookCard({
                   <span
                     aria-hidden="true"
                     data-finished-badge="true"
-                    className="absolute left-1 top-1 z-10 inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                    className="absolute left-1 top-1 z-10 inline-flex size-4 items-center justify-center rounded-sm bg-card text-foreground"
                   >
-                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                    <Check className="size-3" strokeWidth={1.5} />
                   </span>
                 )}
               </div>
@@ -497,14 +497,9 @@ export const BookCard = memo(function BookCard({
                 <span
                   aria-hidden="true"
                   data-finished-badge="true"
-                  className="absolute left-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                  className="absolute left-2 top-2 z-10 inline-flex size-5 items-center justify-center rounded-sm bg-card text-foreground"
                 >
-                  <Check className="h-3 w-3" strokeWidth={2.5} />
-                </span>
-              )}
-              {!selectionMode && book.processing_state !== 'pending' && (
-                <span aria-hidden="true" className="shelf-book-format-badge">
-                  {formatLabel}
+                  <Check className="size-4" strokeWidth={1.5} />
                 </span>
               )}
               {(isDeleting || book.processing_state === 'pending') && (
@@ -542,34 +537,16 @@ export const BookCard = memo(function BookCard({
                 </p>
               </div>
 
-              <div className="min-w-0 space-y-1" title={progressMetaLabel}>
-                <div className="flex h-4 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
-                  <span className="min-w-0 flex-1 truncate">
-                    <span
-                      className="text-xs leading-4 text-subtle-foreground"
-                      title={categoryLabel}
-                    >
-                      {categoryLabel}
-                    </span>
+              <div className="min-w-0" title={progressMetaLabel}>
+                <div className="grid h-6 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground">
+                  <span className="truncate" title={categoryLabel}>{categoryLabel}</span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    {progressValue > 0 ? progressDisplay : progressStatus || '未读'}
                   </span>
-                  {progressValue > 0 && progressStatus && (
-                    <span className="flex max-w-[65%] shrink-0 items-center gap-1 text-[11px]">
-                      {progressValue === 100 && (
-                        <Check
-                          aria-hidden="true"
-                          className="size-3 shrink-0 text-primary"
-                          strokeWidth={2.2}
-                        />
-                      )}
-                      <span className="truncate">{progressStatus}</span>
-                    </span>
-                  )}
-                </div>
-                <div className="flex h-4 items-center gap-2">
                   <div
                     className={cn(
-                      'h-0.5 flex-1 overflow-hidden rounded-full',
-                      progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
+                      'col-span-2 h-0.5 overflow-hidden rounded-full',
+                      progressValue > 0 && progressValue < 100 ? 'bg-border' : 'invisible'
                     )}
                     aria-hidden="true"
                     data-book-progress=""
@@ -577,19 +554,10 @@ export const BookCard = memo(function BookCard({
                     <div
                       className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-150 ease-[var(--paper-ease-soft)] motion-reduce:transition-none"
                       style={{
-                        transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})`,
+                        transform: `scaleX(${progressValue / 100})`,
                       }}
                     />
                   </div>
-                  {progressValue > 0 ? (
-                    <span className="shrink-0 font-mono text-[11px] font-medium leading-none tabular-nums text-primary">
-                      {progressDisplay}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-[11px] leading-none text-muted-foreground">
-                      {progressStatus || '未读'}
-                    </span>
-                  )}
                 </div>
               </div>
             </div>

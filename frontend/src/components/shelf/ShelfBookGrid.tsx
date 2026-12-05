@@ -94,10 +94,10 @@ export function ShelfBookGrid({
   ]);
 
   return (
-    <section className="relative border-t border-border/65 pt-3 sm:pt-4">
+    <section className="relative border-t border-border pt-3 sm:pt-4">
       {!isLoadingBooks && isFiltered && (
-        <div className="shelf-filtered-bar mb-3 flex items-center justify-between gap-3 px-3 py-2 text-sm">
-          <p className="min-w-0 truncate font-medium text-foreground" title={resultsLabel}>
+        <div className="mb-3 flex items-center justify-between gap-3 text-sm">
+          <p className="min-w-0 truncate text-subtle-foreground" title={resultsLabel}>
             {resultsLabel}
           </p>
           {!searchError && (
@@ -111,9 +111,9 @@ export function ShelfBookGrid({
                 <button
                   type="button"
                   onClick={onClearFilters}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-input hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8"
                 >
-                  <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
                   <span>清除筛选</span>
                 </button>
               )}

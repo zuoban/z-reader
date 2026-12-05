@@ -293,7 +293,7 @@ export function ReaderToolbar({
           </ActionIcon>
           <div className="flex min-w-0 items-baseline gap-2">
             <h1
-              className="reader-toolbar-title font-heading min-w-0 truncate text-[14px] leading-5 font-medium sm:text-[15px]"
+              className="reader-toolbar-title min-w-0 truncate text-sm leading-5 font-medium"
               title={bookTitle || undefined}
             >
               {bookTitle || "阅读中"}
@@ -355,11 +355,7 @@ export function ReaderToolbar({
                         <span
                           aria-hidden="true"
                           data-bookmark-count={bookmarkCount}
-                          className="pointer-events-none absolute -right-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono text-[9px] font-semibold leading-none tabular-nums"
-                          style={{
-                            background: "var(--reader-chrome-accent)",
-                            color: "var(--reader-chrome-bg)",
-                          }}
+                          className="reader-bookmark-count pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-sm px-1 text-[10px] leading-none tabular-nums"
                         >
                           {bookmarkCount > 99 ? "99+" : bookmarkCount}
                         </span>
@@ -423,7 +419,7 @@ export function ReaderToolbar({
               inert={!actionsOpen || undefined}
               aria-label="阅读操作"
               className={cn(
-                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] origin-top-right overflow-y-auto overscroll-contain p-1.5 text-sm transition-[opacity,transform] duration-150 ease-out scrollbar-none",
+                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-150 ease-[var(--paper-ease-soft)] scrollbar-none",
                 actionsOpen
                   ? "visible translate-y-0 opacity-100"
                   : "pointer-events-none invisible -translate-y-1 opacity-0"

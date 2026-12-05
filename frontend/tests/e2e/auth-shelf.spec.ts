@@ -84,7 +84,7 @@ test('logs in and shows the empty shelf', async ({ page }) => {
 
   await page.goto('/login');
   await expect(page.getByRole('textbox', { name: '用户名' })).toHaveCount(0);
-  await page.getByPlaceholder('请输入访问密码').fill('secret123');
+  await page.getByLabel('访问密码').fill('secret123');
   await page.getByRole('button', { name: /进入/ }).click();
 
   await expect(page).toHaveURL(/\/shelf$/);

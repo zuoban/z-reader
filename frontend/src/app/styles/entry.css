@@ -12,7 +12,11 @@
   }
 
   .entry-title {
-    @apply font-heading font-normal leading-tight text-foreground;
+    @apply font-serif font-normal leading-tight text-foreground;
+  }
+
+  .entry-container {
+    max-width: 76rem;
   }
 
   .entry-nav-link,
@@ -27,7 +31,6 @@
 
   .entry-nav-link:focus-visible,
   .entry-icon-btn:focus-visible,
-  .entry-header-cta:focus-visible,
   .reader-desk-swatch-btn:focus-visible,
   .reader-desk-book-tab:focus-visible {
     outline: 2px solid var(--ring);
@@ -42,16 +45,6 @@
 
   .entry-icon-btn:hover {
     @apply bg-secondary text-foreground;
-  }
-
-  .entry-header-cta {
-    @apply inline-flex items-center justify-center rounded-lg px-2 text-sm font-medium whitespace-nowrap text-foreground;
-    min-height: var(--entry-control-size);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .entry-header-cta:hover {
-    @apply bg-secondary;
   }
 
   .entry-action {
@@ -84,12 +77,13 @@
 
   .entry-field:focus-within {
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
   }
 
   .entry-field[data-error]:focus-within {
     border-color: var(--destructive);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 14%, transparent);
+    outline-color: var(--destructive);
   }
 
   .entry-password-input {
@@ -115,18 +109,22 @@
   }
 
   .landing-hero {
-    @apply grid items-center gap-8 py-8 sm:py-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-12 lg:py-16 xl:gap-16;
+    @apply grid items-center gap-8 py-8 sm:py-12 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-12 lg:py-20;
+    max-width: 76rem;
   }
 
   .landing-title {
-    font-size: clamp(2rem, 4vw, 3.25rem);
-    line-height: 1.2;
+    font-size: clamp(2.25rem, 4.6vw, 3.5rem);
+    line-height: 1.15;
+  }
+
+  .reader-desk-controls {
+    @apply mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1;
   }
 
   .reader-desk-swatch-btn {
-    @apply inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md border border-transparent px-2 text-xs text-muted-foreground;
+    @apply inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground sm:min-h-9;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
@@ -137,16 +135,16 @@
   .reader-desk-swatch-btn-active,
   html:not(.dark) [data-paper-mode="auto"] .reader-desk-swatch-btn[data-default-for="light"],
   html.dark [data-paper-mode="auto"] .reader-desk-swatch-btn[data-default-for="dark"] {
-    @apply border-border bg-card font-medium text-foreground;
+    @apply bg-secondary font-medium text-foreground;
   }
 
   .reader-desk-page {
-    --paper-bg: #f7f5f0;
-    --paper-fg: #1c1a17;
-    --paper-muted: #6b675e;
-    --paper-border: #e5e1d8;
-    --paper-accent: #8e4934;
-    @apply relative overflow-hidden rounded-lg border p-4 sm:px-7 sm:py-6;
+    --paper-bg: var(--card);
+    --paper-fg: var(--foreground);
+    --paper-muted: var(--muted-foreground);
+    --paper-border: var(--border);
+    --paper-accent: var(--primary);
+    @apply relative overflow-hidden rounded-lg border p-5 sm:px-8 sm:py-6;
     background-color: var(--paper-bg);
     color: var(--paper-fg);
     border-color: var(--paper-border);
@@ -155,7 +153,6 @@
       color var(--paper-duration-base) var(--paper-ease-soft);
   }
 
-  .dark .reader-desk-page[data-paper-preset="auto"],
   .reader-desk-page[data-paper-preset="dark"] {
     --paper-bg: #141312;
     --paper-fg: #edeae3;
@@ -165,7 +162,7 @@
   }
 
   .reader-desk-page[data-paper-preset="light"] {
-    --paper-bg: #f7f5f0;
+    --paper-bg: #fefdfa;
     --paper-fg: #1c1a17;
     --paper-muted: #6b675e;
     --paper-border: #e5e1d8;
@@ -189,13 +186,16 @@
   }
 
   .reader-desk-page-header {
-    @apply flex items-baseline justify-between gap-4 border-b pb-2 pr-4;
-    border-color: var(--paper-border);
     color: var(--paper-muted);
   }
 
+  .reader-desk-chapter {
+    @apply mt-2 font-serif text-xl leading-snug sm:text-2xl;
+    color: var(--paper-fg);
+  }
+
   .reader-desk-excerpt {
-    @apply mt-4 space-y-3 font-serif text-[15px] leading-[1.9];
+    @apply mt-4 space-y-3 font-serif text-base leading-7;
     color: var(--paper-fg);
   }
 
@@ -224,25 +224,26 @@
     border-radius: 999px;
     background-color: var(--paper-accent);
     transform-origin: left;
+    transition: transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-desk-book-tab {
-    @apply flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent p-2;
+    @apply flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md p-1 text-subtle-foreground;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-desk-book-tab:hover {
-    @apply border-border bg-secondary/80;
+    @apply bg-secondary;
   }
 
   .reader-desk-book-tab-active {
-    @apply border-border bg-card;
+    @apply bg-secondary text-foreground;
   }
 
   .reader-desk-book-swatch {
     --cover-bg: var(--cover-color-light, #37584b);
-    @apply relative hidden h-8 w-5 shrink-0 overflow-hidden rounded-sm min-[360px]:block sm:h-9 sm:w-6;
+    @apply relative h-7 w-4 shrink-0 overflow-hidden rounded-sm;
     background: var(--cover-bg);
   }
 
@@ -251,10 +252,10 @@
   }
 
   .auth-main {
-    @apply flex flex-1 items-start justify-center py-10 sm:items-center sm:py-16;
+    @apply flex flex-1 items-start justify-center py-12 sm:items-center sm:py-16;
   }
 
   .auth-form-panel {
-    @apply grid w-full max-w-sm gap-4;
+    @apply grid w-full max-w-sm gap-4 sm:max-w-xs;
   }
 }

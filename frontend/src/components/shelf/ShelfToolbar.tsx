@@ -98,7 +98,7 @@ export function ShelfToolbar({
     <div className="mb-3 flex flex-col gap-2 sm:mb-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
       <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-4">
         <div className="flex shrink-0 items-baseline gap-2">
-          <h1 className="font-heading text-2xl leading-tight text-foreground sm:text-[28px]">
+          <h1 className="text-xl font-medium leading-tight text-foreground sm:text-2xl">
             我的书库
           </h1>
           {!isOffline && !isLoadingBooks && !loadError && (

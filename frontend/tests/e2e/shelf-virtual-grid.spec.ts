@@ -181,7 +181,7 @@ test.describe('shelf virtual grid', () => {
     await expect(page.getByRole('button', { name: '阅读《测试图书 80》' })).toBeVisible();
   });
 
-  test('manual load-more control fetches the next page', async ({ page }) => {
+  test('keyboard activation of the load-more control fetches the next page', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockAuthVerified(page);
     // Leave a third page so the footer stays after the first manual load.
@@ -195,14 +195,14 @@ test.describe('shelf virtual grid', () => {
     const loadMore = page.getByRole('button', { name: '加载更多图书' });
     await expect(loadMore).toBeVisible({ timeout: 10_000 });
 
-    const before = mock.listCursors.length;
-    await loadMore.click();
+    expect(mock.listCursors).toEqual([null]);
+    await loadMore.evaluate((button) => button.focus({ preventScroll: true }));
+    await expect(loadMore).toBeFocused();
+    await page.keyboard.press('Enter');
 
     await expect
-      .poll(() => mock.listCursors.length, { timeout: 10_000 })
-      .toBeGreaterThan(before);
-
-    expect(mock.listCursors.some((cursor) => cursor === '50')).toBe(true);
+      .poll(() => mock.listCursors[1], { timeout: 10_000 })
+      .toBe('50');
 
     await expect
       .poll(

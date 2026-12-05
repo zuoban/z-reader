@@ -71,7 +71,7 @@ export default function LoginPage() {
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
       <header className="border-b border-border">
-        <div className="app-container flex h-14 items-center justify-between gap-4">
+        <div className="app-container entry-container flex h-14 items-center justify-between gap-4">
           <Link href="/" aria-label="Z Reader 首页" className="entry-nav-link inline-flex px-0">
             <BrandLogo compact />
           </Link>
@@ -119,14 +119,14 @@ export default function LoginPage() {
             visible={showPassword}
             onVisibilityChange={setShowPassword}
             visibilityToggleFocusable
-            placeholder="请输入访问密码"
             autoComplete="current-password"
             aria-invalid={Boolean(passwordError || error)}
             description={
               capsLockOn ? (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-2">
                   <CircleAlert
-                    size={14}
+                    size={16}
+                    strokeWidth={1.5}
                     className="shrink-0 text-primary"
                     aria-hidden="true"
                   />
@@ -169,9 +169,9 @@ export default function LoginPage() {
             <div
               id="login-error"
               role="alert"
-              className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              className="flex items-center gap-2 text-sm text-destructive"
             >
-              <CircleAlert size={16} className="shrink-0" aria-hidden="true" />
+              <CircleAlert size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
@@ -190,12 +190,12 @@ export default function LoginPage() {
             {isSubmitting ? (
               <>
                 <LoadingSpinner className="h-4 w-4 border-current/25 border-t-current" />
-                正在进入...
+                正在进入…
               </>
             ) : (
               <>
                 进入书架
-                <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
+                <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
               </>
             )}
           </Button>

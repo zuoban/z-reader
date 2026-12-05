@@ -26,7 +26,7 @@ describe('ShelfHeader', () => {
     expect(screen.queryByText('离线模式')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
-    expect(screen.getByText('书架设置')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBeVisible();
     fireEvent.click(screen.getByRole('menuitem', { name: '暗色模式' }));
     expect(onToggleTheme).toHaveBeenCalledOnce();
 

@@ -59,9 +59,9 @@ export function ShelfHeader({
           {isOffline ? (
             <span
               role="status"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-secondary px-3 text-xs font-medium text-muted-foreground"
+              className="inline-flex h-9 shrink-0 items-center gap-2 px-2 text-xs text-muted-foreground"
             >
-              <WifiOff aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.6} />
+              <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.5} />
               <span>离线模式</span>
             </span>
           ) : (
@@ -108,9 +108,6 @@ export function ShelfHeader({
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-1.5">
-              <Menu.Label className="px-2.5 pb-1.5 pt-1 text-xs font-normal text-muted-foreground">
-                书架设置
-              </Menu.Label>
               <Menu.Item
                 leftSection={<ThemeIcon aria-hidden="true" strokeWidth={1.5} />}
                 onClick={onToggleTheme}
@@ -119,7 +116,7 @@ export function ShelfHeader({
               </Menu.Item>
               {onLogout && (
                 <>
-                  <Menu.Divider role="separator" className="mx-1.5 my-1 border-border/70" />
+                  <Menu.Divider role="separator" className="mx-1 my-1 border-border" />
                   <Menu.Item
                     className="shelf-settings-item-danger"
                     leftSection={<LogOut aria-hidden="true" strokeWidth={1.5} />}

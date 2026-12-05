@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
-import { ArrowRight } from 'lucide-react';
+import { Bookmark, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -450,16 +450,17 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
               title={resumeBook.title}
-              className="shelf-resume flex h-11 min-w-0 max-w-64 cursor-pointer items-center gap-2 rounded-lg px-2 text-left sm:h-9 sm:px-3"
+              className="shelf-resume flex h-11 min-w-0 max-w-64 cursor-pointer items-center gap-2 rounded-lg px-2 text-left sm:h-9"
             >
-              <span className="shrink-0 text-xs font-medium text-primary">续读</span>
+              <Bookmark className="size-4 shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
+              <span className="shrink-0 text-xs text-muted-foreground">续读</span>
               <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                 {resumeBook.title}
               </span>
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {resumeBook.progress}%
               </span>
-              <ArrowRight className="hidden size-4 shrink-0 text-muted-foreground sm:block" strokeWidth={1.5} aria-hidden="true" />
+              <ChevronRight className="hidden size-4 shrink-0 text-muted-foreground sm:block" strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
         />

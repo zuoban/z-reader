@@ -43,7 +43,7 @@
   }
 
   .reader-mobile-menu-item {
-    @apply flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left text-sm font-medium;
+    @apply flex min-h-11 w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm font-medium;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -159,10 +159,15 @@
   }
 
   .reader-toolbar-title {
-    color: color-mix(in srgb, var(--reader-chrome-ink) 78%, var(--reader-chrome-muted));
+    color: var(--reader-chrome-ink);
   }
 
   .reader-toolbar-author {
+    color: var(--reader-chrome-muted);
+  }
+
+  .reader-bookmark-count {
+    background: var(--reader-chrome-bg);
     color: var(--reader-chrome-muted);
   }
 
@@ -218,13 +223,13 @@
   .reader-chrome .reader-toolbar-edge[aria-expanded="true"],
   .reader-chrome .reader-chrome-btn[aria-expanded="true"],
   .reader-chrome [data-reader-tts-active="true"] {
-    background: color-mix(in srgb, var(--reader-chrome-accent) 11%, transparent);
+    background: var(--reader-chrome-hover);
     color: var(--reader-chrome-accent);
   }
 
   .reader-toolbar-menu {
     border: 1px solid var(--reader-chrome-rule);
-    border-radius: var(--radius-2xl);
+    border-radius: var(--radius-xl);
     background: var(--reader-chrome-menu-bg);
     color: var(--reader-chrome-ink);
     box-shadow: var(--paper-shadow-floating);
@@ -824,17 +829,14 @@
   }
 
   .reader-status-pill {
-    @apply relative inline-flex h-7 items-center rounded-lg border px-1;
+    @apply relative inline-flex h-7 items-center rounded-md px-1;
     background: var(--reader-status-bg);
-    border-color: color-mix(in srgb, var(--reader-status-rule) 58%, transparent);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-status-pill:hover,
   .reader-status-pill:has(:focus-visible) {
     background: color-mix(in srgb, var(--reader-status-hover) 68%, var(--reader-status-bg));
-    border-color: var(--reader-status-rule);
   }
 
   .reader-status-trigger {

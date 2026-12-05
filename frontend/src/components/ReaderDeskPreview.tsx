@@ -82,22 +82,43 @@ export function ReaderDeskPreview() {
     PREVIEW_BOOKS.find((book) => book.id === activeBookId) ?? PREVIEW_BOOKS[0];
 
   return (
-    <figure
-      className="min-w-0"
-      aria-label="书页排版与书架续读示例"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-        <figcaption className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{activeBook.title}</span>
-          <span aria-hidden="true">·</span>
-          <span className="truncate">{activeBook.author}</span>
-        </figcaption>
+    <figure className="min-w-0" aria-label="书页排版与书架续读示例">
+      <div className="reader-desk-page" data-paper-preset={selectedPreset ?? 'auto'}>
+        <span aria-hidden="true" className="book-page-ribbon" />
+        <div className="reader-desk-page-header">
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
+            <span className="font-medium">{activeBook.title}</span>
+            <span>{activeBook.author}</span>
+          </p>
+          <h2 className="reader-desk-chapter">{activeBook.chapter}</h2>
+        </div>
 
+        <div className="reader-desk-excerpt">
+          {activeBook.paragraphs.map((paragraph, index) => (
+            <p key={`${activeBook.id}-${index}`}>{paragraph}</p>
+          ))}
+        </div>
+
+        <div className="reader-desk-page-footer">
+          <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
+            <span>已读 <span className="reader-desk-progress-num">{activeBook.progress}%</span></span>
+            <span>{activeBook.remaining}</span>
+          </div>
+          <div aria-hidden="true" className="reader-desk-progress-track">
+            <div
+              className="reader-desk-progress-fill"
+              style={{ transform: `scaleX(${activeBook.progress / 100})` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="reader-desk-controls">
         <div
           role="group"
           aria-label="切换书页纸面"
           data-paper-mode={selectedPreset ?? 'auto'}
-          className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-surface-subtle p-0.5"
+          className="flex max-w-full flex-wrap items-center gap-1"
         >
           {PAPER_PRESETS.map((preset) => {
             const isSelected = selectedPreset === preset.id;
@@ -117,7 +138,7 @@ export function ReaderDeskPreview() {
               >
                 <span
                   aria-hidden="true"
-                  className="size-3 rounded-full border"
+                  className="size-3 shrink-0 rounded-full border"
                   style={{
                     backgroundColor: preset.swatch,
                     borderColor: preset.border,
@@ -128,45 +149,7 @@ export function ReaderDeskPreview() {
             );
           })}
         </div>
-      </div>
-
-      <div
-        className="reader-desk-page"
-        data-paper-preset={selectedPreset ?? 'auto'}
-      >
-        <span aria-hidden="true" className="book-page-ribbon" />
-
-        <div key={activeBook.id} className="paper-reveal-soft">
-          <div className="reader-desk-page-header">
-            <span className="font-heading text-xs">{activeBook.title}</span>
-            <span className="truncate text-xs">{activeBook.chapter}</span>
-          </div>
-
-          <div className="reader-desk-excerpt">
-            {activeBook.paragraphs.map((paragraph, index) => (
-              <p key={`${activeBook.id}-${index}`}>{paragraph}</p>
-            ))}
-          </div>
-
-          <div className="reader-desk-page-footer">
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <span className="tabular-nums">
-                已读 <strong className="reader-desk-progress-num">{activeBook.progress}%</strong>
-              </span>
-              <span className="tabular-nums">{activeBook.remaining}</span>
-            </div>
-            <div aria-hidden="true" className="reader-desk-progress-track">
-              <div
-                className="reader-desk-progress-fill"
-                style={{ transform: `scaleX(${activeBook.progress / 100})` }}
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-3">
-        <ul role="list" className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="示例藏书切换">
+        <ul role="list" className="grid grid-cols-3 gap-1" aria-label="示例藏书切换">
           {PREVIEW_BOOKS.map((book) => {
             const isActive = book.id === activeBook.id;
             return (
@@ -190,23 +173,9 @@ export function ReaderDeskPreview() {
                       } as CSSProperties
                     }
                   />
-                  <span className="min-w-0 flex-1 text-left">
-                    <span
-                      className={cn(
-                        'block truncate text-xs leading-4 transition-colors',
-                        isActive ? 'font-medium text-foreground' : 'text-subtle-foreground'
-                      )}
-                    >
-                      {book.title}
-                    </span>
-                    <span
-                      className={cn(
-                        'mt-0.5 block text-[11px] leading-4 tabular-nums transition-colors',
-                        isActive ? 'font-medium text-primary' : 'text-muted-foreground'
-                      )}
-                    >
-                      {book.progress}%
-                    </span>
+                  <span className="min-w-0 flex-1 text-left text-xs leading-4">
+                    <span className="block truncate">{book.title}</span>
+                    <span className="block text-muted-foreground tabular-nums">{book.progress}%</span>
                   </span>
                 </button>
               </li>

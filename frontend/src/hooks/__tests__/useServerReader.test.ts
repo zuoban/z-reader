@@ -169,13 +169,23 @@ describe('useServerReader', () => {
     const prevCfi = await viewRef.current!.getTTSPreviousCFI!(firstCh2.cfi);
     expect(prevCfi).toMatch(/^zr:v1:sec=0/);
 
-    // goToFraction moves back to start
+    const speech = viewRef.current!.getTTSSentences!('zr:v1:sec=1')[Symbol.asyncIterator]();
+    const first = await speech.next();
+    expect(first.value?.sectionIndex).toBe(1);
+
+    // Moving the reader does not replace the section that an active speech iterator reads.
     await act(async () => {
       await result.current.goToFraction(0);
     });
     await waitFor(() => {
       expect(host.shadowRoot?.textContent).toContain('第一章 开篇');
     });
+    const remaining = [];
+    for (let next = await speech.next(); !next.done; next = await speech.next()) {
+      remaining.push(next.value.cfi);
+    }
+    expect(remaining).toEqual(sentences.filter(s => s.sectionIndex === 1).slice(1).map(s => s.cfi));
+    expect(remaining.length).toBeGreaterThan(0);
 
     unmount();
     expect(viewRef.current).toBeNull();

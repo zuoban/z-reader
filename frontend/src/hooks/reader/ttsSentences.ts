@@ -224,7 +224,9 @@ interface TextSegment {
   isWordLike?: boolean;
 }
 
-function segmentText(text: string, lang: string | undefined, granularity: 'sentence' | 'word'): TextSegment[] {
+function* segmentText(
+  text: string, lang: string | undefined, granularity: 'sentence' | 'word',
+): IterableIterator<TextSegment> {
   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
     let segmenter: Intl.Segmenter;
     try {
@@ -232,11 +234,8 @@ function segmentText(text: string, lang: string | undefined, granularity: 'sente
     } catch {
       segmenter = new Intl.Segmenter(undefined, { granularity });
     }
-    return Array.from(segmenter.segment(text), (item) => ({
-      index: item.index,
-      segment: item.segment,
-      isWordLike: item.isWordLike,
-    }));
+    yield* segmenter.segment(text);
+    return;
   }
 
   // Fallback for environments without Intl.Segmenter
@@ -244,17 +243,18 @@ function segmentText(text: string, lang: string | undefined, granularity: 'sente
     granularity === 'sentence'
       ? /[^。.!！？?\n]+[。.!！？?\n]*/g
       : /[\p{L}\p{N}]+|[^\s]/gu;
-  const out: TextSegment[] = [];
+  let found = false;
   for (const match of text.matchAll(regex)) {
     const seg = match[0];
     if (!seg) continue;
-    out.push({
+    found = true;
+    yield {
       index: match.index ?? 0,
       segment: seg,
       isWordLike: granularity === 'word' ? /[\p{L}\p{N}]/u.test(seg) : undefined,
-    });
+    };
   }
-  return out.length ? out : [{ index: 0, segment: text, isWordLike: true }];
+  if (!found) yield { index: 0, segment: text, isWordLike: true };
 }
 
 function getInheritedLang(el: Element | null): string | undefined {
@@ -286,16 +286,15 @@ function buildSentenceSSML(blockEl: Element, sliceText: string, lang?: string): 
 }
 
 /**
- * Extracts deterministic TTS sentences with word-level & text-range zr:v1 locators
- * from a section root (live Shadow DOM or detached container).
+ * Yields TTS sentences and their zr:v1 locators on demand. Callers that pause
+ * between reads should supply a detached snapshot of the section.
  */
-export function extractSectionTTSSentences(
+export function* iterateSectionTTSSentences(
   sectionIndex: number,
   root: ParentNode,
   startLocator?: ParsedReflowLocator | null,
-): TTSSentence[] {
-  const blocks = Array.from(root.querySelectorAll('[data-zr-block]'));
-  const sentences: TTSSentence[] = [];
+): IterableIterator<TTSSentence> {
+  const blocks = root.querySelectorAll('[data-zr-block]');
   const startBlockIdx =
     startLocator && startLocator.section === sectionIndex && startLocator.block !== undefined
       ? startLocator.block
@@ -340,26 +339,21 @@ export function extractSectionTTSSentences(
         trimmedEnd,
       );
 
-      const words = segmentText(text, lang, 'word')
-        .filter((w) => w.isWordLike !== false && w.segment.trim().length > 0)
-        .map((w) => {
-          const wStart = w.index;
-          const wEnd = w.index + w.segment.length;
-          return {
-            text: w.segment,
-            cfi: formatReflowRange(
-              sectionIndex,
-              blockIdx,
-              trimmedStart + wStart,
-              blockIdx,
-              trimmedStart + wEnd,
-            ),
-            start: wStart,
-            end: wEnd,
-          };
+      const words: TTSSentence['words'] = [];
+      for (const word of segmentText(text, lang, 'word')) {
+        if (word.isWordLike === false || !word.segment.trim()) continue;
+        const start = word.index;
+        const end = start + word.segment.length;
+        words.push({
+          text: word.segment,
+          cfi: formatReflowRange(sectionIndex, blockIdx, trimmedStart + start, blockIdx,
+            trimmedStart + end),
+          start,
+          end,
         });
+      }
 
-      sentences.push({
+      yield {
         ssml: buildSentenceSSML(blockEl, text, lang),
         text,
         cfi: sentenceCfi,
@@ -375,9 +369,15 @@ export function extractSectionTTSSentences(
           words.length > 0
             ? words
             : [{ text, cfi: sentenceCfi, start: 0, end: text.length }],
-      });
+      };
     }
   }
+}
 
-  return sentences;
+export function extractSectionTTSSentences(
+  sectionIndex: number,
+  root: ParentNode,
+  startLocator?: ParsedReflowLocator | null,
+): TTSSentence[] {
+  return Array.from(iterateSectionTTSSentences(sectionIndex, root, startLocator));
 }

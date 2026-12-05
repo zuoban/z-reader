@@ -119,6 +119,7 @@ function findBlockPosition(
 export function resolveDomRangeFromLocator(
   root: ParentNode,
   locator: ParsedReflowLocator,
+  blocksByID?: ReadonlyMap<string, Element>,
 ): Range | null {
   const ownerDoc =
     root instanceof Document
@@ -136,15 +137,18 @@ export function resolveDomRangeFromLocator(
     }
   }
 
+  const findBlock = (index: number) => blocksByID
+    ? blocksByID.get(String(index))
+    : root.querySelector(`[data-zr-block="${index}"]`);
   const startBlockIdx = locator.block ?? 0;
-  const startBlock = root.querySelector(`[data-zr-block="${startBlockIdx}"]`);
+  const startBlock = findBlock(startBlockIdx);
   if (!startBlock) return null;
 
   const endBlockIdx = locator.endBlock ?? startBlockIdx;
   const endBlock =
     endBlockIdx === startBlockIdx
       ? startBlock
-      : root.querySelector(`[data-zr-block="${endBlockIdx}"]`) ?? startBlock;
+      : findBlock(endBlockIdx) ?? startBlock;
 
   const startRuns = collectBlockTextRuns(startBlock).runs;
   const endRuns =
@@ -193,9 +197,12 @@ export function computeLocatorFromDomRange(
   const endBlockIdx = Number.parseInt(endBlock.getAttribute('data-zr-block') ?? '', 10);
   if (!Number.isFinite(startBlockIdx) || !Number.isFinite(endBlockIdx)) return null;
 
+  let startRuns: TextRun[] | undefined;
   const offsetInBlock = (block: Element, container: Node, containerOffset: number): number => {
-    const { runs } = collectBlockTextRuns(block);
     if (container.nodeType === Node.TEXT_NODE) {
+      const runs = block === startBlock
+        ? (startRuns ??= collectBlockTextRuns(block).runs)
+        : collectBlockTextRuns(block).runs;
       const found = runs.find((run) => run.node === container);
       if (found) return found.start + containerOffset;
     }
@@ -211,7 +218,9 @@ export function computeLocatorFromDomRange(
   };
 
   const startOffset = offsetInBlock(startBlock, range.startContainer, range.startOffset);
-  const endOffset = offsetInBlock(endBlock, range.endContainer, range.endOffset);
+  const endOffset = range.collapsed
+    ? startOffset
+    : offsetInBlock(endBlock, range.endContainer, range.endOffset);
   if (root && startBlockIdx >= 0) {
     return formatReflowRange(sectionIndex, startBlockIdx, startOffset, endBlockIdx, endOffset);
   }

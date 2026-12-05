@@ -82,6 +82,26 @@ describe('ReflowReaderStage layout', () => {
     vi.useRealTimers();
   });
 
+  it('reuses mounted text blocks and replaces the index when the chapter changes', () => {
+    const locator = { kind: 'reflow', section: 0, block: 0, offset: 0, endOffset: 7 } as const;
+    const query = vi.spyOn(stage.chapterBody, 'querySelector');
+    const queryAll = vi.spyOn(stage.chapterBody, 'querySelectorAll');
+    expect(stage.resolveLocator(locator)?.toString()).toBe('Chapter');
+    expect(stage.resolveLocator({ ...locator, block: 99 })).toBeNull();
+    expect(stage.getBookmarkExcerpt()).toBe('Chapter text');
+    expect(query).not.toHaveBeenCalled();
+    expect(queryAll).not.toHaveBeenCalled();
+
+    stage.setSection({
+      ...section,
+      index: 1,
+      html: '<p data-zr-block="0">Another chapter</p><p data-zr-block="0">Duplicate ID</p>',
+      block_count: 2,
+    });
+    expect(stage.resolveLocator({ ...locator, section: 1 })?.toString()).toBe('Another');
+    expect(stage.getBookmarkExcerpt()).toBe('Another chapter');
+  });
+
   it('coalesces resize, fonts and images into one pagination measurement', () => {
     const measure = vi.spyOn(stage.chapterBody, 'scrollWidth', 'get').mockReturnValue(1600);
     notifyResize();

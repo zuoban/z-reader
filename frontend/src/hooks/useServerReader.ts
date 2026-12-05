@@ -370,7 +370,7 @@ export function useServerReader({
           }
           const stage = reflowStageRef.current;
           if (stage && stage.sectionIndex === parsed.section) {
-            const range = resolveDomRangeFromLocator(stage.chapterBody, parsed);
+            const range = stage.resolveLocator(parsed);
             if (range) {
               navGenerationRef.current += 1;
               stage.scrollToAnchor(range, isRange, !signal);
@@ -499,8 +499,9 @@ export function useServerReader({
           index,
           anchor: (doc: Document, root?: ParentNode): Range | null => {
             if (parsed?.kind !== 'reflow') return null;
-            const targetRoot = root ?? reflowStageRef.current?.chapterBody ?? doc;
-            return resolveDomRangeFromLocator(targetRoot, parsed);
+            const stage = reflowStageRef.current;
+            if (stage && (!root || root === stage.chapterBody)) return stage.resolveLocator(parsed);
+            return resolveDomRangeFromLocator(root ?? doc, parsed);
           },
         };
       };

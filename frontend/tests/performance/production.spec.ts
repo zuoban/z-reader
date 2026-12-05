@@ -182,6 +182,46 @@ libraryTest('real backend persists reading progress across reload without duplic
   }
 });
 
+libraryTest('resolves repeated text anchors near the end of a 4,000-paragraph EPUB chapter', async ({
+  page, context,
+}) => {
+  const body = Array.from({ length: 4_000 }, (_, i) =>
+    `<p>第 ${i + 1} 段。<em>定位文本</em>。</p>`).join('');
+  const bookID = await uploadBook(context.request, 'long-locators.epub', 'application/epub+zip',
+    largeEpub(0, body));
+  await page.goto(`/read/${bookID}`);
+  await page.waitForFunction(() => {
+    const host = document.querySelector<HTMLElement & { __zrHandle?: ReaderViewHandle }>(
+      '[data-zr-reader="reflow"]',
+    );
+    return Boolean(host?.__zrHandle?.resolveCFI);
+  });
+
+  const readings = await page.locator('[data-zr-reader="reflow"]').evaluate((host) => {
+    const handle = (host as HTMLElement & { __zrHandle: ReaderViewHandle }).__zrHandle;
+    const times = [];
+    let last = '';
+    let resolved = 0;
+    for (let run = 0; run < 6; run += 1) {
+      const started = performance.now();
+      resolved = 0;
+      for (let index = 3_600; index < 4_000; index += 1) {
+        const cfi = `zr:v1:sec=0&blk=${index}&off=9&eblk=${index}&eoff=13`;
+        const range = handle.resolveCFI!(cfi).anchor(document);
+        if (range) {
+          resolved += 1;
+          last = range.toString();
+        }
+      }
+      if (run > 0) times.push(performance.now() - started);
+    }
+    return { times, resolved, last };
+  });
+  console.log('[chapter anchors]', readings);
+  expect(readings.resolved).toBe(400);
+  expect(readings.last).toBe('定位文本');
+});
+
 libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapter', async ({
   page, context,
 }) => {

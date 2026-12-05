@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -151,7 +152,9 @@ func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
 	}
 
 	var events []string
+	var mixed []ContentSearchEvent
 	err = engine.SearchContent(context.Background(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		mixed = append(mixed, event)
 		events = append(events, event.Type)
 		if event.Type != "progress" || *event.Progress != 1 {
 			return nil
@@ -177,5 +180,13 @@ func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
 	}
 	if got := strings.Join(events, ","); got != "progress,progress,results,done" {
 		t.Fatalf("unexpected search events: %s", got)
+	}
+	var cached []ContentSearchEvent
+	err = engine.SearchContent(context.Background(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		cached = append(cached, event)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(cached, mixed) {
+		t.Fatalf("warm search differs from mixed search: %v, events=%+v", err, cached)
 	}
 }

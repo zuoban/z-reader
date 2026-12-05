@@ -342,9 +342,26 @@ func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int)
 }
 
 type pdfSearchPage struct {
-	text      *RenderedPDFPageText
-	cacheMiss bool
-	skipped   bool
+	cachedSpans []PlainBlock
+	extracted   *RenderedPDFPageText
+	cacheMiss   bool
+	skipped     bool
+}
+
+func (p pdfSearchPage) visitSpans(yield func(PlainBlock) bool) {
+	if p.extracted != nil {
+		for _, span := range p.extracted.Spans {
+			if !yield(PlainBlock{Index: span.Index, Text: span.Text}) {
+				return
+			}
+		}
+		return
+	}
+	for _, span := range p.cachedSpans {
+		if !yield(span) {
+			return
+		}
+	}
 }
 
 func (e *Engine) loadPDFSearchBatch(
@@ -360,9 +377,11 @@ func (e *Engine) loadPDFSearchBatch(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var cached RenderedPDFPageText
-		if e.cache.ReadJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
-			pages[offset] = pdfSearchPage{text: &cached}
+		var cached struct {
+			Spans []PlainBlock `json:"spans"`
+		}
+		if e.cache.ReadSearchJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
+			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
 		} else {
 			pages[offset] = pdfSearchPage{cacheMiss: true}
 			needsExtraction = true
@@ -379,7 +398,7 @@ func (e *Engine) loadPDFSearchBatch(
 			}
 			if page.cacheMiss {
 				text, err := extractPageTextFromDoc(instance, doc, start+offset)
-				pages[offset].text = text
+				pages[offset].extracted = text
 				pages[offset].skipped = err != nil
 			}
 		}
@@ -456,23 +475,21 @@ func (e *Engine) SearchContent(
 	}
 
 	if manifest.Mode == ModePaged {
-		searchPDFPage := func(i int, secMeta ManifestSection, textLayer *RenderedPDFPageText) error {
+		searchPDFPage := func(i int, secMeta ManifestSection, page pdfSearchPage) error {
 			var items []SearchMatchItem
-			if textLayer != nil {
-				for _, span := range textLayer.Spans {
-					for m := range matcher.matches(span.Text) {
-						items = append(items, SearchMatchItem{
-							CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
-							Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
-						})
-						if totalMatches+len(items) >= MaxSearchResults {
-							truncated = true
-							break
-						}
-					}
-					if truncated {
+			for span := range page.visitSpans {
+				for m := range matcher.matches(span.Text) {
+					items = append(items, SearchMatchItem{
+						CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
+						Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
+					})
+					if totalMatches+len(items) >= MaxSearchResults {
+						truncated = true
 						break
 					}
+				}
+				if truncated {
+					break
 				}
 			}
 			return emitSection(i, secMeta, items)
@@ -491,10 +508,10 @@ func (e *Engine) SearchContent(
 				i := start + offset
 				if page.skipped {
 					skipped++
-				} else if page.cacheMiss && page.text != nil {
-					_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.text)
+				} else if page.extracted != nil {
+					_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.extracted)
 				}
-				if err := searchPDFPage(i, manifest.Sections[i], page.text); err != nil {
+				if err := searchPDFPage(i, manifest.Sections[i], page); err != nil {
 					return err
 				}
 				if truncated {
@@ -527,7 +544,7 @@ func (e *Engine) SearchContent(
 			Blocks []PlainBlock `json:"blocks"`
 		}
 		var blocks []PlainBlock
-		if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) {
 			blocks = cached.Blocks
 		} else {
 			var payload *SectionCachePayload

@@ -89,6 +89,48 @@ func BenchmarkReaderWarmSections(b *testing.B) {
 	})
 }
 
+func BenchmarkReaderWarmPDFSearch(b *testing.B) {
+	const pageCount = 320
+	engine := NewEngine(b.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	file, err := os.CreateTemp(b.TempDir(), "text-*.pdf")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "pdf-search", Format: "pdf"}
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		b.Fatal(err)
+	}
+	manifest := BookManifest{Mode: ModePaged, Sections: make([]ManifestSection, pageCount)}
+	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
+		b.Fatal(err)
+	}
+	page := RenderedPDFPageText{Width: 612, Height: 792, Spans: make([]PDFTextSpan, 80)}
+	for index := range page.Spans {
+		page.Spans[index] = PDFTextSpan{
+			Index: index, Text: "A reference line in a PDF text layer. 一段用于全文搜索的文字。",
+			Top: float64(index) / 80, Left: 0.11458, Width: 0.4325, Height: 0.011875,
+		}
+	}
+	for index := range pageCount {
+		page.Page = index
+		if err := engine.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", index), &page); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	ctx := context.Background()
+	for b.Loop() {
+		if err := engine.SearchContent(ctx, book, file, "absent", func(ContentSearchEvent) error {
+			return nil
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkReaderEPUBResource(b *testing.B) {
 	const resource = "OEBPS/Images/fig.png"
 	var opf strings.Builder

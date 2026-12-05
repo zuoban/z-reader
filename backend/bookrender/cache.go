@@ -103,6 +103,10 @@ func (c *diskCache) entryPath(bookKey, filename string) string {
 }
 
 func (c *diskCache) ReadBytes(bookKey, filename string) ([]byte, bool) {
+	return c.readBytes(bookKey, filename, true)
+}
+
+func (c *diskCache) readBytes(bookKey, filename string, touch bool) ([]byte, bool) {
 	if !c.enabled() {
 		return nil, false
 	}
@@ -111,8 +115,10 @@ func (c *diskCache) ReadBytes(bookKey, filename string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	now := time.Now()
-	_ = os.Chtimes(target, now, now)
+	if touch {
+		now := time.Now()
+		_ = os.Chtimes(target, now, now)
+	}
 	return data, true
 }
 
@@ -148,7 +154,16 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 }
 
 func (c *diskCache) ReadJSON(bookKey, filename string, dst any) bool {
-	data, ok := c.ReadBytes(bookKey, filename)
+	return c.readJSON(bookKey, filename, dst, true)
+}
+
+// ReadSearchJSON leaves the eviction order unchanged during a full-book scan.
+func (c *diskCache) ReadSearchJSON(bookKey, filename string, dst any) bool {
+	return c.readJSON(bookKey, filename, dst, false)
+}
+
+func (c *diskCache) readJSON(bookKey, filename string, dst any, touch bool) bool {
+	data, ok := c.readBytes(bookKey, filename, touch)
 	if !ok {
 		return false
 	}

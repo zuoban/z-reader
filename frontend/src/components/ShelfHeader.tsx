@@ -3,6 +3,7 @@
 import { ActionIcon, Menu } from '@mantine/core';
 import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
+import { AppLink } from '@/lib/navigation';
 
 interface ShelfHeaderProps {
   isOffline: boolean;
@@ -19,29 +20,17 @@ export function ShelfHeader({
 }: ShelfHeaderProps) {
   const ThemeIcon = isDark ? Sun : Moon;
 
-  function handleScrollToTop() {
-    if (typeof window === 'undefined') return;
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({
-      top: 0,
-      behavior: reducedMotion ? 'auto' : 'smooth',
-    });
-  }
-
   return (
     <header className="shelf-header sticky top-0 z-50 w-full border-b border-border pt-[env(safe-area-inset-top,0px)]">
       <div className="app-container flex h-14 items-center justify-between gap-2 sm:gap-3">
-        <button
-          type="button"
-          onClick={handleScrollToTop}
-          aria-label="Z Reader，回到顶部"
-          title="回到顶部"
+        <AppLink
+          href="/"
+          aria-label="Z Reader，返回首页"
+          title="返回首页"
           className="shrink-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-ring"
         >
           <BrandLogo compact className="whitespace-nowrap" />
-        </button>
+        </AppLink>
 
         <div className="flex min-w-0 items-center gap-2">
           {isOffline && (

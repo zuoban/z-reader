@@ -74,6 +74,9 @@ const createShelfDataState = () => ({
 let mockShelfData = createShelfDataState();
 
 vi.mock('@/lib/navigation', () => ({
+  AppLink: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
   useAppNavigation: () => mockRouter,
 }));
 

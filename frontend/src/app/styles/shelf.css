@@ -110,7 +110,8 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .shelf-book-ledger-list > :not(:last-child) {
+  .shelf-book-ledger-list > :not(:last-child),
+  [data-shelf-ledger-divider] {
     border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   }
 

@@ -1,8 +1,7 @@
 'use client';
 
 import { ActionIcon, Button } from '@mantine/core';
-import { CheckSquare, Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
 
 export interface ShelfBatchBarProps {
   selectedCount: number;
@@ -40,60 +39,46 @@ export function ShelfBatchBar({
       <div
         role="region"
         aria-label="书籍批量操作"
-        className="shelf-batch-bar paper-reveal-soft pointer-events-auto flex flex-col gap-2.5 rounded-2xl px-3.5 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-4"
+        className="shelf-batch-bar paper-reveal-soft pointer-events-auto flex flex-col gap-2 rounded-xl p-2 sm:flex-row sm:items-center sm:gap-3 sm:px-3"
       >
-        <div className="flex w-full shrink-0 items-center justify-between gap-3 sm:w-auto">
-          <div className="flex items-center gap-2 whitespace-nowrap text-sm">
-            <CheckSquare
-              className="h-4 w-4 shrink-0 text-primary"
-              strokeWidth={1.6}
-              aria-hidden="true"
-            />
-            <span className="text-muted-foreground">已选中</span>
-            <span
-              className={cn(
-                'inline-flex min-w-[3.25rem] items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums transition-colors',
-                selectedCount > 0
-                  ? 'bg-primary text-primary-foreground shadow-2xs'
-                  : 'bg-secondary text-muted-foreground'
-              )}
-              aria-live="polite"
-            >
+        <div className="flex min-w-0 items-center gap-1">
+          <div className="mr-auto flex min-w-0 items-baseline gap-1 whitespace-nowrap pl-1 text-xs tabular-nums">
+            <span className="shrink-0 text-muted-foreground">已选中</span>
+            <span className="shrink-0 font-medium text-foreground" aria-live="polite">
               {selectedCount} 本
             </span>
             {typeof totalVisibleCount === 'number' && totalVisibleCount > 0 && (
-              <span className="text-xs tabular-nums text-muted-foreground">
+              <span className="truncate text-muted-foreground">
                 / 共 {totalVisibleCount} 本
               </span>
             )}
           </div>
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            disabled={isBatchBusy}
+            className="min-h-11 shrink-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium hover:bg-secondary sm:min-h-9"
+            onClick={onToggleVisibleSelection}
+          >
+            {allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选'}
+          </Button>
           <ActionIcon
             type="button"
             variant="subtle"
             color="gray"
             size="md"
             disabled={isBatchBusy}
-            className="h-11 w-11 min-h-0 min-w-0 cursor-pointer rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground active:scale-95 motion-reduce:active:scale-100 sm:hidden"
+            className="size-11 min-h-0 min-w-0 shrink-0 cursor-pointer rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:size-9"
             onClick={onToggleSelectionMode}
             aria-label="退出选择"
-            title="退出选择"
+            title="退出选择（Esc）"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </ActionIcon>
         </div>
 
-        <div className="grid w-full min-w-0 grid-cols-2 gap-2 border-t border-border/70 pt-2.5 sm:flex sm:w-auto sm:flex-1 sm:flex-wrap sm:items-center sm:justify-end sm:border-t-0 sm:pt-0 md:flex-nowrap">
-          <Button
-            type="button"
-            variant="default"
-            size="xs"
-            disabled={isBatchBusy}
-            className="min-h-11 min-w-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 hover:bg-secondary active:scale-[0.98] motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
-            onClick={onToggleVisibleSelection}
-          >
-            {allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选'}
-          </Button>
-
+        <div className="grid min-w-0 grid-cols-[1fr_auto_1fr] gap-2 sm:flex sm:shrink-0 sm:items-center sm:border-l sm:border-border sm:pl-3">
           <Button
             type="button"
             variant="default"
@@ -115,10 +100,10 @@ export function ShelfBatchBar({
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchCategory}
           >
-            <span className="hidden sm:inline">
+            <span className="hidden md:inline">
               {isUpdatingManyCategories ? '更新中…' : '批量分类'}
             </span>
-            <span className="sm:hidden">{isUpdatingManyCategories ? '更新中' : '分类'}</span>
+            <span className="md:hidden">{isUpdatingManyCategories ? '更新中' : '分类'}</span>
           </Button>
 
           <Button
@@ -166,23 +151,9 @@ export function ShelfBatchBar({
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchDelete}
           >
-            <span className="hidden sm:inline">{isDeletingMany ? '删除中…' : '批量删除'}</span>
-            <span className="sm:hidden">{isDeletingMany ? '删除中' : '删除'}</span>
+            <span className="hidden md:inline">{isDeletingMany ? '删除中…' : '批量删除'}</span>
+            <span className="md:hidden">{isDeletingMany ? '删除中' : '删除'}</span>
           </Button>
-
-          <ActionIcon
-            type="button"
-            variant="subtle"
-            color="gray"
-            size="md"
-            disabled={isBatchBusy}
-            className="ml-0.5 hidden min-h-0 min-w-0 cursor-pointer rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground active:scale-95 motion-reduce:active:scale-100 sm:flex sm:size-9"
-            onClick={onToggleSelectionMode}
-            aria-label="退出选择"
-            title="退出选择（Esc）"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </ActionIcon>
         </div>
       </div>
     </div>

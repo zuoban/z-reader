@@ -133,7 +133,7 @@ export function ShelfCategoryBar({
 
         <div className="flex shrink-0 items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
-            <label htmlFor={readingStatusId}>阅读状态</label>
+            <label htmlFor={readingStatusId} className="sr-only sm:not-sr-only">阅读状态</label>
             <span className="relative inline-flex items-center">
               <select
                 id={readingStatusId}

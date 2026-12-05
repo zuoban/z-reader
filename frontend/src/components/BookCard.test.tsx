@@ -64,10 +64,10 @@ describe('BookCard', () => {
     useCoverUrlMock.mockImplementation(() => ({ coverUrl: null, ref: { current: null } }));
   });
 
-  it('opens a book from the visible footer action', () => {
+  it('opens a book from the card', () => {
     const { container, onRead } = renderCard();
     expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
-    fireEvent.click(screen.getByRole('button', { name: '继续阅读：红楼梦' }));
+    fireEvent.click(screen.getByRole('button', { name: '阅读《红楼梦》' }));
     expect(onRead).toHaveBeenCalledWith('book-1');
   });
 
@@ -78,9 +78,9 @@ describe('BookCard', () => {
     expect(screen.getAllByRole('heading', { name: '红楼梦' })).toHaveLength(1);
   });
 
-  it('selects a book from the footer without opening it in selection mode', () => {
+  it('selects a book from the card without opening it in selection mode', () => {
     const { onRead, onSelectionToggle } = renderCard({ selectionMode: true });
-    fireEvent.click(screen.getByRole('button', { name: '选择图书' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择《红楼梦》' }));
     expect(onSelectionToggle).toHaveBeenCalledWith('book-1');
     expect(onRead).not.toHaveBeenCalled();
   });
@@ -142,9 +142,9 @@ describe('BookCard', () => {
 
     expect(screen.getByRole('article')).toHaveAttribute('data-deleting', 'true');
     expect(screen.getByRole('button', { name: '阅读《红楼梦》' })).toBeDisabled();
-    const deletingAction = screen.getByRole('button', { name: '正在删除：红楼梦' });
-    expect(deletingAction).toBeDisabled();
-    expect(deletingAction.querySelector('svg')).toHaveClass('animate-spin');
+    const deletingStatus = screen.getByRole('status', { name: '正在删除：红楼梦' });
+    expect(deletingStatus).toHaveTextContent('删除中…');
+    expect(deletingStatus.querySelector('svg')).toHaveClass('animate-spin');
     expect(screen.getByRole('button', { name: '更多操作：《红楼梦》' })).toBeDisabled();
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 

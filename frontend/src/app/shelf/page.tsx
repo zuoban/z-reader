@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
-import { ArrowRight, BookOpen } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -248,6 +248,8 @@ export default function ShelfPage() {
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
+  const showBatchBar =
+    showCategoryFilters && selectionMode && !isSearching && visibleBooks.length > 0;
 
   const canDropBookFiles =
     !isOffline &&
@@ -421,7 +423,8 @@ export default function ShelfPage() {
       <main
         id="shelf-main"
         aria-label="书库"
-        className="app-container relative z-10 flex-1 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pt-5 sm:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]"
+        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-5"
+        data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
         onDragLeave={handleShelfDragLeave}
@@ -439,29 +442,27 @@ export default function ShelfPage() {
           onSearchQueryChange={changeSearchQuery}
           sortBy={sortBy}
           onSortChange={setSortBy}
+          resumeAction={!isOffline && resumeBook && (
+            <button
+              type="button"
+              onClick={() => handleReadBook(resumeBook.id)}
+              onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
+              onFocus={() => handlePrefetchBook(resumeBook.id)}
+              aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
+              title={resumeBook.title}
+              className="shelf-resume flex h-11 min-w-0 max-w-64 cursor-pointer items-center gap-2 rounded-lg px-2 text-left sm:px-3"
+            >
+              <span className="shrink-0 text-xs font-medium text-primary">续读</span>
+              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                {resumeBook.title}
+              </span>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                {resumeBook.progress}%
+              </span>
+              <ArrowRight className="hidden size-4 shrink-0 text-primary sm:block" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
         />
-
-        {!isOffline && resumeBook && (
-          <button
-            type="button"
-            onClick={() => handleReadBook(resumeBook.id)}
-            onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
-            onFocus={() => handlePrefetchBook(resumeBook.id)}
-            aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
-            title={resumeBook.title}
-            className="shelf-resume mb-4 flex min-h-11 w-fit min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:max-w-md sm:gap-3"
-          >
-            <BookOpen className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
-            <span className="shrink-0 text-sm font-medium text-primary">续读</span>
-            <span className="min-w-0 flex-1 truncate font-heading text-base text-foreground">
-              {resumeBook.title}
-            </span>
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {resumeBook.progress}%
-            </span>
-            <ArrowRight className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
-          </button>
-        )}
 
         {isOffline ? (
           <ShelfOfflineState
@@ -477,7 +478,7 @@ export default function ShelfPage() {
             onUpload={handleUpload}
           />
         ) : (
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
             <ShelfCategoryBar
               showCategoryFilters={showCategoryFilters}
               showShelfControlsSkeleton={showShelfControlsSkeleton}
@@ -511,7 +512,6 @@ export default function ShelfPage() {
               searchError={searchError}
               hasMoreBooks={hasMoreBooks}
               isLoadingMoreBooks={isLoadingMoreBooks}
-              selectionMode={selectionMode}
               viewMode={viewMode}
               onRetrySearch={retrySearch}
               onClearFilters={clearShelfFilters}
@@ -521,7 +521,7 @@ export default function ShelfPage() {
               renderBookCard={renderBookCard}
             />
 
-            {selectionMode && !isLoadingBooks && !isSearching && visibleBooks.length > 0 && (
+            {showBatchBar && (
               <ShelfBatchBar
                 selectedCount={selectedCount}
                 totalVisibleCount={visibleBooks.length}
@@ -564,9 +564,7 @@ export default function ShelfPage() {
           onRenameCategory={saveManagedCategory}
         />
 
-        <ShelfScrollToTop
-          hasBatchBar={selectionMode && !isLoadingBooks && !isSearching && filteredBooks.length > 0}
-        />
+        <ShelfScrollToTop />
       </main>
     </AppScreen>
   );

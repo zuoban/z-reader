@@ -86,9 +86,8 @@ export function ReaderDeskPreview() {
       className="reader-desk-shell"
       aria-label="书页排版与书架续读示例"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <figcaption className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
           <span className="font-medium text-foreground">{activeBook.title}</span>
           <span aria-hidden="true">·</span>
           <span className="truncate">{activeBook.author}</span>
@@ -98,7 +97,7 @@ export function ReaderDeskPreview() {
           role="group"
           aria-label="切换书页纸面"
           data-paper-mode={selectedPreset ?? 'auto'}
-          className="flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-subtle p-0.5"
+          className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-surface-subtle p-0.5"
         >
           {PAPER_PRESETS.map((preset) => {
             const isSelected = selectedPreset === preset.id;
@@ -118,7 +117,7 @@ export function ReaderDeskPreview() {
               >
                 <span
                   aria-hidden="true"
-                  className="size-3 rounded-full border shadow-xs"
+                  className="size-3 rounded-full border"
                   style={{
                     backgroundColor: preset.swatch,
                     borderColor: preset.border,
@@ -159,14 +158,14 @@ export function ReaderDeskPreview() {
             <div aria-hidden="true" className="reader-desk-progress-track">
               <div
                 className="reader-desk-progress-fill"
-                style={{ width: `${activeBook.progress}%` }}
+                style={{ transform: `scaleX(${activeBook.progress / 100})` }}
               />
             </div>
           </div>
         </div>
       </div>
 
-      <div className="mt-4 pt-1">
+      <div className="mt-3">
         <ul role="list" className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="示例藏书切换">
           {PREVIEW_BOOKS.map((book) => {
             const isActive = book.id === activeBook.id;

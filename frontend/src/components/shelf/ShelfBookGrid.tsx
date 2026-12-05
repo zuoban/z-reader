@@ -8,7 +8,6 @@ import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
 import { VirtualBookGrid } from '@/components/VirtualBookGrid';
 import type { Book } from '@/lib/api';
-import { cn } from '@/lib/utils';
 
 export interface ShelfBookGridProps {
   books: Book[];
@@ -25,7 +24,6 @@ export interface ShelfBookGridProps {
   searchError: string | null;
   hasMoreBooks: boolean;
   isLoadingMoreBooks: boolean;
-  selectionMode: boolean;
   viewMode?: 'grid' | 'list';
   onRetrySearch: () => void;
   onClearFilters: () => void;
@@ -50,7 +48,6 @@ export function ShelfBookGrid({
   searchError,
   hasMoreBooks,
   isLoadingMoreBooks,
-  selectionMode,
   viewMode = 'grid',
   onRetrySearch,
   onClearFilters,
@@ -97,14 +94,9 @@ export function ShelfBookGrid({
   ]);
 
   return (
-    <section
-      className={cn(
-        'relative border-t border-border/65 pt-4 sm:pt-5',
-        selectionMode && filteredBooks.length > 0 && 'mb-44 sm:mb-28'
-      )}
-    >
+    <section className="relative border-t border-border/65 pt-3 sm:pt-4">
       {!isLoadingBooks && isFiltered && (
-        <div className="shelf-filtered-bar mb-3.5 flex items-center justify-between gap-3 px-3.5 py-2 text-sm">
+        <div className="shelf-filtered-bar mb-3 flex items-center justify-between gap-3 px-3 py-2 text-sm">
           <p className="min-w-0 truncate font-medium text-foreground" title={resultsLabel}>
             {resultsLabel}
           </p>
@@ -265,11 +257,9 @@ export function ShelfBookGrid({
         filteredBooks.length >= 4 && (
           <div
             data-shelf-colophon="true"
-            className="flex items-center justify-center gap-3 py-8 text-xs tabular-nums text-muted-foreground"
+            className="py-6 text-center text-xs tabular-nums text-muted-foreground"
           >
-            <span aria-hidden="true" className="h-px w-8 bg-border" />
-            <span>已显示全部 {books.length} 本藏书</span>
-            <span aria-hidden="true" className="h-px w-8 bg-border" />
+            已显示全部 {books.length} 本藏书
           </div>
         )}
     </section>

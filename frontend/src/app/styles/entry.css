@@ -9,9 +9,7 @@
 
   .entry-sticky-header {
     @apply sticky top-0 z-40 border-b border-border/80;
-    background: var(--paper-surface-glass);
-    backdrop-filter: blur(16px) saturate(145%);
-    -webkit-backdrop-filter: blur(16px) saturate(145%);
+    background: var(--background);
   }
 
   .entry-title {
@@ -138,16 +136,14 @@
 
   /* Interactive reading desk preview on landing page */
   .reader-desk-shell {
-    @apply rounded-2xl border border-border bg-card/95 p-4 sm:p-5;
-    box-shadow: var(--paper-shadow-floating), inset 0 1px 0 var(--paper-highlight-top);
+    @apply rounded-2xl border border-border bg-card p-3 sm:p-4;
   }
 
   .reader-desk-swatch-btn {
-    @apply inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs text-muted-foreground;
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md border border-transparent px-2 text-xs text-muted-foreground;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-desk-swatch-btn:hover {
@@ -158,7 +154,6 @@
   html:not(.dark) [data-paper-mode="auto"] .reader-desk-swatch-btn[data-default-for="light"],
   html.dark [data-paper-mode="auto"] .reader-desk-swatch-btn[data-default-for="dark"] {
     @apply border-border bg-card font-medium text-foreground;
-    box-shadow: var(--paper-shadow-control);
   }
 
   .reader-desk-page {
@@ -167,11 +162,10 @@
     --paper-muted: #6b675e;
     --paper-border: #e5e1d8;
     --paper-accent: #8e4934;
-    @apply relative overflow-hidden rounded-xl border px-5 py-5 sm:px-7 sm:py-6;
+    @apply relative overflow-hidden rounded-lg border p-4 sm:px-7 sm:py-6;
     background-color: var(--paper-bg);
     color: var(--paper-fg);
     border-color: var(--paper-border);
-    box-shadow: 0 8px 22px -14px rgb(28 26 23 / 18%), inset 0 1px 0 rgb(255 255 255 / 35%);
     transition: background-color var(--paper-duration-base) var(--paper-ease-soft),
       border-color var(--paper-duration-base) var(--paper-ease-soft),
       color var(--paper-duration-base) var(--paper-ease-soft);
@@ -184,7 +178,6 @@
     --paper-muted: #9b978d;
     --paper-border: #2a2926;
     --paper-accent: #e4a186;
-    box-shadow: 0 10px 26px -14px rgb(0 0 0 / 65%), inset 0 1px 0 rgb(255 255 255 / 5%);
   }
 
   .reader-desk-page[data-paper-preset="light"] {
@@ -224,7 +217,7 @@
   }
 
   .reader-desk-page-header {
-    @apply flex items-baseline justify-between gap-4 border-b pb-2.5 pr-5;
+    @apply flex items-baseline justify-between gap-4 border-b pb-2 pr-4;
     border-color: var(--paper-border);
     color: var(--paper-muted);
   }
@@ -239,7 +232,7 @@
   }
 
   .reader-desk-page-footer {
-    @apply mt-4 border-t pt-2.5;
+    @apply mt-4 border-t pt-2;
     border-color: var(--paper-border);
     color: var(--paper-muted);
   }
@@ -250,7 +243,7 @@
   }
 
   .reader-desk-progress-track {
-    @apply mt-2.5 h-[2px] overflow-hidden rounded-full;
+    @apply mt-2 h-0.5 overflow-hidden rounded-full;
     background-color: var(--paper-border);
   }
 
@@ -258,15 +251,13 @@
     height: 100%;
     border-radius: 999px;
     background-color: var(--paper-accent);
-    transition: width 240ms var(--paper-ease-soft),
-      background-color var(--paper-duration-base) var(--paper-ease-soft);
+    transform-origin: left;
   }
 
   .reader-desk-book-tab {
-    @apply flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-transparent bg-surface-subtle/65 p-2.5;
+    @apply flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent bg-surface-subtle p-2;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
@@ -276,17 +267,6 @@
 
   .reader-desk-book-tab-active {
     @apply border-primary/35 bg-card;
-    box-shadow: var(--paper-shadow-panel), inset 0 1px 0 var(--paper-highlight-top);
-  }
-
-  .dark .reader-desk-book-tab-active {
-    box-shadow: var(--paper-shadow-panel), inset 0 1px 0 rgb(255 255 255 / 7%);
-  }
-
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .reader-desk-book-tab:hover {
-      transform: translateY(-1px);
-    }
   }
 
   @media (prefers-reduced-motion: no-preference) {

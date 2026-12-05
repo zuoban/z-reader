@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ActionIcon, TextInput } from '@mantine/core';
 import { Loader2, Search, X } from 'lucide-react';
 import { SortSelector } from '@/components/SortSelector';
@@ -34,6 +34,7 @@ export interface ShelfToolbarProps {
   onSearchQueryChange: (value: string) => void;
   sortBy: SortOption;
   onSortChange: (value: SortOption) => void;
+  resumeAction?: ReactNode;
 }
 
 export function ShelfToolbar({
@@ -48,6 +49,7 @@ export function ShelfToolbar({
   onSearchQueryChange,
   sortBy,
   onSortChange,
+  resumeAction,
 }: ShelfToolbarProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -93,24 +95,27 @@ export function ShelfToolbar({
   }, [showCategoryFilters]);
 
   return (
-    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="font-heading text-2xl leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
-          我的书库
-        </h1>
-        {!isOffline && !isLoadingBooks && !loadError && (
-          <p
-            className="shrink-0 text-xs tabular-nums text-muted-foreground"
-            aria-label={`藏书共 ${totalBookCount} 本`}
-          >
-            <span>{totalBookCount} 本</span>
-          </p>
-        )}
+    <div className="mb-3 flex flex-col gap-2 sm:mb-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+      <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-4">
+        <div className="flex shrink-0 items-baseline gap-2">
+          <h1 className="font-heading text-2xl leading-tight text-foreground sm:text-[28px]">
+            我的书库
+          </h1>
+          {!isOffline && !isLoadingBooks && !loadError && (
+            <p
+              className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+              aria-label={`藏书共 ${totalBookCount} 本`}
+            >
+              {totalBookCount} 本
+            </p>
+          )}
+        </div>
+        {resumeAction}
       </div>
 
       {showCategoryFilters ? (
         <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 sm:w-64 lg:w-96">
+          <div className="min-w-0 flex-1 lg:w-72 xl:w-96">
             <TextInput
               ref={searchInputRef}
               type="search"
@@ -189,7 +194,7 @@ export function ShelfToolbar({
           aria-hidden="true"
           data-testid="shelf-controls-skeleton"
         >
-          <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 sm:w-64 lg:w-96" />
+          <div className="skeleton-shimmer h-11 min-w-0 flex-1 rounded-lg bg-secondary/70 sm:h-9 lg:w-72 xl:w-96" />
           <div className="skeleton-shimmer h-11 w-11 shrink-0 rounded-lg bg-secondary/70 sm:h-9 sm:w-36" />
         </div>
       ) : null}

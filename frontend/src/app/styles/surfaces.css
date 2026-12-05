@@ -46,7 +46,6 @@
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft);
   }
@@ -54,15 +53,6 @@
   .app-primary-link:disabled,
   .app-secondary-link:disabled {
     @apply cursor-not-allowed opacity-55;
-  }
-
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .app-primary-link:not(:disabled):hover,
-    a.app-primary-link:hover,
-    .app-secondary-link:not(:disabled):hover,
-    a.app-secondary-link:hover {
-      transform: translateY(-1px);
-    }
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -74,28 +64,16 @@
 
   .app-primary-link {
     @apply text-primary-foreground;
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, white 7%, var(--primary)) 0%,
-      var(--primary) 100%
-    );
-    box-shadow: var(--paper-shadow-primary);
+    background: var(--primary);
   }
 
   .app-primary-link:enabled:hover,
   a.app-primary-link:hover {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, white 9%, var(--primary-hover)) 0%,
-      var(--primary-hover) 100%
-    );
-    box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--primary) 45%, transparent),
-      inset 0 1px 0 rgb(255 255 255 / 26%);
+    background: var(--primary-hover);
   }
 
   .app-secondary-link {
     @apply border border-border bg-card text-foreground hover:border-input hover:bg-secondary;
-    box-shadow: var(--paper-shadow-control);
   }
 
   .app-field {
@@ -137,11 +115,9 @@
   }
 
   .app-dialog-shell {
-    background: color-mix(in srgb, var(--popover) 94%, transparent);
+    background: var(--popover);
     border-color: var(--border);
-    box-shadow: var(--paper-shadow-floating), inset 0 1px 0 var(--paper-highlight-top);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    box-shadow: var(--paper-shadow-floating);
   }
 
   .dialog-close-btn {
@@ -172,13 +148,8 @@
   }
 
   .app-sheet-icon {
-    background: linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--primary) 14%, var(--card)) 0%,
-      var(--accent) 100%
-    );
-    color: var(--accent-foreground);
-    box-shadow: inset 0 1px 0 var(--paper-highlight-top);
+    background: var(--secondary);
+    color: var(--subtle-foreground);
   }
 
   .app-surface-panel {
@@ -187,16 +158,14 @@
   }
 
   .app-dialog-footer {
-    background: color-mix(in srgb, var(--popover) 96%, transparent);
+    background: var(--popover);
     border-top: 1px solid var(--border);
   }
 
   .paper-menu {
-    background: color-mix(in srgb, var(--popover) 94%, transparent);
+    background: var(--popover);
     border: 1px solid var(--border);
-    box-shadow: var(--paper-shadow-floating), inset 0 1px 0 var(--paper-highlight-top);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    box-shadow: var(--paper-shadow-floating);
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft);
@@ -255,36 +224,18 @@
   }
 
   .upload-action-surface[data-emphasis="primary"] {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, white 7%, var(--primary)) 0%,
-      var(--primary) 100%
-    );
+    background: var(--primary);
     color: var(--primary-foreground);
-    box-shadow: var(--paper-shadow-primary);
   }
 
   .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="primary"] {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, white 9%, var(--primary-hover)) 0%,
-      var(--primary-hover) 100%
-    );
-    box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--primary) 45%, transparent),
-      inset 0 1px 0 rgb(255 255 255 / 26%);
-  }
-
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .upload-action-trigger:enabled:hover .upload-action-surface {
-      transform: translateY(-1px);
-    }
+    background: var(--primary-hover);
   }
 
   .upload-action-surface[data-emphasis="secondary"] {
     border-color: var(--border);
     background: var(--card);
     color: var(--foreground);
-    box-shadow: var(--paper-shadow-control);
   }
 
   .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="secondary"] {

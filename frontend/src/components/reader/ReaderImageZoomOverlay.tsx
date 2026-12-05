@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
-import { ImageOff, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import { ImageOff, Minus, Plus, X } from 'lucide-react';
 import {
   READER_MAX_IMAGE_SCALE,
   READER_MIN_IMAGE_SCALE,
@@ -102,7 +102,7 @@ export function ReaderImageZoomOverlay({
       ref={dialogRef}
       aria-modal="true"
       aria-label="图片预览"
-      className="reader-image-overlay paper-reveal-soft fixed inset-0 z-[var(--z-reader-overlay)] flex min-h-svh items-center justify-center pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pt-[max(0.75rem,env(safe-area-inset-top,0px))] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))] sm:pt-[max(1.5rem,env(safe-area-inset-top,0px))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]"
+      className="reader-image-overlay paper-reveal-soft fixed inset-0 z-[var(--z-reader-overlay)] flex flex-col gap-2"
       data-reader-interactive="true"
       role="dialog"
       onClick={onClose}
@@ -130,7 +130,7 @@ export function ReaderImageZoomOverlay({
 
       <div
         ref={surfaceRef}
-        className="flex h-full w-full touch-none items-center justify-center overflow-hidden pb-20 pt-14 sm:pb-24 sm:pt-16"
+        className="flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden"
         data-testid="reader-image-zoom-surface"
         style={{ cursor: surfaceCursor }}
         onClick={onSurfaceClick}
@@ -143,7 +143,7 @@ export function ReaderImageZoomOverlay({
         {hasLoadError ? (
           <div
             role="alert"
-            className="flex max-w-xs flex-col items-center gap-2.5 rounded-2xl border border-white/15 bg-black/55 px-6 py-6 text-center text-white/85 backdrop-blur-md"
+            className="flex max-w-xs flex-col items-center gap-2 rounded-xl border border-white/15 bg-neutral-900 p-6 text-center text-white/85"
             onClick={(event) => event.stopPropagation()}
           >
             <ImageOff className="h-6 w-6 text-white/65" strokeWidth={1.6} aria-hidden="true" />
@@ -155,7 +155,7 @@ export function ReaderImageZoomOverlay({
         ) : (
           <img
             alt={caption || '放大的书籍图片'}
-            className="reader-image-zoom-img max-h-full max-w-full select-none rounded-lg object-contain shadow-[0_28px_80px_-28px_rgba(0,0,0,0.85)] ring-1 ring-white/10"
+            className="reader-image-zoom-img max-h-full max-w-full select-none object-contain"
             data-interacting={imageInteracting ? 'true' : undefined}
             draggable={false}
             src={image.src}
@@ -170,10 +170,7 @@ export function ReaderImageZoomOverlay({
         )}
       </div>
 
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-[max(0.875rem,env(safe-area-inset-bottom,0px))] z-10 flex flex-col items-center gap-2 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="pointer-events-none flex shrink-0 flex-col items-center gap-2">
         {caption ? (
           <p className="reader-image-caption line-clamp-2">{caption}</p>
         ) : null}
@@ -184,6 +181,7 @@ export function ReaderImageZoomOverlay({
               aria-label="图片缩放控制"
               className="reader-image-dock pointer-events-auto"
               role="group"
+              onClick={(event) => event.stopPropagation()}
             >
               <button
                 aria-label="缩小图片"
@@ -200,15 +198,12 @@ export function ReaderImageZoomOverlay({
 
               <button
                 aria-label={isZoomed ? `重置缩放（当前 ${zoomPercent}%）` : '当前 100%'}
-                className="reader-image-control min-w-[3.75rem] gap-1 px-2.5 tabular-nums"
+                className="reader-image-control w-16 tabular-nums disabled:opacity-100"
                 disabled={!isZoomed}
                 title={isZoomed ? '重置为 100%（0）' : '原始尺寸'}
                 type="button"
                 onClick={onResetZoom}
               >
-                {isZoomed ? (
-                  <RotateCcw className="h-3 w-3 opacity-80" aria-hidden="true" />
-                ) : null}
                 <span>{zoomPercent}%</span>
               </button>
 
@@ -226,11 +221,11 @@ export function ReaderImageZoomOverlay({
               </button>
             </div>
 
-            <p className="reader-image-hint select-none text-center text-[11px] font-medium tracking-wide text-white/55 sm:hidden">
-              双击或双指缩放 · 拖动查看 · 点击空白关闭
+            <p className="select-none text-center text-xs text-white/65 sm:hidden">
+              双击或双指缩放 · 拖动查看
             </p>
-            <p className="reader-image-hint hidden select-none text-center text-[11px] font-medium tracking-wide text-white/55 sm:block">
-              双击或滚轮缩放 · 拖动查看 · 点击空白或 Esc 关闭
+            <p className="hidden select-none text-center text-xs text-white/65 sm:block">
+              双击或滚轮缩放 · 拖动查看
             </p>
           </>
         )}

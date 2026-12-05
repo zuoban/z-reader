@@ -22,19 +22,15 @@ export function BookCardSkeleton() {
           <div className="skeleton-shimmer h-3 w-1/2 rounded-xs" aria-hidden="true" />
         </div>
         <div className="space-y-1">
-          <div className="flex h-5 items-center justify-between gap-2">
+          <div className="flex h-4 items-center justify-between gap-2">
             <div className="skeleton-shimmer h-4 w-12 rounded-md bg-secondary/70" aria-hidden="true" />
             <div className="skeleton-shimmer h-3 w-8 rounded-xs" aria-hidden="true" />
           </div>
-          <div className="flex h-3 items-center gap-2">
+          <div className="flex h-4 items-center gap-2">
             <div className="skeleton-shimmer h-1 flex-1 rounded-full" aria-hidden="true" />
             <div className="skeleton-shimmer h-3 w-7 shrink-0 rounded-xs" aria-hidden="true" />
           </div>
         </div>
-      </div>
-      <div className="shelf-book-actions">
-        <div className="skeleton-shimmer h-3.5 w-16 rounded-xs" aria-hidden="true" />
-        <div className="skeleton-shimmer h-3.5 w-3.5 rounded-xs" aria-hidden="true" />
       </div>
     </div>
   );

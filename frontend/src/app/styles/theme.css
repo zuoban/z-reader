@@ -75,9 +75,8 @@
   --paper-shadow-soft: rgb(28 26 23 / 4%);
   --paper-shadow-panel: 0 1px 2px rgb(28 26 23 / 4%), 0 4px 12px -6px rgb(28 26 23 / 6%);
   --paper-shadow-control: 0 1px 2px var(--paper-shadow-soft), inset 0 1px 0 var(--paper-highlight-top);
-  --paper-shadow-primary: 0 6px 16px -6px rgb(142 73 52 / 38%), inset 0 1px 0 rgb(255 255 255 / 22%);
   --paper-shadow-card-hover: 0 14px 30px -12px rgb(28 26 23 / 14%), 0 4px 10px -4px rgb(28 26 23 / 6%);
-  --paper-shadow-floating: 0 20px 44px -16px rgb(28 26 23 / 18%), 0 6px 16px -6px rgb(28 26 23 / 8%), 0 0 0 1px rgb(28 26 23 / 4%);
+  --paper-shadow-floating: 0 8px 24px rgb(28 26 23 / 10%);
   --paper-radius-control: 0.625rem;
   --shelf-surface-raised: var(--card);
   --surface-subtle: #f2efe8;
@@ -113,9 +112,8 @@
   --paper-shadow-soft: rgb(0 0 0 / 16%);
   --paper-shadow-panel: 0 1px 2px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 4%);
   --paper-shadow-control: inset 0 1px 0 var(--paper-highlight-top);
-  --paper-shadow-primary: 0 6px 18px -6px rgb(228 161 134 / 28%), inset 0 1px 0 rgb(255 255 255 / 24%);
   --paper-shadow-card-hover: 0 18px 36px -14px rgb(0 0 0 / 62%), 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 7%);
-  --paper-shadow-floating: 0 24px 48px -16px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  --paper-shadow-floating: 0 8px 24px rgb(0 0 0 / 28%);
   --shelf-surface-raised: var(--card);
   --surface-subtle: #181715;
   --shelf-surface-selected: #36251e;

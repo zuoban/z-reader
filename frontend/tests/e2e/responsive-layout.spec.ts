@@ -48,8 +48,6 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toBeHidden();
       await status.selectOption('all');
       await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toBeVisible();
-      const readLabel = page.getByRole('button', { name: '继续阅读：红楼梦' }).getByText('继续阅读');
-      expect(await readLabel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.keyboard.press('Tab');
       await expect(organize).toBeFocused();
       await page.keyboard.press('Enter');
@@ -62,7 +60,11 @@ test.describe('responsive reading and shelf controls', () => {
       expect(labelBox!.height).toBeLessThanOrEqual(20);
       await expect(label.locator('..')).toContainText('1');
 
-      for (const name of ['全选', '批量分类', '批量删除']) {
+      const batchBar = page.getByRole('region', { name: '书籍批量操作' });
+      await expect(batchBar).toBeInViewport({ ratio: 1 });
+      expect((await batchBar.boundingBox())!.height).toBeLessThanOrEqual(120);
+
+      for (const name of ['全选', '批量分类', '重刷元数据', '批量删除', '退出选择']) {
         const action = page.getByRole('button', { name, exact: true });
         await expect(action).toBeVisible();
         const box = await action.boundingBox();
@@ -73,10 +75,71 @@ test.describe('responsive reading and shelf controls', () => {
         expect(fits).toBe(true);
       }
 
+      await page.setViewportSize({ width, height: 600 });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const scrollToTop = page.getByRole('button', { name: '回到顶部', exact: true });
+      await expect(scrollToTop).toBeInViewport({ ratio: 1 });
+      const lastBook = page.getByRole('button', { name: '选择《夜航西飞》', exact: true });
+      const batchBarTop = (await batchBar.boundingBox())!.y;
+      const scrollToTopBox = (await scrollToTop.boundingBox())!;
+      const lastBookBox = (await lastBook.boundingBox())!;
+      expect(scrollToTopBox.y + scrollToTopBox.height).toBeLessThan(batchBarTop);
+      expect(lastBookBox.y + lastBookBox.height).toBeLessThan(batchBarTop);
+
       await page.getByRole('button', { name: '退出选择', exact: true }).click();
       await expect(label).toHaveCount(0);
     });
   }
+
+  test('reader image and zoom controls fit at 320px with a long caption', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await installBrowserStubs(page, { authenticated: true });
+    await mockReaderHappyPath(page);
+    const caption = '第一章插图，说明文字过长时也应为图片和缩放控件留出独立空间。'.repeat(3);
+    await page.route('**/api/books/book-1/sections/0', (route) =>
+      route.fulfill({
+        json: {
+          index: 0,
+          html: `<p data-zr-block="0"><img src="/icons/icon-512.png" alt="${caption}"></p>`,
+          css: '',
+          block_count: 1,
+          char_count: 0,
+        },
+      }),
+    );
+    await gotoStable(page, '/read/book-1');
+    await page.getByRole('img', { name: caption }).click();
+
+    const dialog = page.getByRole('dialog', { name: '图片预览' });
+    const image = dialog.getByRole('img', { name: caption });
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    const close = dialog.getByRole('button', { name: '关闭图片预览' });
+    const controls = dialog.getByRole('group', { name: '图片缩放控制' });
+    const captionText = dialog.getByText(caption, { exact: true });
+    await expect(controls).toBeInViewport({ ratio: 1 });
+    await expect(captionText).toBeInViewport({ ratio: 1 });
+
+    const closeBox = (await close.boundingBox())!;
+    const imageBox = (await image.boundingBox())!;
+    const captionBox = (await captionText.boundingBox())!;
+    expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(imageBox.y);
+    expect(imageBox.y + imageBox.height).toBeLessThan(captionBox.y);
+    expect(captionBox.height).toBe(40);
+
+    for (const control of await controls.getByRole('button').all()) {
+      const { width, height } = (await control.boundingBox())!;
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+
+    await controls.getByRole('button', { name: '放大图片' }).click();
+    await controls.getByRole('button', { name: '重置缩放（当前 150%）' }).click();
+    await expect(controls.getByRole('button', { name: '当前 100%' })).toBeDisabled();
+    await close.click();
+    await expect(dialog).toBeHidden();
+  });
 
   for (const width of [320, 390, 640, 768, 1023]) {
     test(`reader keeps the back and menu controls with a long title at ${width}px`, async ({
@@ -166,7 +229,7 @@ test.describe('responsive reading and shelf controls', () => {
     });
   }
 
-  test('book card footer opens the book', async ({ page }) => {
+  test('book card opens the book', async ({ page }) => {
     await installBrowserStubs(page, { authenticated: true });
     await mockAuthVerified(page);
     await mockPopulatedShelfApis(page);
@@ -179,7 +242,7 @@ test.describe('responsive reading and shelf controls', () => {
     expect(category.y).toBe(status.y);
     expect(status.y).toBe(organize.y);
     expect(category.x + category.width).toBeLessThan(status.x);
-    const read = page.getByRole('button', { name: '继续阅读：红楼梦', exact: true });
+    const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });
     await expect(read).toBeVisible();
     await mockReaderHappyPath(page);
     await read.click();
@@ -202,7 +265,7 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(cards).toHaveCount(2);
       const geometry = await cards.evaluateAll((elements) => elements.map((card) => {
         const bounds = card.getBoundingClientRect();
-        const footer = card.querySelector(':scope > div')!.getBoundingClientRect();
+        const menu = card.querySelector('.shelf-book-menu')!.getBoundingClientRect();
         const progress = card.querySelector('[data-book-progress]')!.getBoundingClientRect();
         const title = card.querySelector('.shelf-book-details h2')!.getBoundingClientRect();
         const author = card.querySelector('.shelf-book-details p')!.getBoundingClientRect();
@@ -213,7 +276,7 @@ test.describe('responsive reading and shelf controls', () => {
         return {
           top: bounds.top,
           height: bounds.height,
-          footerTop: footer.top,
+          menuTop: menu.top,
           progressTop: progress.top,
           titleHeight: title.height,
           authorTop: author.top,
@@ -230,7 +293,7 @@ test.describe('responsive reading and shelf controls', () => {
       expect(geometry[0].metaTop - geometry[0].authorBottom).toBeGreaterThanOrEqual(6);
       expect(geometry[0].top).toBeCloseTo(geometry[1].top, 1);
       expect(geometry[0].height).toBeCloseTo(geometry[1].height, 1);
-      expect(geometry[0].footerTop).toBeCloseTo(geometry[1].footerTop, 1);
+      expect(geometry[0].menuTop).toBeCloseTo(geometry[1].menuTop, 1);
       expect(geometry[0].progressTop).toBeCloseTo(geometry[1].progressTop, 1);
       for (const card of geometry) {
         expect(card.coverHeight).toBeCloseTo(card.coverWidth * 7 / 5, 1);

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
-import { Bookmark, ChevronRight } from 'lucide-react';
+import { ArrowRight, Bookmark } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -80,18 +80,20 @@ function persistShelfViewMode(mode: ShelfViewMode) {
 function findResumeBook(
   books: Book[],
   progressByBookId: Record<string, number>
-): { id: string; title: string; progress: number } | null {
+): { id: string; title: string; author: string; progress: number } | null {
+  let latest: { book: Book; progress: number; readAt: number } | undefined;
   for (const book of books) {
-    const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-    if (pct > 0 && pct < 100) {
-      return {
-        id: book.id,
-        title: book.title || book.filename,
-        progress: pct,
-      };
+    const progress = Math.round(progressByBookId[book.id] ?? 0);
+    if (!(progress > 0 && progress < 100)) continue;
+
+    const readAt = book.last_read_at ? Date.parse(book.last_read_at) || 0 : 0;
+    if (!latest || readAt > latest.readAt) {
+      latest = { book, progress, readAt };
     }
   }
-  return null;
+  if (!latest) return null;
+  const { book, progress } = latest;
+  return { id: book.id, title: book.title || book.filename, author: book.author, progress };
 }
 
 export default function ShelfPage() {
@@ -423,7 +425,7 @@ export default function ShelfPage() {
       <main
         id="shelf-main"
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-5"
+        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-8"
         data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
@@ -450,17 +452,30 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
               title={resumeBook.title}
-              className="shelf-resume flex h-11 min-w-0 max-w-64 cursor-pointer items-center gap-2 rounded-lg px-2 text-left sm:h-9"
+              className="shelf-resume grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border px-4 py-3 text-left"
             >
-              <Bookmark className="size-4 shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
-              <span className="shrink-0 text-xs text-muted-foreground">续读</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                {resumeBook.title}
+              <span className="grid min-w-0 gap-1">
+                <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Bookmark className="size-4 text-primary" strokeWidth={1.5} aria-hidden="true" />
+                  继续阅读
+                </span>
+                <span className="truncate font-serif text-xl leading-6 text-foreground">
+                  {resumeBook.title}
+                </span>
+                {resumeBook.author && (
+                  <span className="truncate text-xs text-muted-foreground">{resumeBook.author}</span>
+                )}
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {resumeBook.progress}%
+              <span className="flex shrink-0 items-center gap-2 text-primary" aria-hidden="true">
+                <span className="text-sm tabular-nums">{resumeBook.progress}%</span>
+                <ArrowRight className="size-4" strokeWidth={1.5} />
               </span>
-              <ChevronRight className="hidden size-4 shrink-0 text-muted-foreground sm:block" strokeWidth={1.5} aria-hidden="true" />
+              <span className="col-span-2 h-0.5 overflow-hidden bg-border" aria-hidden="true">
+                <span
+                  className="block h-full w-full origin-left bg-primary"
+                  style={{ transform: `scaleX(${resumeBook.progress / 100})` }}
+                />
+              </span>
             </button>
           )}
         />
@@ -479,7 +494,7 @@ export default function ShelfPage() {
             onUpload={handleUpload}
           />
         ) : (
-          <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+          <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
             <ShelfCategoryBar
               showCategoryFilters={showCategoryFilters}
               showShelfControlsSkeleton={showShelfControlsSkeleton}

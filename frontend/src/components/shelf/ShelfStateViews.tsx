@@ -41,7 +41,7 @@ export function ShelfOfflineState({
       <EmptyState
         icon={WifiOff}
         title="当前处于离线状态"
-        description="暂时无法连接服务器，请检查网络连接后重试。"
+        description="检查网络连接后重试"
         action={
           <Button
             type="button"
@@ -80,7 +80,7 @@ export function ShelfLoadErrorState({ loadError, onRetry }: ShelfLoadErrorStateP
         icon={AlertCircle}
         tone="error"
         title="书架暂时无法加载"
-        description="请确认服务器可用后重新加载。"
+        description="确认服务器可用后重新加载"
         detail={`错误信息：${loadError}`}
         action={
           <Button
@@ -109,7 +109,7 @@ export function ShelfEmptyLibraryState({
   onUpload,
 }: ShelfEmptyLibraryStateProps) {
   return (
-    <div className="relative">
+    <div className="rounded-2xl border border-border bg-card">
       <EmptyState
         icon={BookOpen}
         title="书架还是空的"

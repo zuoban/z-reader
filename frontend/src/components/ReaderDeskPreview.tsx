@@ -82,7 +82,7 @@ export function ReaderDeskPreview() {
     PREVIEW_BOOKS.find((book) => book.id === activeBookId) ?? PREVIEW_BOOKS[0];
 
   return (
-    <figure className="min-w-0" aria-label="书页排版与书架续读示例">
+    <figure className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card" aria-label="书页排版与书架续读示例">
       <div className="reader-desk-page" data-paper-preset={selectedPreset ?? 'auto'}>
         <span aria-hidden="true" className="book-page-ribbon" />
         <div className="reader-desk-page-header">
@@ -118,7 +118,7 @@ export function ReaderDeskPreview() {
           role="group"
           aria-label="切换书页纸面"
           data-paper-mode={selectedPreset ?? 'auto'}
-          className="flex max-w-full flex-wrap items-center gap-1"
+          className="grid max-w-full grid-cols-4 items-center gap-1"
         >
           {PAPER_PRESETS.map((preset) => {
             const isSelected = selectedPreset === preset.id;

@@ -84,8 +84,7 @@
   .app-field {
     @apply h-11 rounded-lg border border-border bg-card text-base shadow-none sm:h-9 sm:text-sm;
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+      background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .app-field:hover {
@@ -98,7 +97,8 @@
 
   .app-field:focus-visible {
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   .scrollbar-none {
@@ -121,11 +121,11 @@
   .app-dialog-shell {
     background: var(--popover);
     border-color: var(--border);
-    box-shadow: var(--paper-shadow-floating);
+    border-radius: var(--radius-2xl);
   }
 
   .dialog-close-btn {
-    @apply flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center text-muted-foreground;
+    @apply flex size-11 shrink-0 cursor-pointer items-center justify-center text-muted-foreground sm:size-9;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),

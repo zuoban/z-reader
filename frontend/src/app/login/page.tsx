@@ -70,8 +70,8 @@ export default function LoginPage() {
 
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
-      <header className="border-b border-border">
-        <div className="app-container entry-container flex h-14 items-center justify-between gap-4">
+      <header className="entry-sticky-header">
+        <div className="app-container entry-container entry-header-row">
           <Link href="/" aria-label="Z Reader 首页" className="entry-nav-link inline-flex px-0">
             <BrandLogo compact />
           </Link>
@@ -86,9 +86,10 @@ export default function LoginPage() {
       </header>
       <main className="app-container auth-main">
         <form onSubmit={handleSubmit} className="auth-form-panel">
-          <h1 className="entry-title mb-2 text-3xl sm:text-4xl">
-            解锁书库
-          </h1>
+          <div className="space-y-2">
+            <h1 className="entry-title text-3xl sm:text-4xl">解锁书库</h1>
+            <p className="text-sm leading-5 text-muted-foreground">输入访问密码，打开你的私人书架</p>
+          </div>
           <PasswordInput
             id="password"
             ref={passwordRef}

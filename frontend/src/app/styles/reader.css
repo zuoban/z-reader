@@ -3,8 +3,8 @@
 
 @layer components {
   .reader-chrome-btn {
-    @apply inline-flex h-8 w-8 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-xs font-normal shadow-none;
-    --button-height: 2rem;
+    @apply inline-flex size-9 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-xs font-normal shadow-none;
+    --button-height: 2.25rem;
     --button-padding-x: 0;
     color: var(--reader-chrome-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -29,7 +29,7 @@
   }
 
   .reader-chrome-icon {
-    @apply flex h-11 w-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center lg:h-8 lg:w-8;
+    @apply flex size-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center lg:size-9;
     border-radius: var(--paper-radius-control);
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -244,6 +244,33 @@
     border-bottom: 1px solid var(--reader-panel-rule);
   }
 
+  .reader-sheet-overlay {
+    background: rgb(0 0 0 / 28%);
+  }
+
+  .reader-sheet-inset {
+    --reader-sheet-gutter: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    align-items: flex-end;
+    justify-content: center;
+    padding: max(0.75rem, env(safe-area-inset-top, 0px))
+      max(0.75rem, env(safe-area-inset-right, 0px))
+      var(--reader-sheet-gutter)
+      max(0.75rem, env(safe-area-inset-left, 0px));
+  }
+
+  @media (width >= 64rem) and (height >= 36rem) {
+    .reader-sheet-overlay {
+      background: rgb(0 0 0 / 16%);
+    }
+
+    .reader-sheet-inset {
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding-block-start: calc(var(--reader-toolbar-height) + 1rem + env(safe-area-inset-top, 0px));
+      padding-inline-end: max(2rem, env(safe-area-inset-right, 0px), calc((100vw - 72rem) / 2));
+    }
+  }
+
   .reader-panel-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -329,7 +356,7 @@
   }
 
   .reader-panel-action {
-    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 px-3 text-sm font-medium shadow-none lg:h-9;
+    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 px-3 text-sm font-medium shadow-none lg:h-9;
     border-radius: var(--paper-radius-control);
     border: 1px solid color-mix(in srgb, var(--reader-panel-accent) 22%, transparent);
     background: color-mix(in srgb, var(--reader-panel-accent) 10%, transparent);
@@ -356,7 +383,7 @@
   }
 
   .reader-panel-secondary {
-    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 px-3 text-sm font-medium shadow-none lg:h-9;
+    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 px-3 text-sm font-medium shadow-none lg:h-9;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-border);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
@@ -533,10 +560,10 @@
   .reader-panel-item[data-current-chapter="true"]::before {
     content: "";
     position: absolute;
-    inset-block: 0.55rem;
+    inset-block: 0.5rem;
     inset-inline-start: 0.25rem;
-    width: 2.5px;
-    border-radius: 999px;
+    width: 2px;
+    border-radius: 1px;
     background: var(--reader-panel-accent);
   }
 
@@ -562,14 +589,13 @@
   }
 
   .reader-panel-search {
-    @apply flex h-10 items-center gap-2 px-3 lg:h-9;
+    @apply flex h-11 items-center gap-2 px-3 lg:h-9;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-rule);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
     color: var(--reader-panel-fg);
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+      background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-panel-search:hover {
@@ -579,7 +605,8 @@
   .reader-panel-search:focus-within {
     border-color: var(--reader-panel-accent);
     background: color-mix(in srgb, var(--reader-panel-hover) 32%, var(--reader-panel-bg));
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--reader-panel-accent) 16%, transparent);
+    outline: 2px solid var(--reader-panel-accent);
+    outline-offset: 1px;
   }
 
   .reader-panel-search input {
@@ -653,16 +680,13 @@
   }
 
   .reader-segmented-list {
-    border-radius: var(--paper-radius-control);
-    border: 1px solid var(--reader-panel-rule);
-    background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
+    border-bottom: 1px solid var(--reader-panel-rule);
   }
 
   .reader-segmented-tab {
-    @apply flex min-h-9 cursor-pointer items-center justify-center border-0 bg-transparent px-2 text-xs font-medium sm:text-[13px];
-    border-radius: calc(var(--paper-radius-control) - 2px);
+    @apply flex min-h-11 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent px-2 text-sm font-medium lg:min-h-9;
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
@@ -672,7 +696,7 @@
 
   .reader-segmented-tab[data-active="true"],
   .reader-segmented-tab[aria-selected="true"] {
-    background: var(--reader-panel-bg);
+    border-bottom-color: var(--reader-panel-accent);
     color: var(--reader-panel-accent);
   }
 
@@ -708,10 +732,6 @@
     transition: transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  .reader-range-scrubber::-webkit-slider-thumb:hover {
-    transform: scale(1.12);
-  }
-
   .reader-range-scrubber::-webkit-slider-thumb:active {
     cursor: grabbing;
   }
@@ -727,7 +747,7 @@
   }
 
   .reader-panel-stepper {
-    @apply inline-flex size-9 shrink-0 cursor-pointer items-center justify-center bg-transparent p-0 lg:size-8;
+    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center bg-transparent p-0 lg:size-9;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-rule);
     color: var(--reader-panel-muted);
@@ -773,6 +793,7 @@
   .reader-settings-option {
     @apply cursor-pointer;
     border-radius: var(--paper-radius-control);
+    border-color: var(--reader-panel-rule);
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -785,13 +806,13 @@
   }
 
   .reader-settings-option[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--reader-panel-accent) 12%, transparent);
-    border-color: color-mix(in srgb, var(--reader-panel-accent) 46%, var(--reader-panel-border));
+    background: var(--reader-panel-hover);
+    border-color: var(--reader-panel-accent);
     color: var(--reader-panel-accent);
   }
 
   .reader-settings-option[aria-pressed="true"]:enabled:hover {
-    background: color-mix(in srgb, var(--reader-panel-accent) 14%, transparent);
+    background: color-mix(in srgb, var(--reader-panel-hover) 84%, var(--reader-panel-bg));
   }
 
   .reader-settings-option:focus-visible {
@@ -917,7 +938,7 @@
   }
 
   .reader-status-percentage {
-    color: var(--reader-status-fg);
+    color: var(--reader-status-accent);
   }
 
   .reader-immersive-progress-track {

@@ -29,7 +29,7 @@ export function EmptyState({
         strokeWidth={1.5}
       />
       <div className="mt-4 min-w-0" role={tone === 'error' ? 'alert' : undefined}>
-        <h2 className="font-heading text-xl font-normal leading-tight text-foreground sm:text-2xl">
+        <h2 className="font-serif text-2xl font-normal leading-tight text-foreground sm:text-3xl">
           {title}
         </h2>
         <p className="mt-2 text-sm leading-6 text-subtle-foreground">{description}</p>

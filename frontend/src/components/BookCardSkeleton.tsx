@@ -15,11 +15,11 @@ export function BookCardSkeleton() {
     <div className="shelf-book-card flex min-w-0 flex-col">
       <div className="shelf-book-cover" aria-hidden="true" />
       <div className="shelf-book-details">
-        <div className="space-y-2">
-          <div className="paper-placeholder h-4 w-4/5 rounded-xs" aria-hidden="true" />
-          <div className="paper-placeholder h-3 w-1/2 rounded-xs" aria-hidden="true" />
+        <div className="space-y-1">
+          <div className="paper-placeholder h-5 w-4/5 rounded-xs" aria-hidden="true" />
+          <div className="paper-placeholder h-4 w-1/2 rounded-xs" aria-hidden="true" />
         </div>
-        <div className="flex h-6 items-center justify-between gap-2">
+        <div className="flex h-5 items-center justify-between gap-2">
           <div className="paper-placeholder h-3 w-12 rounded-xs" aria-hidden="true" />
           <div className="paper-placeholder h-3 w-8 rounded-xs" aria-hidden="true" />
         </div>

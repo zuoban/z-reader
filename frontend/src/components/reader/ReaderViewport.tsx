@@ -90,7 +90,7 @@ export function ReaderViewport({
       )}
 
       <div
-        className="absolute left-[env(safe-area-inset-left,0px)] right-[env(safe-area-inset-right,0px)] transition-[top] duration-300 ease-out"
+        className="absolute left-[env(safe-area-inset-left,0px)] right-[env(safe-area-inset-right,0px)]"
         style={{
           top: readerContentInsetTop,
           bottom: statusBarReservedSpace,

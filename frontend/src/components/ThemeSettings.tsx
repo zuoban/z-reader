@@ -170,8 +170,6 @@ function stepNumericValue(
 function PresetGridSection({
   title,
   items,
-  surface,
-  uiScheme,
 }: {
   title: string;
   items: ReadonlyArray<{
@@ -181,8 +179,6 @@ function PresetGridSection({
     isActive: boolean;
     onSelect: () => void;
   }>;
-  surface: ReturnType<typeof getModernReaderSurface>;
-  uiScheme: ThemeColors;
 }) {
   return (
     <section className="space-y-2">
@@ -194,19 +190,14 @@ function PresetGridSection({
             type="button"
             onClick={item.onSelect}
             aria-pressed={item.isActive}
-            className="reader-settings-option flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-[var(--paper-radius-control)] border px-2 py-2 text-center"
-            style={{
-              borderColor: item.isActive ? uiScheme.link : surface.hairline,
-              background: item.isActive ? withOpacity(uiScheme.link, 0.08) : "transparent",
-              color: item.isActive ? uiScheme.link : surface.fg,
-            }}
+            className="reader-settings-option flex min-h-11 flex-col items-center justify-center gap-1 border px-2 py-2 text-center"
           >
-            <span className={cn("text-sm", item.isActive ? "font-semibold" : "font-medium")}>
+            <span className="text-sm font-medium">
               {item.label}
             </span>
             <span
-              className="font-mono text-[11px] tabular-nums"
-              style={{ color: item.isActive ? uiScheme.link : surface.muted }}
+              className="text-xs tabular-nums"
+              style={{ color: "var(--reader-panel-muted)" }}
             >
               {item.summary}
             </span>
@@ -232,7 +223,7 @@ function SettingChoice({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "reader-settings-option flex min-h-11 flex-1 items-center justify-center gap-1.5 border px-2.5 text-sm",
+        "reader-settings-option flex min-h-11 flex-1 items-center justify-center gap-2 border px-3 text-sm",
         active && "font-medium",
       )}
       style={active ? undefined : { borderColor: "var(--reader-panel-rule)" }}
@@ -264,16 +255,13 @@ function SliderField({
           {label}
         </span>
         <span
-          className="rounded-md px-2 py-0.5 font-mono text-xs font-medium tabular-nums"
-          style={{
-            background: withOpacity(uiScheme.link, 0.1),
-            color: uiScheme.link,
-          }}
+          className="text-xs tabular-nums"
+          style={{ color: uiScheme.mutedText }}
         >
           {valueLabel}
         </span>
       </div>
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-3">
         <button
           type="button"
           className="reader-panel-stepper"
@@ -282,7 +270,7 @@ function SliderField({
           aria-label={`减小${label}`}
           title={`减小${label}（最小 ${minLabel}）`}
         >
-          <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+          <Minus className="size-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
         <Slider
           value={value}
@@ -320,7 +308,7 @@ function SliderField({
           aria-label={`增大${label}`}
           title={`增大${label}（最大 ${maxLabel}）`}
         >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          <Plus className="size-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -353,16 +341,13 @@ function ReaderPreview({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute right-3.5 top-0 h-3.5 w-2 opacity-85"
-        style={{
-          background: preset.link,
-          clipPath: "polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%)",
-        }}
+        className="book-page-ribbon"
+        style={{ "--paper-accent": preset.link } as CSSProperties}
       />
       <div className="flex items-center gap-1 pr-1 sm:gap-2">
         <span
           data-preview-summary="true"
-          className="min-w-0 flex-1 truncate text-xs tabular-nums"
+          className="min-w-0 flex-1 py-1 text-xs leading-4 tabular-nums"
           style={{ color: withOpacity(preset.fg, 0.8) }}
         >
           {presetLabel} · {fontOption.label} · {theme.fontSize}px / {theme.lineHeight.toFixed(2)}
@@ -416,8 +401,8 @@ export function ThemeSettings({
     onChange: onOpenChange,
   });
   const resetFeedbackTimeoutRef = useRef<number | null>(null);
+  const settingsBodyRef = useRef<HTMLDivElement>(null);
   const [isResetFeedbackVisible, setIsResetFeedbackVisible] = useState(false);
-  const [resetFeedbackCount, setResetFeedbackCount] = useState(0);
   const appearancePanelLabelId = useId();
   const layoutPanelLabelId = useId();
   const advancedPanelLabelId = useId();
@@ -439,7 +424,6 @@ export function ThemeSettings({
 
   function handleResetTheme() {
     setIsResetFeedbackVisible(true);
-    setResetFeedbackCount((count) => count + 1);
     if (resetFeedbackTimeoutRef.current !== null) {
       window.clearTimeout(resetFeedbackTimeoutRef.current);
     }
@@ -458,29 +442,20 @@ export function ThemeSettings({
     <ReaderSheet
       open={isOpen}
       onClose={() => setIsOpen(false)}
-      headerClassName=""
       title="阅读偏好"
       titleAddon={
         isResetFeedbackVisible ? (
           <span
             role="status"
             aria-live="polite"
-            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: withOpacity(uiScheme.link, 0.12),
-              color: uiScheme.link,
-            }}
+            className="text-xs text-[var(--reader-panel-muted)]"
           >
             已恢复默认
           </span>
         ) : !isDefaultTheme ? (
           <span
             data-theme-customized="true"
-            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: withOpacity(uiScheme.link, 0.12),
-              color: uiScheme.link,
-            }}
+            className="text-xs text-[var(--reader-panel-muted)]"
           >
             已自定义
           </span>
@@ -499,11 +474,9 @@ export function ThemeSettings({
           className="reader-panel-icon"
         >
           <RotateCcw
-            className="h-4 w-4 transition-transform duration-300 ease-out motion-reduce:transition-none"
+            className="size-4"
+            strokeWidth={1.5}
             aria-hidden="true"
-            style={{
-              transform: `rotate(${resetFeedbackCount * 360}deg)`,
-            }}
           />
         </ActionIcon>
       }
@@ -513,6 +486,9 @@ export function ThemeSettings({
     >
       <Tabs
         defaultValue="appearance"
+        onChange={() => {
+          if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0;
+        }}
         keepMounted={false}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
         styles={{
@@ -524,7 +500,7 @@ export function ThemeSettings({
             <Tabs.List
               grow
               aria-label="阅读设置分类"
-              className="reader-segmented-list mx-4 mt-3 grid shrink-0 grid-cols-3 gap-1 p-1 sm:mx-6"
+              className="reader-segmented-list mx-4 grid shrink-0 grid-cols-3 gap-1 sm:mx-6"
             >
               {SETTINGS_SECTIONS.map((section) => {
                 const isSectionCustomized = SECTION_THEME_KEYS[section.id].some(
@@ -536,13 +512,13 @@ export function ThemeSettings({
                     value={section.id}
                     className="reader-segmented-tab"
                   >
-                    <span className="inline-flex items-center justify-center gap-1.5">
+                    <span className="inline-flex items-center justify-center gap-2">
                       <span>{section.label}</span>
                       {isSectionCustomized && (
                         <span
                           aria-hidden="true"
                           data-tab-customized={section.id}
-                          className="h-1.5 w-1.5 rounded-full"
+                          className="size-1 rounded-full"
                           style={{ background: uiScheme.link }}
                         />
                       )}
@@ -552,16 +528,16 @@ export function ThemeSettings({
               })}
             </Tabs.List>
 
-            <div className="reader-panel-body custom-scrollbar px-4 pb-5 pt-4 sm:px-6">
+            <div ref={settingsBodyRef} className="reader-panel-body custom-scrollbar px-4 pb-5 pt-4 sm:px-6">
               <Tabs.Panel
                 value="appearance"
                 aria-labelledby={appearancePanelLabelId}
                 className="space-y-4 pb-4"
               >
                 <span id={appearancePanelLabelId} className="sr-only">常用设置</span>
-                <section className="space-y-2.5">
+                <section className="space-y-2">
                   <h3 className="text-sm font-medium">纸面色调</h3>
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+                  <div className="grid grid-cols-4 gap-2">
                     {PRESETS.map((preset) => {
                       const isActive = theme.preset === preset.key;
 
@@ -571,12 +547,11 @@ export function ThemeSettings({
                           type="button"
                           onClick={() => setTheme({ preset: preset.key })}
                           aria-pressed={isActive}
-                          className="reader-settings-option grid min-h-11 min-w-0 justify-items-center gap-1.5 rounded-xl border p-1.5 text-xs"
-                          style={isActive ? undefined : { borderColor: surface.hairline }}
+                          className="reader-settings-option grid min-h-11 min-w-0 justify-items-center gap-1 border p-1 text-xs"
                         >
                           <span
                             aria-hidden="true"
-                            className="relative grid h-10 w-full place-items-center rounded-lg border font-heading text-lg shadow-2xs"
+                            className="grid h-10 w-full place-items-center rounded-md border font-serif text-lg"
                             style={{
                               background: preset.bg,
                               color: preset.fg,
@@ -584,19 +559,8 @@ export function ThemeSettings({
                             }}
                           >
                             文
-                            {isActive && (
-                              <span
-                                className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full"
-                                style={{
-                                  background: uiScheme.link,
-                                  color: uiScheme.cardBg,
-                                }}
-                              >
-                                <Check className="size-2.5" strokeWidth={2.5} />
-                              </span>
-                            )}
                           </span>
-                          <span className={isActive ? "font-semibold" : undefined}>{preset.label}</span>
+                          <span>{preset.label}</span>
                         </button>
                       );
                     })}
@@ -641,8 +605,6 @@ export function ThemeSettings({
                 <span id={layoutPanelLabelId} className="sr-only">排版设置</span>
                 <PresetGridSection
                   title="快捷版式"
-                  surface={surface}
-                  uiScheme={uiScheme}
                   items={TYPOGRAPHY_PRESETS.map((preset) => ({
                     id: preset.id,
                     label: preset.label,
@@ -721,8 +683,6 @@ export function ThemeSettings({
                 <span id={advancedPanelLabelId} className="sr-only">高级排版设置</span>
                 <PresetGridSection
                   title="版心宽度"
-                  surface={surface}
-                  uiScheme={uiScheme}
                   items={MEASURE_PRESETS.map((preset) => ({
                     id: preset.id,
                     label: preset.label,

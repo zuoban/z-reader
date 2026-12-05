@@ -5,8 +5,8 @@ import {
 
 /** Browser chrome / PWA status bar colors aligned with paper themes */
 export const APP_THEME_COLORS = {
-  light: '#f8f7f4',
-  dark: '#181716',
+  light: PRESET_STYLES.light.bg,
+  dark: PRESET_STYLES.dark.bg,
 } as const;
 
 const META_NAME = 'theme-color';

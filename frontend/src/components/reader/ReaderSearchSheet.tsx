@@ -471,7 +471,7 @@ export function ReaderSearchSheet({
           )}
 
           {!isSearching && results.length > 0 && (
-            <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span
                   className="truncate text-xs font-medium tabular-nums"
@@ -482,17 +482,13 @@ export function ReaderSearchSheet({
                 </span>
                 {activeIndex >= 0 && (
                   <span
-                    className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums"
-                    style={{
-                      background: "color-mix(in srgb, var(--reader-panel-accent) 12%, transparent)",
-                      color: uiScheme.link,
-                    }}
+                    className="shrink-0 text-xs tabular-nums text-[var(--reader-panel-muted)]"
                   >
                     {activeIndex + 1} / {results.length}
                   </span>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="ml-auto flex shrink-0 items-center gap-2">
                 {results.length > 1 && (
                   <div
                     role="group"
@@ -505,9 +501,9 @@ export function ReaderSearchSheet({
                       onClick={() => handleStepResult(-1)}
                       aria-label="上一处匹配"
                       title="上一处匹配 (Shift+F3)"
-                      className="reader-panel-icon !size-7"
+                      className="reader-panel-icon"
                     >
-                      <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <ChevronUp className="size-4" strokeWidth={1.5} aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -515,16 +511,16 @@ export function ReaderSearchSheet({
                       onClick={() => handleStepResult(1)}
                       aria-label="下一处匹配"
                       title="下一处匹配 (F3)"
-                      className="reader-panel-icon !size-7"
+                      className="reader-panel-icon"
                     >
-                      <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <ChevronDown className="size-4" strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   </div>
                 )}
                 <button
                   type="button"
                   onClick={handleClearHighlights}
-                  className="reader-panel-secondary !h-7 px-2.5 text-xs"
+                  className="reader-panel-secondary px-2 text-xs"
                 >
                   <Eraser
                     className="h-3.5 w-3.5 shrink-0"
@@ -649,7 +645,7 @@ export function ReaderSearchSheet({
               aria-hidden="true"
             />
             <p
-              className="text-sm font-medium tracking-tight"
+              className="text-sm font-medium"
               style={{ color: surface.fg }}
             >
               正在全书范围内搜索…

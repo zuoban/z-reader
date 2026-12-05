@@ -42,25 +42,25 @@
   --z-reader-overlay: 90;
   --z-skip-link: 100;
   /* Calm paper surfaces with terracotta accent. */
-  --background: #f8f7f4;
-  --foreground: #22211f;
-  --card: #fefdfa;
+  --background: #f7f6f2;
+  --foreground: #23211e;
+  --card: #fffefa;
   --popover: var(--card);
   --popover-foreground: var(--foreground);
   --primary: #8e4934;
   --primary-hover: #763a27;
   --primary-foreground: #fcfbf8;
-  --secondary: #efede8;
+  --secondary: #ece9e2;
   --secondary-foreground: var(--foreground);
-  --muted: #f2f0eb;
-  --muted-foreground: #6b6861;
-  --subtle-foreground: #514e48;
-  --accent: #f3e4dc;
+  --muted: #f0eee8;
+  --muted-foreground: #68635b;
+  --subtle-foreground: #4f4b44;
+  --accent: #f1e5de;
   --accent-foreground: #7a3c29;
   --destructive: #bd3830;
   --destructive-foreground: #fcfbf8;
-  --border: #e5e2dc;
-  --input: #d7d3cc;
+  --border: #e2ded6;
+  --input: #cfc9bf;
   --ring: var(--primary);
   --control-touch-size: 2.75rem;
   --paper-duration-base: 200ms;
@@ -75,10 +75,10 @@
 }
 
 .dark {
-  --background: #181716;
-  --foreground: #edeae4;
-  --card: #201f1d;
-  --popover: #252421;
+  --background: #171614;
+  --foreground: #eeeae2;
+  --card: #1f1e1b;
+  --popover: #25231f;
   --popover-foreground: var(--foreground);
   --primary: #e4a186;
   --primary-hover: #edb69f;

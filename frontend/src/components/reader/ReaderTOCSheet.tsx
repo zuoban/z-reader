@@ -439,7 +439,7 @@ export function ReaderTOCSheet({
                 }}
                 aria-label={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
                 title={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
-                className="reader-panel-secondary !h-9 min-w-0 justify-start gap-1.5 px-2.5 text-xs"
+                className="reader-panel-secondary min-w-0 justify-start px-2 text-xs"
               >
                 <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                 <span className="min-w-0 truncate">
@@ -456,7 +456,7 @@ export function ReaderTOCSheet({
                 }}
                 aria-label={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
                 title={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
-                className="reader-panel-secondary !h-9 min-w-0 justify-end gap-1.5 px-2.5 text-xs"
+                className="reader-panel-secondary min-w-0 justify-end px-2 text-xs"
               >
                 <span className="min-w-0 truncate">
                   {nextChapter ? nextChapter.label : "已是最后一章"}
@@ -507,7 +507,7 @@ export function ReaderTOCSheet({
                         ? `返回原位（跳转前 ${jumpBackPercentage.toFixed(1)}%）`
                         : "返回原位"
                     }
-                    className="reader-panel-action !h-7 !px-2.5 !text-xs"
+                    className="reader-panel-action px-2 text-xs"
                   >
                     <Undo2
                       className="h-3.5 w-3.5 shrink-0"

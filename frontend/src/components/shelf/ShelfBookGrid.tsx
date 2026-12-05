@@ -94,7 +94,7 @@ export function ShelfBookGrid({
   ]);
 
   return (
-    <section className="relative border-t border-border pt-3 sm:pt-4">
+    <section className="relative border-t border-border pt-2 sm:pt-4">
       {!isLoadingBooks && isFiltered && (
         <div className="mb-3 flex items-center justify-between gap-3 text-sm">
           <p className="min-w-0 truncate text-subtle-foreground" title={resultsLabel}>
@@ -175,7 +175,7 @@ export function ShelfBookGrid({
           <div data-shelf-grid="list" className="shelf-book-ledger relative z-0">
             <div
               aria-hidden="true"
-              className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-2 text-[11px] font-medium text-muted-foreground md:flex"
+              className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-3 text-xs font-medium text-muted-foreground md:flex"
             >
               <div className="shelf-book-ledger-grid min-w-0 flex-1">
                 <span>书籍</span>

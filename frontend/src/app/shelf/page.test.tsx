@@ -485,12 +485,19 @@ describe('ShelfPage', () => {
     expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
   });
 
-  it('offers one resume action in the main shelf and prefetches on keyboard focus', () => {
+  it('resumes the most recently read unfinished book, independent of shelf order', () => {
+    const olderBook = {
+      ...sampleBook,
+      id: 'book-2',
+      title: 'Earlier read',
+      last_read_at: '2026-01-01T10:00:00Z',
+    };
+    const latestBook = { ...sampleBook, last_read_at: '2026-01-02T10:00:00Z' };
     mockShelfData = {
       ...mockShelfData,
-      books: [sampleBook],
-      filteredBooks: [sampleBook],
-      progressByBookId: { 'book-1': 57 },
+      books: [olderBook, latestBook],
+      filteredBooks: [olderBook, latestBook],
+      progressByBookId: { 'book-1': 57, 'book-2': 64 },
     };
 
     render(<ShelfPage />);

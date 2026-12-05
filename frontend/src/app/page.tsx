@@ -46,7 +46,7 @@ export default function LandingPage() {
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
       <header className="entry-sticky-header">
-        <div className="app-container entry-container flex h-14 items-center justify-between gap-4">
+        <div className="app-container entry-container entry-header-row">
           <BrandLogo compact />
           <nav className="flex items-center gap-2 sm:gap-3" aria-label="主导航">
             <a href="#features" className="entry-nav-link inline-flex">阅读特性</a>
@@ -60,11 +60,11 @@ export default function LandingPage() {
           <div className="min-w-0">
             <h1 className="entry-title landing-title">
               <span className="sr-only">Z Reader </span>
-              私人书库<br />
-              翻开接着读
+              把自己的书<br />
+              接着读下去
             </h1>
             <p className="mt-4 max-w-[22em] text-pretty leading-7 text-subtle-foreground">
-              把书存在自己的服务器，在手机、平板和电脑上从上次的位置接着读。
+              把电子书放在自己的服务器，换到手机、平板或电脑，也能从上次停下的段落继续读
             </p>
             <Link href="/shelf" className="app-primary-link entry-action mt-6">
               进入书架
@@ -78,7 +78,7 @@ export default function LandingPage() {
         <section
           id="features"
           aria-labelledby="features-title"
-          className="scroll-mt-14 border-t border-border py-8 sm:py-12"
+          className="scroll-mt-16 border-t border-border bg-card py-8 sm:py-12"
         >
           <div className="app-container entry-container">
             <h2 id="features-title" className="entry-title text-2xl sm:text-3xl">
@@ -87,7 +87,7 @@ export default function LandingPage() {
             <div className="mt-6 grid gap-8 sm:mt-8 sm:grid-cols-2 lg:gap-16">
               {featureGroups.map((group) => (
                 <div key={group.heading}>
-                  <h3 className="mb-2 text-base font-medium text-foreground">
+                  <h3 className="border-b border-border pb-3 text-base font-medium text-foreground">
                     {group.heading}
                   </h3>
                   <dl className="divide-y divide-border">

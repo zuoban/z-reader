@@ -257,7 +257,7 @@ export function ReaderToolbar({
       data-reader-interactive="true"
       aria-hidden={!visible || undefined}
       inert={!visible || undefined}
-      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-200 ease-out ${
+      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-200 ease-[var(--paper-ease-soft)] ${
         visible
           ? "translate-y-0 opacity-100"
           : "-translate-y-[calc(100%+env(safe-area-inset-top,0px))] opacity-0"
@@ -388,11 +388,18 @@ export function ReaderToolbar({
 
             {renderToolbarButton({
               title: "阅读设置",
-              srLabel: "设置",
+              ariaLabel: "设置",
               expanded: themeSettingsOpen,
               hasPopup: "dialog",
+              className: "reader-chrome-btn-expanded",
+              labelClassName: "flex items-center justify-center gap-2",
               onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
-              children: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+              children: (
+                <>
+                  <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                  <span aria-hidden="true">设置</span>
+                </>
+              ),
             })}
           </div>
           <div>
@@ -439,7 +446,7 @@ export function ReaderToolbar({
                     <>
                       {renderMenuItem({
                         label: "书签",
-                        icon: <BookmarkIcon className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                        icon: <BookmarkIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                         onAction: () => onBookmarksOpenChange(true),
                       })}
                       {renderMenuItem({
@@ -447,9 +454,9 @@ export function ReaderToolbar({
                         disabled: !canCreateBookmark || isSavingBookmark,
                         busy: isSavingBookmark,
                         icon: isSavingBookmark ? (
-                          <Loader2 className="h-4 w-4 animate-spin opacity-80 motion-reduce:animate-none" aria-hidden="true" />
+                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
                         ) : (
-                          <BookmarkPlus className="h-4 w-4 opacity-80" aria-hidden="true" />
+                          <BookmarkPlus className="size-4" strokeWidth={1.5} aria-hidden="true" />
                         ),
                         onAction: onCreateBookmark,
                       })}
@@ -458,7 +465,7 @@ export function ReaderToolbar({
                   {mobileTtsControls}
                   {renderMenuItem({
                     label: "设置",
-                    icon: <Settings className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                    icon: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                     onAction: () => onThemeSettingsOpenChange(true),
                   })}
                   {(isFullscreenSupported || onOpenShortcuts) && (
@@ -470,15 +477,15 @@ export function ReaderToolbar({
                 label: isFullscreen ? "退出全屏" : "全屏",
                 pressed: isFullscreen,
                 icon: isFullscreen ? (
-                  <Minimize className="h-4 w-4 opacity-80" aria-hidden="true" />
+                  <Minimize className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 ) : (
-                  <Maximize className="h-4 w-4 opacity-80" aria-hidden="true" />
+                  <Maximize className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 ),
                 onAction: onToggleFullscreen,
               })}
               {onOpenShortcuts && renderMenuItem({
                 label: "快捷键",
-                icon: <KeyboardIcon className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                icon: <KeyboardIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                 onAction: onOpenShortcuts,
               })}
             </div>

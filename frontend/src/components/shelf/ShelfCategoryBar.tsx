@@ -113,7 +113,7 @@ export function ShelfCategoryBar({
                 type="button"
                 onClick={() => onSelectCategory(id)}
                 aria-pressed={selectedCategoryId === id}
-                className="shelf-filter-chip max-w-36 snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
+                className="shelf-filter-chip max-w-36 snap-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
                 title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
               >
                 <span className="truncate">{label}</span>
@@ -121,7 +121,7 @@ export function ShelfCategoryBar({
                   <span
                     aria-hidden="true"
                     data-category-count={count}
-                    className="shrink-0 font-mono text-[11px] tabular-nums opacity-75"
+                    className="shrink-0 text-xs tabular-nums text-muted-foreground"
                   >
                     {count}
                   </span>
@@ -140,7 +140,7 @@ export function ShelfCategoryBar({
                 value={readingStatus}
                 onChange={(event) => onSelectReadingStatus(event.currentTarget.value as ShelfReadingStatus)}
                 data-filtered={readingStatus !== 'all'}
-                className="shelf-browse-control w-24 appearance-none pl-2 pr-6 text-[13px] tabular-nums"
+                className="shelf-browse-control w-24 appearance-none pl-3 pr-6 text-sm tabular-nums"
               >
                 {READING_STATUS_OPTIONS.map(({ id, label }) => (
                   <option key={id} value={id}>
@@ -148,7 +148,7 @@ export function ShelfCategoryBar({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="pointer-events-none absolute right-2 size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <ChevronDown className="pointer-events-none absolute right-2 size-4" strokeWidth={1.5} aria-hidden="true" />
             </span>
           </div>
 
@@ -168,7 +168,7 @@ export function ShelfCategoryBar({
                 disabled={isBatchBusy}
                 aria-label="更多书库操作"
                 data-filtered={selectionMode}
-                className="shelf-browse-control inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-2 text-[13px]"
+                className="shelf-browse-control inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm"
               >
                 <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 整理书库

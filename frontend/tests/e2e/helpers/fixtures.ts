@@ -885,7 +885,7 @@ function buildMockReflowSections(format: ReaderFixtureFormat) {
     {
       index: 0,
       label: '第一章 开篇',
-      css: '.isolated-book-rule { color: rgb(12, 34, 56); }',
+      css: '.isolated-book-rule { letter-spacing: 0.5px; }',
       blocks: [
         '第一章 开篇',
         'Hello Z Reader. 这是第一章第一段用于端到端测试的中文正文内容，用来确保语音朗读在切分首个片段后仍有足够的后续文本可以连续预加载与播放。',

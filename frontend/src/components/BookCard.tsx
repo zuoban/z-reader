@@ -140,14 +140,13 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-2 py-4 pl-5 pr-3 text-center sm:pl-6 sm:pr-4"
+      className="book-cover-fallback relative grid size-full grid-rows-[minmax(0,1fr)_auto] gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-8 sm:pr-5"
       style={{ '--cover-color': coverColor } as CSSProperties}
     >
-      <span className="mx-auto h-px w-5 bg-current/35" />
-      <p className="line-clamp-4 min-h-0 max-h-full [overflow-wrap:anywhere] text-balance font-serif text-base leading-snug sm:text-lg">
+      <p className="line-clamp-4 min-h-0 max-h-full self-center wrap-anywhere text-pretty font-serif text-lg leading-snug sm:text-2xl">
         {titleLabel}
       </p>
-      <span className="mx-auto max-w-full truncate border-t border-current/20 px-2 pt-1 text-[11px] leading-4 opacity-80">
+      <span className="max-w-full justify-self-start truncate border-t border-current/30 pt-1.5 text-xs leading-4 text-current/85">
         {formatLabel}
       </span>
     </div>
@@ -293,7 +292,7 @@ export const BookCard = memo(function BookCard({
     <div className="flex h-full w-full items-stretch" ref={coverRef}>
       {isListLayout ? (
         <article
-          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4"
+          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4"
           data-selected={selected}
           data-deleting={isDeleting || undefined}
           aria-busy={isDeleting || isReparsing || undefined}
@@ -391,7 +390,7 @@ export const BookCard = memo(function BookCard({
             </div>
 
             <div
-              className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground"
+              className="flex min-w-0 items-center gap-2 text-xs leading-4 text-muted-foreground"
               style={{ gridArea: 'format' }}
             >
               {book.processing_state !== 'pending' && (
@@ -538,8 +537,8 @@ export const BookCard = memo(function BookCard({
               </div>
 
               <div className="min-w-0" title={progressMetaLabel}>
-                <div className="grid h-6 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground">
-                  <span className="truncate" title={categoryLabel}>{categoryLabel}</span>
+                <div className="grid h-5 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                  <span className="truncate" title={book.category}>{book.category?.trim()}</span>
                   <span className="shrink-0 text-right tabular-nums">
                     {progressValue > 0 ? progressDisplay : progressStatus || '未读'}
                   </span>

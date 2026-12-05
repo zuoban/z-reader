@@ -23,7 +23,7 @@ import {
   downloadMarkdownFile,
   formatBookmarksAsMarkdown,
 } from "@/lib/bookmarks-export";
-import { getModernReaderSurface, withOpacity } from "@/lib/reader-ui";
+import { getModernReaderSurface } from "@/lib/reader-ui";
 import { useReaderSheetJump } from "@/hooks/useReaderSheetJump";
 import { ReaderEmptyState, ReaderSheet, ReaderSheetJumpStatus } from "@/components/reader/ReaderSheet";
 
@@ -406,12 +406,7 @@ export function ReaderBookmarksSheet({
                           type="button"
                           onClick={() => setSortBy(option.id)}
                           aria-pressed={isActive}
-                          className="reader-settings-option inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium"
-                          style={{
-                            borderColor: isActive ? uiScheme.link : surface.hairline,
-                            background: isActive ? withOpacity(uiScheme.link, 0.08) : "transparent",
-                            color: isActive ? uiScheme.link : surface.fg,
-                          }}
+                          className="reader-settings-option inline-flex h-11 items-center border px-3 text-xs font-medium lg:h-9"
                         >
                           {option.label}
                         </button>
@@ -426,14 +421,7 @@ export function ReaderBookmarksSheet({
                     type="button"
                     onClick={() => setNotesOnly((prev) => !prev)}
                     aria-pressed={effectiveNotesOnly}
-                    className="reader-settings-option inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium"
-                    style={{
-                      borderColor: effectiveNotesOnly ? uiScheme.link : surface.hairline,
-                      background: effectiveNotesOnly
-                        ? withOpacity(uiScheme.link, 0.08)
-                        : "transparent",
-                      color: effectiveNotesOnly ? uiScheme.link : surface.fg,
-                    }}
+                    className="reader-settings-option inline-flex h-11 items-center gap-1 border px-3 text-xs font-medium lg:h-9"
                   >
                     <span>有笔记</span>
                     <span className="font-mono text-[11px] tabular-nums opacity-80">

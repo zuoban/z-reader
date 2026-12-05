@@ -54,6 +54,9 @@ test.describe('reader happy path', () => {
       });
       await gotoStable(page, '/read/book-1');
       const title = page.getByRole('heading', { name: book.title, exact: true });
+      const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
+      const bookParagraph = chapter.locator('.isolated-book-rule');
+      await expect(bookParagraph).toHaveCSS('color', preset === 'dark' ? 'rgb(238, 234, 226)' : 'rgb(35, 33, 30)');
       await expect(title).toBeVisible();
       await expect(title).toHaveCSS('text-overflow', 'ellipsis');
       expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
@@ -112,8 +115,7 @@ test.describe('reader happy path', () => {
       await size.press('ArrowRight');
       await flow.click();
       await expect(flow).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body'))
-        .toHaveCSS('font-size', '18px');
+      await expect(chapter).toHaveCSS('font-size', '18px');
       await expand.click();
       await expect(passage).toHaveCSS('font-size', '18px');
       await expect(passage).toBeInViewport();
@@ -203,15 +205,15 @@ test.describe('reader happy path', () => {
       const outside = document.createElement('p');
       outside.className = 'isolated-book-rule';
       document.body.append(outside);
-      const outsideColor = getComputedStyle(outside).color;
+      const outsideSpacing = getComputedStyle(outside).letterSpacing;
       outside.remove();
 
       const inside = element.shadowRoot!.querySelector('.isolated-book-rule')!;
-      const insideColor = getComputedStyle(inside).color;
-      return { insideColor, outsideColor };
+      const insideSpacing = getComputedStyle(inside).letterSpacing;
+      return { insideSpacing, outsideSpacing };
     });
-    expect(styleIsolation.insideColor).toBe('rgb(12, 34, 56)');
-    expect(styleIsolation.outsideColor).not.toBe('rgb(12, 34, 56)');
+    expect(styleIsolation.insideSpacing).toBe('0.5px');
+    expect(styleIsolation.outsideSpacing).not.toBe('0.5px');
 
     await page.locator('[data-zr-reader="reflow"]').evaluate((element) => {
       const link = element.shadowRoot!.querySelector('a[data-zr-href="zr:v1:sec=1"]') as HTMLElement;

@@ -39,7 +39,7 @@ export const mantineTheme = createTheme({
     ModalRoot: {
       defaultProps: {
         centered: true,
-        radius: 'lg',
+        radius: 'xl',
         padding: 0,
         zIndex: 80,
         transitionProps: {
@@ -52,7 +52,7 @@ export const mantineTheme = createTheme({
     ModalOverlay: {
       defaultProps: {
         backgroundOpacity: 0.42,
-        blur: 3,
+        blur: 0,
       },
     },
     DrawerRoot: {
@@ -68,7 +68,7 @@ export const mantineTheme = createTheme({
     DrawerOverlay: {
       defaultProps: {
         backgroundOpacity: 0.42,
-        blur: 3,
+        blur: 0,
       },
     },
     Button: {

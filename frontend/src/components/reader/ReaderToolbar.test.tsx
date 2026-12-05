@@ -85,7 +85,7 @@ describe('ReaderToolbar', () => {
     await waitFor(() => expect(moreButton).toHaveFocus());
   });
 
-  it('blends the header into the paper background and keeps desktop actions icon-quiet', () => {
+  it('blends the header into the paper background and labels desktop settings', () => {
     const props = {
       ...baseToolbarProps,
       bookTitle: '中国近代史',
@@ -103,7 +103,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    expect(desktop.getByText('设置')).toHaveClass('sr-only');
+    expect(desktop.getByRole('button', { name: '设置' })).toHaveTextContent('设置');
     expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
 

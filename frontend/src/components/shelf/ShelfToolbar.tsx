@@ -95,15 +95,15 @@ export function ShelfToolbar({
   }, [showCategoryFilters]);
 
   return (
-    <div className="mb-3 flex flex-col gap-2 sm:mb-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-      <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-4">
-        <div className="flex shrink-0 items-baseline gap-2">
-          <h1 className="text-xl font-medium leading-tight text-foreground sm:text-2xl">
+    <div className="mb-3 grid min-w-0 gap-3 sm:mb-5 sm:gap-6">
+      <header className="grid min-w-0 items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-8">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="font-serif text-3xl leading-tight text-foreground sm:text-4xl">
             我的书库
           </h1>
           {!isOffline && !isLoadingBooks && !loadError && (
             <p
-              className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+              className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
               aria-label={`藏书共 ${totalBookCount} 本`}
             >
               {totalBookCount} 本
@@ -111,11 +111,11 @@ export function ShelfToolbar({
           )}
         </div>
         {resumeAction}
-      </div>
+      </header>
 
       {showCategoryFilters ? (
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 lg:w-72 xl:w-96">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:max-w-xl">
+          <div className="min-w-0 flex-1">
             <TextInput
               ref={searchInputRef}
               type="search"
@@ -179,23 +179,23 @@ export function ShelfToolbar({
               rightSectionPointerEvents={searchQuery ? 'all' : 'none'}
               rightSectionWidth={36}
               classNames={{
-                input: 'shelf-search app-field pl-9 pr-9 sm:h-9 sm:text-sm',
+                input: 'shelf-search app-field pl-9 pr-9 sm:h-10 sm:text-sm',
               }}
             />
           </div>
 
           <div className="w-11 shrink-0 sm:w-36">
-            <SortSelector value={sortBy} onChange={onSortChange} className="sm:h-9" />
+            <SortSelector value={sortBy} onChange={onSortChange} className="sm:h-10" />
           </div>
         </div>
       ) : showShelfControlsSkeleton ? (
         <div
-          className="flex min-w-0 items-center gap-2"
+          className="flex w-full min-w-0 items-center gap-2 sm:max-w-xl"
           aria-hidden="true"
           data-testid="shelf-controls-skeleton"
         >
-          <div className="paper-placeholder h-11 min-w-0 flex-1 rounded-lg sm:h-9 lg:w-72 xl:w-96" />
-          <div className="paper-placeholder h-11 w-11 shrink-0 rounded-lg sm:h-9 sm:w-36" />
+          <div className="paper-placeholder h-11 min-w-0 flex-1 rounded-lg sm:h-10" />
+          <div className="paper-placeholder h-11 w-11 shrink-0 rounded-lg sm:h-10 sm:w-36" />
         </div>
       ) : null}
     </div>

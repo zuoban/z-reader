@@ -172,18 +172,13 @@ export function TTSControls({
       titleAddon={
         headerStatusLabel ? (
           <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: isPlaying
-                ? 'color-mix(in srgb, var(--reader-panel-accent) 14%, transparent)'
-                : 'color-mix(in srgb, var(--reader-panel-hover) 85%, transparent)',
-              color: isPlaying ? 'var(--reader-panel-accent)' : 'var(--reader-panel-muted)',
-            }}
+            className="inline-flex items-center gap-2 text-xs"
+            style={{ color: isPlaying ? 'var(--reader-panel-accent)' : 'var(--reader-panel-muted)' }}
           >
             {isPlaying && (
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full"
+                className="size-1 rounded-full"
                 style={{ background: 'var(--reader-panel-accent)' }}
               />
             )}
@@ -220,25 +215,14 @@ export function TTSControls({
                 onClick={() => onUpdateSettings({ rate: 0 })}
                 title="点击恢复 1× 常速"
                 aria-label={`当前语速 ${formattedRate}，点击恢复 1×`}
-                className="cursor-pointer rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
-                style={{
-                  borderColor: 'color-mix(in srgb, var(--reader-panel-accent) 32%, transparent)',
-                  background: 'color-mix(in srgb, var(--reader-panel-accent) 12%, transparent)',
-                  color: 'var(--reader-panel-accent)',
-                  outlineColor: 'var(--reader-panel-accent)',
-                }}
+                className="reader-panel-secondary min-h-11 px-3 text-xs tabular-nums lg:min-h-9"
               >
                 {formattedRate}
               </button>
             ) : (
               <span
                 data-tts-rate-badge="true"
-                className="rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums"
-                style={{
-                  borderColor: 'var(--reader-panel-rule)',
-                  background: 'color-mix(in srgb, var(--reader-panel-hover) 65%, transparent)',
-                  color: 'var(--reader-panel-fg)',
-                }}
+                className="text-xs tabular-nums text-[var(--reader-panel-muted)]"
               >
                 {formattedRate}
               </span>
@@ -277,11 +261,7 @@ export function TTSControls({
             sleepTimerActive ? (
               <span
                 data-tts-timer-badge="true"
-                className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-                style={{
-                  background: 'color-mix(in srgb, var(--reader-panel-accent) 14%, transparent)',
-                  color: 'var(--reader-panel-accent)',
-                }}
+                className="text-xs text-[var(--reader-panel-muted)]"
               >
                 已开启
               </span>

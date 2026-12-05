@@ -59,7 +59,8 @@ describe('ReaderShortcutsDialog', () => {
     expect(screen.getByText('-')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();
     expect(screen.getByText('Esc')).toBeInTheDocument();
-    expect(screen.getByRole('dialog').style.getPropertyValue('--reader-panel-bg')).toBe('#ffffff');
+    expect(screen.getByRole('dialog').style.getPropertyValue('--reader-panel-bg'))
+      .toBe(uiScheme.cardBg);
   });
 
   it('hides fullscreen shortcuts and narrows Escape hint when fullscreen is unsupported', () => {

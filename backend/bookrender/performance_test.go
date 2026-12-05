@@ -154,6 +154,67 @@ func BenchmarkReaderWarmPDFSearch(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
+	const chapters = 24
+	var opf, css strings.Builder
+	opf.WriteString(`<package><manifest>`)
+	for index := range chapters {
+		fmt.Fprintf(&opf, `<item id="c%d" href="ch%d.xhtml" media-type="application/xhtml+xml"/>`, index, index)
+	}
+	opf.WriteString(`</manifest><spine>`)
+	for index := range chapters {
+		fmt.Fprintf(&opf, `<itemref idref="c%d"/>`, index)
+	}
+	opf.WriteString(`</spine></package>`)
+	for index := range 500 {
+		fmt.Fprintf(&css, ".line%d {margin-left: 1em; text-indent: 2em; text-align: left; color: red;}\n", index)
+	}
+	const chapter = `<html><head><link rel="stylesheet" href="style.css"/></head>` +
+		`<body><p class="line0">章节正文。</p></body></html>`
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	writeEntry := func(name, content string) {
+		entry, err := writer.Create(name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	writeEntry("OEBPS/content.opf", opf.String())
+	writeEntry("OEBPS/style.css", css.String())
+	for index := range chapters {
+		writeEntry(fmt.Sprintf("OEBPS/ch%d.xhtml", index), chapter)
+	}
+	if err := writer.Close(); err != nil {
+		b.Fatal(err)
+	}
+	name := filepath.Join(b.TempDir(), "styles.epub")
+	if err := os.WriteFile(name, archive.Bytes(), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "shared-styles", Format: "epub"}
+	b.ReportAllocs()
+	for b.Loop() {
+		engine := NewEngine("", 0)
+		for index := range chapters {
+			section, err := engine.GetSection(book, file, index)
+			if err != nil || !strings.Contains(section.CSS, ".line499") {
+				b.Fatalf("render chapter stylesheet: %v", err)
+			}
+		}
+		if err := engine.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkReaderEPUBResource(b *testing.B) {
 	const resource = "OEBPS/Images/fig.png"
 	var opf strings.Builder

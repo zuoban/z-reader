@@ -551,7 +551,7 @@ func (b *epubBook) resolveInternalTarget(baseDir, rawHref string) (int, string, 
 	return 0, "", false
 }
 
-func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
+func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, styles *stylesheetMemo) (*SectionCachePayload, error) {
 	if sectionIndex < 0 || sectionIndex >= len(b.spinePaths) {
 		return nil, ErrSectionNotFound
 	}
@@ -566,7 +566,8 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 	}
 
 	opts := SanitizeOptions{
-		DocumentPath: sectionPath,
+		DocumentPath:   sectionPath,
+		stylesheetMemo: styles,
 		ResolveResource: func(basePath, rawRef string) string {
 			resolved, ok := resolveRelativeZipPath(pathDir(basePath), rawRef)
 			if !ok {

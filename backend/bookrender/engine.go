@@ -25,6 +25,7 @@ type epubPackageKey struct {
 
 type Engine struct {
 	resourcePackages [16]atomic.Pointer[epubPackageKey]
+	epubStyles       stylesheetMemo
 	cache            *diskCache
 	pdf              *pdfRuntime
 	manifestSF       singleflight.Group[*BookManifest]
@@ -192,7 +193,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 			if err != nil {
 				return nil, err
 			}
-			payload, err = eb.renderSection(book.ID, versionTag, sectionIndex)
+			payload, err = eb.renderSection(book.ID, versionTag, sectionIndex, &e.epubStyles)
 			if err != nil {
 				return nil, err
 			}
@@ -557,7 +558,7 @@ func (e *Engine) SearchContent(
 						return secErr
 					}
 				}
-				payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i)
+				payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i, &e.epubStyles)
 			case "mobi", "azw3":
 				if openedMOBI == nil {
 					openedMOBI, secErr = openMOBIBook(file, size)

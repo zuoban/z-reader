@@ -21,6 +21,7 @@ type SanitizeOptions struct {
 	ResolveResource func(basePath, rawRef string) string
 	ResolveHref     func(basePath, rawHref string) string
 	LoadStylesheet  func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
+	stylesheetMemo  *stylesheetMemo
 }
 
 var (
@@ -288,7 +289,7 @@ func collectDocumentStyles(
 				if cssText, resolvedBase, ok := opts.LoadStylesheet(opts.DocumentPath, href); ok {
 					if !visited[resolvedBase] {
 						visited[resolvedBase] = true
-						if cleaned := SanitizeStylesheet(cssText, resolvedBase, opts, visited, 1); cleaned != "" {
+						if cleaned := opts.stylesheetMemo.sanitizeLinked(cssText, resolvedBase, opts, visited, 1); cleaned != "" {
 							*out = append(*out, cleaned)
 						}
 					}
@@ -575,7 +576,7 @@ func SanitizeStylesheet(
 		}
 		if nextCSS, nextBase, ok := opts.LoadStylesheet(basePath, sub[1]); ok && !visited[nextBase] {
 			visited[nextBase] = true
-			if cleaned := SanitizeStylesheet(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
+			if cleaned := opts.stylesheetMemo.sanitizeLinked(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
 				imported = append(imported, cleaned)
 			}
 		}

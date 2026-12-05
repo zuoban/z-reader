@@ -127,6 +127,55 @@ func TestNormalizeXHTMLPreservesOtherClosingSuffixes(t *testing.T) {
 	}
 }
 
+func TestLinkedStylesheetMemoPreservesBookContextAndImportDepth(t *testing.T) {
+	const linked = `<link rel="stylesheet" href="style.css"/><p>Chapter</p>`
+	var memo stylesheetMemo
+	for _, fixture := range []struct {
+		name, css, wrappedHTML string
+	}{
+		{"resource", `.book { list-style: ur/**/l("icon.png"); }`, linked},
+		{"import", `@im/**/port "theme.css"; .book { margin: 1em; }`,
+			`<link rel="stylesheet" href="theme.css"/>` + linked},
+		{"depth", `@media screen { .book { margin: 1em; } }`,
+			`<link rel="stylesheet" href="wrapper.css"/><p>Chapter</p>`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			for index, chapter := range []string{linked, fixture.wrappedHTML} {
+				bookID := []string{"first", "second"}[index]
+				opts := SanitizeOptions{
+					LoadStylesheet: func(_, href string) (string, string, bool) {
+						switch href {
+						case "style.css":
+							return fixture.css, href, true
+						case "theme.css":
+							return "." + bookID + " { text-align: center; }", href, true
+						case "wrapper.css":
+							return `@import "style.css";`, href, true
+						default:
+							return "", "", false
+						}
+					},
+					ResolveResource: func(_, href string) string {
+						return "/api/books/" + bookID + "/resources/" + href
+					},
+				}
+				want, err := SanitizeAndIndexChapter(index, chapter, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				opts.stylesheetMemo = &memo
+				got, err := SanitizeAndIndexChapter(index, chapter, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Section.CSS != want.Section.CSS {
+					t.Fatalf("cached CSS for %s = %q, want %q", bookID, got.Section.CSS, want.Section.CSS)
+				}
+			}
+		})
+	}
+}
+
 func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
 	// Include surrogate pair emoji (2 UTF-16 units) before target match.
 	text := "Hello 😀 世界 World world"

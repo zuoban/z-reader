@@ -11,10 +11,7 @@ export default function LandingPage() {
       <header className="entry-sticky-header">
         <div className="app-container entry-header-row">
           <BrandLogo compact />
-          <nav className="flex items-center gap-2 sm:gap-3" aria-label="主导航">
-            <a href="#preview" className="entry-nav-link inline-flex">试读</a>
-            <LandingThemeToggle />
-          </nav>
+          <LandingThemeToggle />
         </div>
       </header>
 

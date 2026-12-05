@@ -149,8 +149,16 @@
     border-radius: var(--radius-2xl);
   }
 
+  .dialog-inset {
+    @apply px-4 sm:px-6;
+  }
+
+  .dialog-title {
+    @apply break-words font-heading text-lg font-medium leading-6;
+  }
+
   .dialog-close-btn {
-    @apply flex size-11 shrink-0 cursor-pointer items-center justify-center text-muted-foreground sm:size-9;
+    @apply flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -174,11 +182,6 @@
     .dialog-close-btn:enabled:active {
       transform: scale(0.95);
     }
-  }
-
-  .app-sheet-icon {
-    background: var(--accent);
-    color: var(--accent-foreground);
   }
 
   .app-surface-panel {

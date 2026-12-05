@@ -68,11 +68,8 @@ export function TTSPlaybackButtons({
 
   return (
     <div
-      className="flex items-center justify-center gap-2.5 rounded-2xl border p-2.5"
-      style={{
-        borderColor: 'var(--reader-panel-rule)',
-        background: 'color-mix(in srgb, var(--reader-panel-hover) 36%, transparent)',
-      }}
+      className="flex flex-wrap items-center justify-center gap-2 rounded-xl border p-2"
+      style={{ borderColor: 'var(--reader-panel-rule)' }}
     >
       <TTSControlButton
         onClick={() => void onPrev()}

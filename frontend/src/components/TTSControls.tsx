@@ -192,7 +192,7 @@ export function TTSControls({
       overlayContainer={overlayContainer}
       contentDataAttributes={{ 'data-reader-tts-popup': 'true' }}
     >
-      <div className="reader-panel-body custom-scrollbar space-y-4 px-4 py-4 sm:px-6">
+      <div className="reader-panel-body dialog-inset custom-scrollbar space-y-4 py-4">
         {resumePromptVisible && (
           <TTSResumePrompt
             message={resumePromptMessage}

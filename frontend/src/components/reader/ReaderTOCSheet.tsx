@@ -285,7 +285,7 @@ export function ReaderTOCSheet({
           </p>
           {bookAuthor ? (
             <p
-              className="truncate text-[11px]"
+              className="truncate text-xs"
               style={{ color: surface.muted }}
               title={bookAuthor}
             >
@@ -367,7 +367,7 @@ export function ReaderTOCSheet({
         }
       }}
     >
-      <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
+      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
         <div
           ref={tocListRef}
           onKeyDown={handleTOCListKeyDown}
@@ -485,7 +485,7 @@ export function ReaderTOCSheet({
                   {currentChapterIndex >= 0 && flatTOC.length > 0 ? (
                     <span
                       data-toc-chapter-position={`${currentChapterIndex + 1}/${flatTOC.length}`}
-                      className="font-mono text-[11px] tabular-nums"
+                      className="font-mono text-xs tabular-nums"
                       style={{ color: surface.muted }}
                     >
                       第 {currentChapterIndex + 1} / {flatTOC.length} 章
@@ -572,7 +572,7 @@ export function ReaderTOCSheet({
                         onGoToFraction(mark / 100);
                       }}
                       aria-label={`跳转到 ${mark}%`}
-                      className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-xs tabular-nums transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
                       style={{
                         color: isNear ? uiScheme.link : surface.muted,
                         fontWeight: isNear ? 600 : 400,

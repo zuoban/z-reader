@@ -412,7 +412,7 @@
   }
 
   .reader-kbd {
-    @apply inline-flex min-w-[1.65rem] items-center justify-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4;
+    @apply inline-flex min-w-7 items-center justify-center rounded-md border px-2 py-1 font-mono text-xs leading-4;
     background: color-mix(in srgb, var(--reader-panel-hover) 72%, var(--reader-panel-bg));
     border-color: var(--reader-panel-border);
     color: var(--reader-panel-fg);

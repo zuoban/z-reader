@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@mantine/core';
 import '@/app/styles/mantine-modal.css';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface ConfirmDialogProps {
@@ -102,40 +102,21 @@ export function ConfirmDialog({
         inner:
           'pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))]',
         content:
-          'app-dialog-shell overscroll-contain rounded-2xl border p-5 sm:p-6 text-sm text-popover-foreground outline-none',
+          'app-dialog-shell overscroll-contain rounded-2xl border p-4 sm:p-6 text-sm text-popover-foreground outline-none',
       }}
     >
-      <Modal.Overlay backgroundOpacity={0.42} blur={3} />
+      <Modal.Overlay backgroundOpacity={0.42} blur={0} />
       <Modal.Content ref={handleContentRef}>
-        <div className="flex gap-3.5">
-          <div
-            className={cn(
-              'flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border',
-              isDestructive
-                ? 'border-destructive/20 bg-destructive/10 text-destructive'
-                : 'app-sheet-icon border-primary/15'
-            )}
-          >
-            <AlertTriangle className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-            <Modal.Title className="break-words font-heading text-base font-medium leading-tight text-foreground">
-              {title}
-            </Modal.Title>
-            <p
-              id={descriptionId}
-              className="break-words text-[13px] leading-5 text-muted-foreground"
-            >
-              {description}
-            </p>
-          </div>
-        </div>
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
+        <Modal.Title className="dialog-title text-foreground">{title}</Modal.Title>
+        <p id={descriptionId} className="mt-2 break-words text-sm leading-5 text-muted-foreground">
+          {description}
+        </p>
+        <div className="mt-6 grid grid-cols-2 gap-2">
           <Button
             type="button"
             variant="default"
             data-autofocus={isDestructive ? true : undefined}
-            className="h-10 cursor-pointer rounded-lg text-foreground/85 transition-[background-color,border-color,color,transform] hover:bg-secondary active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-55"
+            className="h-11 cursor-pointer rounded-lg text-foreground/85 transition-[background-color,border-color,color,transform] hover:bg-secondary active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-55"
             onClick={handleClose}
             disabled={isBusy}
           >
@@ -153,7 +134,7 @@ export function ConfirmDialog({
               ) : undefined
             }
             className={cn(
-              'h-10 cursor-pointer rounded-lg font-medium transition-[background-color,border-color,color,transform,opacity] active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-60',
+              'h-11 cursor-pointer rounded-lg font-medium transition-[background-color,border-color,color,transform,opacity] active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-60',
               isDestructive &&
                 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
             )}

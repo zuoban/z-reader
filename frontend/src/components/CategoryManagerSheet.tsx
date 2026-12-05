@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';
-import { Check, Loader2, Pencil, Search, Tag, Tags, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Pencil, Search, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { cn } from '@/lib/utils';
@@ -173,18 +173,14 @@ export function CategoryManagerSheet({
             : '重命名或移除已有图书分类'
         }
         subtitleClassName="tabular-nums"
-        icon={<Tags className="h-[18px] w-[18px]" strokeWidth={1.6} aria-hidden="true" />}
         returnFocus={false}
         closeDisabled={isBusy}
         closeOnEscape={!isBusy && !editingCategory && !deleteConfirmCategory && !(showFilter && filterQuery)}
       >
-        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+        <div className="dialog-inset custom-scrollbar min-h-0 flex-1 overflow-y-auto py-4">
             {normalizedCategories.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-secondary/35 px-5 py-9 text-center">
-                <div className="app-sheet-icon flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/15">
-                  <Tags className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
-                </div>
-                <p className="mt-3 text-sm font-medium text-foreground">暂无图书分类</p>
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border px-4 py-8 text-center">
+                <p className="text-sm font-medium text-foreground">暂无图书分类</p>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
                   在图书菜单或批量操作中设置分类后，将在这里显示
                 </p>
@@ -261,10 +257,8 @@ export function CategoryManagerSheet({
                     <li
                       key={category}
                       className={cn(
-                        'group transition-colors',
-                        isEditing
-                          ? 'bg-card px-3.5 py-3'
-                          : 'px-3.5 py-2.5 hover:bg-secondary/60'
+                        'px-3 transition-colors',
+                        isEditing ? 'bg-card py-3' : 'py-1 hover:bg-secondary/60'
                       )}
                     >
                       {isEditing ? (
@@ -335,11 +329,11 @@ export function CategoryManagerSheet({
                               <X className="h-4 w-4" aria-hidden="true" />
                             </ActionIcon>
                           </div>
-                          <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-muted-foreground">
+                          <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground">
                             <span
                               role="status"
                               aria-live="polite"
-                              className={cn('truncate', willMerge && 'font-medium text-primary')}
+                              className={cn('min-w-0 break-words', willMerge && 'font-medium text-primary')}
                             >
                               {isRenaming
                                 ? '正在保存…'
@@ -361,21 +355,12 @@ export function CategoryManagerSheet({
                         </div>
                       ) : (
                         <div className="flex items-center gap-3">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-accent/60 text-accent-foreground transition-colors group-hover:border-primary/30 group-hover:bg-accent">
-                            <Tag className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                          </div>
-
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className="min-w-0 truncate text-sm font-medium text-foreground"
-                              title={category}
-                            >
-                              {category}
-                            </span>
-                            <span className="shrink-0 rounded-full border border-border/75 bg-card px-2 py-0.5 font-mono text-[11px] font-medium leading-4 tabular-nums text-muted-foreground">
-                              {count} 本
-                            </span>
-                          </div>
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={category}>
+                            {category}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap text-right font-mono text-xs tabular-nums text-muted-foreground">
+                            {count} 本
+                          </span>
 
                           <div className="flex shrink-0 items-center gap-0.5">
                             <ActionIcon
@@ -424,7 +409,7 @@ export function CategoryManagerSheet({
           </div>
 
           {normalizedCategories.length > 0 && (
-            <div className="app-dialog-footer flex shrink-0 items-center justify-between gap-3 px-5 py-3 sm:px-6">
+            <div className="app-dialog-footer dialog-inset flex shrink-0 flex-wrap items-center justify-between gap-3 py-3">
               <p className="text-xs leading-5 text-muted-foreground">
                 删除分类不会删除图书
               </p>
@@ -450,7 +435,7 @@ export function CategoryManagerSheet({
           }
         }}
         title="删除分类"
-        description={`确认将分类 "${deleteConfirmCategory}" 从 ${bookCounts[deleteConfirmCategory] || 0} 本书中移除？这些图书将变为未分类。`}
+        description={`移除「${deleteConfirmCategory}」后，${bookCounts[deleteConfirmCategory] || 0} 本图书将变为未分类。图书会保留。`}
         confirmLabel={pendingAction === 'delete' || loading ? '删除中…' : '确认删除'}
         confirmDisabled={isBusy}
         loading={isBusy}

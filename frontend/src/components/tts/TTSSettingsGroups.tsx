@@ -21,7 +21,7 @@ export function TTSSection({ title, description, badge, children }: TTSSectionPr
       <div className="flex items-center justify-between gap-3">
         <div className="space-y-0.5">
           <h3
-            className="text-sm font-medium tracking-tight"
+            className="text-sm font-medium"
             style={{ color: 'var(--reader-panel-fg)' }}
           >
             {title}

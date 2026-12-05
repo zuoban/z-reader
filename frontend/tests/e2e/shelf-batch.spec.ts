@@ -275,6 +275,25 @@ test.describe('shelf batch operations', () => {
     });
   });
 
+  for (const width of [320, 1280]) {
+    test(`book cover requirements and save action stay visible at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await installBrowserStubs(page, { preset: 'light', authenticated: true });
+      await mockAuthVerified(page);
+      await mockMutableShelfApis(page);
+      await gotoStable(page, '/shelf');
+      await page.getByRole('button', { name: '更多操作：《红楼梦》' }).click();
+      await page.getByRole('menuitem', { name: '编辑信息' }).click();
+
+      const dialog = page.getByRole('dialog', { name: '编辑书籍信息' });
+      const coverHint = dialog.getByText('支持 JPG、PNG、WebP，可拖拽或粘贴图片，不超过 10 MB');
+      await expect(coverHint).toBeInViewport();
+      await expect.poll(() => coverHint.evaluate((element) => element.scrollWidth - element.clientWidth))
+        .toBeLessThanOrEqual(1);
+      await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport();
+    });
+  }
+
   test('edits book metadata, uploads a custom cover, and focuses search with /', async ({
     page,
   }) => {

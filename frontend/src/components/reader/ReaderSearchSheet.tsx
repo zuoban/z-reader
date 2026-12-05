@@ -558,7 +558,7 @@ export function ReaderSearchSheet({
         }
       }}
     >
-      <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
+      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
         {searchError && results.length > 0 && (
           <div role="status" className="mb-3 flex items-center justify-between gap-2 text-sm">
             <span>{searchError}</span>
@@ -708,7 +708,7 @@ export function ReaderSearchSheet({
                       type="button"
                       onClick={handleClearRecentSearches}
                       aria-label="清空最近搜索"
-                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
                       style={{ color: surface.muted, outlineColor: uiScheme.link }}
                     >
                       清空记录

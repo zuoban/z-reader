@@ -519,7 +519,7 @@ export function ThemeSettings({
               })}
             </Tabs.List>
 
-            <div ref={settingsBodyRef} className="reader-panel-body custom-scrollbar px-4 pb-5 pt-4 sm:px-6">
+            <div ref={settingsBodyRef} className="reader-panel-body dialog-inset custom-scrollbar py-4">
               <Tabs.Panel
                 value="appearance"
                 aria-labelledby={appearancePanelLabelId}

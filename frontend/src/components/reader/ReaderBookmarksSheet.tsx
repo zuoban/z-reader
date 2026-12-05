@@ -424,7 +424,7 @@ export function ReaderBookmarksSheet({
                     className="reader-settings-option inline-flex h-11 items-center gap-1 border px-3 text-xs font-medium lg:h-9"
                   >
                     <span>有笔记</span>
-                    <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    <span className="font-mono text-xs tabular-nums opacity-80">
                       {notedCount}
                     </span>
                   </button>
@@ -436,7 +436,7 @@ export function ReaderBookmarksSheet({
         ) : null
       }
     >
-      <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
+      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
         <div className="divide-y pb-3">
           {sortedBookmarks.length > 0 ? (
             sortedBookmarks.map((bookmark) =>
@@ -499,7 +499,7 @@ export function ReaderBookmarksSheet({
                     />
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <span
-                        className="flex items-center gap-2 text-[11px] tabular-nums"
+                        className="flex items-center gap-2 text-xs tabular-nums"
                         style={{ color: surface.muted }}
                       >
                         <span className="hidden sm:inline">⌘/Ctrl + Enter 保存</span>
@@ -563,11 +563,8 @@ export function ReaderBookmarksSheet({
                         </div>
                         {bookmark.note ? (
                           <p
-                            className="mt-1.5 line-clamp-2 border-l-2 pl-2.5 text-xs leading-5"
-                            style={{
-                              borderColor: uiScheme.link,
-                              color: surface.muted,
-                            }}
+                            className="mt-1 line-clamp-2 border-l-2 pl-2 text-sm leading-5"
+                            style={{ borderColor: surface.hairline, color: surface.fg }}
                             title={bookmark.note}
                           >
                             <HighlightedText
@@ -578,26 +575,17 @@ export function ReaderBookmarksSheet({
                           </p>
                         ) : null}
                         <div
-                          className="mt-1.5 flex flex-wrap items-center gap-2 text-xs leading-5"
+                          className="mt-1 flex flex-wrap items-center gap-2 text-xs leading-5"
                           style={{ color: surface.muted }}
                         >
-                          <span
-                            className="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums"
-                            style={{
-                              background: `color-mix(in srgb, ${uiScheme.link} 12%, transparent)`,
-                              color: uiScheme.link,
-                            }}
-                          >
+                          <span className="font-mono tabular-nums">
                             {formatPercent(bookmark.percentage)}
                           </span>
                           {isCurrentLocation && (
                             <span
                               data-current-bookmark="true"
-                              className="rounded px-1.5 py-0.5 text-[11px] font-medium leading-none"
-                              style={{
-                                background: `color-mix(in srgb, ${uiScheme.link} 16%, transparent)`,
-                                color: uiScheme.link,
-                              }}
+                              className="font-medium"
+                              style={{ color: uiScheme.link }}
                             >
                               当前位置
                             </span>
@@ -607,20 +595,6 @@ export function ReaderBookmarksSheet({
                             className="h-1 w-1 rounded-full bg-current opacity-30"
                           />
                           <span>{formatDate(bookmark.created_at)}</span>
-                        </div>
-                        <div
-                          aria-hidden="true"
-                          className="mt-2 h-[2px] w-full overflow-hidden rounded-full"
-                          style={{ background: surface.hairline }}
-                        >
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.max(0, Math.min(bookmark.percentage, 100))}%`,
-                              background: uiScheme.link,
-                              opacity: 0.65,
-                            }}
-                          />
                         </div>
                       </button>
                       <div className="flex shrink-0 items-center gap-0.5">

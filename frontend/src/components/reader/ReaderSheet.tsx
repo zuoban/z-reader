@@ -140,12 +140,12 @@ export function ReaderSheet({
       <Drawer.Overlay className="reader-sheet-overlay" blur={0} />
       <Drawer.Content ref={contentRef} data-reader-interactive="true" {...contentDataAttributes}>
         <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
-          <div className={cn('shrink-0 px-4 py-3 sm:px-6 sm:py-4', headerClassName)}>
+          <div className={cn('dialog-inset shrink-0 py-3', headerClassName)}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <Drawer.Title
-                    className="font-heading text-lg font-semibold leading-tight sm:text-xl"
+                    className="dialog-title"
                     style={{ color: surface.fg }}
                   >
                     {title}

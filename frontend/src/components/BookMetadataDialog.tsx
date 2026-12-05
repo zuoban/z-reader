@@ -4,7 +4,7 @@ import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, RefObject } fro
 import { useEffect, useId, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';
 import { toast } from 'sonner';
-import { ImagePlus, Loader2, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';
 import { api } from '@/lib/api';
 import { cn, formatByteSize } from '@/lib/utils';
@@ -76,14 +76,14 @@ function MetadataTextField({
   onChange: (next: string) => void;
 }) {
   return (
-    <div className="app-surface-panel rounded-xl px-4 py-3.5">
+    <div className="app-surface-panel rounded-xl px-4 py-4">
       <div className="mb-2 flex items-center justify-between">
         <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
           {label}
         </label>
         <span
           className={cn(
-            'font-mono text-[11px] tabular-nums transition-colors',
+            'font-mono text-xs tabular-nums transition-colors',
             runes > MAX_METADATA_RUNES
               ? 'font-medium text-destructive'
               : runes >= WARN_METADATA_RUNES
@@ -399,8 +399,6 @@ export function BookMetadataDialog({
       open={open}
       onClose={handleClose}
       title="编辑书籍信息"
-      subtitle="修改书名、作者或自定义封面，便于书架检索与整理"
-      icon={<Pencil className="h-[18px] w-[18px]" strokeWidth={1.6} aria-hidden="true" />}
       closeDisabled={saving}
       contentClassName="max-h-[min(86svh,40rem)]"
     >
@@ -420,7 +418,7 @@ export function BookMetadataDialog({
           }
         }}
       >
-          <div className="custom-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 sm:px-6">
+          <div className="custom-scrollbar dialog-inset min-h-0 flex-1 space-y-4 overflow-y-auto py-4">
             <div
               data-cover-dropzone="true"
               data-dragging={isDraggingCover ? 'true' : undefined}
@@ -428,27 +426,27 @@ export function BookMetadataDialog({
               onDragLeave={handleCoverDragLeave}
               onDrop={handleCoverDrop}
               className={cn(
-                'app-surface-panel rounded-xl px-4 py-3.5 transition-[border-color,background-color,box-shadow] duration-150',
+                'app-surface-panel rounded-xl px-4 py-4 transition-[border-color,background-color,box-shadow] duration-150',
                 isDraggingCover && 'border-primary bg-primary/5 ring-2 ring-primary/20'
               )}
             >
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">封面</span>
                 {pendingCoverFile ? (
-                  <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary">
+                  <span className="text-xs font-medium text-muted-foreground">
                     待保存
                   </span>
                 ) : pendingRemoveCover ? (
-                  <span className="rounded-full border border-destructive/30 bg-card px-2 py-0.5 text-[11px] font-medium text-destructive">
+                  <span className="text-xs font-medium text-destructive">
                     待移除
                   </span>
                 ) : null}
               </div>
-              <div className="flex items-center gap-3.5">
+              <div className="flex items-start gap-4">
                 <div
                   data-cover-preview="true"
                   className={cn(
-                    'book-cover-spine relative flex aspect-[5/7] w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-secondary/50 shadow-xs transition-colors',
+                    'book-cover-spine relative flex aspect-[5/7] w-16 shrink-0 sm:w-20 items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-secondary/50 shadow-xs transition-colors',
                     isDraggingCover && 'border-primary bg-primary/10 ring-2 ring-primary/20'
                   )}
                 >
@@ -468,7 +466,7 @@ export function BookMetadataDialog({
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-2">
-                  <p className="truncate text-xs text-muted-foreground" title={pendingCoverFile?.name}>
+                  <p className="text-xs leading-5 break-words text-muted-foreground">
                     {pendingCoverFile
                       ? `${pendingCoverFile.name}（${formatByteSize(pendingCoverFile.size)}）`
                       : pendingRemoveCover
@@ -590,11 +588,11 @@ export function BookMetadataDialog({
             />
           </div>
 
-          <div className="app-dialog-footer flex shrink-0 items-center justify-between gap-3 px-5 py-3.5 sm:px-6">
+          <div className="app-dialog-footer dialog-inset flex shrink-0 items-center justify-between gap-3 py-3">
             <p
               data-metadata-changes={changedFields.length > 0 ? changedFields.join(',') : undefined}
               className={cn(
-                'min-w-0 truncate text-xs',
+                'min-w-0 break-words text-xs leading-5',
                 changedFields.length > 0 ? 'font-medium text-primary' : 'text-muted-foreground'
               )}
             >

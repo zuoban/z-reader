@@ -32,7 +32,7 @@ test.describe('responsive reading and shelf controls', () => {
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const firstCover = page.locator('.shelf-book-cover').first();
       await expect(firstCover).toBeInViewport({ ratio: 1 });
-      expect((await firstCover.boundingBox())!.y).toBeLessThan(844 / 2);
+      expect((await firstCover.boundingBox())!.y).toBeLessThan(305);
       await expect(search).toHaveCSS('font-size', '16px');
       const searchBox = await search.boundingBox();
       const sortBox = await sort.boundingBox();
@@ -46,11 +46,16 @@ test.describe('responsive reading and shelf controls', () => {
       const categoryBox = (await category.boundingBox())!;
       const statusBox = (await status.boundingBox())!;
       const organizeBox = (await organize.boundingBox())!;
-      expect(categoryBox.y + categoryBox.height).toBeLessThan(statusBox.y);
+      expect(categoryBox.y).toBe(statusBox.y);
       expect(statusBox.y).toBe(organizeBox.y);
+      expect(categoryBox.x + categoryBox.width).toBeLessThan(statusBox.x);
       expect(statusBox.x + statusBox.width).toBeLessThan(organizeBox.x);
       expect(statusBox.height).toBeGreaterThanOrEqual(44);
       expect(organizeBox.height).toBeGreaterThanOrEqual(44);
+      const lastCategory = category.getByRole('button', { name: '随笔', exact: true });
+      await lastCategory.focus();
+      await expect(lastCategory).toBeFocused();
+      await expect(lastCategory).toBeInViewport({ ratio: 0.98 });
       await status.focus();
       await status.selectOption('finished');
       await expect(status).toHaveValue('finished');
@@ -252,8 +257,8 @@ test.describe('responsive reading and shelf controls', () => {
     const sort = (await page.getByRole('button', { name: '书籍排序方式' }).boundingBox())!;
     expect(upload.y + upload.height).toBeLessThan(search.y);
     expect(sort.x + sort.width).toBeLessThan(resume.x);
-    expect(search.y).toBeGreaterThan(resume.y);
-    expect(search.y + search.height).toBeLessThan(resume.y + resume.height);
+    expect(search.y).toBe(resume.y);
+    expect(search.height).toBe(resume.height);
     expect(sort.x - search.x - search.width).toBeLessThanOrEqual(12);
     await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toHaveCount(1);
     const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });

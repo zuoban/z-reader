@@ -99,7 +99,7 @@ export function ShelfCategoryBar({
     ].filter(({ id, count }) => id === null || count > 0);
 
     return (
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex min-w-0 items-center gap-1 sm:gap-4">
         <div className="shelf-category-strip relative min-w-0 flex-1">
           <div
             ref={categoryStripRef}
@@ -113,7 +113,7 @@ export function ShelfCategoryBar({
                 type="button"
                 onClick={() => onSelectCategory(id)}
                 aria-pressed={selectedCategoryId === id}
-                className="shelf-filter-chip max-w-36 snap-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
+                className="shelf-filter-chip max-w-36 snap-start gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:max-w-40"
                 title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
               >
                 <span className="truncate">{label}</span>
@@ -131,26 +131,24 @@ export function ShelfCategoryBar({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
-            <label htmlFor={readingStatusId} className="sr-only">阅读状态</label>
-            <span className="relative inline-flex items-center">
-              <select
-                id={readingStatusId}
-                value={readingStatus}
-                onChange={(event) => onSelectReadingStatus(event.currentTarget.value as ShelfReadingStatus)}
-                data-filtered={readingStatus !== 'all'}
-                className="shelf-browse-control w-24 appearance-none pl-3 pr-6 text-sm tabular-nums"
-              >
-                {READING_STATUS_OPTIONS.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {id === 'all' ? label : `${label} ${readingCounts[id]}`}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 size-4" strokeWidth={1.5} aria-hidden="true" />
-            </span>
-          </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <label htmlFor={readingStatusId} className="sr-only">阅读状态</label>
+          <span className="relative inline-flex items-center">
+            <select
+              id={readingStatusId}
+              value={readingStatus}
+              onChange={(event) => onSelectReadingStatus(event.currentTarget.value as ShelfReadingStatus)}
+              data-filtered={readingStatus !== 'all'}
+              className="shelf-browse-control w-22 appearance-none pl-2 pr-6 text-sm tabular-nums"
+            >
+              {READING_STATUS_OPTIONS.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {id === 'all' ? label : `${label} ${readingCounts[id]}`}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-1.5 size-4" strokeWidth={1.5} aria-hidden="true" />
+          </span>
 
           <Menu
             position="bottom-end"
@@ -167,11 +165,12 @@ export function ShelfCategoryBar({
                 type="button"
                 disabled={isBatchBusy}
                 aria-label="更多书库操作"
+                title="整理书库"
                 data-filtered={selectionMode}
-                className="shelf-browse-control inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm"
+                className="shelf-browse-control inline-flex w-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap text-sm sm:w-auto sm:px-2.5"
               >
                 <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                整理书库
+                <span className="hidden sm:inline">整理书库</span>
               </button>
             </Menu.Target>
             <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
@@ -206,7 +205,7 @@ export function ShelfCategoryBar({
   if (showShelfControlsSkeleton) {
     return (
       <div
-        className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4"
+        className="flex min-w-0 items-center gap-1 sm:gap-4"
         aria-hidden="true"
         data-testid="shelf-category-skeleton"
       >
@@ -215,9 +214,9 @@ export function ShelfCategoryBar({
           <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9" />
           <div className="paper-placeholder h-11 w-20 shrink-0 rounded-lg sm:h-9" />
         </div>
-        <div className="flex items-center justify-between gap-2 sm:gap-3">
-          <div className="paper-placeholder h-11 w-36 rounded-lg sm:h-9" />
-          <div className="paper-placeholder h-11 w-20 rounded-lg sm:h-9" />
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <div className="paper-placeholder h-11 w-22 rounded-lg sm:h-9" />
+          <div className="paper-placeholder size-11 rounded-lg sm:h-9 sm:w-24" />
         </div>
       </div>
     );

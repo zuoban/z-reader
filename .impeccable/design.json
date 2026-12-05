@@ -21,15 +21,15 @@
       "name": "Primary action",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Use for entering the library or uploading books.",
+      "description": "Use for entering the library or adding the first book.",
       "html": "<button class=\"ds-primary\" type=\"button\">进入书架</button>",
       "css": ".ds-primary { min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--primary, #285744); color: var(--primary-foreground, #fffef9); font: inherit; font-weight: 500; cursor: pointer; } .ds-primary:hover { background: var(--primary-hover, #1d4535); } .ds-primary:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
     },
     {
       "name": "Secondary action",
       "kind": "button",
-      "description": "Use for supporting actions alongside a primary button.",
-      "html": "<button class=\"ds-secondary\" type=\"button\">返回首页</button>",
+      "description": "Use for supporting actions such as uploading from the library heading.",
+      "html": "<button class=\"ds-secondary\" type=\"button\">上传书籍</button>",
       "css": ".ds-secondary { min-height: 44px; padding: 0 20px; border: 1px solid var(--border, #d9ded2); border-radius: 8px; background: var(--card, #fffef9); color: var(--foreground, #222822); font: inherit; cursor: pointer; } .ds-secondary:hover { background: var(--secondary, #e9ebe1); border-color: var(--input, #838e80); } .ds-secondary:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
     },
     {
@@ -49,10 +49,10 @@
     },
     {
       "name": "Continue reading",
-      "kind": "card",
-      "description": "Combine a book title and its saved progress in one action.",
-      "html": "<button class=\"ds-resume\" type=\"button\"><span>继续阅读</span><strong>西游记</strong><progress value=\"54\" max=\"100\" aria-label=\"阅读进度\"></progress></button>",
-      "css": ".ds-resume { display: grid; width: 100%; gap: 4px; padding: 10px 12px; border: 1px solid var(--border, #d9ded2); border-radius: 12px; background: var(--card, #fffef9); color: var(--foreground, #222822); text-align: left; font: inherit; cursor: pointer; } .ds-resume span { font-size: 12px; color: var(--muted-foreground, #60675e); } .ds-resume progress { width: 100%; height: 4px; accent-color: var(--primary, #285744); } .ds-resume:hover { background: var(--accent, #e2ebdf); } .ds-resume:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
+      "kind": "button",
+      "description": "Show the book title and saved percentage in a single action.",
+      "html": "<button class=\"ds-resume\" type=\"button\" aria-label=\"续读：西游记（54%）\"><span>继续阅读</span><strong>西游记</strong><span>54%</span></button>",
+      "css": ".ds-resume { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface-subtle, #eff0e8); color: var(--foreground, #222822); text-align: left; font: inherit; cursor: pointer; } .ds-resume strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; } .ds-resume span { font-size: 12px; color: var(--muted-foreground, #60675e); } .ds-resume span:last-child { color: var(--primary, #285744); font-variant-numeric: tabular-nums; } .ds-resume:hover { background: var(--accent, #e2ebdf); } .ds-resume:focus-visible { outline: 2px solid var(--ring, #285744); outline-offset: 2px; }"
     }
   ],
   "narrative": {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
-import { ArrowRight, Bookmark } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -422,7 +422,7 @@ export default function ShelfPage() {
       <main
         id="shelf-main"
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-5 sm:pt-8"
+        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-6"
         data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
@@ -449,7 +449,7 @@ export default function ShelfPage() {
               label="上传书籍"
               statusLabel={uploadStatusLabel}
               density="compact"
-              emphasis="primary"
+              emphasis="secondary"
               multiple
               wrapperClassName="shrink-0"
             />
@@ -462,32 +462,21 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
               title={resumeBook.title}
-              className="shelf-resume grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border px-3 py-2.5 text-left sm:px-4"
+              className="shelf-resume flex h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:h-10 sm:gap-3"
             >
-              <Bookmark className="size-[18px] text-primary" strokeWidth={1.6} aria-hidden="true" />
-              <span className="grid min-w-0 gap-0.5">
-                <span className="text-xs leading-4 text-muted-foreground">继续阅读</span>
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="truncate text-sm font-semibold leading-5 text-foreground">
-                    {resumeBook.title}
+              <span className="shrink-0 text-xs text-muted-foreground">继续阅读</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                {resumeBook.title}
+                {resumeBook.author && (
+                  <span className="ml-2 hidden text-xs font-normal text-muted-foreground lg:inline">
+                    {resumeBook.author}
                   </span>
-                  {resumeBook.author && (
-                    <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">
-                      {resumeBook.author}
-                    </span>
-                  )}
-                </span>
+                )}
               </span>
-              <span className="flex shrink-0 items-center gap-2 text-primary" aria-hidden="true">
-                <span className="text-sm tabular-nums">{resumeBook.progress}%</span>
-                <ArrowRight className="size-4" strokeWidth={1.5} />
+              <span className="shrink-0 text-xs tabular-nums text-primary" aria-hidden="true">
+                {resumeBook.progress}%
               </span>
-              <span className="col-span-3 h-0.5 overflow-hidden rounded-full bg-border" aria-hidden="true">
-                <span
-                  className="block h-full w-full origin-left bg-primary"
-                  style={{ transform: `scaleX(${resumeBook.progress / 100})` }}
-                />
-              </span>
+              <ArrowRight className="size-4 shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
         />
@@ -506,7 +495,7 @@ export default function ShelfPage() {
             onUpload={handleUpload}
           />
         ) : (
-          <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
+          <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <ShelfCategoryBar
               showCategoryFilters={showCategoryFilters}
               showShelfControlsSkeleton={showShelfControlsSkeleton}

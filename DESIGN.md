@@ -45,7 +45,7 @@ components:
 
 ## Overview
 
-Z Reader puts the library and the text first. The landing page demonstrates reading with a switchable excerpt. The library places search and sorting beside the last read book on desktop and above it on narrow screens. The reader keeps navigation and preferences close to the book.
+Z Reader puts the library and the text first. The landing page demonstrates reading with a switchable excerpt. The library places search and sorting beside the continuation action on desktop and above it on narrow screens. The reader keeps navigation and preferences close to the book.
 
 ## Colors
 
@@ -57,12 +57,12 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 ## Layout
 
-Align the masthead and content with the shared 76rem width on the entry pages and library. At tablet and desktop widths with room for both controls, align the search row and continue-reading card side by side. Keep the two-column cover grid on narrow screens, with search above the continuation card. The reading-preference tabs and paper choices stay visible at the top of the panel.
+Align the masthead and content with the shared 76rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the reading status and organization controls at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
 
 ## Elevation & Depth
 
-Use color and fine borders for fields, the book preview, and continuation cards. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.
+Use fine borders for fields and the book preview and a subtle fill for the single-line continuation action. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.
 
 ## Components
 
-Use the filled button for entering the library and uploading. Use a tinted fill with readable text for selected filters. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.
+Use a filled button to enter the library and add the first book. Use an outlined upload button in the library heading. Use a tinted fill with readable text for selected filters. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.

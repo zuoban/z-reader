@@ -5,6 +5,7 @@ import { FONT_FAMILY_OPTIONS, PRESET_STYLES, type ReaderTheme } from '@/hooks/us
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { createPretextScrollLayout } from './pretextScrollLayout';
+import { scrollReaderViewport } from './scrollPaging';
 
 export interface PagedRelocateDetail {
   pageIndex: number;
@@ -624,14 +625,23 @@ export class PagedPDFStage {
   }
 
   next(): boolean {
+    if (this.theme.flow === 'scrolled') return this.scrollViewport(1);
     if (this.currentPageIndex + 1 >= this.manifest.sections.length) return false;
     this.goToPage(this.currentPageIndex + 1);
     return true;
   }
 
   prev(): boolean {
+    if (this.theme.flow === 'scrolled') return this.scrollViewport(-1);
     if (this.currentPageIndex <= 0) return false;
     this.goToPage(this.currentPageIndex - 1);
+    return true;
+  }
+
+  private scrollViewport(direction: -1 | 1): boolean {
+    const lineHeight = this.textMode ? this.theme.fontSize * this.theme.lineHeight : 0;
+    if (!scrollReaderViewport(this.scrollEl, direction, lineHeight)) return false;
+    this.pageJump?.abort();
     return true;
   }
 

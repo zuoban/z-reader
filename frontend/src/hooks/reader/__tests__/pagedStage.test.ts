@@ -58,6 +58,42 @@ it('keeps the last loaded PDF position when the next page fails and reports it a
   }
 });
 
+it('turns by viewport in scroll mode, including inside tall PDF pages', () => {
+  const container = document.createElement('div');
+  const stage = new PagedPDFStage(container, {
+    bookId: manifest.book_id,
+    manifest,
+    theme: { ...DEFAULT_READER_THEME, flow: 'scrolled' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    stage.goToPage(0);
+    const scroll = container.querySelector<HTMLElement>('.zr-pdf-scroll')!;
+    vi.spyOn(scroll, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(scroll, 'scrollHeight', 'get').mockReturnValue(2400);
+    const jump = vi.spyOn(stage, 'goToPage');
+
+    expect(stage.prev()).toBe(false);
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(536);
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(1072);
+    expect(stage.prev()).toBe(true);
+    expect(scroll.scrollTop).toBe(536);
+
+    scroll.scrollTop = 1796;
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(1800);
+    expect(stage.next()).toBe(false);
+    expect(jump).not.toHaveBeenCalled();
+  } finally {
+    stage.destroy();
+  }
+});
+
 it('locates the closest of 1,000 mixed-height pages with logarithmic geometry reads', () => {
   vi.useFakeTimers();
   const container = document.createElement('div');

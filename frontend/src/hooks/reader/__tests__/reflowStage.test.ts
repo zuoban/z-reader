@@ -166,6 +166,46 @@ describe('ReflowReaderStage layout', () => {
     observer.disconnect();
   });
 
+  it('keeps two lines in view when turning a screen with large text', () => {
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'scrolled', fontSize: 32, lineHeight: 2 },
+      stylesheet, false);
+    const scroll = stage.shadow.querySelector<HTMLElement>('.zr-stage')!;
+    vi.spyOn(scroll, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(scroll, 'scrollHeight', 'get').mockReturnValue(1800);
+    scroll.scrollTop = 100;
+
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(572);
+    expect(stage.prev()).toBe(true);
+    expect(scroll.scrollTop).toBe(100);
+  });
+
+  it('preserves overlap in a short viewport and reaches both chapter edges', () => {
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'scrolled' }, stylesheet, false);
+    const scroll = stage.shadow.querySelector<HTMLElement>('.zr-stage')!;
+    vi.spyOn(scroll, 'clientHeight', 'get').mockReturnValue(100);
+    vi.spyOn(scroll, 'scrollHeight', 'get').mockReturnValue(300);
+    const requestSection = stage['callbacks'].onRequestSection;
+
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(50);
+
+    scroll.scrollTop = 196;
+    expect(stage.next()).toBe(true);
+    expect(scroll.scrollTop).toBe(200);
+    expect(requestSection).not.toHaveBeenCalled();
+    expect(stage.next()).toBe(true);
+    expect(requestSection).toHaveBeenLastCalledWith(1);
+
+    stage.setSection({ ...section, index: 1 });
+    scroll.scrollTop = 4;
+    expect(stage.prev()).toBe(true);
+    expect(scroll.scrollTop).toBe(0);
+    expect(requestSection).toHaveBeenCalledTimes(1);
+    expect(stage.prev()).toBe(true);
+    expect(requestSection).toHaveBeenLastCalledWith(0, { atEnd: true });
+  });
+
   it('keeps a partially visible paragraph at its viewport offset on font changes', () => {
     const scrollTheme = { ...DEFAULT_READER_THEME, flow: 'scrolled' as const };
     stage.applyTheme(scrollTheme, stylesheet, false);

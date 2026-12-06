@@ -12,6 +12,7 @@ import { bindImageZoomRoot } from './imageZoom';
 import { createPretextPagination } from './pretextPagination';
 import { createNativeScrollTables } from './nativeScrollTables';
 import { createPretextScrollLayout } from './pretextScrollLayout';
+import { scrollReaderViewport } from './scrollPaging';
 import { computeLocatorFromDomRange, resolveDomRangeFromLocator } from './ttsSentences';
 import type { ReaderZoomImage } from './types';
 
@@ -682,10 +683,8 @@ export class ReflowReaderStage {
       return false;
     }
 
-    const viewportH = Math.max(120, this.stageEl.clientHeight - 64);
-    const maxScroll = Math.max(0, this.stageEl.scrollHeight - this.stageEl.clientHeight);
-    if (this.stageEl.scrollTop + 8 < maxScroll) {
-      this.stageEl.scrollTop = Math.min(maxScroll, this.stageEl.scrollTop + viewportH);
+    if (this.stageEl.clientHeight === 0) return false;
+    if (scrollReaderViewport(this.stageEl, 1, this.theme.fontSize * this.theme.lineHeight)) {
       this.emitRelocate();
       return true;
     }
@@ -712,9 +711,8 @@ export class ReflowReaderStage {
       return false;
     }
 
-    const viewportH = Math.max(120, this.stageEl.clientHeight - 64);
-    if (this.stageEl.scrollTop > 8) {
-      this.stageEl.scrollTop = Math.max(0, this.stageEl.scrollTop - viewportH);
+    if (this.stageEl.clientHeight === 0) return false;
+    if (scrollReaderViewport(this.stageEl, -1, this.theme.fontSize * this.theme.lineHeight)) {
       this.emitRelocate();
       return true;
     }

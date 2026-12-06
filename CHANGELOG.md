@@ -8,6 +8,32 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- Adopt a monochrome theme and simplify the bookshelf, reader toolbar, and
+  dialogs. Find Upload in the library heading and use the category bar to browse
+  categories. The shelf search, sort, and reading status controls were removed.
+- Keep large bookshelves responsive by rendering the rows near the viewport.
+- Speed up chapter opening and in-book search by reusing EPUB validation and
+  sanitized stylesheets and reducing render cache decoding. Reduce the work
+  needed to find the current PDF page and start read-aloud playback.
+
+### Fixed
+
+- Preserve overlapping content when turning screens in scroll mode. Reach the
+  chapter boundary before moving to the next chapter, and scroll through tall
+  PDF pages a screen at a time.
+- Keep cover-upload guidance visible in dialogs and link the bookshelf brand
+  logo back to the home page.
+
+### Upgrade notes
+
+- Preserve `/app/data` and `/app/uploads` when replacing the container. Existing
+  libraries use the same storage layout. Refresh open browser tabs after upgrading.
+- See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.5.0/docs/operations-runbook.md#升级与回滚).
+
 ## [0.4.0] - 2026-12-04
 
 ### Added
@@ -400,7 +426,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/zuoban/z-reader/releases/tag/v0.5.0
 [0.4.0]: https://github.com/zuoban/z-reader/releases/tag/v0.4.0
 [0.3.0]: https://github.com/zuoban/z-reader/releases/tag/v0.3.0
 [0.2.0]: https://github.com/zuoban/z-reader/releases/tag/v0.2.0

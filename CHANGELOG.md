@@ -8,7 +8,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-06
+## [0.5.1] - 2026-12-06
 
 ### Changed
 
@@ -27,12 +27,13 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   PDF pages a screen at a time.
 - Keep cover-upload guidance visible in dialogs and link the bookshelf brand
   logo back to the home page.
+- Handle concurrent backup restores that create the same uploads parent.
 
 ### Upgrade notes
 
 - Preserve `/app/data` and `/app/uploads` when replacing the container. Existing
   libraries use the same storage layout. Refresh open browser tabs after upgrading.
-- See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.5.0/docs/operations-runbook.md#升级与回滚).
+- See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.5.1/docs/operations-runbook.md#升级与回滚).
 
 ## [0.4.0] - 2026-12-04
 
@@ -426,8 +427,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/zuoban/z-reader/releases/tag/v0.5.0
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/zuoban/z-reader/releases/tag/v0.5.1
 [0.4.0]: https://github.com/zuoban/z-reader/releases/tag/v0.4.0
 [0.3.0]: https://github.com/zuoban/z-reader/releases/tag/v0.3.0
 [0.2.0]: https://github.com/zuoban/z-reader/releases/tag/v0.2.0

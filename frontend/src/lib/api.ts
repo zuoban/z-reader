@@ -102,6 +102,11 @@ export interface Bookmark {
   created_at: string;
 }
 
+export interface BookUploadResponse {
+  book: Book;
+  duplicate: boolean;
+}
+
 interface AccessStatus {
   valid: boolean;
   password_required: boolean;
@@ -355,7 +360,7 @@ export const api = {
     return book;
   },
 
-  uploadBook: async (file: File): Promise<Book> => {
+  uploadBook: async (file: File): Promise<BookUploadResponse> => {
     const generation = getAccessGeneration();
     const formData = new FormData();
     formData.append('file', file);
@@ -363,16 +368,17 @@ export const api = {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       assertCurrentAccess(generation);
       try {
-        return await fetchApi<Book>(
+        const book = await fetchApi<Book>(
           '/api/books',
           { method: 'POST', body: formData },
           DEFAULT_TIMEOUT,
           { errorFallback: '上传失败', emptyError: '上传成功但响应为空' },
         );
+        return { book, duplicate: false };
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 401)) assertCurrentAccess(generation);
         const duplicate = duplicateBookFromError(error);
-        if (duplicate) return duplicate;
+        if (duplicate) return { book: duplicate, duplicate: true };
         if (error instanceof ApiError || attempt === 1) throw error;
         await new Promise((resolve) => window.setTimeout(resolve, 500));
       }

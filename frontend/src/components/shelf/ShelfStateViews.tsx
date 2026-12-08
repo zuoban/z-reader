@@ -1,9 +1,11 @@
+import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { Button } from '@mantine/core';
-import { AlertCircle, BookOpen, Loader2, WifiOff } from 'lucide-react';
+import { AlertCircle, BookOpen, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
 import { AppScreen, LoadingSpinner } from '@/components/AppShell';
 import { EmptyState } from '@/components/EmptyState';
 import { FileUploadAction } from '@/components/FileUploadAction';
+import type { UploadProgress, UploadResult } from '@/hooks/useShelfData';
 import { SUPPORTED_FORMATS_ACCEPT } from './constants';
 
 export function ShelfAuthLoadingView() {
@@ -129,5 +131,87 @@ export function ShelfEmptyLibraryState({
         }
       />
     </div>
+  );
+}
+
+export function ShelfUploadFeedback({ progress, result, onRetry, onDismiss }: {
+  progress: UploadProgress | null;
+  result: UploadResult | null;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const panelRef = useRef<HTMLElement>(null);
+  const retryCount = result?.failures.reduce((count, item) => count + Number(Boolean(item.retryFile)), 0) ?? 0;
+  const summary = result ? [
+    result.added > 0 && `已添加 ${result.added} 本`,
+    result.duplicates > 0 && `已在书库 ${result.duplicates} 本`,
+    result.failures.length > 0 && `未导入 ${result.failures.length} 个文件`,
+  ].filter(Boolean).join(' · ') : '';
+
+  return (
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label="导入书籍"
+      className="mb-4 rounded-xl border border-border bg-card px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring sm:px-4"
+    >
+      {progress ? (
+        <div className="space-y-2 py-2">
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <h2 className="font-medium">正在导入书籍</h2>
+            <span className="tabular-nums text-muted-foreground">
+              已处理 {progress.current} / {progress.total}
+            </span>
+          </div>
+          <progress
+            aria-label="导入进度"
+            value={progress.current}
+            max={progress.total}
+            className="shelf-upload-progress block h-1 w-full"
+          />
+        </div>
+      ) : result && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 py-1.5">
+              <h2 className="text-sm font-semibold">导入结果</h2>
+              <p role="status" className="mt-0.5 text-sm tabular-nums text-subtle-foreground">{summary}</p>
+            </div>
+            <button
+              type="button"
+              className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+              aria-label="关闭导入结果"
+              onClick={onDismiss}
+            >
+              <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+          {result.failures.length > 0 && (
+            <ul className="custom-scrollbar mt-2 max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-surface-subtle">
+              {result.failures.map((item, index) => (
+                <li key={index} className="px-3 py-2">
+                  <p className="wrap-anywhere text-sm font-medium">{item.name}</p>
+                  <p className="mt-0.5 wrap-anywhere text-xs leading-5 text-muted-foreground">{item.reason}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {retryCount > 0 && (
+            <Button
+              type="button"
+              variant="default"
+              className="my-2 min-h-11 cursor-pointer"
+              leftSection={<RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />}
+              onClick={() => {
+                panelRef.current?.focus();
+                onRetry();
+              }}
+            >
+              重试 {retryCount} 个文件
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

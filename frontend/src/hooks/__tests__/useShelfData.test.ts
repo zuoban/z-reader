@@ -3,11 +3,12 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { deferred } from '@/test/deferred';
 import { useShelfData } from '@/hooks/useShelfData';
-import { api } from '@/lib/api';
-import type { Book, BookLibrarySummary } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookUploadResponse } from '@/lib/api';
 
 // Mock the API
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ApiError: (await importOriginal<{ ApiError: typeof ApiError }>()).ApiError,
   api: {
     listBooksPage: vi.fn(),
     getBooksStatus: vi.fn(),
@@ -42,6 +43,10 @@ const mockBook = (overrides: Partial<Book> = {}): Book => ({
   size: 1024,
   created_at: '2024-01-01T00:00:00Z',
   ...overrides,
+});
+
+const mockUpload = (overrides: Partial<Book> = {}) => ({
+  book: mockBook(overrides), duplicate: false,
 });
 
 describe('useShelfData', () => {
@@ -541,7 +546,7 @@ describe('useShelfData', () => {
       .mockResolvedValueOnce({ books: [] })
       .mockResolvedValue({ books: [mockBook({ id: 'new-book' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'new-book' }));
+    vi.mocked(api.uploadBook).mockResolvedValue(mockUpload({ id: 'new-book' }));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -563,11 +568,9 @@ describe('useShelfData', () => {
   it('refreshes the current category after a pending upload', async () => {
     const oldBook = mockBook({ id: 'old-book', title: '新书一', category: '科幻' });
     const newBook = mockBook({ id: 'new-book', title: '新书二', category: '科幻' });
-    let resolveUpload!: (book: Book) => void;
+    const upload = deferred<BookUploadResponse>();
     let uploaded = false;
-    vi.mocked(api.uploadBook).mockReturnValue(new Promise((resolve) => {
-      resolveUpload = resolve;
-    }));
+    vi.mocked(api.uploadBook).mockReturnValue(upload.promise);
     vi.mocked(api.listBooksPage).mockImplementation(async (_cursor, _limit, sort, options) => ({
       books: sort === 'recent_read' && options?.category === '科幻' && uploaded
         ? [newBook, oldBook]
@@ -588,7 +591,7 @@ describe('useShelfData', () => {
 
     await act(async () => {
       uploaded = true;
-      resolveUpload(newBook);
+      upload.resolve({ book: newBook, duplicate: false });
       await uploadPromise;
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
@@ -605,7 +608,7 @@ describe('useShelfData', () => {
       .mockResolvedValueOnce({ books: [] })
       .mockResolvedValue({ books: [mockBook({ id: 'new-book', cover_path: 'new-book.cover.jpg' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'new-book' }));
+    vi.mocked(api.uploadBook).mockResolvedValue(mockUpload({ id: 'new-book' }));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -630,8 +633,8 @@ describe('useShelfData', () => {
       .mockResolvedValue({ books: [mockBook({ id: 'book-a' }), mockBook({ id: 'book-b' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook)
-      .mockResolvedValueOnce(mockBook({ id: 'book-a', title: 'Book A' }))
-      .mockResolvedValueOnce(mockBook({ id: 'book-b', title: 'Book B' }));
+      .mockResolvedValueOnce(mockUpload({ id: 'book-a', title: 'Book A' }))
+      .mockResolvedValueOnce(mockUpload({ id: 'book-b', title: 'Book B' }));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -668,14 +671,16 @@ describe('useShelfData', () => {
       await result.current.handleUpload(fakeEvent);
     });
 
-    expect(toast.error).toHaveBeenCalledWith('Upload failed');
+    expect(result.current.uploadResult?.failures).toEqual([
+      { name: 'test.epub', reason: 'Upload failed', retryFile: fakeFile },
+    ]);
     expect(result.current.isUploading).toBe(false);
   });
 
   it('passes unsupported upload formats to the API for backend validation', async () => {
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.uploadBook).mockRejectedValue(new Error('支持的格式：EPUB、MOBI、AZW3、PDF'));
+    vi.mocked(api.uploadBook).mockRejectedValue(new ApiError('支持的格式：EPUB、MOBI、AZW3、PDF', 400));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -690,14 +695,16 @@ describe('useShelfData', () => {
     });
 
     expect(api.uploadBook).toHaveBeenCalledWith(fakeFile);
-    expect(toast.error).toHaveBeenCalledWith('支持的格式：EPUB、MOBI、AZW3、PDF');
+    expect(result.current.uploadResult?.failures).toEqual([
+      { name: 'notes.txt', reason: '支持的格式：EPUB、MOBI、AZW3、PDF' },
+    ]);
     expect(result.current.isUploading).toBe(false);
   });
 
   it('uploads epub files when the filename is unusual', async () => {
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
-    vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'epub-by-mime' }));
+    vi.mocked(api.uploadBook).mockResolvedValue(mockUpload({ id: 'epub-by-mime' }));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -718,7 +725,7 @@ describe('useShelfData', () => {
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook)
-      .mockResolvedValueOnce(mockBook({ id: 'supported' }))
+      .mockResolvedValueOnce(mockUpload({ id: 'supported' }))
       .mockRejectedValueOnce(new Error('支持的格式：EPUB、MOBI、AZW3、PDF'));
 
     const { result } = renderHook(() => useShelfData(true));
@@ -737,6 +744,49 @@ describe('useShelfData', () => {
     expect(api.uploadBook).toHaveBeenCalledTimes(2);
     expect(api.uploadBook).toHaveBeenCalledWith(supportedFile);
     expect(api.uploadBook).toHaveBeenCalledWith(unsupportedFile);
+  });
+
+  it('prevents a second batch while the first is still uploading', async () => {
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    const held = deferred<BookUploadResponse>();
+    vi.mocked(api.uploadBook).mockReturnValue(held.promise);
+    const { result } = renderHook(() => useShelfData(true));
+    const first = new File(['first'], 'first.epub');
+    const second = new File(['second'], 'second.epub');
+
+    await act(async () => {
+      const uploading = result.current.uploadFiles([first]);
+      await result.current.uploadFiles([second]);
+      held.resolve(mockUpload());
+      await uploading;
+    });
+
+    expect(api.uploadBook).toHaveBeenCalledExactlyOnceWith(first);
+    expect(result.current.uploadResult?.added).toBe(1);
+  });
+
+  it('clears private results and stops queued files when the session closes', async () => {
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    const held = deferred<BookUploadResponse>();
+    vi.mocked(api.uploadBook).mockReturnValue(held.promise);
+    const { result, rerender } = renderHook(({ authenticated }) => useShelfData(authenticated), {
+      initialProps: { authenticated: true },
+    });
+    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+    const files = ['a', 'b', 'c', 'd'].map((name) => new File([name], `${name}.epub`));
+    let active!: Promise<void>;
+    act(() => { active = result.current.uploadFiles(files); });
+    expect(api.uploadBook).toHaveBeenCalledTimes(3);
+
+    rerender({ authenticated: false });
+    await act(async () => {
+      held.resolve(mockUpload());
+      await active;
+    });
+    expect(api.uploadBook).toHaveBeenCalledTimes(3);
+    expect(result.current.uploadResult).toBeNull();
+    expect(result.current.isUploading).toBe(false);
   });
 
   it('handles delete success', async () => {
@@ -944,7 +994,7 @@ describe('useShelfData', () => {
     vi.mocked(api.listProgress).mockResolvedValue([]);
     // Make upload take some "time"
     vi.mocked(api.uploadBook).mockImplementation(async () => {
-      return mockBook({ id: 'new' });
+      return mockUpload({ id: 'new' });
     });
 
     const { result } = renderHook(() => useShelfData(true));

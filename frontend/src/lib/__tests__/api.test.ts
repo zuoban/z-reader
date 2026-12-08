@@ -822,19 +822,19 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const file = new File(['epub-data'], 'uploaded.epub', { type: 'application/epub+zip' });
     globalThis.fetch = mockFetch({ body: sampleBook, ok: true });
 
-    await expect(api.uploadBook(file)).resolves.toEqual(sampleBook);
+    await expect(api.uploadBook(file)).resolves.toEqual({ book: sampleBook, duplicate: false });
     expect(globalThis.fetch).toHaveBeenCalledWith(
       expect.stringContaining('/api/books'),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
     );
 
-    // 409 with valid duplicate book returns existing book instead of throwing
+    // A valid 409 identifies the existing book.
     globalThis.fetch = mockFetch({
       ok: false,
       status: 409,
       body: { error: 'Duplicate', book: sampleBook },
     });
-    await expect(api.uploadBook(file)).resolves.toEqual(sampleBook);
+    await expect(api.uploadBook(file)).resolves.toEqual({ book: sampleBook, duplicate: true });
 
     // 409 without valid book details still rejects with ApiError
     globalThis.fetch = mockFetch({
@@ -859,7 +859,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
 
     const retryPromise = api.uploadBook(file);
     await vi.advanceTimersByTimeAsync(500);
-    await expect(retryPromise).resolves.toEqual(sampleBook);
+    await expect(retryPromise).resolves.toEqual({ book: sampleBook, duplicate: false });
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
 
     // Empty body throws ApiError without retrying

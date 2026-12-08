@@ -58,6 +58,8 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. In reading preferences, keep the tabs above the scrollable settings and the preview below them.
 
+Show book import progress and results above the shelf. Distinguish newly added books, duplicates, and file failures. Keep failure details visible until dismissed and retry only recoverable files.
+
 On short landscape screens, place the chapter list beside the reading progress and chapter controls. Keep the search summary near its results and make the jump and return controls large enough for touch.
 
 Keep bookmark search and sorting above the list. Put export and copy in the bookmark header menu. In the note editor, give the text its own scroll area and keep save and cancel within reach.

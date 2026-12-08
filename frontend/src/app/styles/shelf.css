@@ -111,6 +111,27 @@
     outline-offset: 2px;
   }
 
+  .shelf-upload-progress {
+    appearance: none;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--primary);
+  }
+
+  .shelf-upload-progress::-webkit-progress-bar {
+    background: var(--secondary);
+  }
+
+  .shelf-upload-progress::-webkit-progress-value {
+    background: currentColor;
+  }
+
+  .shelf-upload-progress::-moz-progress-bar {
+    background: currentColor;
+  }
+
   .shelf-book-ledger {
     border-bottom: 1px solid var(--border);
   }

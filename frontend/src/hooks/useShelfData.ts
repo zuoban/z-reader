@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import type { Book, BookLibrarySummary } from '@/lib/api';
+import { getAccessGeneration } from '@/lib/library-access';
 
 const BOOK_PAGE_SIZE = 50;
 const MAX_CONCURRENT_UPLOADS = 3;
@@ -11,6 +12,18 @@ const BOOK_PROCESSING_POLL_MS = 1500;
 export interface UploadProgress {
   current: number;
   total: number;
+}
+
+interface UploadFailure {
+  name: string;
+  reason: string;
+  retryFile?: File;
+}
+
+export interface UploadResult {
+  added: number;
+  duplicates: number;
+  failures: UploadFailure[];
 }
 
 function deriveCategories(items: Book[]): string[] {
@@ -39,8 +52,9 @@ export function useShelfData(isAuthenticated: boolean) {
   const [failedCursor, setFailedCursor] = useState<string | undefined>();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
+  const activeUpload = useRef<symbol | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isDeletingMany, setIsDeletingMany] = useState(false);
   const [isUpdatingManyCategories, setIsUpdatingManyCategories] = useState(false);
@@ -199,6 +213,9 @@ export function useShelfData(isAuthenticated: boolean) {
       setLibrarySummary(null);
       setBooks([]);
       setProgressByBookId({});
+      activeUpload.current = null;
+      setUploadProgress(null);
+      setUploadResult(null);
       loadAbortRef.current?.abort();
       moreAbortRef.current?.abort();
       return;
@@ -362,64 +379,72 @@ export function useShelfData(isAuthenticated: boolean) {
     return counts;
   }, [books, librarySummary]);
 
-  const uploadFiles = useCallback(async (fileList: File[] | FileList | null | undefined) => {
-    const files = Array.from(fileList ?? []);
-    if (files.length === 0) return;
+  const runUpload = useCallback(async (files: readonly File[], prior?: UploadResult) => {
+    if (!isAuthenticated || files.length === 0 || activeUpload.current) return;
+    const batch = Symbol();
+    const generation = getAccessGeneration();
+    activeUpload.current = batch;
+    const isCurrent = () => activeUpload.current === batch && getAccessGeneration() === generation;
+    setUploadResult(null);
+    setUploadProgress({ current: 0, total: files.length });
 
-    const uploadableFiles = files.filter((file) => file.size > 0);
-
-    if (uploadableFiles.length === 0) {
-      toast.error('请选择 EPUB、MOBI、AZW3 或 PDF 文件');
-      return;
-    }
-
-    setIsUploading(true);
-    setUploadProgress({ current: 0, total: uploadableFiles.length });
-
-    let successCount = 0;
-    let failedCount = 0;
-    const failureMessages: string[] = [];
-
-    let completedCount = 0;
+    let added = 0;
+    let duplicates = 0;
+    const failures: UploadFailure[] = [];
+    let completed = 0;
     let nextIndex = 0;
-    const uploadWorker = async () => {
-      while (nextIndex < uploadableFiles.length) {
-        const file = uploadableFiles[nextIndex++];
+    async function uploadWorker() {
+      while (nextIndex < files.length && isCurrent()) {
+        const index = nextIndex++;
+        const file = files[index];
         try {
-          await api.uploadBook(file);
-          successCount += 1;
-        } catch (err) {
-          failedCount += 1;
-          if (err instanceof Error && err.message.trim()) {
-            failureMessages.push(err.message.trim());
+          if (file.size === 0) {
+            failures[index] = { name: file.name, reason: '文件为空，请选择有效的电子书文件' };
+          } else {
+            const result = await api.uploadBook(file);
+            if (result.duplicate) duplicates += 1;
+            else added += 1;
           }
-          console.error('Failed to upload book:', err);
+        } catch (error) {
+          const canRetry = !(error instanceof ApiError) || error.status >= 500 ||
+            error.status === 408 || error.status === 429;
+          failures[index] = {
+            name: file.name,
+            reason: error instanceof Error && error.message.trim() ? error.message.trim() : '上传失败',
+            retryFile: canRetry ? file : undefined,
+          };
         } finally {
-          completedCount += 1;
-          setUploadProgress({ current: completedCount, total: uploadableFiles.length });
+          if (isCurrent()) setUploadProgress({ current: ++completed, total: files.length });
         }
       }
-    };
-    await Promise.all(
-      Array.from(
-        { length: Math.min(MAX_CONCURRENT_UPLOADS, uploadableFiles.length) },
-        () => uploadWorker()
-      )
-    );
-
-    if (successCount > 0 && failedCount === 0) {
-      toast.success(successCount === 1 ? '图书已添加' : `已添加 ${successCount} 本图书`);
-    } else if (successCount > 0) {
-      toast.error(`已添加 ${successCount} 本，${failedCount} 本失败`);
-    } else {
-      toast.error(failureMessages[0] ?? '上传失败');
     }
 
-    if (successCount > 0) refreshBooks();
+    try {
+      await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_UPLOADS, files.length) }, uploadWorker));
+      if (!isCurrent()) return;
+      setUploadResult({
+        added: (prior?.added ?? 0) + added,
+        duplicates: (prior?.duplicates ?? 0) + duplicates,
+        failures: (prior?.failures.filter((item) => !item.retryFile) ?? []).concat(failures.filter(Boolean)),
+      });
+      if (added > 0 || duplicates > 0) refreshBooks();
+    } finally {
+      if (activeUpload.current === batch) {
+        activeUpload.current = null;
+        setUploadProgress(null);
+      }
+    }
+  }, [isAuthenticated, refreshBooks]);
 
-    setUploadProgress(null);
-    setIsUploading(false);
-  }, [refreshBooks]);
+  const uploadFiles = useCallback((files: File[] | FileList | null | undefined) => (
+    runUpload(Array.from(files ?? []))
+  ), [runUpload]);
+
+  function retryFailedUploads() {
+    if (!uploadResult) return;
+    const files = uploadResult.failures.flatMap((item) => item.retryFile ? [item.retryFile] : []);
+    void runUpload(files, uploadResult);
+  }
 
   const handleUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     await uploadFiles(e.target.files);
@@ -580,8 +605,11 @@ export function useShelfData(isAuthenticated: boolean) {
     loadError,
     selectedCategoryId,
     setSelectedCategoryId,
-    isUploading,
+    isUploading: uploadProgress !== null,
     uploadProgress,
+    uploadResult,
+    retryFailedUploads,
+    dismissUploadResult: () => setUploadResult(null),
     deletingId,
     isDeletingMany,
     isUpdatingManyCategories,

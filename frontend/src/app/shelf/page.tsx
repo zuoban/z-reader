@@ -23,6 +23,7 @@ import {
   ShelfEmptyLibraryState,
   ShelfLoadErrorState,
   ShelfOfflineState,
+  ShelfUploadFeedback,
 } from '@/components/shelf/ShelfStateViews';
 import { ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
@@ -129,6 +130,9 @@ export default function ShelfPage() {
     setSelectedCategoryId,
     isUploading,
     uploadProgress,
+    uploadResult,
+    retryFailedUploads,
+    dismissUploadResult,
     deletingId,
     isDeletingMany,
     isUpdatingManyCategories,
@@ -388,6 +392,15 @@ export default function ShelfPage() {
             </button>
           )}
         />
+
+        {!isOffline && (uploadProgress || uploadResult) && (
+          <ShelfUploadFeedback
+            progress={uploadProgress}
+            result={uploadResult}
+            onRetry={retryFailedUploads}
+            onDismiss={dismissUploadResult}
+          />
+        )}
 
         {isOffline ? (
           <ShelfOfflineState

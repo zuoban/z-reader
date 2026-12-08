@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { gotoStable, installBrowserStubs, mockAuthVerified, mockMutableShelfApis } from './helpers/fixtures';
 
-async function mockShelfData(page: import('@playwright/test').Page) {
+async function mockShelfData(page: Page) {
   await page.route(/\/api\/books(?:\?.*)?$/, async (route) => {
     await route.fulfill({
       status: 200,
@@ -136,4 +138,62 @@ test('opens the shared shelf and its settings on a narrow phone', async ({ page 
   await expect(settings.getByRole('menuitem', { name: '亮色模式' })).toBeVisible();
   await settings.getByRole('menuitem', { name: '亮色模式' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-reader-preset', 'light');
+});
+
+test('reports mixed imports and retries only recoverable files on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+  await mockAuthVerified(page);
+  const shelf = await mockMutableShelfApis(page);
+  const existing = shelf.books[0];
+  const requests: string[] = [];
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/books', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const filename = route.request().postData()?.match(/filename="([^"]+)"/)?.[1] ?? '';
+    requests.push(filename);
+    if (filename === 'duplicate.epub') {
+      return route.fulfill({ status: 409, json: { book: existing } });
+    }
+    if (filename === 'retry.epub' && requests.filter((name) => name === filename).length === 1) {
+      await release.promise;
+      return route.fulfill({ status: 503, json: { error: '服务器暂时不可用' } });
+    }
+    const book = { ...existing, id: filename, title: filename, filename, cover_missing: true };
+    shelf.books.push(book);
+    return route.fulfill({ status: 201, json: book });
+  });
+
+  await gotoStable(page, '/shelf');
+  await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toBeVisible();
+  const panel = page.getByRole('region', { name: '导入书籍' });
+  try {
+    await page.locator('input[type="file"]').setInputFiles(
+      ['added.epub', 'duplicate.epub', 'retry.epub', 'empty.epub'].map((name) => ({
+        name, mimeType: 'application/epub+zip', buffer: Buffer.from(name === 'empty.epub' ? '' : name),
+      })),
+    );
+    const progress = panel.getByRole('progressbar', { name: '导入进度' });
+    await expect(progress).toHaveAttribute('max', '4');
+    await expect(progress).toHaveAttribute('value', '3');
+    await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+
+  await expect(panel.getByRole('status')).toHaveText('已添加 1 本 · 已在书库 1 本 · 未导入 2 个文件');
+  await expect(panel.getByText('retry.epub', { exact: true })).toBeVisible();
+  await expect(panel.getByText('服务器暂时不可用')).toBeVisible();
+  await expect(panel.getByText('文件为空，请选择有效的电子书文件')).toBeVisible();
+  const retry = panel.getByRole('button', { name: '重试 1 个文件' });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await retry.click();
+  await expect(panel.getByRole('status')).toHaveText('已添加 2 本 · 已在书库 1 本 · 未导入 1 个文件');
+  await expect(panel).toBeFocused();
+  await expect(panel.getByText('retry.epub', { exact: true })).toHaveCount(0);
+  expect(requests.sort()).toEqual(['added.epub', 'duplicate.epub', 'retry.epub', 'retry.epub']);
+  await expect(page.getByRole('button', { name: '阅读《retry.epub》' })).toBeVisible();
+  await panel.getByRole('button', { name: '关闭导入结果' }).click();
+  await expect(panel).toBeHidden();
 });

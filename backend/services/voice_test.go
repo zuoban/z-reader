@@ -44,9 +44,9 @@ func TestGetVoiceListFetchesCachesAndClones(t *testing.T) {
 		return ttsResponse(http.StatusOK, `[{"Name":"v1","DisplayName":"V1","ShortName":"v1","Locale":"zh-CN","StyleList":["chat"]}]`), nil
 	})
 
-	voices, err := GetVoiceList()
+	voices, err := GetVoiceListContext(context.Background())
 	if err != nil {
-		t.Fatalf("GetVoiceList error: %v", err)
+		t.Fatalf("GetVoiceListContext error: %v", err)
 	}
 	if len(voices) != 1 || voices[0].ShortName != "v1" {
 		t.Fatalf("unexpected voices: %+v", voices)

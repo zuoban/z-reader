@@ -1,5 +1,3 @@
-'use client';
-
 import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
 import { Combobox, InputBase, useCombobox } from '@mantine/core';
 import '@mantine/core/styles/Input.layer.css';

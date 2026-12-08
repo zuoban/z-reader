@@ -1,5 +1,3 @@
-'use client';
-
 import { Component, useSyncExternalStore, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { reportClientError } from '@/lib/error-reporting';

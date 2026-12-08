@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   TTS_SESSION_TTL,

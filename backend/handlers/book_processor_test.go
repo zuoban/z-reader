@@ -152,7 +152,7 @@ func TestBookProcessorRecoversPersistedPendingBooksOnStartup(t *testing.T) {
 		CreatedAt:       time.Now().UTC(),
 	}
 	for _, b := range []*models.Book{pendingBook, readyBook} {
-		if err := db.SaveBook(b); err != nil {
+		if err := db.CreateBook(b); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestBookProcessorNonBlockingOverflowEnqueueAndDrain(t *testing.T) {
 			ContentHash:     fmt.Sprintf("hash-%02d", i),
 			CreatedAt:       time.Now().UTC(),
 		}
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 		books = append(books, book)
@@ -292,14 +292,14 @@ func TestMarkBookProcessingFailedDoesNotResurrectDeletedOrOverwriteEdits(t *test
 		CreatedAt:       time.Now().UTC(),
 	}
 	for _, b := range []*models.Book{deletedBook, editedBook} {
-		if err := db.SaveBook(b); err != nil {
+		if err := db.CreateBook(b); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	// Simulate user deleting the first book and renaming/categorizing the second
 	// while background preview extraction fails.
-	if err := db.DeleteBookData(deletedBook.ID, storage.PersonalLibrary); err != nil {
+	if _, err := db.DeleteBook(deletedBook.ID, storage.PersonalLibrary); err != nil {
 		t.Fatal(err)
 	}
 	category := "Sci-Fi"
@@ -314,7 +314,7 @@ func TestMarkBookProcessingFailedDoesNotResurrectDeletedOrOverwriteEdits(t *test
 	}
 
 	lastRead := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := db.SaveProgress(&models.Progress{BookID: editedBook.ID, UpdatedAt: lastRead}, editedBook.UserID); err != nil {
+	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: editedBook.ID, UpdatedAt: lastRead}, editedBook.UserID, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -383,7 +383,7 @@ func TestBookProcessorCloseStopsOverflowAndLeavesPendingForRecovery(t *testing.T
 	if err := os.WriteFile(filepath.Join(uploadDir, "overflow-pending.epub"), content, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveBook(&models.Book{
+	if err := db.CreateBook(&models.Book{
 		ID:              "overflow-pending",
 		UserID:          storage.PersonalLibrary,
 		Title:           "overflow-pending",
@@ -448,7 +448,7 @@ func TestBookProcessorMarksCoverlessMOBIAndAZW3CoverMissing(t *testing.T) {
 				ContentHash:     "hash-" + format,
 				CreatedAt:       time.Now().UTC(),
 			}
-			if err := db.SaveBook(book); err != nil {
+			if err := db.CreateBook(book); err != nil {
 				t.Fatal(err)
 			}
 
@@ -486,6 +486,8 @@ func TestBookProcessorDoesNotResurrectDeletedCover(t *testing.T) {
 	db := openHandlerTestDB(t)
 	uploadDir := t.TempDir()
 	handler := newBooksHandler(t, &config.Config{UploadDir: uploadDir}, db)
+	// Let startup recovery finish before inserting the fixture this test processes manually.
+	handler.processor.recoveryWG.Wait()
 
 	book := &models.Book{
 		ID:              "pending-del-cover",
@@ -497,7 +499,7 @@ func TestBookProcessorDoesNotResurrectDeletedCover(t *testing.T) {
 		ContentHash:     "hash-pending-del-cover",
 		CreatedAt:       time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
 
@@ -580,7 +582,7 @@ func TestBookProcessorSanitizesOversizedAndWhitespaceEPUBMetadata(t *testing.T) 
 			ContentHash:     "hash-huge-meta",
 			CreatedAt:       time.Now().UTC(),
 		}
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 
@@ -629,7 +631,7 @@ func TestBookProcessorSanitizesOversizedAndWhitespaceEPUBMetadata(t *testing.T) 
 			ContentHash:     "hash-whitespace-title",
 			CreatedAt:       time.Now().UTC(),
 		}
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 

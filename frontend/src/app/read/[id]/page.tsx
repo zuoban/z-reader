@@ -1,11 +1,10 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { useParams } from "react-router";
 import { useAppNavigation } from "@/lib/navigation";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
 import { useReaderThemeColorSync } from "@/hooks/useReaderThemeColorSync";
@@ -76,6 +75,7 @@ function Reader({ bookId }: { bookId: string }) {
     isOffline,
     checkAuth,
   } = useAuth();
+  const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
   const {
     progress,
     isLoading: progressLoading,
@@ -86,7 +86,6 @@ function Reader({ bookId }: { bookId: string }) {
   const uiScheme = getUIScheme();
   useReaderThemeColorSync(theme.preset);
 
-  const [isRetryingAuth, setIsRetryingAuth] = useState(false);
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(
     null,
   );
@@ -119,19 +118,6 @@ function Reader({ bookId }: { bookId: string }) {
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
   }, [checkAuth, isOffline, isRetryingAuth]);
-
-  const handleRetryConnection = useCallback(async () => {
-    if (isRetryingAuth) return;
-    setIsRetryingAuth(true);
-    try {
-      const status = await checkAuth();
-      if (status === "offline") {
-        toast.error("仍无法连接服务器，请检查网络后再试");
-      }
-    } finally {
-      setIsRetryingAuth(false);
-    }
-  }, [checkAuth, isRetryingAuth]);
 
   useEffect(() => {
     void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});

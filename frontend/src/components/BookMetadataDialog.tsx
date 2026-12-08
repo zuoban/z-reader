@@ -1,5 +1,3 @@
-'use client';
-
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, RefObject } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';

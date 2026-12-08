@@ -57,8 +57,8 @@ func seedHandlerBook(t *testing.T, db *storage.DB, id, title, author, filename s
 		Size:      256,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook(%s) failed: %v", id, err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook(%s) failed: %v", id, err)
 	}
 	return book
 }
@@ -593,7 +593,7 @@ func TestBooksSearchDeleteBatchDeleteGetFileAndStatus(t *testing.T) {
 	h, db, uploadDir := newCoverageBooksHandler(t)
 	book1 := seedHandlerBook(t, db, "s1", "红楼梦", "曹雪芹", "s1.epub", nil)
 	book1.ContentHash = "hash-s1"
-	if err := db.SaveBook(book1); err != nil {
+	if err := db.CreateBook(book1); err != nil {
 		t.Fatalf("resave book1 failed: %v", err)
 	}
 	seedHandlerBook(t, db, "s2", "西游记", "吴承恩", "s2.epub", nil)
@@ -735,11 +735,11 @@ func TestProgressHandlerListFiltersAndValidation(t *testing.T) {
 
 	t1 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	t2 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	if err := db.SaveProgress(&models.Progress{UserID: storage.PersonalLibrary, BookID: "p1", CFI: "cfi-1", Percentage: 20, UpdatedAt: t1}, storage.PersonalLibrary); err != nil {
-		t.Fatalf("SaveProgress p1 failed: %v", err)
+	if err := db.SaveProgressIfCurrent(&models.Progress{UserID: storage.PersonalLibrary, BookID: "p1", CFI: "cfi-1", Percentage: 20, UpdatedAt: t1}, storage.PersonalLibrary, nil); err != nil {
+		t.Fatalf("SaveProgressIfCurrent p1 failed: %v", err)
 	}
-	if err := db.SaveProgress(&models.Progress{UserID: storage.PersonalLibrary, BookID: "p2", CFI: "cfi-2", Percentage: 80, UpdatedAt: t2}, storage.PersonalLibrary); err != nil {
-		t.Fatalf("SaveProgress p2 failed: %v", err)
+	if err := db.SaveProgressIfCurrent(&models.Progress{UserID: storage.PersonalLibrary, BookID: "p2", CFI: "cfi-2", Percentage: 80, UpdatedAt: t2}, storage.PersonalLibrary, nil); err != nil {
+		t.Fatalf("SaveProgressIfCurrent p2 failed: %v", err)
 	}
 
 	callList := func(rawQuery string) *httptest.ResponseRecorder {

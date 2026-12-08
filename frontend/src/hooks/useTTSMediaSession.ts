@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import type { TTSMark, TTSState } from '@/lib/tts';

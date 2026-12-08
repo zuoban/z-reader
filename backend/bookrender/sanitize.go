@@ -5,7 +5,6 @@ import (
 	"iter"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1291,13 +1290,6 @@ type textMatch struct {
 	EndByte    int
 	StartUTF16 int
 	EndUTF16   int
-}
-
-// FindCaseInsensitiveMatches finds non-overlapping case-insensitive matches of query in text,
-// returning both UTF-8 byte bounds and exact UTF-16 code-unit offsets.
-func FindCaseInsensitiveMatches(text, query string) []textMatch {
-	matcher := newTextSearchMatcher(strings.TrimSpace(query))
-	return slices.Collect(matcher.matches(text))
 }
 
 type textSearchMatcher struct {

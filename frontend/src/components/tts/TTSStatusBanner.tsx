@@ -1,5 +1,3 @@
-'use client';
-
 import { AlertCircle, Loader2, Play } from 'lucide-react';
 import { withOpacity } from '@/lib/reader-ui';
 import type { ThemeColors } from '@/hooks/useReaderTheme';

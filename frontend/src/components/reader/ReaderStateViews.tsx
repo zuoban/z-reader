@@ -1,5 +1,3 @@
-"use client";
-
 import { AlertCircle, ArrowLeft, RotateCw } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import {

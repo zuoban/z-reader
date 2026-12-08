@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { Button } from '@mantine/core';
 import { BookOpen, X } from 'lucide-react';

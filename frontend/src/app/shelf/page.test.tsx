@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import type { AuthStatus } from '@/hooks/useAuth';
 import type { Book } from '@/lib/api';
 import ShelfPage from '@/app/shelf/page';
 
@@ -73,6 +75,8 @@ vi.mock('@/lib/navigation', () => ({
   ),
   useAppNavigation: () => mockRouter,
 }));
+
+vi.mock('sonner', { spy: true });
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => mockAuthState,
@@ -205,6 +209,25 @@ describe('ShelfPage', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
+  });
+
+  it('shows a busy retry button and reports when the server is still offline', async () => {
+    mockAuthState.isAuthenticated = false;
+    mockAuthState.isOffline = true;
+    const retry = Promise.withResolvers<AuthStatus>();
+    mockAuthState.checkAuth.mockReturnValueOnce(retry.promise);
+    render(<ShelfPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
+    const busyButton = screen.getByRole('button', { name: '连接中…' });
+    expect(busyButton).toBeDisabled();
+    expect(busyButton).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(busyButton);
+    expect(mockAuthState.checkAuth).toHaveBeenCalledTimes(1);
+
+    retry.resolve('offline');
+    expect(await screen.findByRole('button', { name: '重试连接' })).toBeEnabled();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('仍无法连接服务器，请检查网络后再试');
   });
 
   it('guards file drag-and-drop when offline or uploading and resets stuck overlay on Escape/blur', () => {

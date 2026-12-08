@@ -450,7 +450,7 @@ func TestGetCoverExtractsLegacyMOBICoverOnDemand(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		stored, err := db.GetBook(book.ID)
+		stored, err := db.GetBookForUser(book.ID, book.UserID)
 		if err != nil {
 			t.Fatal(err)
 		}

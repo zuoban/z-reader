@@ -1,5 +1,3 @@
-'use client';
-
 import { ActionIcon, Menu } from '@mantine/core';
 import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';

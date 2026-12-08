@@ -1,5 +1,3 @@
-'use client';
-
 import { ActionIcon, Button } from '@mantine/core';
 import { Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
 

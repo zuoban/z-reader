@@ -1,5 +1,3 @@
-'use client';
-
 import { useState, type CSSProperties } from 'react';
 import { useShelfTheme } from '@/hooks/useShelfTheme';
 import { PRESET_STYLES, type ReaderThemePreset } from '@/lib/reader-theme-presets';

@@ -1,5 +1,3 @@
-"use client";
-
 import { Undo2, X } from "lucide-react";
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";

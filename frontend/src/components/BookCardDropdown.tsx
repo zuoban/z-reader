@@ -1,5 +1,3 @@
-'use client';
-
 import { useState, type KeyboardEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
 import { Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';

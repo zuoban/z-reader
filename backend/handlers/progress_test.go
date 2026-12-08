@@ -32,7 +32,7 @@ func setupProgressTestDB(t *testing.T) (*storage.DB, string) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestProgressSaveUpdatesExistingRecord(t *testing.T) {
 		Percentage: 10,
 		UpdatedAt:  time.Now().UTC().Truncate(time.Second),
 	}
-	if err := db.SaveProgress(initial, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(initial, userID, nil); err != nil {
 		t.Fatalf("failed to save initial progress: %v", err)
 	}
 
@@ -209,7 +209,7 @@ func TestProgressSaveRejectsStaleExpectedUpdatedAt(t *testing.T) {
 		DeviceID:   "device-a",
 		UpdatedAt:  initialUpdatedAt,
 	}
-	if err := db.SaveProgress(initial, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(initial, userID, nil); err != nil {
 		t.Fatalf("failed to save initial progress: %v", err)
 	}
 
@@ -376,7 +376,7 @@ func TestProgressGetReturnsExistingProgress(t *testing.T) {
 		Percentage: 42.5,
 		UpdatedAt:  time.Now().UTC().Truncate(time.Second),
 	}
-	if err := db.SaveProgress(progress, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(progress, userID, nil); err != nil {
 		t.Fatalf("failed to save progress: %v", err)
 	}
 
@@ -464,15 +464,15 @@ func TestProgressListReturnsAllForUser(t *testing.T) {
 			CreatedAt: time.Now().UTC(),
 		}
 		book.ID = "book-list" + string(rune('0'+i))
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatalf("failed to save book: %v", err)
 		}
-		if err := db.SaveProgress(&models.Progress{
+		if err := db.SaveProgressIfCurrent(&models.Progress{
 			BookID:     book.ID,
 			CFI:        "epubcfi(/6/2)",
 			Percentage: float64(i * 25),
 			UpdatedAt:  time.Now().UTC().Truncate(time.Second),
-		}, storage.PersonalLibrary); err != nil {
+		}, storage.PersonalLibrary, nil); err != nil {
 			t.Fatalf("failed to save progress: %v", err)
 		}
 	}
@@ -534,7 +534,7 @@ func TestProgressGetOwnBook(t *testing.T) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 
@@ -600,7 +600,7 @@ func TestProgressSaveUsesPersonalLibrary(t *testing.T) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 

@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 import { TTSControls } from '@/components/TTSControls';
 import { useTTS } from '@/hooks/useTTS';

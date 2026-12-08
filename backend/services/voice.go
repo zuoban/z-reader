@@ -89,10 +89,6 @@ func clearVoiceCache() {
 	voiceCache.mutex.Unlock()
 }
 
-func GetVoiceList() ([]Voice, error) {
-	return GetVoiceListContext(context.Background())
-}
-
 func GetVoiceListContext(ctx context.Context) ([]Voice, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

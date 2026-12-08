@@ -48,8 +48,6 @@ var endpointCache struct {
 
 var endpointFlights singleflight.Group[*EndpointCache]
 
-func GetEndpoint() (*EndpointCache, error) { return GetEndpointContext(context.Background()) }
-
 func GetEndpointContext(ctx context.Context) (*EndpointCache, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

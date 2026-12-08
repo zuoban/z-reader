@@ -70,10 +70,6 @@ func visitSnapshotUploads(root *os.Root, snapshot string, visit func(name string
 	})
 }
 
-func copySnapshotUploads(snapshot, source, destination string) error {
-	return copySnapshotUploadsWithDedup(context.Background(), snapshot, source, destination, "", Manifest{}, nil)
-}
-
 func copySnapshotUploadsWithDedup(
 	ctx context.Context,
 	snapshot, source, destination, prevBackupDir string,

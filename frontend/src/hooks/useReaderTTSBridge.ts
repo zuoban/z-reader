@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReaderTTSRuntimeState } from "@/components/reader/ReaderTTSRuntime";
 import type { TTSControlsProps } from "@/components/TTSControls";

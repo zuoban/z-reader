@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { ACCESS_GENERATION_KEY, accessStorageKey, getAccessGeneration } from '@/lib/library-access';

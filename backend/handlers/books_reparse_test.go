@@ -711,7 +711,7 @@ func TestBatchReparseMetadataRespectsContextCancellation(t *testing.T) {
 			t.Fatalf("extractCalls = %d, want 0", got)
 		}
 		for i, id := range ids {
-			stored, err := h.db.GetBook(id)
+			stored, err := h.db.GetBookForUser(id, storage.PersonalLibrary)
 			if err != nil || stored == nil {
 				t.Fatalf("get book %s: %v", id, err)
 			}
@@ -782,7 +782,7 @@ func TestBatchReparseMetadataRespectsContextCancellation(t *testing.T) {
 			t.Fatalf("extractCalls = %d, want between 1 and %d", got, batchReparseMaxWorkers)
 		}
 		for i, id := range ids {
-			stored, err := h.db.GetBook(id)
+			stored, err := h.db.GetBookForUser(id, storage.PersonalLibrary)
 			if err != nil || stored == nil {
 				t.Fatalf("get book %s: %v", id, err)
 			}

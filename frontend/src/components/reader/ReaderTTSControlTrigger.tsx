@@ -1,5 +1,3 @@
-"use client";
-
 import { ActionIcon, UnstyledButton } from "@mantine/core";
 import { Loader2, Volume2 } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";

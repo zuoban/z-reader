@@ -1,5 +1,3 @@
-'use client';
-
 import { Loader2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SUPPORTED_FORMAT_LABELS } from './constants';

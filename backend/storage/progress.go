@@ -55,10 +55,6 @@ func rebuildProgressTimeIndex(tx *bbolt.Tx) error {
 	})
 }
 
-func (db *DB) SaveProgress(progress *models.Progress, userID string) error {
-	return db.SaveProgressIfCurrent(progress, userID, nil)
-}
-
 // SaveProgressIfCurrent validates and writes in one transaction so ownership,
 // optimistic concurrency, the book timestamp and progress indexes stay atomic.
 func (db *DB) SaveProgressIfCurrent(progress *models.Progress, userID string, expectedUpdatedAt *time.Time) error {

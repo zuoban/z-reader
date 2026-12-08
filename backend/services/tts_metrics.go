@@ -102,16 +102,6 @@ func ttsQueueMetrics(runtime *ttsRuntimeState) TTSQueueMetrics {
 	}
 }
 
-// TTSQueueMetricsSnapshot returns false until TTS has been used for the first
-// time. Reading metrics must not initialize the runtime or create its cache.
-func TTSQueueMetricsSnapshot() (TTSQueueMetrics, bool) {
-	runtime := ttsRuntime.state.Load()
-	if runtime == nil {
-		return TTSQueueMetrics{}, false
-	}
-	return ttsQueueMetrics(runtime), true
-}
-
 // AppendTTSPrometheus adds TTS queue gauges when the TTS runtime is active.
 func AppendTTSPrometheus(output *strings.Builder) {
 	runtime := ttsRuntime.state.Load()

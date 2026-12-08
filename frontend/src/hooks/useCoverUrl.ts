@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';

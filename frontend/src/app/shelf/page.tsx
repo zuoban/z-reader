@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
 import { ArrowRight, BookOpen } from 'lucide-react';
@@ -7,6 +5,7 @@ import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
+import { useAuthRetry } from '@/hooks/useAuthRetry';
 import { useShelfData } from '@/hooks/useShelfData';
 import { useShelfTheme } from '@/hooks/useShelfTheme';
 import { AppScreen } from '@/components/AppShell';
@@ -113,9 +112,9 @@ export default function ShelfPage() {
     getServerShelfViewModeSnapshot
   );
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
-  const [isRetryingAuth, setIsRetryingAuth] = useState(false);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
+  const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
   const { toggleTheme, isDark } = useShelfTheme();
   const {
     books,
@@ -281,19 +280,6 @@ export default function ShelfPage() {
       viewMode,
     ]
   );
-
-  async function handleRetryConnection() {
-    if (isRetryingAuth) return;
-    setIsRetryingAuth(true);
-    try {
-      const status = await checkAuth();
-      if (status === 'offline') {
-        toast.error('仍无法连接服务器，请检查网络后再试');
-      }
-    } finally {
-      setIsRetryingAuth(false);
-    }
-  }
 
   function changeSelectedCategory(categoryId: string | null) {
     setSelectedCategoryId(categoryId);

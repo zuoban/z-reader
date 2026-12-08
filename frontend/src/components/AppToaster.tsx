@@ -1,5 +1,3 @@
-'use client';
-
 import { Toaster } from 'sonner';
 import '@/app/styles/toaster.css';
 

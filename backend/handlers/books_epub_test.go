@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"z-reader/backend/internal/epubzip"
 )
 
 func encodeTestJPEG(t *testing.T, c color.RGBA) []byte {
@@ -189,7 +191,7 @@ func TestExtractEPUBCoverPrefersEPUB3CoverImageProperty(t *testing.T) {
 		{name: "OPS/assets/book art.png", data: epub3PNG},
 	})
 
-	pkg, _ := readEPUBPackage(zr, indexEPUBEntries(zr))
+	pkg, _ := readEPUBPackage(epubzip.New(zr))
 	meta := metadataFromEPUBPackage(pkg)
 	if meta.Title != "EPUB3 Book" || meta.Author != "Ada" {
 		t.Fatalf("meta = %+v, want Title='EPUB3 Book' Author='Ada'", meta)
@@ -212,7 +214,7 @@ func TestIndexEPUBEntriesMatchesMixedCaseAndUnicodeNames(t *testing.T) {
 		{name: "OPS/Kelvin-Sigma-Σ.png"},
 		{name: "OPS/kelvin-sigma-σ.png"},
 	})
-	lookup := indexEPUBEntries(reader)
+	lookup := epubzip.New(reader).Lookup
 
 	// Non-exact matches use the same fold group and return the earliest entry.
 	if got := lookup("ops/Kelvin-ſigma-ς.PNG"); got != reader.File[0] {
@@ -308,8 +310,45 @@ func TestFindEPUBOPFFileFallsBackToFirstMatchingExtension(t *testing.T) {
 		{name: "图书/Package.OpF"},
 		{name: "Book/another.opf"},
 	})
-	if got := findEPUBOPFFile(reader, indexEPUBEntries(reader)); got != reader.File[3] {
+	archive := epubzip.New(reader)
+	if got := archive.FindPackage(maxEPUBMetadataBytes, readZipFileWithLimit); got != reader.File[3] {
 		t.Fatalf("fallback match = %v, want %q", got, reader.File[3].Name)
+	}
+}
+
+func TestReadEPUBPackageContainerPrecedenceAndLimit(t *testing.T) {
+	const container = `<container><rootfiles>
+		<rootfile full-path="missing.opf"/>
+		<rootfile full-path=" OPS\package%20name.opf "/>
+		<rootfile full-path="OEBPS/content.opf"/>
+	</rootfiles></container>`
+	opf := func(title string) []byte {
+		return []byte(`<package><metadata><title>` + title + `</title></metadata></package>`)
+	}
+	oversized := container + strings.Repeat(" ", maxEPUBMetadataBytes)
+	for _, tt := range []struct {
+		name, container, wantTitle, wantDir string
+	}{
+		{"first existing rootfile", container, "Container package", "OPS"},
+		{"container exceeds metadata limit", oversized, "Common package", "OEBPS"},
+		{"malformed container", `<container>`, "Common package", "OEBPS"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := buildTestZipReader(t, []struct {
+				name string
+				data []byte
+			}{
+				{name: "first.opf", data: opf("First ZIP entry")},
+				{name: "META-INF/container.xml", data: []byte(tt.container)},
+				{name: "OPS/package name.opf", data: opf("Decoded path")},
+				{name: "OPS/package%20name.opf", data: opf("Container package")},
+				{name: "OEBPS/content.opf", data: opf("Common package")},
+			})
+			pkg, dir := readEPUBPackage(epubzip.New(reader))
+			if title := metadataFromEPUBPackage(pkg).Title; title != tt.wantTitle || dir != tt.wantDir {
+				t.Fatalf("package title = %q, dir = %q, want %q, %q", title, dir, tt.wantTitle, tt.wantDir)
+			}
+		})
 	}
 }
 
@@ -456,7 +495,7 @@ func TestMetadataFromEPUBPackageJoinsUniqueCreators(t *testing.T) {
 		{name: "OEBPS/content.opf", data: []byte(opfXML)},
 	})
 
-	pkg, _ := readEPUBPackage(zr, indexEPUBEntries(zr))
+	pkg, _ := readEPUBPackage(epubzip.New(zr))
 	meta := metadataFromEPUBPackage(pkg)
 	if meta.Title != "Multi Author Book" {
 		t.Fatalf("meta.Title = %q, want %q", meta.Title, "Multi Author Book")

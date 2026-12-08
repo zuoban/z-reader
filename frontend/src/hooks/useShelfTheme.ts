@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useState } from 'react';
 import type { ReaderThemePreset } from '@/lib/reader-theme-presets';
 

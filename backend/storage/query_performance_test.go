@@ -180,7 +180,7 @@ func TestCoverUpdateRepairsContentIndexes(t *testing.T) {
 			{ID: "b", UserID: "u", Filename: "b.epub"},
 		}
 		for i := range snapshots {
-			if err := db.SaveBook(&snapshots[i]); err != nil {
+			if err := db.CreateBook(&snapshots[i]); err != nil {
 				t.Fatal(err)
 			}
 			snapshots[i].ContentHash = "same-hash"
@@ -200,7 +200,7 @@ func TestCoverUpdateRepairsContentIndexes(t *testing.T) {
 		if err != nil || got == nil || got.ID != "a" {
 			t.Fatalf("canonical duplicate after cover update = %+v, %v", got, err)
 		}
-		if err := db.DeleteBookData("a", "u"); err != nil {
+		if _, err := db.DeleteBook("a", "u"); err != nil {
 			t.Fatal(err)
 		}
 		remaining, err := db.FindBookByContentHash("u", "same-hash")
@@ -258,7 +258,7 @@ func TestCategoryMutationUpdatesSummaryAndSearch(t *testing.T) {
 	db := openTestDB(t)
 	oldCategory, newCategory := "Old unique category", "New distinct category"
 	book := &models.Book{ID: "a", UserID: "u", Title: "Reading", Category: &oldCategory}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a missing posting with a consistent count for a retained gram.
@@ -383,7 +383,7 @@ func TestBatchDeleteUpdatesSummaryOnlyOnCommit(t *testing.T) {
 	if _, err := db.DeleteBooksData([]string{"a", "d"}, "u"); err != ErrNotFound {
 		t.Fatalf("cross-owner deletion error = %v, want ErrNotFound", err)
 	}
-	book, err := db.GetBook("a")
+	book, err := db.GetBookForUser("a", "u")
 	if err != nil || book == nil {
 		t.Fatalf("book disappeared after rollback: %+v, %v", book, err)
 	}
@@ -471,7 +471,7 @@ func TestUpdateBookKeepsSearchConsistent(t *testing.T) {
 func TestBroadSearchStopsBeforeDeserializingLaterPages(t *testing.T) {
 	db := openTestDB(t)
 	for i := 0; i < 80; i++ {
-		if err := db.SaveBook(&models.Book{ID: fmt.Sprintf("b%03d", i), UserID: "u", Title: fmt.Sprintf("Common title %03d", i), CreatedAt: time.Now()}); err != nil {
+		if err := db.CreateBook(&models.Book{ID: fmt.Sprintf("b%03d", i), UserID: "u", Title: fmt.Sprintf("Common title %03d", i), CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -509,7 +509,7 @@ func TestSelectiveSearchKeepsBestMatchesAcrossCandidateBatches(t *testing.T) {
 			UserID: "u",
 			Title:  fmt.Sprintf("Needle %d", 9-i),
 		}
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -584,7 +584,7 @@ func TestSelectiveSearchUsesShelfOrderForEverySort(t *testing.T) {
 func TestMissingHashIndexTracksOnlyUnhashedBooks(t *testing.T) {
 	db := openTestDB(t)
 	book := &models.Book{ID: "legacy", UserID: "u", Title: "Legacy"}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
 	assertEntry := func(want bool) {
@@ -604,8 +604,10 @@ func TestMissingHashIndexTracksOnlyUnhashedBooks(t *testing.T) {
 		}
 	}
 	assertEntry(true)
-	book.ContentHash = "hashed"
-	if err := db.SaveBook(book); err != nil {
+	if _, err := db.UpdateBook(book.ID, book.UserID, func(book *models.Book) bool {
+		book.ContentHash = "hashed"
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	assertEntry(false)
@@ -619,23 +621,18 @@ func TestCategoryIndexesFollowOwnershipDeleteAndProgress(t *testing.T) {
 		{ID: "a", UserID: "u", Title: "Alpha", Category: &category, CreatedAt: created},
 		{ID: "b", UserID: "u", Title: "Beta", Category: &category, CreatedAt: created.Add(time.Hour)},
 	} {
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.SaveProgress(&models.Progress{BookID: "a", UpdatedAt: created.Add(2 * time.Hour)}, "u"); err != nil {
+	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: "a", UpdatedAt: created.Add(2 * time.Hour)}, "u", nil); err != nil {
 		t.Fatal(err)
 	}
 	books, _, err := db.ListBooksBySortedCursor("u", "", 10, "recent_read", &category)
 	if err != nil || len(books) != 2 || books[0].ID != "a" {
 		t.Fatalf("recent category page = %+v, %v", books, err)
 	}
-	book, err := db.GetBook("a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	book.UserID = "v"
-	if err := db.SaveBook(book); err != nil {
+	if err := transferBookForTest(db, "a", "u", "v"); err != nil {
 		t.Fatal(err)
 	}
 	books, _, err = db.SearchBooks("u", "Alpha", "", 10, "title", &category)
@@ -646,7 +643,7 @@ func TestCategoryIndexesFollowOwnershipDeleteAndProgress(t *testing.T) {
 	if err != nil || len(books) != 1 {
 		t.Fatalf("new owner results = %+v, %v", books, err)
 	}
-	if err := db.DeleteBookData("a", "v"); err != nil {
+	if _, err := db.DeleteBook("a", "v"); err != nil {
 		t.Fatal(err)
 	}
 	books, _, err = db.SearchBooks("v", "Alpha", "", 10, "title", &category)
@@ -659,6 +656,20 @@ func TestCategoryIndexesFollowOwnershipDeleteAndProgress(t *testing.T) {
 	}
 }
 
+// transferBookForTest exercises the legacy ownership change without exposing
+// it through UpdateBook, which only permits edits within the current owner.
+func transferBookForTest(db *DB, id, from, to string) error {
+	return db.Update(func(tx *bbolt.Tx) error {
+		previous, err := getOwnedBookInTx(tx, id, from)
+		if err != nil {
+			return err
+		}
+		updated := *previous
+		updated.UserID = to
+		return saveBookInTx(tx, &updated, previous)
+	})
+}
+
 func TestMissingHashBacklogSurvivesReopenAndPages(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "restart.db")
 	db, err := Open(path)
@@ -666,7 +677,7 @@ func TestMissingHashBacklogSurvivesReopenAndPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 35; i++ {
-		if err := db.SaveBook(&models.Book{ID: fmt.Sprintf("a%02d", i), UserID: "u", Filename: "legacy.epub"}); err != nil {
+		if err := db.CreateBook(&models.Book{ID: fmt.Sprintf("a%02d", i), UserID: "u", Filename: "legacy.epub"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -686,12 +697,13 @@ func TestMissingHashBacklogSurvivesReopenAndPages(t *testing.T) {
 		if err != nil || len(books) > 16 {
 			t.Fatalf("backlog page = %d, %v", len(books), err)
 		}
-		for _, book := range books {
-			total++
-			if err := db.BackfillBookContentHash(book.ID, owner, book.Filename, "hash-"+book.ID); err != nil {
-				t.Fatal(err)
-			}
+		for i := range books {
+			books[i].ContentHash = "hash-" + books[i].ID
 		}
+		if err := db.BackfillBookContentHashes(books); err != nil {
+			t.Fatal(err)
+		}
+		total += len(books)
 		if next == "" {
 			break
 		}
@@ -709,18 +721,22 @@ func TestMissingHashBacklogSurvivesReopenAndPages(t *testing.T) {
 func TestBackfillDoesNotOverwriteConcurrentMetadata(t *testing.T) {
 	db := openTestDB(t)
 	book := &models.Book{ID: "a", UserID: "u", Title: "Original", Filename: "a.epub"}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
-	book.Title = "Edited while hashing"
-	if err := db.SaveBook(book); err != nil {
+	const editedTitle = "Edited while hashing"
+	if _, err := db.UpdateBook(book.ID, book.UserID, func(book *models.Book) bool {
+		book.Title = editedTitle
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.BackfillBookContentHash("a", "u", "a.epub", "hash"); err != nil {
+	book.ContentHash = "hash"
+	if err := db.BackfillBookContentHashes([]models.Book{*book}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.GetBook("a")
-	if err != nil || got.Title != book.Title || got.ContentHash != "hash" {
+	got, err := db.GetBookForUser(book.ID, book.UserID)
+	if err != nil || got == nil || got.Title != editedTitle || got.ContentHash != "hash" {
 		t.Fatalf("backfilled book = %+v, %v", got, err)
 	}
 }
@@ -733,7 +749,7 @@ func TestMigrationTenRebuildsCategoryCountsAndMissingHashIndexes(t *testing.T) {
 	}
 	category := "Fiction"
 	book := &models.Book{ID: "legacy", UserID: "u", Title: "Migration title", Category: &category}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Update(func(tx *bbolt.Tx) error {
@@ -772,7 +788,7 @@ func TestMigrationTenRebuildsCategoryCountsAndMissingHashIndexes(t *testing.T) {
 func TestHashBatchRollsBackAllUpdatesOnStoredRecordError(t *testing.T) {
 	db := openTestDB(t)
 	for _, id := range []string{"a", "b"} {
-		if err := db.SaveBook(&models.Book{ID: id, UserID: "u", Filename: id + ".epub"}); err != nil {
+		if err := db.CreateBook(&models.Book{ID: id, UserID: "u", Filename: id + ".epub"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -786,8 +802,8 @@ func TestHashBatchRollsBackAllUpdatesOnStoredRecordError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected invalid stored record to reject hash batch")
 	}
-	book, err := db.GetBook("a")
-	if err != nil || book.ContentHash != "" {
+	book, err := db.GetBookForUser("a", "u")
+	if err != nil || book == nil || book.ContentHash != "" {
 		t.Fatalf("partial hash update escaped rollback: %+v, %v", book, err)
 	}
 }
@@ -799,7 +815,7 @@ func TestLegacyDuplicateHashSurvivesDeletingIndexedCopy(t *testing.T) {
 		{ID: "b", UserID: "u", Filename: "b.epub"},
 	}
 	for i := range snapshots {
-		if err := db.SaveBook(&snapshots[i]); err != nil {
+		if err := db.CreateBook(&snapshots[i]); err != nil {
 			t.Fatal(err)
 		}
 		snapshots[i].ContentHash = "same-content"
@@ -811,7 +827,7 @@ func TestLegacyDuplicateHashSurvivesDeletingIndexedCopy(t *testing.T) {
 	if err != nil || indexed == nil {
 		t.Fatalf("initial duplicate = %+v, %v", indexed, err)
 	}
-	if err := db.DeleteBookData(indexed.ID, "u"); err != nil {
+	if _, err := db.DeleteBook(indexed.ID, "u"); err != nil {
 		t.Fatal(err)
 	}
 	remaining, err := db.FindBookByContentHash("u", "same-content")
@@ -878,18 +894,20 @@ func TestMigrationTenRollsBackIndexesAndVersionOnInvalidRecord(t *testing.T) {
 
 func TestContentHashBackfillAndDeletionAreOwnerIsolated(t *testing.T) {
 	db := openTestDB(t)
-	for _, book := range []models.Book{
+	books := []models.Book{
 		{ID: "a", UserID: "u", Filename: "a.epub"},
 		{ID: "b", UserID: "v", Filename: "b.epub"},
-	} {
-		if err := db.SaveBook(&book); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.BackfillBookContentHash(book.ID, book.UserID, book.Filename, "shared-hash"); err != nil {
-			t.Fatal(err)
-		}
 	}
-	if err := db.DeleteBookData("a", "u"); err != nil {
+	for i := range books {
+		if err := db.CreateBook(&books[i]); err != nil {
+			t.Fatal(err)
+		}
+		books[i].ContentHash = "shared-hash"
+	}
+	if err := db.BackfillBookContentHashes(books); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteBook("a", "u"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.FindBookByContentHash("u", "shared-hash")
@@ -906,7 +924,7 @@ func TestRenameCategoryRollsBackAllBooksOnRecordError(t *testing.T) {
 	db := openTestDB(t)
 	source, destination := "Source", "Destination"
 	for _, id := range []string{"a", "b"} {
-		if err := db.SaveBook(&models.Book{ID: id, UserID: "u", Title: id, Category: &source, ContentHash: id}); err != nil {
+		if err := db.CreateBook(&models.Book{ID: id, UserID: "u", Title: id, Category: &source, ContentHash: id}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -916,8 +934,8 @@ func TestRenameCategoryRollsBackAllBooksOnRecordError(t *testing.T) {
 	if _, err := db.RenameBookCategory("u", source, &destination); err == nil {
 		t.Fatal("expected invalid record to roll back category rename")
 	}
-	book, err := db.GetBook("a")
-	if err != nil || book.Category == nil || *book.Category != source {
+	book, err := db.GetBookForUser("a", "u")
+	if err != nil || book == nil || book.Category == nil || *book.Category != source {
 		t.Fatalf("partial category update escaped transaction: %+v, %v", book, err)
 	}
 	summary, err := db.GetBookLibrarySummary("u")

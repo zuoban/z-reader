@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef, useState } from 'react';
 import { AppLink as Link, useAppNavigation } from '@/lib/navigation';
 import { Button, PasswordInput } from '@mantine/core';

@@ -47,12 +47,12 @@ func TestBookmarksLifecycleAndCascade(t *testing.T) {
 	other := "user-b"
 
 	book := makeCoverageBook("book-1", owner, "Bookmark Book")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 	otherBook := makeCoverageBook("book-2", other, "Other User Book")
-	if err := db.SaveBook(otherBook); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(otherBook); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 
 	t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -156,8 +156,8 @@ func TestBookmarksLifecycleAndCascade(t *testing.T) {
 
 	// Add a bookmark with colon-containing IDs to exercise ambiguous prefix branch on cascade delete
 	colonBook := makeCoverageBook("book-1:sub", owner, "Sub Book")
-	if err := db.SaveBook(colonBook); err != nil {
-		t.Fatalf("SaveBook colonBook failed: %v", err)
+	if err := db.CreateBook(colonBook); err != nil {
+		t.Fatalf("CreateBook colonBook failed: %v", err)
 	}
 	if err := db.SaveBookmark(&models.Bookmark{
 		ID:        "bm-sub",
@@ -198,8 +198,8 @@ func TestGetBookForUserAndListBooksForIDs(t *testing.T) {
 	bOther := makeCoverageBook("b-other", other, "Other")
 
 	for _, b := range []*models.Book{b1, b2, b3, bOther} {
-		if err := db.SaveBook(b); err != nil {
-			t.Fatalf("SaveBook %s failed: %v", b.ID, err)
+		if err := db.CreateBook(b); err != nil {
+			t.Fatalf("CreateBook %s failed: %v", b.ID, err)
 		}
 	}
 
@@ -248,8 +248,8 @@ func TestDBCheckAndBackups(t *testing.T) {
 	owner := "user-a"
 
 	book := makeCoverageBook("backup-book", owner, "Backed Up")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 	session := &models.Session{
 		Token:     "backup-session-token",
@@ -347,8 +347,8 @@ func TestCreateProgressAndGetProgressForBook(t *testing.T) {
 	other := "user-b"
 
 	book := makeCoverageBook("prog-book", owner, "Progress Book")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 
 	// GetProgressForBook error & empty states

@@ -174,7 +174,7 @@ func TestGetEndpointCachedHitAndStaleFallback(t *testing.T) {
 	})
 
 	// Fresh cached endpoint should not hit upstream.
-	cached, err := GetEndpoint()
+	cached, err := GetEndpointContext(context.Background())
 	if err != nil || cached == nil || cached.Endpoint != "test" {
 		t.Fatalf("expected cached endpoint, got (%+v, %v)", cached, err)
 	}

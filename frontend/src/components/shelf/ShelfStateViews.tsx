@@ -1,5 +1,3 @@
-'use client';
-
 import type { ChangeEvent } from 'react';
 import { Button } from '@mantine/core';
 import { AlertCircle, BookOpen, Loader2, WifiOff } from 'lucide-react';

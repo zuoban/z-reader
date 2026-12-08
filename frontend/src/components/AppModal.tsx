@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { ActionIcon, Modal } from '@mantine/core';
 import '@/app/styles/mantine-modal.css';

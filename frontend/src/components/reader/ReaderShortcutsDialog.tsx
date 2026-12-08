@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Modal } from "@mantine/core";
 import "@/app/styles/mantine-modal.css";

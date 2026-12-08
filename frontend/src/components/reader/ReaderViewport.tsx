@@ -1,5 +1,3 @@
-"use client";
-
 import type { CSSProperties, RefObject } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";

@@ -218,7 +218,7 @@ func TestLatestVerifiedTimeSkipsCorruptedBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, ok := LatestVerifiedTime(backupRoot); ok {
+	if _, ok := LatestVerifiedTimeContext(context.Background(), backupRoot); ok {
 		t.Fatal("expected no verified backup in missing directory")
 	}
 
@@ -242,12 +242,12 @@ func TestLatestVerifiedTimeSkipsCorruptedBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, ok := LatestVerifiedTime(backupRoot)
+	got, ok := LatestVerifiedTimeContext(context.Background(), backupRoot)
 	if !ok {
 		t.Fatal("expected fallback to first verified backup")
 	}
 	if !got.Equal(firstManifest.CreatedAt) {
-		t.Fatalf("LatestVerifiedTime = %v, want %v", got, firstManifest.CreatedAt)
+		t.Fatalf("LatestVerifiedTimeContext = %v, want %v", got, firstManifest.CreatedAt)
 	}
 
 	canceledCtx, cancel := context.WithCancel(context.Background())
@@ -419,11 +419,11 @@ func TestCreateAndLatestVerifiedErrorBranches(t *testing.T) {
 		t.Fatal("expected error when backup Dir is a file")
 	}
 
-	// LatestVerifiedTime edge cases: empty dir, missing dir, corrupt/zero manifest.
-	if _, ok := LatestVerifiedTime(""); ok {
+	// LatestVerifiedTimeContext edge cases: empty dir, missing dir, corrupt/zero manifest.
+	if _, ok := LatestVerifiedTimeContext(context.Background(), ""); ok {
 		t.Fatal("expected false for empty dir")
 	}
-	if _, ok := LatestVerifiedTime(filepath.Join(root, "does-not-exist")); ok {
+	if _, ok := LatestVerifiedTimeContext(context.Background(), filepath.Join(root, "does-not-exist")); ok {
 		t.Fatal("expected false for nonexistent dir")
 	}
 	if _, _, ok := latestManifest(""); ok {
@@ -447,8 +447,8 @@ func TestCreateAndLatestVerifiedErrorBranches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(zeroTimeDir, manifestName), []byte(`{"files":{"data.db":"a","data.db.sessions":"b"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := LatestVerifiedTime(badBackups); ok {
-		t.Fatal("expected LatestVerifiedTime to skip invalid/zero-time manifests")
+	if _, ok := LatestVerifiedTimeContext(context.Background(), badBackups); ok {
+		t.Fatal("expected LatestVerifiedTimeContext to skip invalid/zero-time manifests")
 	}
 }
 
@@ -754,9 +754,10 @@ func TestCopyVerifiedFileAndManifestHelpers(t *testing.T) {
 		t.Fatalf("expected checksum mismatch error, got %v", err)
 	}
 
-	// copyToFile read error.
-	if err := copyToFile(failingReader{err: errors.New("boom")}, filepath.Join(dstDir, "fail.bin"), buf); err == nil {
-		t.Fatal("expected copyToFile error from failing reader")
+	// Copy without a digest still propagates read errors.
+	reader := failingReader{err: errors.New("boom")}
+	if _, err := writeCopiedFile(nil, reader, filepath.Join(dstDir, "fail.bin"), 0600, buf, false); err == nil {
+		t.Fatal("expected writeCopiedFile error from failing reader")
 	}
 
 	// writeCopiedFile with digest: nil ctx, canceled ctx, unwritable destination.
@@ -1069,8 +1070,10 @@ func TestDedupSinglePassAndSameSizeFallbackCopy(t *testing.T) {
 	if !ok {
 		t.Fatal("expected valid manifest in secondDir")
 	}
+	hashBuffer := make([]byte, hashBufferSize)
 	for _, rel := range []string{"uploads/unchanged.epub", "uploads/changed.epub", "uploads/new.epub"} {
-		wantDigest, err := fileSHA256(context.Background(), filepath.Join(secondDir, filepath.FromSlash(rel)))
+		path := filepath.Join(secondDir, filepath.FromSlash(rel))
+		wantDigest, err := fileSHA256WithBuffer(context.Background(), path, hashBuffer)
 		if err != nil {
 			t.Fatal(err)
 		}

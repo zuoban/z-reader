@@ -35,7 +35,7 @@ func TestBooksUploadRejectsDamagedEPUBWithoutPersistingData(t *testing.T) {
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
 	}
-	books, err := db.ListBooks(storage.PersonalLibrary)
+	books, err := db.ListBooksPaginated(storage.PersonalLibrary, 0, 0)
 	if err != nil || len(books) != 0 {
 		t.Fatalf("books after damaged upload = %+v, err = %v", books, err)
 	}

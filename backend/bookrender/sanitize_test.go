@@ -198,10 +198,10 @@ func TestLinkedStylesheetMemoPreservesBookContextAndImportDepth(t *testing.T) {
 	}
 }
 
-func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
+func TestTextSearchMatcherUTF16Offsets(t *testing.T) {
 	// Include surrogate pair emoji (2 UTF-16 units) before target match.
 	text := "Hello 😀 世界 World world"
-	matches := FindCaseInsensitiveMatches(text, "WORLD")
+	matches := slices.Collect(newTextSearchMatcher("WORLD").matches(text))
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 matches, got %d: %#v", len(matches), matches)
 	}
@@ -253,7 +253,8 @@ func TestSearchTextMatchesUnicodeAndNonOverlapping(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := FindCaseInsensitiveMatches(test.text, test.query)
+			matcher := newTextSearchMatcher(strings.TrimSpace(test.query))
+			got := slices.Collect(matcher.matches(test.text))
 			if !slices.Equal(got, test.want) {
 				t.Fatalf("matches = %+v, want %+v", got, test.want)
 			}

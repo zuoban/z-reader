@@ -99,7 +99,7 @@ func TestRouterCORSMiddlewareOrdering(t *testing.T) {
 
 	// Seed a book with a long title so GET /api/books exceeds the gzip threshold.
 	longTitle := strings.Repeat("compressible-book-title-", 100)
-	if err := db.SaveBook(&models.Book{
+	if err := db.CreateBook(&models.Book{
 		ID:        "cors-gzip-book",
 		UserID:    storage.PersonalLibrary,
 		Title:     longTitle,
@@ -108,7 +108,7 @@ func TestRouterCORSMiddlewareOrdering(t *testing.T) {
 		Format:    "epub",
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 
 	t.Run("cross-origin response preserves CORS headers and Vary Origin", func(t *testing.T) {

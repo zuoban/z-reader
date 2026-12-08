@@ -30,7 +30,7 @@ func setupBookmarksTestDB(t *testing.T) (*storage.DB, string) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 

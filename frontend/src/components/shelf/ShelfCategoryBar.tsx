@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef } from 'react';
 import { Menu } from '@mantine/core';
 import { CheckSquare, LayoutGrid, List, Settings2, SlidersHorizontal } from 'lucide-react';

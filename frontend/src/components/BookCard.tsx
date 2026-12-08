@@ -1,5 +1,3 @@
-'use client';
-
 import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
 import { Check, Loader2 } from 'lucide-react';

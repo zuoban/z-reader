@@ -8,19 +8,6 @@ import (
 	"z-reader/backend/models"
 )
 
-func (db *DB) SaveBook(book *models.Book) error {
-	return db.Update(func(tx *bbolt.Tx) error {
-		var oldBook *models.Book
-		if data := tx.Bucket(BooksBucket).Get([]byte(book.ID)); data != nil {
-			var previous models.Book
-			if err := previous.UnmarshalDB(data); err == nil {
-				oldBook = &previous
-			}
-		}
-		return saveBookInTx(tx, book, oldBook)
-	})
-}
-
 func getOwnedBookInTx(tx *bbolt.Tx, id, userID string) (*models.Book, error) {
 	data := tx.Bucket(BooksBucket).Get([]byte(id))
 	if data == nil {
@@ -197,25 +184,6 @@ func (db *DB) FindBookByContentHash(userID string, contentHash string) (*models.
 	return book, err
 }
 
-func (db *DB) GetBook(id string) (*models.Book, error) {
-	var book models.Book
-	err := db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(BooksBucket)
-		data := b.Get([]byte(id))
-		if data == nil {
-			return ErrNotFound
-		}
-		return book.UnmarshalDB(data)
-	})
-	if err != nil {
-		if err == ErrNotFound {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &book, nil
-}
-
 func (db *DB) GetBookForUser(id string, userID string) (*models.Book, error) {
 	var book *models.Book
 	err := db.View(func(tx *bbolt.Tx) error {
@@ -283,11 +251,6 @@ func deleteBookDataInTx(tx *bbolt.Tx, id string, book *models.Book) error {
 		return err
 	}
 	return removeBookFromSearchGramIndex(tx, book, bookSearchText(book))
-}
-
-func (db *DB) DeleteBookData(id string, userID string) error {
-	_, err := db.DeleteBook(id, userID)
-	return err
 }
 
 // DeleteBook returns the committed deletion's row for file cleanup.

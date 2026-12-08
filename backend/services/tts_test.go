@@ -221,7 +221,7 @@ func TestTTSEndpointWaitRespectsCallerDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := callTTSAPI(ctx, "endpoint deadline", "mp3")
+	_, err := ActiveTTSProvider().Synthesize(ctx, "endpoint deadline", "mp3")
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
 		t.Errorf("caller waited %v for an endpoint after its deadline", elapsed)
 	}
@@ -491,7 +491,7 @@ func TestDefaultProviderRetriesOnceOnAuthErrors(t *testing.T) {
 				return ttsResponse(http.StatusOK, "refreshed-audio"), nil
 			})
 
-			audio, err := GenerateAudioFromSsml("<speak>retry-"+http.StatusText(status)+"</speak>", "mp3")
+			audio, err := GenerateAudioFromSsmlContext(context.Background(), "<speak>retry-"+http.StatusText(status)+"</speak>", "mp3")
 			if err != nil {
 				t.Fatalf("expected retry to succeed, got %v", err)
 			}
@@ -541,9 +541,9 @@ func TestAzureAndCustomProviderSynthesis(t *testing.T) {
 			return ttsResponse(http.StatusOK, "azure-mp3-bytes"), nil
 		})
 
-		audio, err := GenerateAudioFromText("你好世界", "zh-CN-XiaoxiaoNeural", "0", "0", "general", "audio-24khz-48kbitrate-mono-mp3")
+		audio, err := GenerateAudioFromTextContext(context.Background(), "你好世界", "zh-CN-XiaoxiaoNeural", "0", "0", "general", "audio-24khz-48kbitrate-mono-mp3")
 		if err != nil {
-			t.Fatalf("azure GenerateAudioFromText error: %v", err)
+			t.Fatalf("azure GenerateAudioFromTextContext error: %v", err)
 		}
 		if string(audio) != "azure-mp3-bytes" {
 			t.Fatalf("unexpected audio: %q", string(audio))
@@ -669,7 +669,7 @@ func TestTTSRejectsNonAudioSuccessBeforeCaching(t *testing.T) {
 					runtime.config.Dir = t.TempDir()
 					key := ttsCacheKey(ActiveTTSProvider().Name(), ssml, format)
 
-					data, err := GenerateAudioFromSsml(ssml, format)
+					data, err := GenerateAudioFromSsmlContext(context.Background(), ssml, format)
 					var failure *TTSError
 					if data != nil || !errors.As(err, &failure) || failure.StatusCode != http.StatusBadGateway || failure.Kind != "unavailable" {
 						t.Fatalf("invalid audio: got %q, %v; want unavailable (502)", data, err)
@@ -682,7 +682,7 @@ func TestTTSRejectsNonAudioSuccessBeforeCaching(t *testing.T) {
 					}
 
 					for range 2 {
-						data, err = GenerateAudioFromSsml(ssml, format)
+						data, err = GenerateAudioFromSsmlContext(context.Background(), ssml, format)
 						if err != nil || string(data) != pcm {
 							t.Fatalf("binary PCM: got %q, %v; want %q", data, err, pcm)
 						}

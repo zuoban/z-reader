@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@/test/render';
+import { act, fireEvent, render, screen, waitFor } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { BookCard } from '@/components/BookCard';
@@ -100,6 +100,7 @@ describe('BookCard', () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '编辑信息' }));
+    await act(() => vi.dynamicImportSettled());
 
     const dialog = await screen.findByRole('dialog', { name: '编辑书籍信息' });
     expect(dialog).toBeInTheDocument();
@@ -118,6 +119,7 @@ describe('BookCard', () => {
     const { rerender, onRead } = renderCard({ onDelete });
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '删除图书' }));
+    await act(() => vi.dynamicImportSettled());
 
     const confirmButton = await screen.findByRole('button', { name: '确认删除' });
     expect(screen.getByText('确定删除《红楼梦》吗？删除后将无法恢复。')).toBeInTheDocument();

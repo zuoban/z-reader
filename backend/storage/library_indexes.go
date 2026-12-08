@@ -165,14 +165,6 @@ func (db *DB) ListBooksMissingHash(userID *string, cursor string, limit int) ([]
 	return books, next, err
 }
 
-// BackfillBookContentHash changes only the hash of the current record. Metadata
-// edits, ownership transfers and deletions during file I/O must never be lost.
-func (db *DB) BackfillBookContentHash(id, userID, filename, hash string) error {
-	return db.BackfillBookContentHashes([]models.Book{{
-		ID: id, UserID: userID, Filename: filename, ContentHash: hash,
-	}})
-}
-
 // BackfillBookContentHashes commits one bounded worker batch with a single
 // durable sync, refreshing each record to preserve concurrent metadata edits.
 func (db *DB) BackfillBookContentHashes(hashes []models.Book) error {

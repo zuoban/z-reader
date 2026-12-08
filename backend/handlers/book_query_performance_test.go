@@ -29,7 +29,7 @@ func TestBookCategoryCursorAndSearchFilters(t *testing.T) {
 		{ID: "c", UserID: "v", Title: "Shared Another", Category: &category},
 		{ID: "d", UserID: storage.PersonalLibrary, Title: "Shared Delta", Category: &category},
 	} {
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,7 +74,7 @@ func TestBookStatusBatchesOnlyOwnedIDs(t *testing.T) {
 		{ID: "a", UserID: storage.PersonalLibrary, ProcessingState: models.BookProcessingPending},
 		{ID: "b", UserID: "v", ProcessingState: models.BookProcessingReady},
 	} {
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +95,7 @@ func TestBookStatusBatchesOnlyOwnedIDs(t *testing.T) {
 func TestDuplicateMissDoesNotReadKnownHashLibraryRecords(t *testing.T) {
 	db := openHandlerTestDB(t)
 	handler := newBooksHandler(t, &config.Config{UploadDir: t.TempDir()}, db)
-	if err := db.SaveBook(&models.Book{ID: "known", UserID: storage.PersonalLibrary, ContentHash: "known"}); err != nil {
+	if err := db.CreateBook(&models.Book{ID: "known", UserID: storage.PersonalLibrary, ContentHash: "known"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Update(func(tx *bbolt.Tx) error {
@@ -119,7 +119,7 @@ func TestLegacyHashBackfillStartsFromDurableBacklogAndRetriesMissingFiles(t *tes
 		{ID: "a", UserID: storage.PersonalLibrary, Filename: "legacy.epub"},
 		{ID: "b", UserID: storage.PersonalLibrary, Filename: "restored.epub"},
 	} {
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,9 +127,9 @@ func TestLegacyHashBackfillStartsFromDurableBacklogAndRetriesMissingFiles(t *tes
 	handler := newBooksHandler(t, &config.Config{UploadDir: uploadDir}, db)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		book, err := db.GetBook("a")
-		if err != nil {
-			t.Fatal(err)
+		book, err := db.GetBookForUser("a", storage.PersonalLibrary)
+		if err != nil || book == nil {
+			t.Fatalf("legacy book = %+v, %v", book, err)
 		}
 		if book.ContentHash != "" {
 			break
@@ -161,7 +161,7 @@ func TestRenameCategoryUsesWholeOwnedCategoryBeyondFirstPage(t *testing.T) {
 	source, other := "Source", "Other"
 	for i := 0; i < 61; i++ {
 		book := &models.Book{ID: fmt.Sprintf("owned-%03d", i), UserID: storage.PersonalLibrary, Title: fmt.Sprintf("Book %03d", i), Category: &source, ContentHash: fmt.Sprintf("hash-%d", i)}
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestRenameCategoryUsesWholeOwnedCategoryBeyondFirstPage(t *testing.T) {
 		{ID: "foreign", UserID: "v", Title: "Foreign", Category: &source, ContentHash: "foreign"},
 		{ID: "unrelated", UserID: storage.PersonalLibrary, Title: "Unrelated", Category: &other, ContentHash: "other"},
 	} {
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -214,8 +214,8 @@ func TestRenameCategoryUsesWholeOwnedCategoryBeyondFirstPage(t *testing.T) {
 	if err != nil || summary.Uncategorized != 61 || summary.Categories["Destination"] != 0 {
 		t.Fatalf("removed summary = %+v, %v", summary, err)
 	}
-	foreign, err := db.GetBook("foreign")
-	if err != nil || foreign.Category == nil || *foreign.Category != source {
+	foreign, err := db.GetBookForUser("foreign", "v")
+	if err != nil || foreign == nil || foreign.Category == nil || *foreign.Category != source {
 		t.Fatalf("foreign category changed: %+v, %v", foreign, err)
 	}
 }

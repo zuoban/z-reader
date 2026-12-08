@@ -74,7 +74,9 @@ func TestSnapshotUploadsSurviveConcurrentLibraryChanges(t *testing.T) {
 		if content := serveBackupTestRequest(t, router, download); string(content) != originals[3].Filename {
 			t.Fatalf("live download during capture = %q", content)
 		}
-		return copySnapshotUploads(snapshot, source, destination)
+		return copySnapshotUploadsWithDedup(
+			context.Background(), snapshot, source, destination, "", Manifest{}, nil,
+		)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +101,7 @@ func TestSnapshotUploadsSurviveConcurrentLibraryChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, restoredUploads := restoreConsistencyFixture(t, path)
-	books, err := restored.ListBooks(storage.PersonalLibrary)
+	books, err := restored.ListBooksPaginated(storage.PersonalLibrary, 0, 0)
 	if err != nil || len(books) != len(originals) {
 		t.Fatalf("restored books = %+v, err = %v", books, err)
 	}
@@ -108,7 +110,7 @@ func TestSnapshotUploadsSurviveConcurrentLibraryChanges(t *testing.T) {
 	restoredRouter := gin.New()
 	restoredRouter.GET("/books/:id/file", restoredHandler.GetFile)
 	for _, want := range originals {
-		got, err := restored.GetBook(want.ID)
+		got, err := restored.GetBookForUser(want.ID, storage.PersonalLibrary)
 		if err != nil || got == nil || got.Filename != want.Filename ||
 			got.CoverPath != want.CoverPath || got.CoverThumbPath != want.CoverThumbPath {
 			t.Fatalf("restored book %q = %+v, err = %v", want.ID, got, err)
@@ -201,7 +203,9 @@ func TestFailedSnapshotUploadCopyReleasesCleanup(t *testing.T) {
 
 	path, err := create(db, cfg, func(snapshot, source, destination string) error {
 		serveBackupTestRequest(t, router, httptest.NewRequest(http.MethodDelete, "/books/delete", nil))
-		return copySnapshotUploads(snapshot, source, destination)
+		return copySnapshotUploadsWithDedup(
+			context.Background(), snapshot, source, destination, "", Manifest{}, nil,
+		)
 	})
 	if path != "" || err == nil || !strings.Contains(err.Error(), missing.Filename) {
 		t.Fatalf("Create = %q, %v, want error naming %q", path, err, missing.Filename)
@@ -221,7 +225,7 @@ func TestCreateRestoreEmptyLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, uploads := restoreConsistencyFixture(t, path)
-	if books, err := restored.ListBooks(storage.PersonalLibrary); err != nil || len(books) != 0 {
+	if books, err := restored.ListBooksPaginated(storage.PersonalLibrary, 0, 0); err != nil || len(books) != 0 {
 		t.Fatalf("restored empty library = %+v, err = %v", books, err)
 	}
 	if entries, err := os.ReadDir(uploads); err != nil || len(entries) != 0 {
@@ -389,5 +393,6 @@ func copyFile(source, destination string) error {
 		return err
 	}
 	defer input.Close()
-	return copyToFile(input, destination, nil)
+	_, err = writeCopiedFile(nil, input, destination, 0600, nil, false)
+	return err
 }

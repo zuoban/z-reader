@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ActionIcon, Slider, Tabs } from "@mantine/core";

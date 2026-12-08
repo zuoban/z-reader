@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';

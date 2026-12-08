@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { ActionIcon } from '@mantine/core';
 import { Loader2, Pause, Play, SkipBack, SkipForward, Square } from 'lucide-react';

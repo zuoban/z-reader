@@ -269,7 +269,7 @@ func benchmarkLibraryProgressSaveParallel(b *testing.B, size int) {
 				DeviceID:   "benchmark-device",
 				UpdatedAt:  benchmarkProgressStartAt.Add(time.Duration(offset) * time.Millisecond),
 			}
-			if err := db.SaveProgress(progress, "benchmark-user"); err != nil {
+			if err := db.SaveProgressIfCurrent(progress, "benchmark-user", nil); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -289,7 +289,7 @@ func benchmarkLibraryProgressSave(b *testing.B, size int) {
 			DeviceID:   "benchmark-device",
 			UpdatedAt:  benchmarkProgressStartAt.Add(time.Duration(index) * time.Millisecond),
 		}
-		if err := db.SaveProgress(progress, "benchmark-user"); err != nil {
+		if err := db.SaveProgressIfCurrent(progress, "benchmark-user", nil); err != nil {
 			b.Fatal(err)
 		}
 	}

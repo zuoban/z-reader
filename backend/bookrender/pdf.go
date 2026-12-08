@@ -163,11 +163,6 @@ func quantizePDFWidth(requested int) int {
 	return pdfDefaultWidthPx
 }
 
-// QuantizePDFWidth returns the quantized render width used for PDF page caching and ETags.
-func QuantizePDFWidth(requested int) int {
-	return quantizePDFWidth(requested)
-}
-
 func (p *pdfRuntime) buildManifest(
 	r io.ReaderAt,
 	size int64,

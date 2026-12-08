@@ -56,7 +56,7 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 ## Layout
 
-Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
+Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. In reading preferences, keep the tabs above the scrollable settings and the preview below them.
 
 ## Elevation & Depth
 

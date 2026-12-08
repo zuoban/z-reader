@@ -348,6 +348,29 @@ test.describe('responsive reading and shelf controls', () => {
     }
   });
 
+  test('book actions stay reachable in a short landscape viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 260 });
+    await installBrowserStubs(page, { authenticated: true });
+    await mockAuthVerified(page);
+    await mockPopulatedShelfApis(page);
+    await gotoStable(page, '/shelf');
+
+    const trigger = page.getByRole('button', { name: '更多操作：《红楼梦》' });
+    await trigger.press('ArrowDown');
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
+      (await menu.boundingBox())!.height,
+    );
+
+    const remove = menu.getByRole('menuitem', { name: '删除图书' });
+    await remove.focus();
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
   test('long fallback titles keep the format visible on narrow phones', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await installBrowserStubs(page, { authenticated: true });
@@ -443,6 +466,9 @@ test.describe('responsive reading and shelf controls', () => {
       'aria-expanded', 'false',
     );
     const body = sheet.locator('.reader-panel-body');
+    const preview = sheet.getByRole('region', { name: '阅读效果预览' });
+    const previewInitialBox = (await preview.boundingBox())!;
+    const tabsInitialBox = (await sheet.getByRole('tablist').boundingBox())!;
     await sheet.getByRole('tab', { name: '排版' }).press('Enter');
     const scrolled = await body.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
@@ -451,6 +477,12 @@ test.describe('responsive reading and shelf controls', () => {
     expect(scrolled).toBeGreaterThan(0);
     await sheet.getByRole('tab', { name: '高级' }).press('Enter');
     await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBe(0);
+    await expect(sheet.getByRole('heading', { name: '版心宽度' })).toBeInViewport();
+    await expect(preview).toBeInViewport({ ratio: 1 });
+    expect((await preview.boundingBox())!.y).toBeCloseTo(previewInitialBox.y, 1);
+    expect((await sheet.getByRole('tablist').boundingBox())!.y).toBeCloseTo(tabsInitialBox.y, 1);
+    await preview.getByRole('button', { name: '展开预览' }).press('Enter');
+    await expect(preview.getByText('文字应该安静地留在页面里。')).toBeInViewport();
     await expect(sheet.getByRole('heading', { name: '版心宽度' })).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();

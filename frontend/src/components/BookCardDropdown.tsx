@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
 import { Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -45,6 +45,7 @@ export function BookCardDropdown({
 }: BookCardDropdownProps) {
   const [menuMounted, setMenuMounted] = useState(false);
   const [opened, setOpened] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const isBusy = isDeleting || isReparsing;
   const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
   const currentCategoryText = categoryLabel || '未分类';
@@ -108,13 +109,17 @@ export function BookCardDropdown({
       position="top-end"
       offset={8}
       width="16rem"
+      middlewares={{ flip: { fallbackStrategy: 'bestFit', padding: 8 }, size: { padding: 8 } }}
+      closeOnEscape={false}
       radius="lg"
       shadow="md"
       zIndex={60}
       withinPortal
+      classNames={{ item: 'shelf-settings-item' }}
     >
       <Menu.Target>
         <ActionIcon
+          ref={triggerRef}
           variant="subtle"
           color="gray"
           size="sm"
@@ -131,9 +136,16 @@ export function BookCardDropdown({
       </Menu.Target>
       <Menu.Dropdown
         onClick={(e) => e.stopPropagation()}
-        className="paper-menu max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-0 font-sans"
+        onKeyDownCapture={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpened(false);
+          triggerRef.current?.focus({ preventScroll: true });
+        }}
+        className="paper-menu custom-scrollbar overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl p-0 font-sans"
       >
-        <div className="border-b border-border bg-surface-subtle px-4 py-3">
+        <div className="border-b border-border bg-surface-subtle px-4 py-2.5">
           <div className="flex items-start justify-between gap-2">
             <p
               className="line-clamp-2 min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground"
@@ -162,14 +174,7 @@ export function BookCardDropdown({
               onEditClick();
             }}
             disabled={isBusy}
-            leftSection={
-              <Pencil
-                className="h-4 w-4 text-muted-foreground transition-colors"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-            }
-            className="min-h-11 cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-foreground transition-colors data-[hovered]:bg-secondary data-[hovered]:text-foreground sm:min-h-9 sm:py-1.5"
+            leftSection={<Pencil strokeWidth={1.5} aria-hidden="true" />}
           >
             <span className="shrink-0">编辑信息</span>
           </Menu.Item>
@@ -180,13 +185,7 @@ export function BookCardDropdown({
               onCategoryClick();
             }}
             disabled={isBusy}
-            leftSection={
-              <Tag
-                className="h-4 w-4 text-muted-foreground transition-colors"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-            }
+            leftSection={<Tag strokeWidth={1.5} aria-hidden="true" />}
             rightSection={
               <span
                 className="max-w-[5.75rem] truncate text-xs font-normal text-muted-foreground"
@@ -195,7 +194,6 @@ export function BookCardDropdown({
                 {currentCategoryText}
               </span>
             }
-            className="min-h-11 cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-foreground transition-colors data-[hovered]:bg-secondary data-[hovered]:text-foreground sm:min-h-9 sm:py-1.5"
           >
             <span className="shrink-0">设置分类</span>
           </Menu.Item>
@@ -210,19 +208,14 @@ export function BookCardDropdown({
             leftSection={
               isReparsing ? (
                 <Loader2
-                  className="h-4 w-4 animate-spin text-muted-foreground motion-reduce:animate-none"
+                  className="animate-spin motion-reduce:animate-none"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
               ) : (
-                <RefreshCw
-                  className="h-4 w-4 text-muted-foreground transition-colors"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
+                <RefreshCw strokeWidth={1.5} aria-hidden="true" />
               )
             }
-            className="min-h-11 cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-foreground transition-colors data-[hovered]:bg-secondary data-[hovered]:text-foreground sm:min-h-9 sm:py-1.5"
           >
             <span className="shrink-0">{isReparsing ? '解析中…' : '重新解析元数据'}</span>
           </Menu.Item>
@@ -230,7 +223,6 @@ export function BookCardDropdown({
           <Menu.Divider className="mx-1.5 my-1 border-border/65" />
 
           <Menu.Item
-            color="ink"
             onClick={(e) => {
               e.stopPropagation();
               onDeleteClick();
@@ -240,15 +232,15 @@ export function BookCardDropdown({
             leftSection={
               isDeleting ? (
                 <Loader2
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                  className="animate-spin motion-reduce:animate-none"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
               ) : (
-                <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                <Trash2 strokeWidth={1.5} aria-hidden="true" />
               )
             }
-            className="min-h-11 cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-destructive transition-colors data-[hovered]:bg-destructive/10 dark:data-[hovered]:bg-destructive/18 sm:min-h-9 sm:py-1.5"
+            className="shelf-settings-item-danger"
           >
             {isDeleting ? '删除中…' : '删除图书'}
           </Menu.Item>

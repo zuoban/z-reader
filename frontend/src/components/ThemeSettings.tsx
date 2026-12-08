@@ -323,11 +323,12 @@ function ReaderPreview({
   const fontOption = FONT_FAMILY_OPTIONS[theme.fontFamily];
   const fontStack = fontOption.stack;
   const passageId = useId();
+  const summaryId = useId();
   const [expanded, setExpanded] = useState(false);
 
   return (
     <section
-      className="relative overflow-hidden rounded-xl border px-3 transition-colors duration-200 motion-reduce:transition-none"
+      className="relative overflow-hidden rounded-xl border transition-colors duration-200 motion-reduce:transition-none"
       aria-label="阅读效果预览"
       style={{
         background: preset.bg,
@@ -337,33 +338,36 @@ function ReaderPreview({
         "--reader-preview-accent": preset.link,
       } as CSSProperties}
     >
-      <div className="flex items-center gap-1 pr-1 sm:gap-2">
+      <button
+        type="button"
+        aria-label={expanded ? "收起预览" : "展开预览"}
+        aria-describedby={summaryId}
+        aria-expanded={expanded}
+        aria-controls={passageId}
+        onClick={() => setExpanded((value) => !value)}
+        className="reader-preview-toggle"
+      >
         <span
+          id={summaryId}
           data-preview-summary="true"
-          className="min-w-0 flex-1 py-1 text-xs leading-4 tabular-nums"
-          style={{ color: withOpacity(preset.fg, 0.8) }}
+          className="min-w-0 flex-1 py-1 font-normal leading-4 tabular-nums"
         >
           {presetLabel} · {fontOption.label} · {theme.fontSize}px / {theme.lineHeight.toFixed(2)}
         </span>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={passageId}
-          onClick={() => setExpanded((value) => !value)}
-          className="reader-preview-toggle shrink-0"
-        >
+        <span className="flex shrink-0 items-center gap-1">
           {expanded ? "收起预览" : "展开预览"}
           {expanded ? (
-            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            <ChevronUp className="size-3.5" aria-hidden="true" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            <ChevronDown className="size-3.5" aria-hidden="true" />
           )}
-        </button>
-      </div>
+        </span>
+      </button>
       <p
         id={passageId}
         hidden={!expanded}
-        className="pb-3 [overflow-wrap:anywhere]"
+        tabIndex={expanded ? 0 : undefined}
+        className="reader-preview-passage"
         style={{
           fontFamily: fontStack,
           fontSize: `${theme.fontSize}px`,
@@ -454,6 +458,7 @@ export function ThemeSettings({
           </span>
         ) : null
       }
+      headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
       headerActions={
         <ActionIcon
           type="button"
@@ -476,6 +481,7 @@ export function ThemeSettings({
       closeLabel="关闭阅读偏好"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
+      widthClassName="sm:w-[480px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
     >
       <Tabs
         defaultValue="appearance"
@@ -483,7 +489,7 @@ export function ThemeSettings({
           if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0;
         }}
         keepMounted={false}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="flex h-[26rem] min-h-0 flex-col overflow-hidden"
         styles={{ list: { "--tabs-list-border-width": "0px" } }}
       >
             <Tabs.List
@@ -521,7 +527,7 @@ export function ThemeSettings({
               <Tabs.Panel
                 value="appearance"
                 aria-labelledby={appearancePanelLabelId}
-                className="space-y-4 pb-4"
+                className="space-y-4"
               >
                 <span id={appearancePanelLabelId} className="sr-only">常用设置</span>
                 <section className="space-y-2">
@@ -575,12 +581,10 @@ export function ThemeSettings({
                 </section>
               </Tabs.Panel>
 
-              <ReaderPreview theme={theme} />
-
               <Tabs.Panel
                 value="layout"
                 aria-labelledby={layoutPanelLabelId}
-                className="space-y-5 pt-4"
+                className="space-y-5"
               >
                 <span id={layoutPanelLabelId} className="sr-only">排版设置</span>
                 <PresetGridSection
@@ -658,7 +662,7 @@ export function ThemeSettings({
               <Tabs.Panel
                 value="advanced"
                 aria-labelledby={advancedPanelLabelId}
-                className="space-y-5 pt-4"
+                className="space-y-5"
               >
                 <span id={advancedPanelLabelId} className="sr-only">高级排版设置</span>
                 <PresetGridSection
@@ -752,7 +756,10 @@ export function ThemeSettings({
                 </div>
               </Tabs.Panel>
             </div>
-          </Tabs>
+            <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-2.5">
+              <ReaderPreview theme={theme} />
+            </div>
+      </Tabs>
     </ReaderSheet>
   );
 }

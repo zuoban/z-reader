@@ -260,7 +260,7 @@ export const BookCard = memo(function BookCard({
         void handleReparse();
       }}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
-      triggerClassName={isListLayout ? 'size-10 sm:size-8' : 'size-11 sm:size-11'}
+      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-11'}
     />
   );
 

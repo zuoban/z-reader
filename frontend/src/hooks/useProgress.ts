@@ -215,8 +215,12 @@ export function useProgress({
     if (pendingSaveRef.current === data) pendingSaveRef.current = null;
   }, [bookId, generation, offlineQueueKey]);
 
-  const syncOfflineProgressQueue = useCallback(async (canSync: () => boolean) => {
-    const queue = readOfflineQueue(offlineQueueKey);
+  const syncOfflineProgressQueue = useCallback(async (
+    canSync: () => boolean,
+    onlyBookId?: string,
+  ) => {
+    const queued = readOfflineQueue(offlineQueueKey);
+    const queue = onlyBookId === undefined ? queued : queued.filter(id => id === onlyBookId);
     let retry = false;
     for (const id of queue) {
       if (!canSync()) break;
@@ -368,10 +372,21 @@ export function useProgress({
     } finally {
       activeSaveRef.current = null;
       syncingBooks.delete(key);
-      if (replayAfterSave) queueSyncRef.current?.flush();
+      if (replayAfterSave) {
+        const queueSync = queueSyncRef.current;
+        if (queueSync) {
+          queueSync.flush();
+        } else {
+          // Returning to the shelf unmounts the reader before this request settles.
+          void syncOfflineProgressQueue(
+            () => !isBrowserOffline() && getAccessGeneration() === generation,
+            bookId,
+          );
+        }
+      }
     }
   }, [applyLoadedProgress, bookId, generation, hasMeaningfulChange, offlineQueueKey,
-    persistOfflineProgress, remoteSyncEnabled]);
+    persistOfflineProgress, remoteSyncEnabled, syncOfflineProgressQueue]);
 
   // 防抖保存 - 避免快速翻页时频繁请求
   const debouncedSave = useCallback((data: PendingProgress) => {
@@ -572,36 +587,39 @@ export function useProgress({
     };
   }, [autoSaveInterval, debouncedSave]);
 
+  const flushPending = useCallback((force = false) => {
+    if (getAccessGeneration() !== generation) return;
+    const pending = pendingSaveRef.current;
+    if (pending?.bookId !== bookId) return;
+    const active = activeSaveRef.current;
+    if (active) {
+      if (pending.cfi === active.data.cfi && pending.percentage === active.data.percentage) {
+        pendingSaveRef.current = active.data;
+      } else {
+        persistOfflineProgress(pending, active.version);
+      }
+      return;
+    }
+    const lastSaved = lastSavedRef.current;
+    if (force || !lastSaved || pending.cfi !== lastSaved.cfi ||
+      pending.percentage !== lastSaved.percentage) {
+      void saveProgress(pending, true);
+    }
+  }, [bookId, generation, persistOfflineProgress, saveProgress]);
+
   useEffect(() => {
-    const flushPending = () => {
-      if (getAccessGeneration() !== generation) return;
-      const pending = pendingSaveRef.current;
-      if (pending?.bookId !== bookId) return;
-      const active = activeSaveRef.current;
-      if (active) {
-        if (pending.cfi === active.data.cfi && pending.percentage === active.data.percentage) {
-          pendingSaveRef.current = active.data;
-        } else {
-          persistOfflineProgress(pending, active.version);
-        }
-        return;
-      }
-      const lastSaved = lastSavedRef.current;
-      if (!lastSaved || pending.cfi !== lastSaved.cfi || pending.percentage !== lastSaved.percentage) {
-        void saveProgress(pending, true);
-      }
-    };
+    const handlePageHide = () => flushPending();
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flushPending();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', flushPending);
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', flushPending);
+      window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [bookId, generation, persistOfflineProgress, saveProgress]);
+  }, [flushPending]);
 
   function updateProgress(cfi: string, percentage: number) {
     if (getAccessGeneration() !== generation) return;
@@ -625,9 +643,7 @@ export function useProgress({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    if (pendingSaveRef.current) {
-      saveProgress(pendingSaveRef.current, true);
-    }
+    flushPending(true);
   }
 
   return { progress, isLoading, updateProgress, saveNow };

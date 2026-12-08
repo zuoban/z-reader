@@ -37,6 +37,7 @@ const createShelfDataState = () => ({
   isLoadingBooks: false,
   isLoadingMoreBooks: false,
   hasMoreBooks: false,
+  canAutoLoadMore: false,
   loadError: null as string | null,
   selectedCategoryId: null as string | null,
   setSelectedCategoryId: vi.fn(),

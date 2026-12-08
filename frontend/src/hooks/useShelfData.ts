@@ -38,6 +38,7 @@ export function useShelfData(isAuthenticated: boolean) {
   const [isLoadingBooks, setIsLoadingBooks] = useState(true);
   const [isLoadingMoreBooks, setIsLoadingMoreBooks] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
+  const [failedCursor, setFailedCursor] = useState<string | undefined>();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -113,6 +114,7 @@ export function useShelfData(isAuthenticated: boolean) {
     loadingMoreRef.current = false;
     setIsLoadingMoreBooks(false);
     setNextCursor(undefined);
+    setFailedCursor(undefined);
     setIsLoadingBooks(true);
     setLoadError(null);
     setProgressByBookId({});
@@ -180,9 +182,11 @@ export function useShelfData(isAuthenticated: boolean) {
         return Array.from(byID.values());
       });
       setNextCursor(page.next_cursor);
+      setFailedCursor(undefined);
       hydrateBooksProgress(page.books, controller.signal, isCurrent);
     } catch (err) {
       if (!controller.signal.aborted && loadGeneration === loadGenerationRef.current) {
+        setFailedCursor(cursor);
         toast.error(err instanceof Error ? err.message : '加载更多图书失败');
       }
     } finally {
@@ -200,6 +204,7 @@ export function useShelfData(isAuthenticated: boolean) {
       loadingMoreRef.current = false;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private data on logout.
       setNextCursor(undefined);
+      setFailedCursor(undefined);
       setLibrarySummary(null);
       setBooks([]);
       setProgressByBookId({});
@@ -579,6 +584,7 @@ export function useShelfData(isAuthenticated: boolean) {
     isLoadingBooks,
     isLoadingMoreBooks,
     hasMoreBooks: Boolean(nextCursor),
+    canAutoLoadMore: Boolean(nextCursor && nextCursor !== failedCursor),
     loadError,
     selectedCategoryId,
     setSelectedCategoryId,

@@ -124,6 +124,7 @@ export default function ShelfPage() {
     isLoadingBooks,
     isLoadingMoreBooks,
     hasMoreBooks,
+    canAutoLoadMore,
     loadError,
     selectedCategoryId,
     setSelectedCategoryId,
@@ -215,10 +216,6 @@ export default function ShelfPage() {
     isUploading,
     onUploadFiles: uploadFiles,
   });
-
-  const handleEndReached = useCallback(() => {
-    void loadMoreBooks();
-  }, [loadMoreBooks]);
 
   const getBookItemKey = useCallback(
     (book: (typeof filteredBooks)[number]) => book.id,
@@ -437,11 +434,11 @@ export default function ShelfPage() {
               isFiltered={isFiltered}
               isLoadingBooks={isLoadingBooks}
               hasMoreBooks={hasMoreBooks}
+              canAutoLoadMore={canAutoLoadMore}
               isLoadingMoreBooks={isLoadingMoreBooks}
               viewMode={viewMode}
               onClearFilters={() => changeSelectedCategory(null)}
               onLoadMore={loadMoreBooks}
-              onEndReached={handleEndReached}
               getBookItemKey={getBookItemKey}
               renderBookCard={renderBookCard}
             />

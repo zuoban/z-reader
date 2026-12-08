@@ -37,6 +37,7 @@ func isValidPDFDim(v float64) bool {
 
 type pdfRuntime struct {
 	mu          sync.Mutex
+	active      sync.WaitGroup
 	pool        pdfium.Pool
 	closed      bool
 	searchSlots chan struct{}
@@ -46,30 +47,31 @@ func newPDFRuntime() *pdfRuntime {
 	return &pdfRuntime{searchSlots: make(chan struct{}, pdfPoolSize-1)}
 }
 
-func (p *pdfRuntime) getPool() (pdfium.Pool, error) {
+// borrowPool reserves the pool until release, even if the request has returned.
+func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, fmt.Errorf("pdf renderer is closed")
+		return nil, nil, fmt.Errorf("pdf renderer is closed")
 	}
-	if p.pool != nil {
-		return p.pool, nil
+	if p.pool == nil {
+		pool, err := webassembly.Init(webassembly.Config{
+			Context:      context.Background(),
+			MinIdle:      0,
+			MaxIdle:      2,
+			MaxTotal:     pdfPoolSize,
+			ReuseWorkers: true,
+			FSConfig:     wazero.NewFSConfig(),
+			Stdout:       io.Discard,
+			Stderr:       io.Discard,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
+		}
+		p.pool = pool
 	}
-	pool, err := webassembly.Init(webassembly.Config{
-		Context:      context.Background(),
-		MinIdle:      0,
-		MaxIdle:      2,
-		MaxTotal:     pdfPoolSize,
-		ReuseWorkers: true,
-		FSConfig:     wazero.NewFSConfig(),
-		Stdout:       io.Discard,
-		Stderr:       io.Discard,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
-	}
-	p.pool = pool
-	return pool, nil
+	p.active.Add(1)
+	return p.pool, p.active.Done, nil
 }
 
 func (p *pdfRuntime) Close() error {
@@ -78,6 +80,7 @@ func (p *pdfRuntime) Close() error {
 	p.pool = nil
 	p.closed = true
 	p.mu.Unlock()
+	p.active.Wait()
 	if pool != nil {
 		return pool.Close()
 	}
@@ -93,8 +96,12 @@ func (p *pdfRuntime) withDocument(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	pool, err := p.getPool()
+	pool, release, err := p.borrowPool()
 	if err != nil {
+		return err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	acquireCtx, cancel := context.WithTimeout(ctx, pdfInstanceTimeout)
@@ -124,7 +131,14 @@ func (p *pdfRuntime) withDocument(
 			Document: doc.Document,
 		})
 	}()
-	return fn(instance, doc)
+	// PDFium's synchronous operations cannot be interrupted in place.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := fn(instance, doc); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (p *pdfRuntime) withSearchDocument(
@@ -263,13 +277,14 @@ func convertPDFBookmarks(items []responses.GetBookmarksBookmark, numPages int) [
 }
 
 func (p *pdfRuntime) renderPageImage(
+	ctx context.Context,
 	r io.ReaderAt,
 	size int64,
 	pageIndex int,
 	targetWidth int,
 ) ([]byte, error) {
 	var encoded []byte
-	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
 			Document: doc.Document,
 		})
@@ -278,6 +293,9 @@ func (p *pdfRuntime) renderPageImage(
 		}
 		if pageIndex < 0 || pageIndex >= countRes.PageCount {
 			return ErrPageNotFound
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
 		sz, err := instance.GetPageSize(&requests.GetPageSize{
@@ -306,6 +324,9 @@ func (p *pdfRuntime) renderPageImage(
 		wPx = max(1, wPx)
 		hPx = max(1, hPx)
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rendered, err := instance.RenderPageInPixels(&requests.RenderPageInPixels{
 			Document: &doc.Document,
 			Page: requests.Page{
@@ -322,6 +343,9 @@ func (p *pdfRuntime) renderPageImage(
 			return fmt.Errorf("render pdf page %d: %w", pageIndex, err)
 		}
 		defer rendered.Cleanup()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 
 		img := rendered.Result.RenderedImage
 		if img == nil {
@@ -345,14 +369,15 @@ func (p *pdfRuntime) renderPageImage(
 }
 
 func (p *pdfRuntime) extractPageText(
+	ctx context.Context,
 	r io.ReaderAt,
 	size int64,
 	pageIndex int,
 ) (*RenderedPDFPageText, error) {
 	var result *RenderedPDFPageText
-	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		var extractErr error
-		result, extractErr = extractPageTextFromDoc(instance, doc, pageIndex)
+		result, extractErr = extractPageTextFromDoc(ctx, instance, doc, pageIndex)
 		return extractErr
 	})
 	if err != nil {
@@ -362,6 +387,7 @@ func (p *pdfRuntime) extractPageText(
 }
 
 func extractPageTextFromDoc(
+	ctx context.Context,
 	instance pdfium.Pdfium,
 	doc *responses.OpenDocument,
 	pageIndex int,
@@ -374,6 +400,9 @@ func extractPageTextFromDoc(
 	}
 	if pageIndex < 0 || pageIndex >= countRes.PageCount {
 		return nil, ErrPageNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	sz, err := instance.GetPageSize(&requests.GetPageSize{
@@ -389,6 +418,9 @@ func extractPageTextFromDoc(
 		pageW, pageH = sz.Width, sz.Height
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	structured, err := instance.GetPageTextStructured(&requests.GetPageTextStructured{
 		Page: requests.Page{
 			ByIndex: &requests.PageByIndex{
@@ -402,8 +434,14 @@ func extractPageTextFromDoc(
 		return nil, fmt.Errorf("extract pdf page %d text: %w", pageIndex, err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	spans := make([]PDFTextSpan, 0, len(structured.Rects))
 	for _, rect := range structured.Rects {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if rect == nil || strings.TrimSpace(rect.Text) == "" {
 			continue
 		}

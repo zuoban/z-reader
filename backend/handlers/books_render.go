@@ -50,7 +50,7 @@ func renderEntityETag(book *models.Book, info os.FileInfo, suffix string) string
 	return fmt.Sprintf(`"%s:%s"`, base, suffix)
 }
 
-func checkIfNoneMatch(c *gin.Context, etag string) bool {
+func matchesIfNoneMatch(c *gin.Context, etag string) bool {
 	if etag == "" || c.Request == nil {
 		return false
 	}
@@ -58,14 +58,25 @@ func checkIfNoneMatch(c *gin.Context, etag string) bool {
 		for part := range strings.SplitSeq(raw, ",") {
 			candidate := strings.TrimSpace(part)
 			if candidate == "*" || candidate == etag || candidate == "W/"+etag {
-				c.Header("ETag", etag)
-				c.Status(http.StatusNotModified)
-				c.Writer.WriteHeaderNow()
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func writeRenderNotModified(c *gin.Context, etag string) {
+	c.Header("ETag", etag)
+	c.Status(http.StatusNotModified)
+	c.Writer.WriteHeaderNow()
+}
+
+func checkIfNoneMatch(c *gin.Context, etag string) bool {
+	if !matchesIfNoneMatch(c, etag) {
+		return false
+	}
+	writeRenderNotModified(c, etag)
+	return true
 }
 
 func respondRenderError(c *gin.Context, err error, fallbackMsg string) {
@@ -179,7 +190,28 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 	c.Data(http.StatusOK, res.ContentType, res.Data)
 }
 
+func (h *BooksHandler) openPDFPageSource(c *gin.Context) (*models.Book, bookrender.PDFPageSource, bool) {
+	book, file, info, ok := h.openBookForRender(c)
+	if !ok {
+		return nil, bookrender.PDFPageSource{}, false
+	}
+	_ = file.Close()
+
+	uploadDir, filename := h.cfg.UploadDir, book.Filename
+	return book, bookrender.PDFPageSource{
+		Info: info,
+		Open: func() (*os.File, error) {
+			file, _, err := openUploadFile(uploadDir, filename)
+			return file, err
+		},
+	}, true
+}
+
 func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		return
+	}
 	pageIdx, err := strconv.Atoi(c.Param("page"))
 	if err != nil || pageIdx < 0 {
 		response.BadRequest(c, "页码无效")
@@ -195,63 +227,73 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		requestedWidth = parsed
 	}
 
-	book, file, info, ok := h.openBookForRender(c)
-	if !ok {
+	book, source, ok := h.openPDFPageSource(c)
+	if !ok || ctx.Err() != nil {
 		return
 	}
-	defer file.Close()
 
-	h.setBookCache(c, bookCoverCacheMaxAge)
 	c.Header("X-Content-Type-Options", "nosniff")
-	expectedETag := bookrender.PDFImageETag(book, info, pageIdx, requestedWidth)
-	if checkIfNoneMatch(c, expectedETag) {
+	expectedETag := bookrender.PDFImageETag(book, source.Info, pageIdx, requestedWidth)
+	if matchesIfNoneMatch(c, expectedETag) {
+		if ctx.Err() != nil {
+			return
+		}
+		h.setBookCache(c, bookCoverCacheMaxAge)
+		writeRenderNotModified(c, expectedETag)
 		return
 	}
 
-	imgBytes, etag, err := h.renderEngine.GetPDFPageImage(book, file, pageIdx, requestedWidth)
+	imgBytes, etag, err := h.renderEngine.GetPDFPageImage(ctx, book, source, pageIdx, requestedWidth)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		respondRenderError(c, err, "渲染 PDF 页面失败")
 		return
 	}
 
-	if etag != "" {
-		c.Header("ETag", etag)
-	} else {
-		c.Header("ETag", expectedETag)
-	}
+	h.setBookCache(c, bookCoverCacheMaxAge)
+	c.Header("ETag", etag)
 	c.Data(http.StatusOK, "image/png", imgBytes)
 }
 
 func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		return
+	}
 	pageIdx, err := strconv.Atoi(c.Param("page"))
 	if err != nil || pageIdx < 0 {
 		response.BadRequest(c, "页码无效")
 		return
 	}
 
-	book, file, info, ok := h.openBookForRender(c)
-	if !ok {
-		return
-	}
-	defer file.Close()
-
-	h.setBookCache(c, bookFileCacheMaxAge)
-	expectedETag := bookrender.PDFTextETag(book, info, pageIdx)
-	if checkIfNoneMatch(c, expectedETag) {
+	book, source, ok := h.openPDFPageSource(c)
+	if !ok || ctx.Err() != nil {
 		return
 	}
 
-	textLayer, etag, err := h.renderEngine.GetPDFPageText(book, file, pageIdx)
+	expectedETag := bookrender.PDFTextETag(book, source.Info, pageIdx)
+	if matchesIfNoneMatch(c, expectedETag) {
+		if ctx.Err() != nil {
+			return
+		}
+		h.setBookCache(c, bookFileCacheMaxAge)
+		writeRenderNotModified(c, expectedETag)
+		return
+	}
+
+	textLayer, etag, err := h.renderEngine.GetPDFPageText(ctx, book, source, pageIdx)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		respondRenderError(c, err, "提取 PDF 文本层失败")
 		return
 	}
 
-	if etag != "" {
-		c.Header("ETag", etag)
-	} else {
-		c.Header("ETag", expectedETag)
-	}
+	h.setBookCache(c, bookFileCacheMaxAge)
+	c.Header("ETag", etag)
 	c.JSON(http.StatusOK, textLayer)
 }
 

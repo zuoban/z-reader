@@ -18,11 +18,11 @@ export interface ShelfBookGridProps {
   isFiltered: boolean;
   isLoadingBooks: boolean;
   hasMoreBooks: boolean;
+  canAutoLoadMore: boolean;
   isLoadingMoreBooks: boolean;
   viewMode?: 'grid' | 'list';
   onClearFilters: () => void;
   onLoadMore: () => void | Promise<void>;
-  onEndReached: () => void;
   getBookItemKey: (book: Book) => string;
   renderBookCard: (book: Book, index: number) => ReactNode;
 }
@@ -36,11 +36,11 @@ export function ShelfBookGrid({
   isFiltered,
   isLoadingBooks,
   hasMoreBooks,
+  canAutoLoadMore,
   isLoadingMoreBooks,
   viewMode = 'grid',
   onClearFilters,
   onLoadMore,
-  onEndReached,
   getBookItemKey,
   renderBookCard,
 }: ShelfBookGridProps) {
@@ -49,9 +49,9 @@ export function ShelfBookGrid({
       items={filteredBooks}
       layout={viewMode}
       resetKey={`category:${selectedCategoryId ?? ''}`}
-      canLoadMore={hasMoreBooks}
+      canLoadMore={canAutoLoadMore}
       isLoadingMore={isLoadingMoreBooks}
-      onEndReached={onEndReached}
+      onEndReached={onLoadMore}
       getItemKey={getBookItemKey}
       renderItem={renderBookCard}
     />

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -369,6 +370,24 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 	if rec.Code != http.StatusNotModified {
 		t.Fatalf("expected 304 for pdf text, got %d", rec.Code)
 	}
+
+	t.Run("canceled PDF requests do not respond", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		for _, suffix := range []string{"image?w=1200", "text"} {
+			for _, ifNoneMatch := range []string{"", "*"} {
+				req := httptest.NewRequest(http.MethodGet, "/api/books/p1/pages/0/"+suffix, nil).WithContext(ctx)
+				req.Header.Set("If-None-Match", ifNoneMatch)
+				rec := httptest.NewRecorder()
+				r.ServeHTTP(rec, req)
+				if rec.Code == http.StatusNotModified || rec.Body.Len() != 0 ||
+					rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "" {
+					t.Errorf("canceled %s (If-None-Match=%q): status=%d headers=%v body=%q",
+						suffix, ifNoneMatch, rec.Code, rec.Header(), rec.Body.String())
+				}
+			}
+		}
+	})
 
 	// 6. Deleting book purges its render cache directory.
 	rec = httptest.NewRecorder()

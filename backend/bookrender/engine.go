@@ -267,75 +267,142 @@ func (e *Engine) validateResourcePackage(archive epubArchive) error {
 	return nil
 }
 
-func (e *Engine) GetPDFPageImage(book *models.Book, file *os.File, pageIndex, requestedWidth int) ([]byte, string, error) {
+// PDFPageSource identifies the PDF version observed by a request. Open must be
+// safe to call after that request returns and must give the shared work its own file.
+type PDFPageSource struct {
+	Info os.FileInfo
+	Open func() (*os.File, error)
+}
+
+func (s PDFPageSource) openVerified(ctx context.Context) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := s.Open()
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && (!os.SameFile(s.Info, info) || s.Info.Size() != info.Size() ||
+		!s.Info.ModTime().Equal(info.ModTime())) {
+		err = fmt.Errorf("PDF source changed before rendering")
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func (e *Engine) GetPDFPageImage(
+	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex, requestedWidth int,
+) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if strings.ToLower(strings.TrimSpace(book.Format)) != "pdf" {
 		return nil, "", ErrUnsupportedFormat
 	}
 	if pageIndex < 0 {
 		return nil, "", ErrPageNotFound
 	}
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
-	if err != nil {
-		return nil, "", err
-	}
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	w := quantizePDFWidth(requestedWidth)
 	cacheFile := fmt.Sprintf("pdf-p%d-w%d.png", pageIndex, w)
 	etag := pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, w)
 
-	if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
-		return data, etag, nil
+	cached, ok := e.cache.ReadBytes(cacheKey, cacheFile)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if ok {
+		return cached, etag, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:img:%d:%d", cacheKey, pageIndex, w)
-	data, err := e.pdfImgSF.Do(sfKey, func() ([]byte, error) {
+	data, _, _, err := e.pdfImgSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) ([]byte, error) {
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
 			return data, nil
 		}
-		imgBytes, err := e.pdf.renderPageImage(file, size, pageIndex, w)
+		file, err := source.openVerified(workCtx)
 		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		imgBytes, err := e.pdf.renderPageImage(workCtx, file, source.Info.Size(), pageIndex, w)
+		if err != nil {
+			return nil, err
+		}
+		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, imgBytes)
 		return imgBytes, nil
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	return data, etag, nil
 }
 
-func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int) (*RenderedPDFPageText, string, error) {
+func (e *Engine) GetPDFPageText(
+	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex int,
+) (*RenderedPDFPageText, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if strings.ToLower(strings.TrimSpace(book.Format)) != "pdf" {
 		return nil, "", ErrUnsupportedFormat
 	}
 	if pageIndex < 0 {
 		return nil, "", ErrPageNotFound
 	}
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
-	if err != nil {
-		return nil, "", err
-	}
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
 	etag := pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
 
 	var cached RenderedPDFPageText
-	if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+	ok := e.cache.ReadJSON(cacheKey, cacheFile, &cached)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if ok {
 		return &cached, etag, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:text:%d", cacheKey, pageIndex)
-	textLayer, err := e.pdfTextSF.Do(sfKey, func() (*RenderedPDFPageText, error) {
+	textLayer, _, _, err := e.pdfTextSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) (*RenderedPDFPageText, error) {
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		var rechecked RenderedPDFPageText
 		if e.cache.ReadJSON(cacheKey, cacheFile, &rechecked) {
 			return &rechecked, nil
 		}
-		extracted, err := e.pdf.extractPageText(file, size, pageIndex)
+		file, err := source.openVerified(workCtx)
 		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		extracted, err := e.pdf.extractPageText(workCtx, file, source.Info.Size(), pageIndex)
+		if err != nil {
+			return nil, err
+		}
+		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
 		return extracted, nil
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -398,7 +465,10 @@ func (e *Engine) loadPDFSearchBatch(
 				return err
 			}
 			if page.cacheMiss {
-				text, err := extractPageTextFromDoc(instance, doc, start+offset)
+				text, err := extractPageTextFromDoc(ctx, instance, doc, start+offset)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				pages[offset].extracted = text
 				pages[offset].skipped = err != nil
 			}

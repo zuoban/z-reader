@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { deferred } from '@/test/deferred';
 import { useShelfData } from '@/hooks/useShelfData';
 import { api } from '@/lib/api';
-import type { Book } from '@/lib/api';
+import type { Book, BookLibrarySummary } from '@/lib/api';
 
 // Mock the API
 vi.mock('@/lib/api', () => ({
@@ -159,22 +159,29 @@ describe('useShelfData', () => {
       { book_id: deletedPending.id, user_id: 'user-1', cfi: 'cfi-1', percentage: 15, updated_at: '' },
       { book_id: readyBook.id, user_id: 'user-1', cfi: 'cfi-2', percentage: 60, updated_at: '' },
     ]);
-    vi.mocked(api.getBookLibrarySummary)
-      .mockResolvedValueOnce({ total: 2, uncategorized: 2, categories: {} })
-      .mockResolvedValueOnce({ total: 1, uncategorized: 1, categories: {} });
+    const refreshedSummary = deferred<BookLibrarySummary>();
+    const getSummary = vi.mocked(api.getBookLibrarySummary)
+      .mockResolvedValueOnce({ total: 20, uncategorized: 20, categories: {} })
+      .mockReturnValueOnce(refreshedSummary.promise);
     const getStatus = vi.mocked(api.getBooksStatus).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
     await waitFor(() => expect(result.current.books).toHaveLength(2));
-    expect(result.current.bookCounts.all).toBe(2);
+    expect(result.current.bookCounts.all).toBe(20);
     expect(result.current.progressByBookId[deletedPending.id]).toBe(15);
+    expect(getSummary).toHaveBeenCalledTimes(1);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
     expect(getStatus).toHaveBeenCalledExactlyOnceWith([deletedPending.id], expect.any(AbortSignal));
+    expect(getStatus.mock.lastCall?.[1]?.aborted).toBe(true);
     expect(result.current.books).toEqual([readyBook]);
     expect(result.current.filteredBooks).toEqual([readyBook]);
     expect(result.current.progressByBookId).toEqual({ [readyBook.id]: 60 });
-    await waitFor(() => expect(result.current.bookCounts.all).toBe(1));
+    expect(getSummary).toHaveBeenCalledTimes(2);
+    expect(api.listBooksPage).toHaveBeenCalledTimes(1);
+
+    await act(async () => refreshedSummary.resolve({ total: 19, uncategorized: 19, categories: {} }));
+    expect(result.current.bookCounts.all).toBe(19);
 
     // Polling must stop cleanly once the remotely deleted pending book is removed.
     await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
@@ -231,27 +238,30 @@ describe('useShelfData', () => {
     expect(getStatus).toHaveBeenCalledTimes(2);
   });
 
-  it('shows the first page while progress and summary are still pending', async () => {
-    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
-    let resolveProgress!: (value: Awaited<ReturnType<typeof api.listProgress>>) => void;
-    let resolveSummary!: (value: Awaited<ReturnType<typeof api.getBookLibrarySummary>>) => void;
-    vi.mocked(api.listProgress).mockReturnValue(new Promise((resolve) => {
-      resolveProgress = resolve;
-    }));
-    vi.mocked(api.getBookLibrarySummary).mockReturnValue(new Promise((resolve) => {
-      resolveSummary = resolve;
-    }));
+  it('starts summary alongside the first page without blocking on summary or progress', async () => {
+    const page = deferred<Awaited<ReturnType<typeof api.listBooksPage>>>();
+    const progress = deferred<Awaited<ReturnType<typeof api.listProgress>>>();
+    const summary = deferred<BookLibrarySummary>();
+    const getPage = vi.mocked(api.listBooksPage).mockReturnValue(page.promise);
+    const getSummary = vi.mocked(api.getBookLibrarySummary).mockReturnValue(summary.promise);
+    vi.mocked(api.listProgress).mockReturnValue(progress.promise);
 
     const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.books).toHaveLength(1));
+    await waitFor(() => expect(getPage).toHaveBeenCalledTimes(1));
+    expect(getSummary).toHaveBeenCalledExactlyOnceWith(getPage.mock.calls[0][3]?.signal);
+    expect(api.listProgress).not.toHaveBeenCalled();
+
+    await act(async () => page.resolve({ books: [mockBook()] }));
+    expect(result.current.books).toHaveLength(1);
     expect(result.current.isLoadingBooks).toBe(false);
     expect(result.current.progressByBookId).toEqual({});
+    expect(result.current.bookCounts.all).toBe(1);
 
     await act(async () => {
-      resolveProgress([{
+      progress.resolve([{
         book_id: 'book-1', user_id: 'user-1', cfi: 'cfi', percentage: 42, updated_at: '',
       }]);
-      resolveSummary({ total: 90, uncategorized: 0, categories: { 科幻: 90 } });
+      summary.resolve({ total: 90, uncategorized: 0, categories: { 科幻: 90 } });
     });
     expect(result.current.progressByBookId['book-1']).toBe(42);
     expect(result.current.bookCounts.all).toBe(90);
@@ -1070,20 +1080,76 @@ describe('useShelfData', () => {
     expect(result.current.selectedCategoryId).toBe('A');
   });
 
-  it('does not overwrite refreshed counts with a late pre-delete summary', async () => {
-    let resolveSummary!: (value: Awaited<ReturnType<typeof api.getBookLibrarySummary>>) => void;
+  it('requests a fresh summary after deletion without waiting for the pre-delete summary', async () => {
+    const oldSummary = deferred<BookLibrarySummary>();
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.deleteBook).mockResolvedValue(undefined);
-    vi.mocked(api.getBookLibrarySummary)
-      .mockReturnValueOnce(new Promise(resolve => { resolveSummary = resolve; }))
-      .mockResolvedValue({ total: 0, uncategorized: 0, categories: {} });
+    const getSummary = vi.mocked(api.getBookLibrarySummary)
+      .mockReturnValueOnce(oldSummary.promise)
+      .mockResolvedValueOnce({ total: 19, uncategorized: 19, categories: {} });
     const { result } = renderHook(() => useShelfData(true));
     await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+    expect(getSummary).toHaveBeenCalledTimes(1);
     await act(async () => { await result.current.handleDelete('book-1'); });
-    expect(result.current.bookCounts.all).toBe(0);
-    await act(async () => resolveSummary({ total: 1, uncategorized: 1, categories: {} }));
-    expect(result.current.bookCounts.all).toBe(0);
+    expect(getSummary).toHaveBeenCalledTimes(2);
+    expect(api.listBooksPage).toHaveBeenCalledTimes(1);
+    expect(result.current.bookCounts.all).toBe(19);
+    await act(async () => oldSummary.resolve({ total: 20, uncategorized: 20, categories: {} }));
+    expect(result.current.bookCounts.all).toBe(19);
+  });
+
+  it('keeps the previous summary on page-load failure but falls back on standalone failure', async () => {
+    const book = mockBook({ category: '科幻' });
+    const getSummary = vi.mocked(api.getBookLibrarySummary)
+      .mockResolvedValueOnce({ total: 80, uncategorized: 0, categories: { 科幻: 1, 历史: 79 } });
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(api.updateBooksCategory).mockResolvedValue({ books: [{ ...book, category: '奇幻' }] });
+
+    const { result } = renderHook(() => useShelfData(true));
+    await waitFor(() => expect(result.current.bookCounts.all).toBe(80));
+    act(() => result.current.refreshBooks());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(getSummary).toHaveBeenCalledTimes(2);
+    expect(result.current.bookCounts.all).toBe(80);
+    expect(result.current.categories).toHaveLength(2);
+
+    await act(async () => { await result.current.handleUpdateCategoryMany([book.id], '奇幻'); });
+    expect(getSummary).toHaveBeenCalledTimes(3);
+    expect(api.listBooksPage).toHaveBeenCalledTimes(2);
+    expect(result.current.categories).toEqual(['奇幻']);
+    expect(result.current.bookCounts).toEqual({
+      all: 1, [result.current.uncategorizedFilterId]: 0, 奇幻: 1,
+    });
+    expect(result.current.loadError).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('ignores a stale standalone failure even before the next query starts', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    vi.mocked(api.deleteBook).mockResolvedValue(undefined);
+    const oldSummary = deferred<BookLibrarySummary>();
+    const getSummary = vi.mocked(api.getBookLibrarySummary)
+      .mockResolvedValueOnce({ total: 20, uncategorized: 0, categories: { 科幻: 20 } })
+      .mockReturnValueOnce(oldSummary.promise)
+      .mockResolvedValueOnce({ total: 19, uncategorized: 0, categories: { 科幻: 19 } });
+
+    const { result } = renderHook(() => useShelfData(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.bookCounts.all).toBe(20);
+    await act(async () => { await result.current.handleDelete('book-1'); });
+
+    act(() => result.current.setSelectedCategoryId('科幻'));
+    await act(async () => oldSummary.reject(new Error('stale summary unavailable')));
+    expect(getSummary).toHaveBeenCalledTimes(2);
+    expect(result.current.bookCounts.all).toBe(20);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(getSummary).toHaveBeenCalledTimes(3);
+    expect(result.current.bookCounts.all).toBe(19);
   });
 
   it('handles batch metadata reparse for full success, partial failure, and total failure', async () => {

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"z-reader/backend/internal/mobiparse"
 )
 
 const (
-	palmDBHeaderSize         = 78
-	palmDBRecordEntrySize    = 8
 	mobiPalmDOCHeaderSize    = 16
 	mobiMaxHeaderRecordBytes = 4 * 1024 * 1024
 	mobiMaxCoverBytes        = maxEPUBCoverBytes
@@ -79,7 +79,7 @@ func extractMOBIPreviewFromReaderAt(r io.ReaderAt, fileSize int64) (*epubMetadat
 
 	info, ok := readAndParseMOBIHeaderRecord(r, pdb, 0)
 	if !ok {
-		if fallback := sanitizeExtractedMetadataValue(decodeWindows1252([]byte(pdb.name)), maxBookTitleRunes); fallback != "" {
+		if fallback := sanitizeExtractedMetadataValue(mobiparse.DecodeWindows1252([]byte(pdb.name)), maxBookTitleRunes); fallback != "" {
 			meta.Title = fallback
 		}
 		return meta, nil, ""
@@ -112,7 +112,7 @@ func extractMOBIPreviewFromReaderAt(r io.ReaderAt, fileSize int64) (*epubMetadat
 	case info.fullName != "":
 		meta.Title = info.fullName
 	default:
-		meta.Title = sanitizeExtractedMetadataValue(decodeWindows1252([]byte(pdb.name)), maxBookTitleRunes)
+		meta.Title = sanitizeExtractedMetadataValue(mobiparse.DecodeWindows1252([]byte(pdb.name)), maxBookTitleRunes)
 	}
 	if len(info.authors) > 0 {
 		meta.Author = sanitizeExtractedMetadataValue(strings.Join(info.authors, ", "), maxBookAuthorRunes)
@@ -122,35 +122,19 @@ func extractMOBIPreviewFromReaderAt(r io.ReaderAt, fileSize int64) (*epubMetadat
 }
 
 func readPalmDBHeader(r io.ReaderAt, fileSize int64) (*palmDBHeader, bool) {
-	if r == nil || fileSize < palmDBHeaderSize {
+	if r == nil {
 		return nil, false
 	}
-	header, err := readExactAt(r, 0, palmDBHeaderSize)
+	header, err := mobiparse.ReadPalmDBHeader(r, fileSize)
 	if err != nil {
 		return nil, false
 	}
-	numRecords := int(binary.BigEndian.Uint16(header[76:78]))
-	if numRecords <= 0 {
-		return nil, false
-	}
-	tableBytes := int64(numRecords) * palmDBRecordEntrySize
-	if int64(palmDBHeaderSize)+tableBytes > fileSize {
-		return nil, false
-	}
-	table, err := readExactAt(r, palmDBHeaderSize, int(tableBytes))
+	offsets, err := header.ReadRecordOffsets(r, fileSize)
 	if err != nil {
 		return nil, false
-	}
-	offsets := make([]int64, numRecords)
-	for i := range numRecords {
-		offsets[i] = int64(binary.BigEndian.Uint32(table[i*palmDBRecordEntrySize : i*palmDBRecordEntrySize+4]))
-	}
-	rawName := header[:32]
-	if nul := bytes.IndexByte(rawName, 0); nul >= 0 {
-		rawName = rawName[:nul]
 	}
 	return &palmDBHeader{
-		name:          string(rawName),
+		name:          header.Name,
 		recordOffsets: offsets,
 		fileSize:      fileSize,
 	}, true
@@ -160,7 +144,7 @@ func (h *palmDBHeader) recordRange(index int) (int64, int64, bool) {
 	if h == nil || index < 0 || index >= len(h.recordOffsets) {
 		return 0, 0, false
 	}
-	tableEnd := int64(palmDBHeaderSize) + int64(len(h.recordOffsets))*palmDBRecordEntrySize
+	tableEnd := int64(mobiparse.PalmDBHeaderSize + len(h.recordOffsets)*mobiparse.PalmDBRecordEntrySize)
 	start := h.recordOffsets[index]
 	if start < tableEnd || start >= h.fileSize {
 		return 0, 0, false
@@ -213,7 +197,7 @@ func parseMOBIRecord0(rec0 []byte) (*mobiHeaderInfo, bool) {
 		fullNameLen := uint64(binary.BigEndian.Uint32(rec0[88:92]))
 		if fullNameLen > 0 && fullNameOff <= uint64(len(rec0)) && fullNameLen <= uint64(len(rec0))-fullNameOff {
 			info.fullName = sanitizeExtractedMetadataValue(
-				decodeMOBIText(rec0[fullNameOff:fullNameOff+fullNameLen], encoding),
+				mobiparse.DecodeText(rec0[fullNameOff:fullNameOff+fullNameLen], encoding),
 				maxBookTitleRunes,
 			)
 		}
@@ -238,32 +222,15 @@ func parseMOBIRecord0(rec0 []byte) (*mobiHeaderInfo, bool) {
 }
 
 func parseMOBIEXTH(rec0 []byte, exthStart uint64, encoding uint32, info *mobiHeaderInfo) {
-	if exthStart+12 > uint64(len(rec0)) || string(rec0[exthStart:exthStart+4]) != "EXTH" {
-		return
-	}
-	exthLen := uint64(binary.BigEndian.Uint32(rec0[exthStart+4 : exthStart+8]))
-	recordCount := binary.BigEndian.Uint32(rec0[exthStart+8 : exthStart+12])
-	exthEnd := uint64(len(rec0))
-	if exthLen >= 12 && exthLen <= uint64(len(rec0))-exthStart {
-		exthEnd = exthStart + exthLen
-	}
-
 	seenAuthors := make(map[string]struct{})
-	pos := exthStart + 12
-	for i := uint32(0); i < recordCount && pos+8 <= exthEnd; i++ {
-		recType := binary.BigEndian.Uint32(rec0[pos : pos+4])
-		recLen := uint64(binary.BigEndian.Uint32(rec0[pos+4 : pos+8]))
-		if recLen < 8 || recLen > exthEnd-pos {
-			break
-		}
-		data := rec0[pos+8 : pos+recLen]
+	for recType, data := range mobiparse.EXTHRecords(rec0, exthStart) {
 		switch recType {
 		case exthTypeUpdatedTitle:
-			if title := sanitizeExtractedMetadataValue(decodeMOBIText(data, encoding), maxBookTitleRunes); title != "" && info.title == "" {
+			if title := sanitizeExtractedMetadataValue(mobiparse.DecodeText(data, encoding), maxBookTitleRunes); title != "" && info.title == "" {
 				info.title = title
 			}
 		case exthTypeAuthor:
-			if author := sanitizeExtractedMetadataValue(decodeMOBIText(data, encoding), maxBookAuthorRunes); author != "" {
+			if author := sanitizeExtractedMetadataValue(mobiparse.DecodeText(data, encoding), maxBookAuthorRunes); author != "" {
 				if _, exists := seenAuthors[author]; !exists {
 					seenAuthors[author] = struct{}{}
 					info.authors = append(info.authors, author)
@@ -291,7 +258,6 @@ func parseMOBIEXTH(rec0 []byte, exthStart uint64, encoding uint32, info *mobiHea
 				}
 			}
 		}
-		pos += recLen
 	}
 }
 
@@ -339,18 +305,7 @@ func extractMOBICoverFromPalmDB(r io.ReaderAt, pdb *palmDBHeader, info *mobiHead
 }
 
 func readExactAt(r io.ReaderAt, offset int64, length int) ([]byte, error) {
-	if offset < 0 || length < 0 {
-		return nil, io.ErrUnexpectedEOF
-	}
-	buf := make([]byte, length)
-	n, err := r.ReadAt(buf, offset)
-	if n == length && (err == nil || err == io.EOF) {
-		return buf, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return nil, io.ErrUnexpectedEOF
+	return mobiparse.ReadExactAt(r, offset, length)
 }
 
 func detectSafeCoverImageType(header []byte) string {
@@ -366,49 +321,6 @@ func detectSafeCoverImageType(header []byte) string {
 	default:
 		return ""
 	}
-}
-
-func decodeMOBIText(data []byte, encoding uint32) string {
-	if len(data) == 0 {
-		return ""
-	}
-	switch encoding {
-	case mobiEncodingUTF8:
-		if utf8.Valid(data) {
-			return string(data)
-		}
-		return strings.ToValidUTF8(string(data), "")
-	case mobiEncodingCP1252:
-		return decodeWindows1252(data)
-	default:
-		if utf8.Valid(data) {
-			return string(data)
-		}
-		return decodeWindows1252(data)
-	}
-}
-
-var windows1252Table = [32]rune{
-	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
-}
-
-func decodeWindows1252(data []byte) string {
-	var b strings.Builder
-	b.Grow(len(data))
-	for _, ch := range data {
-		switch {
-		case ch == 0:
-			continue
-		case ch < 0x80 || ch >= 0xA0:
-			b.WriteRune(rune(ch))
-		default:
-			b.WriteRune(windows1252Table[ch-0x80])
-		}
-	}
-	return b.String()
 }
 
 func sanitizeExtractedMetadataValue(raw string, maxRunes int) string {

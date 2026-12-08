@@ -12,14 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
+
+	"z-reader/backend/internal/mobiparse"
 )
 
 const (
 	mobiNoIndex              = 0xFFFFFFFF
-	mobiPalmDBHeaderLen      = 78
 	mobiMaxTextBytes         = 128 * 1024 * 1024
 	mobiMaxRecordPlainBytes  = 4 * 1024 * 1024
 	mobiMaxDictExpandedBytes = 16 * 1024 * 1024
@@ -44,41 +44,21 @@ type pdbReader struct {
 }
 
 func openPDB(r io.ReaderAt, size int64) (*pdbReader, error) {
-	if size < mobiPalmDBHeaderLen {
-		return nil, fmt.Errorf("file too small for PalmDB header")
-	}
-	header, err := readAtExact(r, 0, mobiPalmDBHeaderLen)
+	header, err := mobiparse.ReadPalmDBHeader(r, size)
 	if err != nil {
 		return nil, err
 	}
-	magic := string(header[60:68])
-	if magic != "BOOKMOBI" && magic != "TEXtREAd" {
-		return nil, fmt.Errorf("unsupported PalmDB magic %q", magic)
+	if header.Magic != "BOOKMOBI" && header.Magic != "TEXtREAd" {
+		return nil, fmt.Errorf("unsupported PalmDB magic %q", header.Magic)
 	}
-	numRecords := int(binary.BigEndian.Uint16(header[76:78]))
-	if numRecords <= 0 {
-		return nil, fmt.Errorf("PalmDB has no records")
-	}
-	tableBytes := int64(numRecords) * 8
-	if int64(mobiPalmDBHeaderLen)+tableBytes > size {
-		return nil, fmt.Errorf("PalmDB record table out of bounds")
-	}
-	table, err := readAtExact(r, mobiPalmDBHeaderLen, int(tableBytes))
+	offsets, err := header.ReadRecordOffsets(r, size)
 	if err != nil {
 		return nil, err
-	}
-	offsets := make([]int64, numRecords)
-	for i := range numRecords {
-		offsets[i] = int64(binary.BigEndian.Uint32(table[i*8 : i*8+4]))
-	}
-	rawName := header[:32]
-	if nul := bytes.IndexByte(rawName, 0); nul >= 0 {
-		rawName = rawName[:nul]
 	}
 	return &pdbReader{
 		r:        r,
 		fileSize: size,
-		name:     string(rawName),
+		name:     header.Name,
 		offsets:  offsets,
 	}, nil
 }
@@ -102,19 +82,7 @@ func (p *pdbReader) loadRecord(index int) ([]byte, error) {
 	if length == 0 {
 		return []byte{}, nil
 	}
-	return readAtExact(p.r, start, int(length))
-}
-
-func readAtExact(r io.ReaderAt, offset int64, length int) ([]byte, error) {
-	buf := make([]byte, length)
-	n, err := r.ReadAt(buf, offset)
-	if n == length && (err == nil || err == io.EOF) {
-		return buf, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return nil, io.ErrUnexpectedEOF
+	return mobiparse.ReadExactAt(p.r, start, int(length))
 }
 
 type mobiHeaders struct {
@@ -179,7 +147,7 @@ func parseMOBIHeaders(rec []byte) (*mobiHeaders, error) {
 		off := uint64(binary.BigEndian.Uint32(rec[84:88]))
 		ln := uint64(binary.BigEndian.Uint32(rec[88:92]))
 		if ln > 0 && off <= uint64(len(rec)) && ln <= uint64(len(rec))-off {
-			h.fullName = decodeMOBIString(rec[off:off+ln], h.encoding)
+			h.fullName = mobiparse.DecodeText(rec[off:off+ln], h.encoding)
 		}
 	}
 	if len(rec) >= 112 && h.headerLen >= 96 {
@@ -219,26 +187,10 @@ func parseMOBIHeaders(rec []byte) (*mobiHeaders, error) {
 }
 
 func parseMOBIEXTHInto(rec []byte, start uint64, h *mobiHeaders) {
-	if start+12 > uint64(len(rec)) || string(rec[start:start+4]) != "EXTH" {
-		return
-	}
-	exthLen := uint64(binary.BigEndian.Uint32(rec[start+4 : start+8]))
-	count := binary.BigEndian.Uint32(rec[start+8 : start+12])
-	end := uint64(len(rec))
-	if exthLen >= 12 && exthLen <= uint64(len(rec))-start {
-		end = start + exthLen
-	}
-	pos := start + 12
-	for i := uint32(0); i < count && pos+8 <= end; i++ {
-		recType := binary.BigEndian.Uint32(rec[pos : pos+4])
-		recLen := uint64(binary.BigEndian.Uint32(rec[pos+4 : pos+8]))
-		if recLen < 8 || recLen > end-pos {
-			break
-		}
-		data := rec[pos+8 : pos+recLen]
+	for recType, data := range mobiparse.EXTHRecords(rec, start) {
 		switch recType {
 		case 100:
-			if a := strings.TrimSpace(html.UnescapeString(decodeMOBIString(data, h.encoding))); a != "" {
+			if a := strings.TrimSpace(html.UnescapeString(mobiparse.DecodeText(data, h.encoding))); a != "" {
 				h.exthAuthors = append(h.exthAuthors, a)
 			}
 		case 121:
@@ -246,19 +198,18 @@ func parseMOBIEXTHInto(rec []byte, start uint64, h *mobiHeaders) {
 				h.kf8Boundary = binary.BigEndian.Uint32(data)
 			}
 		case 503:
-			if t := strings.TrimSpace(html.UnescapeString(decodeMOBIString(data, h.encoding))); t != "" && h.exthTitle == "" {
+			if t := strings.TrimSpace(html.UnescapeString(mobiparse.DecodeText(data, h.encoding))); t != "" && h.exthTitle == "" {
 				h.exthTitle = t
 			}
 		case 524:
-			if l := strings.TrimSpace(decodeMOBIString(data, h.encoding)); l != "" && h.exthLanguage == "" {
+			if l := strings.TrimSpace(mobiparse.DecodeText(data, h.encoding)); l != "" && h.exthLanguage == "" {
 				h.exthLanguage = l
 			}
 		case 527:
-			if d := strings.ToLower(strings.TrimSpace(decodeMOBIString(data, h.encoding))); d == "rtl" || d == "ltr" {
+			if d := strings.ToLower(strings.TrimSpace(mobiparse.DecodeText(data, h.encoding))); d == "rtl" || d == "ltr" {
 				h.exthDir = d
 			}
 		}
-		pos += recLen
 	}
 }
 
@@ -560,7 +511,7 @@ func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fal
 		title = strings.TrimSpace(html.UnescapeString(b.headers.fullName))
 	}
 	if title == "" {
-		title = strings.TrimSpace(decodeWindows1252([]byte(b.pdb.name)))
+		title = strings.TrimSpace(mobiparse.DecodeWindows1252([]byte(b.pdb.name)))
 	}
 	if title == "" {
 		title = fallbackTitle
@@ -835,7 +786,7 @@ func (b *mobiBook) mobi6SectionHTML(sectionIndex int) string {
 		raw = rebuilt.Bytes()
 	}
 
-	decoded := decodeMOBIString(raw, b.headers.encoding)
+	decoded := mobiparse.DecodeText(raw, b.headers.encoding)
 	return mobiPagebreakRe.ReplaceAllString(decoded, "")
 }
 
@@ -872,7 +823,7 @@ func (b *mobiBook) kf8SectionHTML(sectionIndex int) string {
 		skeleton = next
 		inserted += len(fragRaw)
 	}
-	return decodeMOBIString(skeleton, b.headers.encoding)
+	return mobiparse.DecodeText(skeleton, b.headers.encoding)
 }
 
 func (b *mobiBook) resolveKF8Pos(fid, off int) (int, string) {
@@ -885,7 +836,7 @@ func (b *mobiBook) resolveKF8Pos(fid, off int) (int, string) {
 			start := fragBase + off
 			end := min(fragBase+frag.length, len(b.rawText))
 			if start >= 0 && start < end {
-				snippet := decodeMOBIString(b.rawText[start:min(start+256, end)], b.headers.encoding)
+				snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.headers.encoding)
 				if m := kf8FragAttrRe.FindStringSubmatch(snippet); len(m) >= 3 {
 					return secIdx, m[2]
 				}
@@ -922,7 +873,7 @@ func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 			if resType == "flow" {
 				if strings.Contains(mimeType, "css") {
 					if cssBytes := b.loadKF8Flow(int(idVal)); len(cssBytes) > 0 {
-						extraCSS = append(extraCSS, decodeMOBIString(cssBytes, b.headers.encoding))
+						extraCSS = append(extraCSS, mobiparse.DecodeText(cssBytes, b.headers.encoding))
 					}
 					return ""
 				}
@@ -1353,7 +1304,7 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 			if consumed == 0 || pos+valLen > len(crec) {
 				break
 			}
-			cncx[cncxOffset+idx] = decodeMOBIString(crec[pos:pos+valLen], encoding)
+			cncx[cncxOffset+idx] = mobiparse.DecodeText(crec[pos:pos+valLen], encoding)
 			pos += valLen
 		}
 		cncxOffset += 0x10000
@@ -1480,47 +1431,4 @@ func secondInt(vals []int) int {
 		return 0
 	}
 	return vals[1]
-}
-
-var win1252Table = [32]rune{
-	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
-}
-
-func decodeMOBIString(data []byte, encoding uint32) string {
-	if len(data) == 0 {
-		return ""
-	}
-	switch encoding {
-	case 65001:
-		if utf8.Valid(data) {
-			return string(data)
-		}
-		return strings.ToValidUTF8(string(data), "")
-	case 1252:
-		return decodeWindows1252(data)
-	default:
-		if utf8.Valid(data) {
-			return string(data)
-		}
-		return decodeWindows1252(data)
-	}
-}
-
-func decodeWindows1252(data []byte) string {
-	var b strings.Builder
-	b.Grow(len(data))
-	for _, ch := range data {
-		switch {
-		case ch == 0:
-			continue
-		case ch < 0x80 || ch >= 0xA0:
-			b.WriteRune(rune(ch))
-		default:
-			b.WriteRune(win1252Table[ch-0x80])
-		}
-	}
-	return b.String()
 }

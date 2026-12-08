@@ -7,7 +7,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
-import { useReaderThemeColorSync } from "@/hooks/useReaderThemeColorSync";
 import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
 import { useReaderBookmarks } from "@/hooks/useReaderBookmarks";
@@ -82,9 +81,7 @@ function Reader({ bookId }: { bookId: string }) {
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
-  const { theme, setTheme, getStylesheet, getUIScheme } = useReaderTheme();
-  const uiScheme = getUIScheme();
-  useReaderThemeColorSync(theme.preset);
+  const { theme, setTheme, getStylesheet, uiScheme } = useReaderTheme();
 
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(
     null,

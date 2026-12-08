@@ -24,6 +24,7 @@
     <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
     <link rel="icon" href="/icons/icon-512.png" sizes="512x512" type="image/png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <!-- Apply the persisted theme before the app module and route chunks load. -->
     <script>
       try {
         const preset = JSON.parse(localStorage.getItem('z-reader-theme'))?.preset;

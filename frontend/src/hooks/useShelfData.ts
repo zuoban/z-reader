@@ -55,19 +55,17 @@ export function useShelfData(isAuthenticated: boolean) {
     ? { uncategorized: true }
     : selectedCategoryId ? { category: selectedCategoryId } : {}, [selectedCategoryId]);
 
-  const loadLibrarySummary = useCallback(async () => {
+  const loadLibrarySummary = useCallback(async ({
+    signal, clearOnError = true,
+  }: { signal?: AbortSignal; clearOnError?: boolean } = {}) => {
     const generation = ++summaryGenerationRef.current;
+    const isCurrent = () => generation === summaryGenerationRef.current && !signal?.aborted;
     try {
-      const summary = await api.getBookLibrarySummary();
-      if (generation !== summaryGenerationRef.current) return;
-      setLibrarySummary({
-        total: summary.total,
-        uncategorized: summary.uncategorized,
-        categories: summary.categories ?? {},
-      });
+      const summary = await api.getBookLibrarySummary(signal);
+      if (isCurrent()) setLibrarySummary({ ...summary, categories: summary.categories ?? {} });
     } catch {
-      // The visible books remain usable if aggregate filter data cannot load.
-      if (generation === summaryGenerationRef.current) setLibrarySummary(null);
+      // Standalone refreshes fall back to the visible books when aggregate data cannot load.
+      if (clearOnError && isCurrent()) setLibrarySummary(null);
     }
   }, []);
 
@@ -108,7 +106,6 @@ export function useShelfData(isAuthenticated: boolean) {
     const controller = new AbortController();
     loadAbortRef.current = controller;
     const loadGeneration = ++loadGenerationRef.current;
-    const summaryGeneration = ++summaryGenerationRef.current;
     loadingMoreRef.current = false;
     setIsLoadingMoreBooks(false);
     setNextCursor(undefined);
@@ -117,11 +114,7 @@ export function useShelfData(isAuthenticated: boolean) {
     setLoadError(null);
     setProgressByBookId({});
     // Aggregate data enriches the shelf; it must never hold up the first page.
-    void api.getBookLibrarySummary(controller.signal).then((summary) => {
-      if (loadGeneration !== loadGenerationRef.current || controller.signal.aborted ||
-        summaryGeneration !== summaryGenerationRef.current) return;
-      setLibrarySummary({ ...summary, categories: summary.categories ?? {} });
-    }).catch(() => {});
+    void loadLibrarySummary({ signal: controller.signal, clearOnError: false });
     try {
       const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, 'recent_read', {
         ...categoryOptions, signal: controller.signal,
@@ -147,7 +140,7 @@ export function useShelfData(isAuthenticated: boolean) {
         setIsLoadingBooks(false);
       }
     }
-  }, [categoryOptions, hydrateBooksProgress]);
+  }, [categoryOptions, hydrateBooksProgress, loadLibrarySummary]);
 
   const refreshBooks = useCallback(() => {
     setQueryRevision((revision) => revision + 1);
@@ -217,6 +210,7 @@ export function useShelfData(isAuthenticated: boolean) {
 
     return () => {
       window.clearTimeout(timeoutId);
+      summaryGenerationRef.current += 1;
       loadAbortRef.current?.abort();
       moreAbortRef.current?.abort();
     };

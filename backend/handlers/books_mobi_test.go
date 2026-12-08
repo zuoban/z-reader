@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"z-reader/backend/config"
+	"z-reader/backend/internal/mobiparse"
 	"z-reader/backend/models"
 	"z-reader/backend/storage"
 )
@@ -96,13 +97,13 @@ func buildSyntheticMOBI(opts syntheticMOBIOptions) []byte {
 }
 
 func assemblePalmDB(name string, records [][]byte) []byte {
-	header := make([]byte, palmDBHeaderSize)
+	header := make([]byte, mobiparse.PalmDBHeaderSize)
 	copy(header[:31], name)
 	copy(header[60:68], "BOOKMOBI")
 	binary.BigEndian.PutUint16(header[76:78], uint16(len(records)))
 
-	tableSize := len(records) * palmDBRecordEntrySize
-	offset := palmDBHeaderSize + tableSize
+	tableSize := len(records) * mobiparse.PalmDBRecordEntrySize
+	offset := mobiparse.PalmDBHeaderSize + tableSize
 	table := make([]byte, tableSize)
 	for i, rec := range records {
 		binary.BigEndian.PutUint32(table[i*8:i*8+4], uint32(offset))
@@ -178,6 +179,40 @@ func TestExtractAZW3ThumbOffsetFallbackAndPNGCover(t *testing.T) {
 	}
 	if contentType != "image/png" || !bytes.Equal(cover, coverPNG) {
 		t.Fatalf("expected PNG cover via thumb fallback, got mime=%q len=%d", contentType, len(cover))
+	}
+}
+
+func TestExtractMOBIComboPreviewFallsBackToKF8(t *testing.T) {
+	mobi6 := buildSyntheticMOBI(syntheticMOBIOptions{
+		firstImageIndex: mobiNoIndex,
+		exthRecords:     []syntheticEXTHRecord{{recType: exthTypeKF8Boundary, data: uint32Bytes(2)}},
+	})
+	kf8 := buildSyntheticMOBI(syntheticMOBIOptions{
+		firstImageIndex: 3,
+		exthRecords: []syntheticEXTHRecord{
+			{recType: exthTypeUpdatedTitle, data: []byte("KF8 Title")},
+			{recType: exthTypeCoverOffset, data: uint32Bytes(0)},
+		},
+	})
+	const recordStart = mobiparse.PalmDBHeaderSize + mobiparse.PalmDBRecordEntrySize
+	mobi6Header, kf8Header := mobi6[recordStart:], kf8[recordStart:]
+	binary.BigEndian.PutUint32(mobi6Header[36:40], 6)
+	binary.BigEndian.PutUint32(kf8Header[36:40], 8)
+	cover := encodeTestPNG(t, color.RGBA{R: 40, G: 160, B: 220, A: 255})
+	data := assemblePalmDB("Palm Title", [][]byte{mobi6Header, nil, kf8Header, cover})
+	copy(data[60:68], "UNKNOWN!")
+
+	r := bytes.NewReader(data)
+	pdb, ok := readPalmDBHeader(r, int64(len(data)))
+	if !ok {
+		t.Fatal("preview rejected unknown PalmDB magic")
+	}
+	if _, _, ok := pdb.recordRange(1); ok {
+		t.Fatal("preview accepted record with equal start and end offsets")
+	}
+	meta, gotCover, mime := extractMOBIPreviewFromReaderAt(r, int64(len(data)))
+	if meta.Title != "KF8 Title" || mime != "image/png" || !bytes.Equal(gotCover, cover) {
+		t.Fatalf("KF8 fallback: title=%q, mime=%q, cover bytes=%d", meta.Title, mime, len(gotCover))
 	}
 }
 

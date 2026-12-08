@@ -1,7 +1,4 @@
-import {
-  PRESET_STYLES,
-  type ReaderThemePreset,
-} from '@/lib/reader-theme-presets';
+import { PRESET_STYLES } from '@/lib/reader-theme-presets';
 
 /** Browser chrome / PWA status bar colors aligned with paper themes */
 export const APP_THEME_COLORS = {
@@ -33,10 +30,6 @@ export function applyThemeColor(color: string) {
   }
 
   meta.setAttribute('content', color);
-}
-
-export function themeColorForPreset(preset: ReaderThemePreset): string {
-  return themeColorForAppMode(preset === 'dark');
 }
 
 export function themeColorForAppMode(isDark: boolean): string {

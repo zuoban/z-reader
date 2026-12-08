@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  getDefaultThemeSettings,
+  getThemeSettings,
+  subscribeThemeSettings,
+  updateThemeSettings,
+} from "@/lib/theme-settings";
 
 import {
   ensureReaderFontPack,
@@ -192,17 +198,6 @@ export const DEFAULT_READER_THEME: ReaderTheme = {
   punctuationSqueeze: true,
 };
 
-const STORAGE_KEY = "z-reader-theme";
-
-let cachedTheme: ReaderTheme | null = null;
-let cachedThemeRaw: string | null = null;
-
-function normalizePreset(value: unknown): ReaderTheme["preset"] | null {
-  return value === "light" || value === "sepia" || value === "green" || value === "dark"
-    ? value
-    : null;
-}
-
 function clampNumeric(value: unknown, fallback: number, min: number, max: number) {
   const numeric =
     typeof value === "number"
@@ -239,73 +234,28 @@ function normalizeReaderTheme(theme: ReaderTheme): ReaderTheme {
   };
 }
 
-function subscribe(callback: () => void) {
-  const handler = () => {
-    cachedTheme = null;
-    cachedThemeRaw = null;
-    callback();
-  };
-  window.addEventListener("storage", handler);
-  window.addEventListener("z-reader-theme-change", handler);
-  return () => {
-    window.removeEventListener("storage", handler);
-    window.removeEventListener("z-reader-theme-change", handler);
+function withReaderDefaults(saved: Partial<ReaderTheme>): ReaderTheme {
+  return {
+    ...DEFAULT_READER_THEME,
+    ...saved,
+    fontFamily: saved.fontFamily || DEFAULT_READER_THEME.fontFamily,
+    flow: saved.flow || DEFAULT_READER_THEME.flow,
   };
 }
 
-function getSnapshot(): ReaderTheme {
-  if (typeof window === "undefined") return SERVER_SNAPSHOT;
-
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (cachedTheme && cachedThemeRaw === saved) return cachedTheme;
-
-    const baseTheme = { ...DEFAULT_READER_THEME };
-
-    // Merge stored preset and reader-specific overrides in a single parse.
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const preset = normalizePreset(parsed?.preset);
-        if (preset) baseTheme.preset = preset;
-        if (parsed?.fontFamily) baseTheme.fontFamily = parsed.fontFamily;
-        if (parsed?.fontSize !== undefined) baseTheme.fontSize = parsed.fontSize;
-        if (parsed?.lineHeight !== undefined) baseTheme.lineHeight = parsed.lineHeight;
-        if (parsed?.pagePaddingX !== undefined) baseTheme.pagePaddingX = parsed.pagePaddingX;
-        if (parsed?.pagePaddingY !== undefined) baseTheme.pagePaddingY = parsed.pagePaddingY;
-        if (parsed?.paragraphSpacing !== undefined) baseTheme.paragraphSpacing = parsed.paragraphSpacing;
-        if (parsed?.flow) baseTheme.flow = parsed.flow;
-        if (parsed?.maxInlineSize !== undefined) baseTheme.maxInlineSize = parsed.maxInlineSize;
-        if (parsed?.gap !== undefined) baseTheme.gap = parsed.gap;
-        if (parsed?.animated !== undefined) baseTheme.animated = parsed.animated;
-        if (parsed?.chineseIndent !== undefined) baseTheme.chineseIndent = parsed.chineseIndent;
-        if (parsed?.punctuationSqueeze !== undefined) baseTheme.punctuationSqueeze = parsed.punctuationSqueeze;
-      } catch {
-        // ignore
-      }
-    }
-
-    const normalized = normalizeReaderTheme(baseTheme);
-    cachedTheme = normalized;
-    cachedThemeRaw = saved;
-    return normalized;
-  } catch (err) {
-    console.error("Failed to load theme from localStorage:", err);
-  }
-  cachedTheme = normalizeReaderTheme(DEFAULT_READER_THEME);
-  cachedThemeRaw = null;
-  return cachedTheme;
-}
-
-
-const SERVER_SNAPSHOT = normalizeReaderTheme(DEFAULT_READER_THEME);
-
-function getServerSnapshot(): ReaderTheme {
-  return SERVER_SNAPSHOT;
+function setTheme(patch: Partial<ReaderTheme>) {
+  updateThemeSettings((settings) => ({
+    ...normalizeReaderTheme({ ...withReaderDefaults(settings), ...patch }),
+  }));
 }
 
 export function useReaderTheme() {
-  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const settings = useSyncExternalStore(
+    subscribeThemeSettings,
+    getThemeSettings,
+    getDefaultThemeSettings,
+  );
+  const theme = useMemo(() => normalizeReaderTheme(withReaderDefaults(settings)), [settings]);
   const fontPackVersion = useSyncExternalStore(
     subscribeReaderFontPacks,
     getReaderFontPacksVersion,
@@ -315,18 +265,6 @@ export function useReaderTheme() {
   useEffect(() => {
     void ensureReaderFontPack(theme.fontFamily);
   }, [theme.fontFamily]);
-
-  const setTheme = useCallback(
-    (newTheme: Partial<ReaderTheme>) => {
-      const updated = normalizeReaderTheme({ ...theme, ...newTheme });
-      const raw = JSON.stringify(updated);
-      localStorage.setItem(STORAGE_KEY, raw);
-      cachedTheme = updated;
-      cachedThemeRaw = raw;
-      window.dispatchEvent(new Event("z-reader-theme-change"));
-    },
-    [theme],
-  );
 
   const getStylesheet = useCallback(() => {
     const preset = PRESET_STYLES[theme.preset];
@@ -729,14 +667,10 @@ export function useReaderTheme() {
     `;
   }, [theme, fontPackVersion]);
 
-  const getUIScheme = useCallback(() => {
-    return theme.preset === "dark" ? PRESET_STYLES.dark : PRESET_STYLES.light;
-  }, [theme.preset]);
-
   return {
     theme,
     setTheme,
     getStylesheet,
-    getUIScheme,
+    uiScheme: theme.preset === "dark" ? PRESET_STYLES.dark : PRESET_STYLES.light,
   };
 }

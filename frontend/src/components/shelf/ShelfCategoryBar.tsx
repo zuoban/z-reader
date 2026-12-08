@@ -131,12 +131,14 @@ export function ShelfCategoryBar({
               type="button"
               disabled={isBatchBusy}
               aria-label="更多书库操作"
-              title="整理书库"
+              title="书库操作"
               data-selection-mode={selectionMode}
-              className="shelf-organize-trigger inline-flex w-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap text-sm sm:w-auto sm:px-2.5"
+              className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-xs sm:text-sm"
             >
               <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
-              <span className="hidden sm:inline">整理书库</span>
+              <span>
+                <span className="hidden sm:inline">书库</span>操作
+              </span>
             </button>
           </Menu.Target>
           <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
@@ -179,7 +181,7 @@ export function ShelfCategoryBar({
           <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9" />
           <div className="paper-placeholder h-11 w-20 shrink-0 rounded-lg sm:h-9" />
         </div>
-        <div className="paper-placeholder size-11 shrink-0 rounded-lg sm:h-9 sm:w-24" />
+        <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9 sm:w-24" />
       </div>
     );
   }

@@ -44,7 +44,7 @@ components:
 
 ## Overview
 
-Z Reader puts the library and the text first. The landing page demonstrates reading with a switchable excerpt. The library places search and sorting beside the continuation action on desktop and above it on narrow screens. The reader keeps navigation and preferences close to the book.
+Z Reader puts the library and the text first. The landing page demonstrates reading with a switchable excerpt. The library places the continuation action between the title row and category filters. The reader keeps navigation and preferences close to the book.
 
 ## Colors
 
@@ -56,12 +56,14 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 ## Layout
 
-Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the organization menu at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
+Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. The reading-preference tabs and paper choices stay visible at the top of the panel.
 
 ## Elevation & Depth
 
-Use fine borders for fields and the book preview and a subtle fill for the single-line continuation action. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.
+Use fine borders for fields and the book preview and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.
 
 ## Components
 
 Use a filled button to enter the library and add the first book. Use an outlined upload button in the library heading. Underline the selected example book, library category, and preference tab. Each paper choice shows the color it applies. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.
+
+The reader footer uses up and down chevrons to indicate whether the action will reveal or hide the toolbar. Keep keyboard focus on the footer toggle as the toolbar changes state.

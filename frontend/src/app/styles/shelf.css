@@ -60,7 +60,8 @@
   }
 
   .shelf-organize-trigger {
-    @apply h-11 cursor-pointer rounded-lg sm:h-9;
+    @apply h-11 cursor-pointer rounded-lg border border-border sm:h-9;
+    background: var(--card);
     color: var(--subtle-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
@@ -91,10 +92,18 @@
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
+  .shelf-resume-track {
+    background: color-mix(in srgb, var(--accent-foreground) 25%, var(--accent));
+  }
+
   @media (hover: hover) and (pointer: fine) {
     .shelf-resume:hover {
       background: color-mix(in srgb, var(--accent) 90%, var(--primary));
     }
+  }
+
+  .shelf-resume:active {
+    background: color-mix(in srgb, var(--accent) 84%, var(--primary));
   }
 
   .shelf-resume:focus-visible {

@@ -1,5 +1,5 @@
 import { ActionIcon, Menu } from '@mantine/core';
-import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
+import { LogOut, Moon, Settings, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
 import { AppLink } from '@/lib/navigation';
 
@@ -64,7 +64,7 @@ export function ShelfHeader({
                 aria-label="书架设置"
                 title="书架设置"
               >
-                <MoreHorizontal aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
+                <Settings aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-1.5">

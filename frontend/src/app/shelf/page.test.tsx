@@ -458,7 +458,7 @@ describe('ShelfPage', () => {
 
     render(<ShelfPage />);
 
-    const resumeBtn = screen.getByRole('button', { name: `续读：${sampleBook.title}（57%）` });
+    const resumeBtn = screen.getByRole('button', { name: `继续阅读：${sampleBook.title}（57%）` });
     expect(screen.getByRole('main')).toContainElement(resumeBtn);
     expect(resumeBtn).toHaveTextContent('57%');
 

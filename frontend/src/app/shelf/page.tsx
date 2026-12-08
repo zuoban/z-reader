@@ -359,24 +359,32 @@ export default function ShelfPage() {
               onClick={() => handleReadBook(resumeBook.id)}
               onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
               onFocus={() => handlePrefetchBook(resumeBook.id)}
-              aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
+              aria-label={`继续阅读：${resumeBook.title}（${resumeBook.progress}%）`}
               title={resumeBook.title}
-              className="shelf-resume flex h-11 w-full md:w-2/5 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:h-10 sm:gap-3"
+              className="shelf-resume flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left sm:max-w-md sm:px-4"
             >
-              <BookOpen className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              <span className="shrink-0 text-xs font-medium">继续阅读</span>
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                {resumeBook.title}
-                {resumeBook.author && (
-                  <span className="ml-2 hidden text-xs font-normal text-muted-foreground lg:inline">
-                    {resumeBook.author}
-                  </span>
-                )}
+              <BookOpen className="size-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-xs leading-4 text-subtle-foreground">继续阅读</span>
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-sm font-semibold leading-5">{resumeBook.title}</span>
+                  {resumeBook.author && (
+                    <span className="hidden max-w-[35%] shrink-0 truncate text-xs text-subtle-foreground lg:block">
+                      {resumeBook.author}
+                    </span>
+                  )}
+                </span>
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-primary" aria-hidden="true">
-                {resumeBook.progress}%
+              <span className="flex w-12 shrink-0 flex-col gap-1 text-right" aria-hidden="true">
+                <span className="text-xs leading-4 tabular-nums">{resumeBook.progress}%</span>
+                <span className="shelf-resume-track h-0.5 overflow-hidden rounded-full">
+                  <span
+                    className="block h-full rounded-full bg-primary"
+                    style={{ width: `${resumeBook.progress}%` }}
+                  />
+                </span>
               </span>
-              <ArrowRight className="size-4 shrink-0 text-primary" strokeWidth={1.5} aria-hidden="true" />
+              <ArrowRight className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
         />

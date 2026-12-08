@@ -1,5 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 
+import { cn } from "@/lib/utils";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 
 interface ReaderStatusBarProps {
@@ -27,6 +29,10 @@ export function ReaderStatusBar({
     ? Math.min(Math.max(percentage, 0), 100)
     : 0;
   const formattedPercentage = `${clampedPercentage.toFixed(1)}%`;
+  const actionLabel = isToolbarVisible ? "收起顶部操作栏" : "展开操作栏";
+  const description = [`已读 ${formattedPercentage}`, currentChapter, currentPageLabel]
+    .filter(Boolean)
+    .join(" · ");
 
   const statusThemeVars = {
     "--reader-status-bg": uiScheme.bg,
@@ -37,83 +43,65 @@ export function ReaderStatusBar({
     "--reader-status-accent": uiScheme.link,
   } as CSSProperties;
 
-  if (!isToolbarVisible) {
-    return (
-      <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex items-center justify-center"
-        style={{
-          ...statusThemeVars,
-          height: "var(--status-bar-reserved)",
-          paddingBottom: safeAreaPaddingBottom,
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className="reader-immersive-progress-track pointer-events-none fixed inset-x-0 bottom-0 h-0.5 overflow-hidden"
-        >
-          <span
-            className="reader-immersive-progress-fill block h-full"
-            style={{ width: `${clampedPercentage}%` }}
-          />
-        </span>
-        <div className="reader-status-pill pointer-events-auto">
-          <button
-            type="button"
-            data-reader-interactive="true"
-            onClick={onToggleToolbar}
-            title={currentChapter ? `展开操作栏 · ${currentChapter}` : "展开操作栏"}
-            aria-label="展开操作栏"
-            aria-pressed={false}
-            className="reader-status-trigger"
-          >
-            {formattedPercentage}
-          </button>
-          {compactTrailingAction}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <button
-      type="button"
-      data-reader-interactive="true"
-      onClick={onToggleToolbar}
-      title="收起顶部操作栏"
-      aria-label="收起顶部操作栏"
-      aria-pressed={isToolbarVisible}
-      className="reader-status-bar fixed inset-x-0 bottom-0 z-40 flex min-h-11 cursor-pointer appearance-none justify-center border-t p-0 text-left font-inherit outline-none"
-      style={{
-        ...statusThemeVars,
-        paddingBottom: safeAreaPaddingBottom,
-      }}
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex h-[var(--status-bar-reserved)] items-center justify-center"
+      style={{ ...statusThemeVars, paddingBottom: safeAreaPaddingBottom }}
     >
       <span
         aria-hidden="true"
-        className="reader-status-progress-track pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden"
+        className={cn(
+          "pointer-events-none absolute inset-x-0 h-0.5 overflow-hidden",
+          isToolbarVisible
+            ? "reader-status-progress-track top-0 z-10"
+            : "reader-immersive-progress-track bottom-0",
+        )}
       >
         <span
-          className="reader-status-progress-fill block h-full"
+          className={cn(
+            "block h-full",
+            isToolbarVisible ? "reader-status-progress-fill" : "reader-immersive-progress-fill",
+          )}
           style={{ width: `${clampedPercentage}%` }}
         />
       </span>
-      <div className="grid min-h-[calc(2.75rem-1px)] w-full max-w-6xl grid-cols-[minmax(4.25rem,1fr)_minmax(0,3fr)_minmax(4.25rem,1fr)] items-center gap-3 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))]">
-        <span className="reader-status-percentage justify-self-start text-xs font-medium tabular-nums">
-          {formattedPercentage}
-        </span>
-        <span
-          className="reader-status-chapter truncate text-center text-xs font-normal tracking-normal"
-          title={currentChapter || undefined}
+      <div className={isToolbarVisible ? "absolute inset-0" : "reader-status-pill pointer-events-auto"}>
+        <button
+          type="button"
+          data-reader-interactive="true"
+          onClick={onToggleToolbar}
+          title={!isToolbarVisible && currentChapter ? `${actionLabel} · ${currentChapter}` : actionLabel}
+          aria-label={actionLabel}
+          aria-description={description}
+          aria-expanded={isToolbarVisible}
+          aria-controls="reader-toolbar"
+          className={isToolbarVisible ? "reader-status-bar" : "reader-status-trigger"}
+          style={isToolbarVisible ? { paddingBottom: safeAreaPaddingBottom } : undefined}
         >
-          {currentChapter || "—"}
-        </span>
-        <span
-          className="truncate text-right text-xs tabular-nums"
-          title={currentPageLabel || undefined}
-        >
-          {currentPageLabel || "—"}
-        </span>
+          {isToolbarVisible ? (
+            <span className="reader-status-details">
+              <span className="reader-status-percentage justify-self-start font-medium tabular-nums">
+                {formattedPercentage}
+              </span>
+              <span className="reader-status-chapter truncate text-center" title={currentChapter || undefined}>
+                {currentChapter || "—"}
+              </span>
+              <span className="flex min-w-0 items-center justify-end gap-1.5 tabular-nums">
+                <span className="truncate" title={currentPageLabel || undefined}>
+                  {currentPageLabel || "—"}
+                </span>
+                <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+            </span>
+          ) : (
+            <>
+              <ChevronUp className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {formattedPercentage}
+            </>
+          )}
+        </button>
+        {!isToolbarVisible && compactTrailingAction}
       </div>
-    </button>
+    </div>
   );
 }

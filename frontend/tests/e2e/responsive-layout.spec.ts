@@ -24,7 +24,7 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(0);
       const uploadBox = (await upload.boundingBox())!;
       expect(uploadBox.height).toBeGreaterThanOrEqual(44);
-      const resume = page.getByRole('button', { name: '续读：红楼梦（43%）', exact: true });
+      const resume = page.getByRole('button', { name: '继续阅读：红楼梦（43%）', exact: true });
       await expect(resume).toBeInViewport({ ratio: 1 });
       expect(uploadBox.y + uploadBox.height).toBeLessThan((await resume.boundingBox())!.y);
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -35,6 +35,7 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(page.getByRole('combobox', { name: '阅读状态' })).toHaveCount(0);
       const organize = page.getByRole('button', { name: '更多书库操作' });
       await expect(organize).toBeInViewport({ ratio: 1 });
+      await expect(organize).toContainText('操作');
       const categoryBox = (await category.boundingBox())!;
       const organizeBox = (await organize.boundingBox())!;
       expect(categoryBox.y).toBe(organizeBox.y);
@@ -175,6 +176,20 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
       await actions.getByRole('button', { name: '设置', exact: true }).click();
       await expect(page.getByRole('heading', { name: '阅读偏好' })).toBeVisible();
+      await page.keyboard.press('Escape');
+
+      const collapse = page.getByRole('button', { name: '收起顶部操作栏' });
+      await collapse.focus();
+      await page.keyboard.press('Enter');
+      const expand = page.getByRole('button', { name: '展开操作栏' });
+      await expect(expand).toBeFocused();
+      await expect(expand).toBeInViewport({ ratio: 1 });
+      const expandBox = (await expand.boundingBox())!;
+      expect(expandBox.height).toBeGreaterThanOrEqual(44);
+      expect(expandBox.width).toBeGreaterThanOrEqual(44);
+      await page.keyboard.press('Enter');
+      await expect(collapse).toBeFocused();
+      await expect(back).toBeVisible();
     });
   }
 
@@ -231,7 +246,7 @@ test.describe('responsive reading and shelf controls', () => {
     await mockPopulatedShelfApis(page);
     await gotoStable(page, '/shelf');
     const heading = (await page.getByRole('heading', { name: '我的书库' }).boundingBox())!;
-    const resume = (await page.getByRole('button', { name: /^续读：/ }).boundingBox())!;
+    const resume = (await page.getByRole('button', { name: /^继续阅读：/ }).boundingBox())!;
     expect(heading.y + heading.height).toBeLessThan(resume.y);
     const upload = (await page.getByRole('button', { name: '上传书籍', exact: true }).boundingBox())!;
     expect(heading.x + heading.width).toBeLessThan(upload.x);

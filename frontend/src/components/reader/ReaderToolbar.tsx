@@ -250,6 +250,7 @@ export function ReaderToolbar({
 
   return (
     <header
+      id="reader-toolbar"
       data-reader-interactive="true"
       aria-hidden={!visible || undefined}
       inert={!visible || undefined}

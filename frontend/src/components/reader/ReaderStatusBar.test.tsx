@@ -20,7 +20,7 @@ describe('ReaderStatusBar', () => {
     );
 
     const expandButton = screen.getByRole('button', { name: '展开操作栏' });
-    expect(expandButton).toHaveAttribute('aria-pressed', 'false');
+    expect(expandButton).toHaveAttribute('aria-expanded', 'false');
     expect(expandButton).toHaveAttribute('title', '展开操作栏 · 第一章 开篇');
     expect(expandButton).toHaveTextContent('12.3%');
     expect(screen.queryByText('第一章 开篇')).not.toBeInTheDocument();
@@ -48,7 +48,8 @@ describe('ReaderStatusBar', () => {
     );
 
     const collapseButton = screen.getByRole('button', { name: '收起顶部操作栏' });
-    expect(collapseButton).toHaveAttribute('aria-pressed', 'true');
+    expect(collapseButton).toHaveAttribute('aria-expanded', 'true');
+    expect(collapseButton).toHaveAccessibleDescription('已读 100.0% · 前言 · 1/4');
     expect(collapseButton).toHaveTextContent('100.0%');
     expect(screen.getByText('前言')).toHaveAttribute('title', '前言');
     expect(collapseButton).toHaveTextContent('1/4');

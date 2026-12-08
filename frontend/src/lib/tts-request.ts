@@ -1,3 +1,18 @@
+export function requestTTSAudio(ssml: string, signal: AbortSignal, refreshAudio = false) {
+  return fetch('/api/ssml', {
+    credentials: 'include',
+    cache: 'no-store',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ssml,
+      output_format: 'audio-24khz-48kbitrate-mono-mp3',
+      refresh_audio: refreshAudio || undefined,
+    }),
+    signal,
+  });
+}
+
 export type TTSErrorKind = 'cancelled' | 'timeout' | 'network' | 'rate-limit' |
   'invalid-ssml' | 'unauthorized' | 'permission' | 'transient' | 'permanent';
 

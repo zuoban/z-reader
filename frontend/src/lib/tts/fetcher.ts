@@ -1,7 +1,7 @@
 import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
-import { parseTTSRetryAfter, TTSRequestError } from '@/lib/tts-request';
+import { parseTTSRetryAfter, requestTTSAudio, TTSRequestError } from '@/lib/tts-request';
 import { TTS_REQUEST_TIMEOUT_MS } from './types';
 
 export class TTSAudioFetcher {
@@ -41,20 +41,7 @@ export class TTSAudioFetcher {
     }
 
     const generation = getAccessGeneration();
-    const response = await fetch('/api/ssml', {
-      credentials: 'include',
-      cache: 'no-store',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        ssml,
-        output_format: 'audio-24khz-48kbitrate-mono-mp3',
-        refresh_audio: refreshAudio || undefined,
-      }),
-      signal: controller.signal,
-    });
+    const response = await requestTTSAudio(ssml, controller.signal, refreshAudio);
 
     if (generation !== getAccessGeneration()) {
       throw new DOMException('登录状态已变更', 'AbortError');

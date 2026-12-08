@@ -9,6 +9,7 @@ import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
+import { requestTTSAudio } from '@/lib/tts-request';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { getReaderPanelThemeVars } from '@/lib/reader-ui';
 import { cn } from '@/lib/utils';
@@ -366,19 +367,7 @@ export function VoiceSelector({
       if (!isActive()) return;
       const ssml = buildSSML('你好，这是一个语音试听示例。');
       const generation = getAccessGeneration();
-      const response = await fetch('/api/ssml', {
-        credentials: 'include',
-        cache: 'no-store',
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          ssml,
-          output_format: 'audio-24khz-48kbitrate-mono-mp3',
-        }),
-        signal: controller.signal,
-      });
+      const response = await requestTTSAudio(ssml, controller.signal);
 
       if (!isActive() || generation !== getAccessGeneration()) return;
       handleAuthResponse(response, generation);

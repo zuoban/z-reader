@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
 export type A11yScanOptions = {
-  /** CSS selectors excluded from the scan (portals, next overlays, etc.). */
+  /** CSS selectors excluded from the scan. */
   exclude?: string[];
   /** Optional include selector when scanning a dialog/sheet only. */
   include?: string[];
@@ -20,10 +20,7 @@ export async function expectNoSeriousA11yViolations(
   options: A11yScanOptions = {}
 ) {
   let builder = new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'])
-    .exclude('nextjs-portal')
-    .exclude('[data-nextjs-toast]')
-    .exclude('[data-nextjs-dialog-overlay]');
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']);
 
   for (const selector of options.exclude ?? []) {
     builder = builder.exclude(selector);

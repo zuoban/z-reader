@@ -1,5 +1,3 @@
-import { API_BASE } from '@/lib/config';
-
 type ClientErrorSource = 'ErrorBoundary' | 'window.onerror' | 'unhandledrejection';
 
 // Reports carry coarse categories. Error details may include library content.
@@ -17,8 +15,7 @@ export function reportClientError(error: unknown, component: ClientErrorSource) 
   }
 
   const body = JSON.stringify(payload);
-  const endpoint = `${API_BASE}/api/client-errors`;
-  void fetch(endpoint, {
+  void fetch('/api/client-errors', {
     method: 'POST',
     body,
     credentials: 'include',

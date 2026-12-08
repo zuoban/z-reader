@@ -1,5 +1,4 @@
 import {
-  API_BASE,
   createAbortController,
   DEFAULT_TIMEOUT,
   isAbortLikeError,
@@ -208,7 +207,7 @@ async function requestApi(
   else if (abortRequest) options.signal?.addEventListener('abort', cancel, { once: true });
 
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(path, {
       ...options,
       credentials: options.credentials ?? 'include',
       cache: 'no-store',
@@ -512,7 +511,7 @@ export const api = {
 
   getBookPDFPageImageUrl: (id: string, page: number, width = 1200): string => {
     const quantized = width > 1400 ? 2000 : 1200;
-    return `${API_BASE}/api/books/${encodeURIComponent(id)}/pages/${page}/image?w=${quantized}`;
+    return `/api/books/${encodeURIComponent(id)}/pages/${page}/image?w=${quantized}`;
   },
 
   streamBookContentSearch: async (

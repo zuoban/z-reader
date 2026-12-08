@@ -1,5 +1,3 @@
-export const API_BASE = '';
-
 export const DEFAULT_TIMEOUT = 30000;
 
 function createTimeoutReason(timeout: number): Error {

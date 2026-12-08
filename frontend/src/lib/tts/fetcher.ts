@@ -1,4 +1,4 @@
-import { API_BASE, createAbortController } from '@/lib/config';
+import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { parseTTSRetryAfter, TTSRequestError } from '@/lib/tts-request';
@@ -41,7 +41,7 @@ export class TTSAudioFetcher {
     }
 
     const generation = getAccessGeneration();
-    const response = await fetch(`${API_BASE}/api/ssml`, {
+    const response = await fetch('/api/ssml', {
       credentials: 'include',
       cache: 'no-store',
       method: 'POST',

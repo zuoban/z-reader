@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API_BASE, createAbortController } from '@/lib/config';
+import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { mergeVoicesWithFallback } from '@/lib/tts';
@@ -37,7 +37,7 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
         signal.addEventListener('abort', abortAttempt, { once: true });
 
         try {
-          const response = await fetch(`${API_BASE}/api/voices`, {
+          const response = await fetch('/api/voices', {
             credentials: 'include',
             signal: controller.signal,
           });

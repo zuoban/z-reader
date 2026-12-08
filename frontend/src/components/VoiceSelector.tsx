@@ -5,7 +5,7 @@ import '@mantine/core/styles/Popover.layer.css';
 import '@mantine/core/styles/Combobox.layer.css';
 import { Check, ChevronDown, Loader2, RotateCw, Square, Volume2 } from 'lucide-react';
 import { buildAzureSSML } from '@/lib/tts';
-import { API_BASE, createAbortController } from '@/lib/config';
+import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
@@ -366,7 +366,7 @@ export function VoiceSelector({
       if (!isActive()) return;
       const ssml = buildSSML('你好，这是一个语音试听示例。');
       const generation = getAccessGeneration();
-      const response = await fetch(`${API_BASE}/api/ssml`, {
+      const response = await fetch('/api/ssml', {
         credentials: 'include',
         cache: 'no-store',
         method: 'POST',

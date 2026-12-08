@@ -87,14 +87,6 @@ export async function prepareVisualPage(page: Page) {
         filter: none !important;
         animation: none !important;
       }
-      /* Hide Next.js dev error toast/overlay so screenshots stay clean. */
-      nextjs-portal,
-      [data-nextjs-toast],
-      [data-nextjs-dialog-overlay] {
-        display: none !important;
-        visibility: hidden !important;
-        pointer-events: none !important;
-      }
     `,
   });
 

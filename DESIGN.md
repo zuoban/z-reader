@@ -62,6 +62,8 @@ On short landscape screens, place the chapter list beside the reading progress a
 
 Keep bookmark search and sorting above the list. Put export and copy in the bookmark header menu. In the note editor, give the text its own scroll area and keep save and cancel within reach.
 
+Keep the read-aloud playback controls and status visible while its preferences scroll. Label the playback actions and leave recovery available in the panel when playback fails to start.
+
 ## Elevation & Depth
 
 Use fine borders for fields and the book preview and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.

@@ -151,13 +151,9 @@ test.describe('background TTS', () => {
       const audio = (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0];
       return Boolean(audio?.error);
     });
-    const retry = page.getByRole('button', { name: '继续', exact: true })
-      .filter({ hasText: /^继续$/ });
-    if (!(await retry.isVisible())) {
-      const expand = page.getByRole('button', { name: '展开操作栏' });
-      if (await expand.isVisible()) await expand.click();
-      await page.getByRole('button', { name: /^朗读控制(?:（(?:正在播放|已暂停)）)?$/ }).first().click();
-    }
+    const controls = page.getByRole('dialog', { name: '朗读控制' });
+    await expect(controls).toBeVisible();
+    const retry = controls.getByRole('button', { name: '继续', exact: true });
     await expect(retry).toBeVisible();
     expect(requests).toHaveLength(1);
     expect(requests[0].refresh_audio).toBeUndefined();
@@ -232,6 +228,8 @@ test.describe('background TTS', () => {
       const requested = page.waitForRequest('**/api/ssml');
       await page.getByTitle('开始', { exact: true }).click();
       await requested;
+      await expect(page.getByRole('dialog', { name: '朗读控制' }).getByRole('status')
+        .filter({ hasText: '正在准备朗读' })).toBeVisible();
       await expect(page.getByTitle('停止', { exact: true })).toBeEnabled();
       await page.getByTitle('停止', { exact: true }).click();
       release();

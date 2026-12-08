@@ -42,6 +42,7 @@ export function TTSStatusBanner({
 }
 
 export interface TTSResumePromptProps {
+  title?: string;
   message: string;
   isResuming: boolean;
   onResume: () => void | Promise<void>;
@@ -49,6 +50,7 @@ export interface TTSResumePromptProps {
 }
 
 export function TTSResumePrompt({
+  title = '继续朗读',
   message,
   isResuming,
   onResume,
@@ -58,13 +60,13 @@ export function TTSResumePrompt({
     <section
       role="status"
       aria-live="polite"
-      className="rounded-xl border p-3"
+      className="rounded-lg border px-3 py-2"
       style={{
         background: withOpacity(uiScheme.link, 0.06),
         borderColor: withOpacity(uiScheme.link, 0.2),
       }}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2">
         <div
           className="flex size-5 shrink-0 items-center justify-center"
           style={{ color: uiScheme.link }}
@@ -76,7 +78,7 @@ export function TTSResumePrompt({
             className="text-sm font-semibold"
             style={{ color: uiScheme.fg }}
           >
-            继续朗读
+            {title}
           </p>
           <p className="mt-0.5 text-xs leading-5" style={{ color: uiScheme.mutedText }}>
             {message}

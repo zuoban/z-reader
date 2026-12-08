@@ -510,7 +510,7 @@
   }
 
   .reader-tts-primary {
-    @apply inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 shadow-none;
+    @apply inline-flex h-12 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 px-2 text-sm font-medium;
     background: var(--reader-panel-fg);
     color: var(--reader-panel-bg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -533,6 +533,11 @@
 
   .reader-tts-primary:disabled {
     @apply cursor-not-allowed opacity-60;
+  }
+
+  .reader-tts-step.reader-panel-icon {
+    @apply h-12 w-full flex-col gap-0.5 border text-xs leading-4;
+    border-color: var(--reader-panel-rule);
   }
 
   .reader-tts-status {

@@ -40,7 +40,7 @@ export function useReaderTTSBridge({
   }, []);
 
   const resumeTTS = useCallback(() => {
-    void ttsRuntimeRef.current?.resume();
+    return ttsRuntimeRef.current?.resume();
   }, []);
 
   const prevTtsOpenRef = useRef(ttsOpen);

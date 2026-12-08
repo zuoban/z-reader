@@ -1,42 +1,32 @@
 import type { ReactNode } from 'react';
-import { ActionIcon } from '@mantine/core';
 import { Loader2, Pause, Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RATE_OPTIONS } from './types';
 
-export interface TTSControlButtonProps {
+interface TTSControlButtonProps {
   onClick: () => void;
   disabled?: boolean;
   title: string;
   children: ReactNode;
-  active?: boolean;
-  variant?: 'default' | 'danger';
 }
 
-export function TTSControlButton({
+function TTSControlButton({
   onClick,
   disabled,
   title,
   children,
-  active,
-  variant,
 }: TTSControlButtonProps) {
   return (
-    <ActionIcon
+    <button
       type="button"
-      variant="subtle"
-      size={44}
-      radius="md"
       onClick={onClick}
       disabled={disabled}
       title={title}
-      aria-label={title}
-      data-active={active ? 'true' : undefined}
-      data-variant={variant && variant !== 'default' ? variant : undefined}
-      className="reader-panel-icon"
+      className="reader-panel-icon reader-tts-step"
     >
       {children}
-    </ActionIcon>
+      <span>{title}</span>
+    </button>
   );
 }
 
@@ -62,63 +52,59 @@ export function TTSPlaybackButtons({
   onStopClick,
 }: TTSPlaybackButtonsProps) {
   const primaryLabel = isPlaying ? '暂停' : isPaused ? '继续' : '开始';
+  const primaryText = `${primaryLabel}朗读`;
   const iconSizeClass = 'h-4 w-4';
 
   return (
     <div
-      className="flex flex-wrap items-center justify-center gap-2 rounded-xl border p-2"
-      style={{ borderColor: 'var(--reader-panel-rule)' }}
+      role="group"
+      aria-label="播放控制"
+      className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_3rem] items-center gap-1.5"
     >
       <TTSControlButton
         onClick={() => void onPrev()}
         disabled={!isActive || isBusy}
         title="上一句"
-        active={isActive}
       >
-        <SkipBack className="h-5 w-5" aria-hidden="true" />
+        <SkipBack className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
 
-      <div className="relative flex items-center justify-center">
-        <button
-          type="button"
-          onClick={() => void onStartClick()}
-          disabled={isBusy}
-          aria-busy={isBusy || undefined}
-          data-playing={isPlaying ? 'true' : undefined}
-          title={primaryLabel}
-          aria-label={primaryLabel}
-          className="reader-tts-primary size-12"
-        >
-          {isBusy ? (
-            <Loader2
-              aria-hidden="true"
-              className={cn(iconSizeClass, 'animate-spin motion-reduce:animate-none')}
-            />
-          ) : isPlaying ? (
-            <Pause aria-hidden="true" className={cn('fill-current', iconSizeClass)} />
-          ) : (
-            <Play aria-hidden="true" className={cn('ml-0.5 fill-current', iconSizeClass)} />
-          )}
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => void onStartClick()}
+        disabled={isBusy}
+        aria-busy={isBusy || undefined}
+        data-playing={isPlaying ? 'true' : undefined}
+        title={primaryLabel}
+        className="reader-tts-primary"
+      >
+        {isBusy ? (
+          <Loader2
+            aria-hidden="true"
+            className={cn(iconSizeClass, 'animate-spin motion-reduce:animate-none')}
+          />
+        ) : isPlaying ? (
+          <Pause aria-hidden="true" className={cn('fill-current', iconSizeClass)} />
+        ) : (
+          <Play aria-hidden="true" className={cn('fill-current', iconSizeClass)} />
+        )}
+        <span>{primaryText}</span>
+      </button>
 
       <TTSControlButton
         onClick={() => void onNext()}
         disabled={!isActive || isBusy}
         title="下一句"
-        active={isActive}
       >
-        <SkipForward className="h-5 w-5" aria-hidden="true" />
+        <SkipForward className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
 
       <TTSControlButton
         onClick={onStopClick}
         disabled={!isActive && !isBusy}
         title="停止"
-        active={isActive || isBusy}
-        variant="danger"
       >
-        <Square className="h-5 w-5" aria-hidden="true" />
+        <Square className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
     </div>
   );

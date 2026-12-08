@@ -480,6 +480,62 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(search.getByText('最近搜索')).toBeVisible();
   });
 
+  test('bookmarks keep search and note actions within reach in a short viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+    const mock = await mockReaderHappyPath(page);
+    mock.bookmarks.push({
+      id: 'target-bookmark', book_id: 'book-1', user_id: 'reader',
+      cfi: 'zr:v1:sec=1', percentage: 50, chapter: '第二章 续篇',
+      note: '待续读的段落', created_at: '2026-01-20T08:00:00Z',
+    });
+    await gotoStable(page, '/read/book-1');
+    await page.getByRole('button', { name: '更多阅读操作' }).click();
+    await page.getByRole('dialog', { name: '阅读操作' })
+      .getByRole('button', { name: '书签', exact: true }).click();
+
+    const sheet = page.getByRole('dialog', { name: '书签' });
+    const search = sheet.getByRole('searchbox', { name: '搜索书签' });
+    await search.fill('待续读');
+    const exportButton = sheet.getByRole('button', { name: '书签导出' });
+    await exportButton.press('Enter');
+    const menu = sheet.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: '复制 Markdown' })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(exportButton).toBeFocused();
+    await expect(search).toHaveValue('待续读');
+
+    const edit = sheet.getByRole('button', { name: '编辑书签备注：第二章 续篇' });
+    await edit.click();
+    const note = sheet.getByRole('textbox', { name: '书签备注' });
+    const save = sheet.getByRole('button', { name: '保存', exact: true });
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(note).toHaveCSS('font-size', '16px');
+
+    await note.fill('保留的草稿');
+    await sheet.getByRole('button', { name: '关闭书签' }).click();
+    const keep = sheet.getByRole('button', { name: '继续编辑' });
+    await expect(keep).toBeFocused();
+    await keep.click();
+    await expect(note).toHaveValue('保留的草稿');
+    await expect(note).toBeFocused();
+
+    await note.press('Escape');
+    await sheet.getByRole('button', { name: '放弃修改' }).click();
+    await expect(edit).toBeFocused();
+    await expect(search).toHaveValue('待续读');
+
+    await edit.click();
+    await note.fill('这条草稿不保存');
+    await sheet.getByRole('button', { name: '关闭书签' }).click();
+    await sheet.getByRole('button', { name: '放弃修改' }).click();
+    await expect(sheet).toBeHidden();
+    expect(mock.bookmarkUpdates).toEqual([]);
+  });
+
   test('reader overflow supports keyboard focus in landscape with reduced motion', async ({
     page,
   }) => {

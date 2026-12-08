@@ -284,6 +284,38 @@
     overscroll-behavior: contain;
   }
 
+  .reader-bookmark-menu {
+    @apply rounded-xl border p-1;
+    background: var(--reader-panel-bg);
+    border-color: var(--reader-panel-border);
+  }
+
+  .reader-bookmark-menu [role="menuitem"] {
+    @apply min-h-11 cursor-pointer rounded-lg px-2.5 text-sm;
+    color: var(--reader-panel-fg);
+  }
+
+  .reader-bookmark-menu [role="menuitem"]:is(:hover, [data-hovered]) {
+    background: var(--reader-panel-hover);
+  }
+
+  .reader-bookmark-editor {
+    @apply block w-full resize-y rounded-lg border px-3 py-2 text-base leading-6;
+    background: var(--reader-panel-bg);
+    border-color: var(--reader-panel-border);
+    color: var(--reader-panel-fg);
+    caret-color: var(--reader-panel-accent);
+  }
+
+  .reader-bookmark-editor::placeholder {
+    color: var(--reader-panel-muted);
+  }
+
+  .reader-bookmark-editor:focus-visible {
+    outline: 2px solid var(--reader-panel-accent);
+    outline-offset: -2px;
+  }
+
   .reader-toc-navigation {
     @apply px-4 sm:px-6;
     border-color: var(--reader-panel-rule);

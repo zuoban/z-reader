@@ -577,9 +577,10 @@ test.describe('reader happy path', () => {
     expect(mock.bookmarkUpdates[0].note).toBe('这一段的伏笔很精彩');
     await expect(bookmarksDialog.getByText('这一段的伏笔很精彩')).toBeVisible();
 
+    await bookmarksDialog.getByRole('button', { name: '书签导出' }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      bookmarksDialog.getByRole('button', { name: '导出 Markdown' }).click(),
+      bookmarksDialog.getByRole('menuitem', { name: '导出 Markdown' }).click(),
     ]);
     expect(download.suggestedFilename()).toContain('E2E Sample Book');
     expect(download.suggestedFilename()).toMatch(/\.md$/);

@@ -460,8 +460,7 @@ describe('ReaderBookmarksSheet', () => {
       />,
     );
 
-    expect(screen.queryByRole('button', { name: '导出 Markdown' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '复制 Markdown' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '书签导出' })).not.toBeInTheDocument();
   });
 
   it('exports and copies bookmarks as Markdown with toast feedback', async () => {
@@ -503,7 +502,9 @@ describe('ReaderBookmarksSheet', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
+    const exportMenu = screen.getByRole('button', { name: '书签导出' });
+    fireEvent.click(exportMenu);
+    fireEvent.click(screen.getByRole('menuitem', { name: '导出 Markdown' }));
     expect(downloadSpy).toHaveBeenCalledTimes(1);
     expect(downloadSpy.mock.calls[0][0]).toBe('红楼梦-书签.md');
     expect(downloadSpy.mock.calls[0][1]).toContain('# 红楼梦');
@@ -511,14 +512,16 @@ describe('ReaderBookmarksSheet', () => {
     expect(downloadSpy.mock.calls[0][1]).toContain('第一段摘录');
     expect(toast.success).toHaveBeenCalledWith('已导出 Markdown 书签');
 
-    fireEvent.click(screen.getByRole('button', { name: '复制 Markdown' }));
+    fireEvent.click(exportMenu);
+    fireEvent.click(screen.getByRole('menuitem', { name: '复制 Markdown' }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
       expect(toast.success).toHaveBeenCalledWith('已复制 Markdown 书签');
     });
     expect(writeText.mock.calls[0][0]).toContain('# 红楼梦');
 
-    fireEvent.click(screen.getByRole('button', { name: '复制 Markdown' }));
+    fireEvent.click(exportMenu);
+    fireEvent.click(screen.getByRole('menuitem', { name: '复制 Markdown' }));
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('复制失败，请重试');
     });
@@ -589,8 +592,12 @@ describe('ReaderBookmarksSheet', () => {
     expect(screen.getByText('第三章 风起')).toBeInTheDocument();
     expect(screen.getByText('42.5%')).toBeInTheDocument();
 
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
     fireEvent.change(textarea, { target: { value: '取消的修改' } });
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('笔记有未保存的修改');
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(screen.getByRole('button', { name: '编辑书签备注：第三章 风起' })).toHaveFocus();
     expect(screen.queryByRole('textbox', { name: '书签备注' })).not.toBeInTheDocument();
     expect(onUpdateNote).not.toHaveBeenCalled();
 
@@ -604,6 +611,7 @@ describe('ReaderBookmarksSheet', () => {
     expect(onUpdateNote).toHaveBeenCalledWith('bm-1', '更新后的笔记');
     expect(saveButton).toBeDisabled();
     expect(saveButton).toHaveAttribute('aria-busy', 'true');
+    expect(saveButton).toHaveTextContent('保存中…');
 
     resolveSave(true);
     await waitFor(() => {
@@ -659,8 +667,16 @@ describe('ReaderBookmarksSheet', () => {
     });
     expect(screen.getByRole('textbox', { name: '书签备注' })).toHaveValue('暂存草稿');
 
-    // Escape cancels editing without closing the drawer
+    expect(screen.getByRole('alert')).toHaveTextContent('笔记未保存，请重试');
     fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.getByRole('alert')).toHaveTextContent('笔记有未保存的修改');
+    const continueButton = screen.getByRole('button', { name: '继续编辑' });
+    expect(continueButton).toHaveFocus();
+    fireEvent.click(continueButton);
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue('暂存草稿');
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
     expect(screen.queryByRole('textbox', { name: '书签备注' })).not.toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
 

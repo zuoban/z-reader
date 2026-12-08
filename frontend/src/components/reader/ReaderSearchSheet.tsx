@@ -110,7 +110,8 @@ export function ReaderSearchSheet({
   const [results, setResults] = useState<BookSearchResultItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [searchStopped, setSearchStopped] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -159,33 +160,35 @@ export function ReaderSearchSheet({
     runIdRef.current += 1;
     abortActiveSearch();
     setIsSearching(false);
+    setSearchStopped(true);
   }, [abortActiveSearch]);
-
-  const handleClearQuery = useCallback(() => {
-    reset();
-    setQuery("");
-    inputRef.current?.focus();
-  }, [reset]);
 
   const resetSearchState = useCallback(() => {
     reset();
     runIdRef.current += 1;
+    abortActiveSearch();
     onClearSearch();
     setIsSearching(false);
     setResults([]);
     setProgress(0);
-    setHasSearched(false);
+    setSubmittedQuery("");
+    setSearchStopped(false);
     setTruncated(false);
     setUnsupported(false);
     setSearchError(null);
     setActiveCfi(null);
-  }, [onClearSearch, reset]);
+  }, [abortActiveSearch, onClearSearch, reset]);
+
+  const handleClearQuery = useCallback(() => {
+    resetSearchState();
+    setQuery("");
+    inputRef.current?.focus();
+  }, [resetSearchState]);
 
   const handleClearHighlights = useCallback(() => {
-    abortActiveSearch();
     resetSearchState();
     inputRef.current?.focus();
-  }, [abortActiveSearch, resetSearchState]);
+  }, [resetSearchState]);
 
   const handleClearRecentSearches = useCallback(() => {
     setRecentSearches([]);
@@ -194,14 +197,14 @@ export function ReaderSearchSheet({
 
   const runSearch = useCallback(
     async (rawQuery: string) => {
-      reset();
       const trimmed = rawQuery.trim();
-      abortActiveSearch();
 
       if (!trimmed) {
         resetSearchState();
         return;
       }
+      reset();
+      abortActiveSearch();
 
       setRecentSearches((prev) => {
         const next = [trimmed, ...prev.filter((item) => item !== trimmed)].slice(
@@ -218,7 +221,8 @@ export function ReaderSearchSheet({
       abortControllerRef.current = controller;
 
       setIsSearching(true);
-      setHasSearched(true);
+      setSubmittedQuery(trimmed);
+      setSearchStopped(false);
       setResults([]);
       setProgress(0);
       setTruncated(false);
@@ -289,9 +293,11 @@ export function ReaderSearchSheet({
   }
 
   const progressPercent = Math.round(Math.max(0, Math.min(progress, 1)) * 100);
-  const summaryText = truncated
-    ? `已显示前 ${results.length || MAX_BOOK_SEARCH_RESULTS} 处匹配`
-    : `找到 ${results.length} 处匹配`;
+  const summaryText = searchStopped
+    ? `已停止，找到 ${results.length} 处匹配`
+    : truncated
+      ? `已显示前 ${results.length || MAX_BOOK_SEARCH_RESULTS} 处匹配`
+      : `找到 ${results.length} 处匹配`;
   const activeIndex = activeCfi
     ? results.findIndex((item) => item.cfi === activeCfi)
     : -1;
@@ -317,6 +323,11 @@ export function ReaderSearchSheet({
     [activeIndex, jump, results],
   );
 
+  function retrySearch() {
+    setQuery(submittedQuery);
+    void runSearch(submittedQuery);
+  }
+
   return (
     <ReaderSheet
       open={open}
@@ -328,17 +339,6 @@ export function ReaderSearchSheet({
       overlayContainer={overlayContainer}
       closeLabel="关闭书内搜索"
       title="书内搜索"
-      titleAddon={
-        results.length > 0 ? (
-          <span
-            className="text-xs font-medium tabular-nums"
-            style={{ color: surface.muted }}
-            aria-live="polite"
-          >
-            {results.length}
-          </span>
-        ) : null
-      }
       subtitle={
         <p
           className="mt-1 truncate text-xs leading-5"
@@ -355,7 +355,7 @@ export function ReaderSearchSheet({
             className="mt-3 flex items-center gap-2"
             role="search"
           >
-            <div className="reader-panel-search min-w-0 flex-1">
+            <div className="reader-panel-search min-w-0 flex-1 has-[button]:pr-0">
               <Search
                 className="h-4 w-4 shrink-0 opacity-60"
                 strokeWidth={1.6}
@@ -366,7 +366,11 @@ export function ReaderSearchSheet({
                 data-autofocus
                 type="search"
                 value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (value) setQuery(value);
+                  else handleClearQuery();
+                }}
                 onKeyDown={(event) => {
                   if (
                     event.key === "ArrowDown" &&
@@ -391,7 +395,7 @@ export function ReaderSearchSheet({
                   onClick={handleClearQuery}
                   aria-label="清空搜索词"
                   title="清空"
-                  className="reader-panel-icon !size-7"
+                  className="reader-panel-icon"
                 >
                   <X
                     className="h-3.5 w-3.5"
@@ -406,7 +410,7 @@ export function ReaderSearchSheet({
               <button
                 type="button"
                 onClick={handleStopSearch}
-                className="reader-panel-secondary !h-10 px-3 text-xs lg:!h-9"
+                className="reader-panel-secondary px-3 text-xs"
               >
                 <Square
                   className="h-3.5 w-3.5 shrink-0 fill-current"
@@ -419,7 +423,7 @@ export function ReaderSearchSheet({
               <button
                 type="submit"
                 disabled={!query.trim()}
-                className="reader-panel-action !h-10 px-3 text-xs lg:!h-9"
+                className="reader-panel-action px-3 text-xs"
               >
                 <span>搜索</span>
               </button>
@@ -470,12 +474,8 @@ export function ReaderSearchSheet({
 
           {!isSearching && results.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="truncate text-xs font-medium tabular-nums"
-                  style={{ color: surface.muted }}
-                  aria-live="polite"
-                >
+              <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="text-xs font-medium tabular-nums" style={{ color: surface.muted }}>
                   {summaryText}
                 </span>
                 {activeIndex >= 0 && (
@@ -560,7 +560,7 @@ export function ReaderSearchSheet({
         {searchError && results.length > 0 && (
           <div role="status" className="mb-3 flex items-center justify-between gap-2 text-sm">
             <span>{searchError}</span>
-            <button type="button" className="reader-panel-secondary" onClick={() => void runSearch(query)}>
+            <button type="button" className="reader-panel-secondary" onClick={retrySearch}>
               重试
             </button>
           </div>
@@ -616,7 +616,7 @@ export function ReaderSearchSheet({
                         })}
                       >
                         <p
-                          className="text-sm leading-6 break-words"
+                          className="text-sm leading-6 wrap-anywhere"
                           style={{ color: surface.fg }}
                         >
                           {item.excerpt.pre}
@@ -658,6 +658,23 @@ export function ReaderSearchSheet({
             description="部分扫描版或非文本格式暂无法索引正文内容"
             uiScheme={uiScheme}
           />
+        ) : searchStopped ? (
+          <ReaderEmptyState
+            icon={<Square className="size-4" strokeWidth={1.6} aria-hidden="true" />}
+            iconTone="muted"
+            title="已停止搜索"
+            description="停止前尚未找到匹配内容"
+            uiScheme={uiScheme}
+            action={
+              <button
+                type="button"
+                onClick={retrySearch}
+                className="reader-panel-action mt-4 px-3.5 text-xs"
+              >
+                重新搜索
+              </button>
+            }
+          />
         ) : searchError ? (
           <ReaderEmptyState
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
@@ -668,7 +685,7 @@ export function ReaderSearchSheet({
             action={
               <button
                 type="button"
-                onClick={() => void runSearch(query)}
+                onClick={retrySearch}
                 className="reader-panel-action mt-4 px-3.5 text-xs"
               >
                 <RotateCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
@@ -676,7 +693,7 @@ export function ReaderSearchSheet({
               </button>
             }
           />
-        ) : hasSearched ? (
+        ) : submittedQuery ? (
           <ReaderEmptyState
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"

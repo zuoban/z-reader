@@ -58,6 +58,8 @@ Use the app sans stack for controls and application headings. Use serif for book
 
 Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. In reading preferences, keep the tabs above the scrollable settings and the preview below them.
 
+On short landscape screens, place the chapter list beside the reading progress and chapter controls. Keep the search summary near its results and make the jump and return controls large enough for touch.
+
 ## Elevation & Depth
 
 Use fine borders for fields and the book preview and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.

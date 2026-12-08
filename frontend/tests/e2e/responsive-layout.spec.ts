@@ -431,6 +431,55 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(passage).toBeVisible();
   });
 
+  test('reader location controls fit in compact portrait and landscape viewports', async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+    await mockReaderHappyPath(page);
+    await gotoStable(page, '/read/book-1');
+
+    const tocTrigger = page.getByRole('button', { name: '目录', exact: true });
+    await tocTrigger.click();
+    const toc = page.getByRole('dialog', { name: '目录', exact: true });
+    const chapter = toc.getByRole('button', { name: /^第二章 续篇/ });
+    const jump = toc.getByRole('button', { name: '跳转到 75%' });
+    await expect(chapter).toBeInViewport({ ratio: 1 });
+    await expect(jump).toBeInViewport({ ratio: 1 });
+    expect((await chapter.boundingBox())!.x).toBeLessThan((await jump.boundingBox())!.x);
+    expect((await jump.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    expect((await jump.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+    await jump.click();
+    const inSheetReturn = toc.getByRole('button', { name: /^返回原位/ });
+    await expect(inSheetReturn).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    const returnGroup = page.getByRole('group', { name: '返回原位' });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(returnGroup.getByRole('button')).toHaveCount(2);
+    for (const control of await returnGroup.getByRole('button').all()) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const bounds = (await control.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
+    await returnGroup.getByRole('button', { name: /^返回原位/ }).click();
+    await expect(returnGroup).toBeHidden();
+
+    await page.getByRole('button', { name: '书内搜索', exact: true }).click();
+    const search = page.getByRole('dialog', { name: '书内搜索' });
+    const input = search.getByRole('searchbox');
+    await input.fill('样例书第二章');
+    await input.press('Enter');
+    await expect(search.getByRole('button', { name: /跳转到.*样例书第二章/ }).first()).toBeVisible();
+    const clear = search.getByRole('button', { name: '清空搜索词' });
+    await expect(clear).toBeInViewport({ ratio: 1 });
+    expect((await clear.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await clear.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('');
+    await expect(search.getByRole('button', { name: /跳转到.*样例书第二章/ })).toHaveCount(0);
+    await expect(search.getByText('最近搜索')).toBeVisible();
+  });
+
   test('reader overflow supports keyboard focus in landscape with reduced motion', async ({
     page,
   }) => {

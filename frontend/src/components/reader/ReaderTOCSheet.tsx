@@ -179,6 +179,7 @@ export function ReaderTOCSheet({
     jumpBackPercentage !== null &&
     jumpBackPercentage !== undefined &&
     Number.isFinite(jumpBackPercentage);
+  const hasNavigation = Boolean(prevChapter || nextChapter || onGoToFraction);
 
   function handleClose() {
     if (pendingLocateFrameRef.current !== null) {
@@ -256,7 +257,9 @@ export function ReaderTOCSheet({
       onClose={handleClose}
       closeOnEscape={!searchQuery}
       guardComposingEscape
-      widthClassName="sm:w-[560px]"
+      widthClassName="sm:w-[560px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
+      contentDataAttributes={{ "data-toc-navigation": hasNavigation ? "true" : undefined }}
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       closeLabel="关闭目录"
@@ -308,7 +311,7 @@ export function ReaderTOCSheet({
       }
       headerExtra={
         showFilter ? (
-          <div className="reader-panel-search mt-3">
+          <div className="reader-panel-search mt-2 has-[button]:pr-0">
             <Search
               className="h-3.5 w-3.5 shrink-0"
               style={{ color: surface.muted }}
@@ -349,7 +352,7 @@ export function ReaderTOCSheet({
                 onClick={handleClearSearch}
                 aria-label="清空章节搜索"
                 title="清空"
-                className="reader-panel-icon !size-7"
+                className="reader-panel-icon"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
               </button>
@@ -415,17 +418,11 @@ export function ReaderTOCSheet({
         </div>
       </div>
 
-      {(prevChapter || nextChapter || onGoToFraction) ? (
-        <div
-          className="shrink-0 border-t px-4 py-3 sm:px-6"
-          style={{
-            borderColor: surface.hairline,
-            background: uiScheme.cardBg,
-          }}
-        >
+      {hasNavigation ? (
+        <div className="reader-toc-navigation custom-scrollbar shrink-0 border-t py-2">
           {(prevChapter || nextChapter) ? (
             <div
-              className={onGoToFraction ? "mb-3 grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2"}
+              className={onGoToFraction ? "mb-2 grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2"}
             >
               <button
                 type="button"
@@ -466,8 +463,8 @@ export function ReaderTOCSheet({
 
           {onGoToFraction ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span
                     className="text-xs font-medium"
                     style={{ color: surface.muted }}
@@ -527,7 +524,7 @@ export function ReaderTOCSheet({
                 ) : null}
               </div>
 
-              <div className="mt-1.5 flex min-h-8 items-center">
+              <div className="flex min-h-8 items-center">
                 <input
                   type="range"
                   min={0}
@@ -557,7 +554,7 @@ export function ReaderTOCSheet({
               <div
                 role="group"
                 aria-label="快捷进度跳转"
-                className="mt-1 flex items-center justify-between gap-1"
+                className="grid grid-cols-5 gap-1"
               >
                 {PROGRESS_MILESTONES.map((mark) => {
                   const isNear = Math.abs(displayPercentage - mark) < 1.5;
@@ -570,7 +567,7 @@ export function ReaderTOCSheet({
                         onGoToFraction(mark / 100);
                       }}
                       aria-label={`跳转到 ${mark}%`}
-                      className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-xs tabular-nums transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="reader-toc-milestone"
                       style={{
                         color: isNear ? uiScheme.link : surface.muted,
                         fontWeight: isNear ? 600 : 400,

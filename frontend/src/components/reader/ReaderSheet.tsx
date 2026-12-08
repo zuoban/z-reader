@@ -137,7 +137,7 @@ export function ReaderSheet({
     >
       <Drawer.Overlay className="reader-sheet-overlay" blur={0} />
       <Drawer.Content ref={contentRef} data-reader-interactive="true" {...contentDataAttributes}>
-        <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
+        <div className="reader-sheet-layout min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
           <div className={cn('dialog-inset shrink-0 py-3', headerClassName)}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">

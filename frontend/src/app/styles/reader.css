@@ -273,6 +273,10 @@
     }
   }
 
+  .reader-sheet-layout {
+    display: flex;
+  }
+
   .reader-panel-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -280,7 +284,48 @@
     overscroll-behavior: contain;
   }
 
+  .reader-toc-navigation {
+    @apply px-4 sm:px-6;
+    border-color: var(--reader-panel-rule);
+    background: var(--reader-panel-bg);
+  }
+
+  .reader-toc-milestone {
+    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-md text-xs tabular-nums;
+  }
+
+  .reader-toc-milestone:hover {
+    background: var(--reader-panel-hover);
+  }
+
+  .reader-toc-milestone:focus-visible {
+    outline: 2px solid var(--reader-panel-accent);
+    outline-offset: -2px;
+  }
+
+  @media (width >= 36rem) and (height <= 30rem) {
+    [data-toc-navigation] .reader-sheet-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    [data-toc-navigation] .reader-panel-header {
+      grid-column: 1 / -1;
+    }
+
+    .reader-toc-navigation {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--reader-panel-rule);
+      padding-inline: 1rem;
+    }
+  }
+
   .reader-panel-body.custom-scrollbar,
+  .reader-toc-navigation.custom-scrollbar,
   .reader-select-dropdown .custom-scrollbar,
   [data-reader-tts-popup="true"] .custom-scrollbar {
     scrollbar-color: color-mix(in srgb, var(--reader-panel-fg) 22%, transparent) transparent;
@@ -991,7 +1036,7 @@
   }
 
   .reader-jump-back-return {
-    @apply inline-flex h-9 cursor-pointer items-center gap-1.5 border-0 bg-transparent pl-3.5 pr-3 text-xs font-medium leading-none tracking-normal;
+    @apply inline-flex h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent pl-3.5 pr-3 text-xs font-medium leading-none tracking-normal lg:h-9;
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1003,7 +1048,7 @@
   }
 
   .reader-jump-back-dismiss {
-    @apply inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0;
+    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 lg:size-9;
     color: var(--reader-panel-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),

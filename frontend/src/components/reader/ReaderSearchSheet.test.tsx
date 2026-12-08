@@ -185,11 +185,53 @@ describe("ReaderSearchSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(capturedSignal?.aborted).toBe(true);
     expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
+    expect(screen.getByText("已停止搜索")).toBeVisible();
+    expect(screen.queryByText("未找到匹配内容")).not.toBeInTheDocument();
 
     act(() => {
       capturedCallbacks?.onResults?.([makeResult({ cfi: "late-cfi" })]);
     });
     expect(screen.queryByText("第一章 启程")).not.toBeInTheDocument();
+  });
+
+  it("clears streamed matches and ignores stale batches when the query is erased", async () => {
+    const pending = deferred<BookSearchOutcome>();
+    let callbacks: BookSearchCallbacks | undefined;
+    let signal: AbortSignal | undefined;
+    const onClearSearch = vi.fn();
+    render(
+      <ReaderSearchSheet
+        open
+        onOpenChange={vi.fn()}
+        uiScheme={PRESET_STYLES.light}
+        onSearch={(_query, nextCallbacks, nextSignal) => {
+          callbacks = nextCallbacks;
+          signal = nextSignal;
+          return pending.promise;
+        }}
+        onClearSearch={onClearSearch}
+        onSelectResult={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "书页" } });
+    fireEvent.submit(input.closest("form")!);
+    act(() => callbacks?.onResults?.([makeResult()]));
+    expect(screen.getByRole("button", { name: /跳转到 第一章 启程/ })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "清空搜索词" }));
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
+    expect(signal?.aborted).toBe(true);
+    expect(onClearSearch).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      callbacks?.onResults?.([makeResult()]);
+      pending.resolve({ total: 1, supported: true, truncated: false });
+    });
+    expect(screen.queryByRole("button", { name: /跳转到 第一章 启程/ })).not.toBeInTheDocument();
+    expect(screen.getByText("输入关键词在全书范围内搜索")).toBeVisible();
   });
 
   it("aborts in-progress search on unmount and supports clear highlights", async () => {
@@ -284,6 +326,7 @@ describe("ReaderSearchSheet", () => {
 
     // Escape clears query first without closing drawer
     fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(screen.getByText("输入关键词在全书范围内搜索")).toBeVisible();
     expect(searchInput).toHaveValue("");
     expect(onOpenChange).not.toHaveBeenCalled();
   });
@@ -429,7 +472,10 @@ describe("ReaderSearchSheet", () => {
 
     expect(await screen.findByText("有 1 个章节或页面未能搜索，请重试")).toBeInTheDocument();
     expect(screen.getByText("落在窗台", { exact: false })).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: "另一条关键词" } });
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(onSearch).toHaveBeenCalledTimes(2));
+    expect(onSearch.mock.calls.map(([query]) => query)).toEqual(["月光", "月光"]);
+    expect(searchInput).toHaveValue("月光");
   });
 });

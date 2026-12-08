@@ -208,21 +208,17 @@ func (db *DB) BackfillBookContentHashes(hashes []models.Book) error {
 func (db *DB) ListBooksForIDs(userID string, ids []string) ([]models.Book, error) {
 	books := make([]models.Book, 0, len(ids))
 	err := db.View(func(tx *bbolt.Tx) error {
+		bookBucket, index := tx.Bucket(BooksBucket), tx.Bucket(UserBooksIndex)
+		var book models.Book
 		for _, id := range uniqueNonEmptyStrings(ids) {
-			if tx.Bucket(UserBooksIndex).Get([]byte(userID+":"+id)) == nil {
+			err := readIndexedOwnedBook(bookBucket, index, id, userID, &book)
+			if err == ErrNotFound {
 				continue
 			}
-			data := tx.Bucket(BooksBucket).Get([]byte(id))
-			if data == nil {
-				continue
-			}
-			var book models.Book
-			if err := book.UnmarshalDB(data); err != nil {
+			if err != nil {
 				return err
 			}
-			if book.UserID == userID {
-				books = append(books, book)
-			}
+			books = append(books, book)
 		}
 		return nil
 	})

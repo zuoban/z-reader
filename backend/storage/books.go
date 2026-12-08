@@ -184,33 +184,36 @@ func (db *DB) FindBookByContentHash(userID string, contentHash string) (*models.
 	return book, err
 }
 
-func (db *DB) GetBookForUser(id string, userID string) (*models.Book, error) {
-	var book *models.Book
-	err := db.View(func(tx *bbolt.Tx) error {
-		// First check ownership via index (O(1) lookup)
-		idxB := tx.Bucket(UserBooksIndex)
-		indexKey := []byte(userID + ":" + id)
-		if idxB.Get(indexKey) == nil {
-			return nil // not owned by this user
-		}
+// readIndexedOwnedBook checks membership before decoding and verifying the row's owner.
+func readIndexedOwnedBook(books, index *bbolt.Bucket, id, userID string, book *models.Book) error {
+	if index.Get([]byte(userID+":"+id)) == nil {
+		return ErrNotFound
+	}
+	data := books.Get([]byte(id))
+	if data == nil {
+		return ErrNotFound
+	}
+	if err := book.UnmarshalDB(data); err != nil {
+		return err
+	}
+	if book.UserID != userID {
+		return ErrNotFound
+	}
+	return nil
+}
 
-		// Then fetch the book
-		booksB := tx.Bucket(BooksBucket)
-		data := booksB.Get([]byte(id))
-		if data == nil {
-			return nil // book not found
-		}
-		var b models.Book
-		if err := b.UnmarshalDB(data); err != nil {
-			return err
-		}
-		book = &b
-		return nil
+func (db *DB) GetBookForUser(id string, userID string) (*models.Book, error) {
+	var book models.Book
+	err := db.View(func(tx *bbolt.Tx) error {
+		return readIndexedOwnedBook(tx.Bucket(BooksBucket), tx.Bucket(UserBooksIndex), id, userID, &book)
 	})
+	if err == ErrNotFound {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return book, nil
+	return &book, nil
 }
 
 func deleteBookDataInTx(tx *bbolt.Tx, id string, book *models.Book) error {

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -240,6 +241,53 @@ func TestGetBookForUserAndListBooksForIDs(t *testing.T) {
 	emptyBooks, err := db.ListBooksForIDs(owner, nil)
 	if err != nil || len(emptyBooks) != 0 {
 		t.Fatalf("expected empty slice for nil ids, got %+v, err=%v", emptyBooks, err)
+	}
+}
+
+func TestIndexedBookReadsWithInconsistentData(t *testing.T) {
+	db := openCoverageDB(t)
+	const owner = "user-a"
+	unindexed := makeCoverageBook("unindexed", owner, "Unindexed")
+	other := makeCoverageBook("other", "user-b", "Other")
+	for _, book := range []*models.Book{unindexed, other} {
+		if err := db.CreateBook(book); err != nil {
+			t.Fatalf("CreateBook(%q): %v", book.ID, err)
+		}
+	}
+	if err := db.Update(func(tx *bbolt.Tx) error {
+		index := tx.Bucket(UserBooksIndex)
+		if err := removeBookFromUserIndex(index, unindexed.ID, owner); err != nil {
+			return err
+		}
+		if err := addBookToUserIndex(index, other.ID, owner); err != nil {
+			return err
+		}
+		if err := addBookToUserIndex(index, "corrupt", owner); err != nil {
+			return err
+		}
+		return tx.Bucket(BooksBucket).Put([]byte("corrupt"), []byte("{"))
+	}); err != nil {
+		t.Fatalf("set up inconsistent data: %v", err)
+	}
+
+	for _, id := range []string{unindexed.ID, other.ID} {
+		if book, err := db.GetBookForUser(id, owner); err != nil || book != nil {
+			t.Errorf("GetBookForUser(%q) = %+v, %v; want nil, nil", id, book, err)
+		}
+	}
+	if books, err := db.ListBooksForIDs(owner, []string{unindexed.ID, other.ID}); err != nil || len(books) != 0 {
+		t.Errorf("ListBooksForIDs = %+v, %v; want empty result", books, err)
+	}
+	if book, err := db.GetBookForUser(other.ID, other.UserID); err != nil || book == nil || book.ID != other.ID {
+		t.Errorf("GetBookForUser for actual owner = %+v, %v; want %q", book, err, other.ID)
+	}
+
+	var syntaxErr *json.SyntaxError
+	if book, err := db.GetBookForUser("corrupt", owner); book != nil || !errors.As(err, &syntaxErr) {
+		t.Errorf("GetBookForUser for corrupt row = %+v, %v; want a JSON syntax error", book, err)
+	}
+	if _, err := db.ListBooksForIDs(owner, []string{"corrupt"}); !errors.As(err, &syntaxErr) {
+		t.Errorf("ListBooksForIDs for corrupt row: %v; want a JSON syntax error", err)
 	}
 }
 

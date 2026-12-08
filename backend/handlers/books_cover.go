@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -441,12 +442,30 @@ func (h *BooksHandler) commitCover(snapshot *models.Book, cover bookCover, repla
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
 	})
-	if err != nil || book == nil || book.CoverPath != cover.path {
-		h.removeUploadFiles(cover.path, cover.thumb)
-	} else {
-		h.removePublishedUploadFiles(previous.path, previous.thumb)
-	}
+	h.cleanupCoverCommit(cover, previous, book, err)
 	return book, err
+}
+
+func (h *BooksHandler) cleanupCoverCommit(candidate, previous bookCover, updated *models.Book, err error) {
+	if candidate.path == "" {
+		return
+	}
+	// The candidate's unique path identifies whether the transaction published it.
+	if err != nil || updated == nil || updated.CoverPath != candidate.path {
+		h.removeUploadFiles(candidate.path, candidate.thumb)
+		return
+	}
+
+	var obsolete []string
+	for _, name := range []string{previous.path, previous.thumb} {
+		if name != "" && name != updated.CoverPath && name != updated.CoverThumbPath &&
+			!slices.Contains(obsolete, name) {
+			obsolete = append(obsolete, name)
+		}
+	}
+	if len(obsolete) > 0 {
+		h.removePublishedUploadFiles(obsolete...)
+	}
 }
 
 func (h *BooksHandler) cacheCoverThumbnail(ctx context.Context, snapshot *models.Book) (*models.Book, error) {

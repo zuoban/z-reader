@@ -2,7 +2,6 @@ import {
   API_BASE,
   createAbortController,
   DEFAULT_TIMEOUT,
-  getApiBaseCandidates,
   isAbortLikeError,
   normalizeRequestError,
 } from '@/lib/config';
@@ -194,53 +193,41 @@ function duplicateBookFromError(error: unknown): Book | null {
   return book as Book;
 }
 
-async function requestWithFallback(
+async function requestApi(
   path: string,
   options: RequestInit = {},
   timeout: number | null = DEFAULT_TIMEOUT,
   checkAccess = true,
 ): Promise<Response> {
-  let lastError: unknown;
-  const apiBases = getApiBaseCandidates();
   const generation = getAccessGeneration();
+  if (checkAccess) assertCurrentAccess(generation);
 
-  for (const base of apiBases) {
-    if (checkAccess) assertCurrentAccess(generation);
-    const abortRequest = timeout === null ? null : createAbortController(timeout);
-    const cancel = () => abortRequest?.controller.abort(options.signal?.reason);
-    if (options.signal?.aborted) cancel();
-    else if (abortRequest) options.signal?.addEventListener('abort', cancel, { once: true });
-    try {
-      const res = await fetch(`${base}${path}`, {
-        ...options,
-        credentials: options.credentials ?? 'include',
-        cache: 'no-store',
-        signal: abortRequest?.controller.signal ?? options.signal,
-      });
+  const abortRequest = timeout === null ? null : createAbortController(timeout);
+  const cancel = () => abortRequest?.controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) cancel();
+  else if (abortRequest) options.signal?.addEventListener('abort', cancel, { once: true });
 
-      if (checkAccess) {
-        assertCurrentAccess(generation);
-        handleAuthResponse(res, generation);
-      }
-      if (shouldRetryResponseWithNextApiBase(res, apiBases, base)) {
-        lastError = new ApiError('请求失败，正在尝试局域网后端', res.status);
-        continue;
-      }
-      return res;
-    } catch (error) {
-      lastError = error;
-      if (options.signal?.aborted || !shouldRetryWithNextApiBase(error, apiBases, base)) {
-        throw normalizeRequestError(error);
-      }
-    } finally {
-      if (abortRequest) {
-        clearTimeout(abortRequest.timeoutId);
-        options.signal?.removeEventListener('abort', cancel);
-      }
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      credentials: options.credentials ?? 'include',
+      cache: 'no-store',
+      signal: abortRequest?.controller.signal ?? options.signal,
+    });
+
+    if (checkAccess) {
+      assertCurrentAccess(generation);
+      handleAuthResponse(res, generation);
+    }
+    return res;
+  } catch (error) {
+    throw normalizeRequestError(error);
+  } finally {
+    if (abortRequest) {
+      clearTimeout(abortRequest.timeoutId);
+      options.signal?.removeEventListener('abort', cancel);
     }
   }
-
-  throw normalizeRequestError(lastError);
 }
 
 async function fetchApi<T>(
@@ -257,7 +244,7 @@ async function fetchApi<T>(
         'Content-Type': 'application/json',
         ...options.headers,
       };
-  const res = await requestWithFallback(
+  const res = await requestApi(
     path,
     {
       ...options,
@@ -288,21 +275,7 @@ async function authedFetch(
   options: RequestInit = {},
   timeout: number | null = DEFAULT_TIMEOUT
 ): Promise<Response> {
-  return requestWithFallback(path, options, timeout, true);
-}
-
-function buildBookQueryParams(
-  base: Record<string, string>,
-  cursor?: string,
-  sort = 'recent_read',
-  options: BookQueryOptions = {},
-): string {
-  const params = new URLSearchParams(base);
-  if (cursor) params.set('cursor', cursor);
-  if (sort) params.set('sort', sort);
-  if (options.category) params.set('category', options.category);
-  else if (options.uncategorized) params.set('uncategorized', 'true');
-  return params.toString();
+  return requestApi(path, options, timeout, true);
 }
 
 function buildProgressPayload(
@@ -323,25 +296,6 @@ function buildProgressPayload(
   return JSON.stringify(body);
 }
 
-function shouldRetryWithNextApiBase(
-  error: unknown,
-  apiBases: string[],
-  currentBase: string
-): boolean {
-  if (apiBases[apiBases.length - 1] === currentBase) return false;
-  if (isAbortLikeError(error)) return true;
-  return error instanceof TypeError;
-}
-
-function shouldRetryResponseWithNextApiBase(
-  res: Response,
-  apiBases: string[],
-  currentBase: string
-): boolean {
-  if (apiBases[apiBases.length - 1] === currentBase) return false;
-  return res.status === 502 || res.status === 503 || res.status === 504;
-}
-
 export const api = {
   login: (password: string) => changeAccess('login', () => fetchApi<AccessStatus>('/api/login', {
     method: 'POST',
@@ -354,26 +308,15 @@ export const api = {
 
   verify: () => fetchApi<AccessStatus>('/api/auth/verify'),
 
-  listBooks: async (): Promise<Book[]> => {
-    return fetchApi<Book[]>('/api/books');
-  },
-
   listBooksPage: async (
     cursor?: string, limit = 20, sort = 'recent_read', options: BookQueryOptions = {}
   ): Promise<BookPage> => {
-    const queryString = buildBookQueryParams({ limit: String(limit) }, cursor, sort, options);
-    return fetchApi<BookPage>(`/api/books?${queryString}`, { signal: options.signal });
-  },
-
-  searchBooks: async (
-    query: string,
-    cursor?: string,
-    limit = 20,
-    sort = 'recent_read',
-    options: BookQueryOptions = {}
-  ): Promise<BookPage> => {
-    const queryString = buildBookQueryParams({ q: query, limit: String(limit) }, cursor, sort, options);
-    return fetchApi<BookPage>(`/api/books/search?${queryString}`, { signal: options.signal });
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    if (sort) params.set('sort', sort);
+    if (options.category) params.set('category', options.category);
+    else if (options.uncategorized) params.set('uncategorized', 'true');
+    return fetchApi<BookPage>(`/api/books?${params}`, { signal: options.signal });
   },
 
   getBooksStatus: async (bookIds: string[], signal?: AbortSignal): Promise<Book[]> => {

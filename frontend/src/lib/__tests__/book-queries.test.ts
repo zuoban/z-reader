@@ -16,10 +16,10 @@ it('sends category, uncategorized and cursor filters to the server', async () =>
   expect(Object.fromEntries(list.searchParams)).toEqual({
     cursor: 'next', limit: '50', sort: 'author', category: '科幻',
   });
-  await api.searchBooks('星', undefined, 50, 'title', { uncategorized: true });
-  const search = new URL(fetch.mock.calls[1][0], 'http://localhost');
-  expect(Object.fromEntries(search.searchParams)).toEqual({
-    q: '星', limit: '50', sort: 'title', uncategorized: 'true',
+  await api.listBooksPage(undefined, 50, 'title', { uncategorized: true });
+  const uncategorized = new URL(fetch.mock.calls[1][0], 'http://localhost');
+  expect(Object.fromEntries(uncategorized.searchParams)).toEqual({
+    limit: '50', sort: 'title', uncategorized: 'true',
   });
 });
 

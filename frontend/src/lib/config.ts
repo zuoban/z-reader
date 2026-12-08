@@ -1,9 +1,5 @@
 export const API_BASE = '';
 
-export function getApiBaseCandidates(): string[] {
-  return [API_BASE];
-}
-
 export const DEFAULT_TIMEOUT = 30000;
 
 function createTimeoutReason(timeout: number): Error {

@@ -9,7 +9,6 @@ import type { Book } from '@/lib/api';
 // Mock the API
 vi.mock('@/lib/api', () => ({
   api: {
-    listBooks: vi.fn(),
     listBooksPage: vi.fn(),
     getBooksStatus: vi.fn(),
     getBookLibrarySummary: vi.fn(),
@@ -50,9 +49,6 @@ describe('useShelfData', () => {
     vi.resetAllMocks();
     localStorage.clear();
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.mocked(api.listBooksPage).mockImplementation(async () => ({
-      books: await api.listBooks(),
-    }));
     vi.mocked(api.getBookLibrarySummary).mockRejectedValue(new Error('summary unavailable'));
     vi.mocked(api.getBooksStatus).mockResolvedValue([]);
   });
@@ -65,7 +61,7 @@ describe('useShelfData', () => {
 
   it('loads books when authenticated', async () => {
     const books = [mockBook()];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -77,13 +73,13 @@ describe('useShelfData', () => {
 
     expect(result.current.books).toHaveLength(1);
     expect(result.current.books[0].title).toBe('Test Book');
-    expect(api.listBooks).toHaveBeenCalled();
+    expect(api.listBooksPage).toHaveBeenCalled();
   });
 
   it('pauses processing polls in the background and refreshes once on return', async () => {
     const pendingBook = mockBook({ processing_state: 'pending' });
     const firstPoll = deferred<Book[]>();
-    vi.mocked(api.listBooks).mockResolvedValue([pendingBook]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [pendingBook] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     const getStatus = vi.mocked(api.getBooksStatus)
       .mockReturnValueOnce(firstPoll.promise)
@@ -127,7 +123,7 @@ describe('useShelfData', () => {
     const newPendingBook = mockBook({ id: 'new-pending-book', processing_state: 'pending' });
     const firstPoll = deferred<Book[]>();
     const secondPoll = deferred<Book[]>();
-    vi.mocked(api.listBooks).mockResolvedValue([shelvedBook]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [shelvedBook] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     const getStatus = vi.mocked(api.getBooksStatus)
       .mockReturnValueOnce(firstPoll.promise)
@@ -140,7 +136,7 @@ describe('useShelfData', () => {
     const firstSignal = getStatus.mock.calls[0][1];
     expect(firstSignal?.aborted).toBe(false);
 
-    vi.mocked(api.listBooks).mockResolvedValue([shelvedBook, newPendingBook]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [shelvedBook, newPendingBook] });
     act(() => result.current.refreshBooks());
     await waitFor(() => expect(result.current.books).toEqual([shelvedBook, newPendingBook]));
     expect(firstSignal?.aborted).toBe(true);
@@ -158,7 +154,7 @@ describe('useShelfData', () => {
   it('removes remotely deleted pending books from shelf, refreshes counts, and stops polling', async () => {
     const deletedPending = mockBook({ id: 'deleted-pending', title: 'Deleted Book', processing_state: 'pending' });
     const readyBook = mockBook({ id: 'ready-book', title: 'Ready Book', processing_state: 'ready' });
-    vi.mocked(api.listBooks).mockResolvedValue([deletedPending, readyBook]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [deletedPending, readyBook] });
     vi.mocked(api.listProgress).mockResolvedValue([
       { book_id: deletedPending.id, user_id: 'user-1', cfi: 'cfi-1', percentage: 15, updated_at: '' },
       { book_id: readyBook.id, user_id: 'user-1', cfi: 'cfi-2', percentage: 60, updated_at: '' },
@@ -188,7 +184,7 @@ describe('useShelfData', () => {
   it('continues polling remaining pending books when one disappears and stops once all settle', async () => {
     const deletedPending = mockBook({ id: 'pending-deleted', processing_state: 'pending' });
     const stillPending = mockBook({ id: 'pending-alive', processing_state: 'pending' });
-    vi.mocked(api.listBooks).mockResolvedValue([deletedPending, stillPending]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [deletedPending, stillPending] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     const getStatus = vi.mocked(api.getBooksStatus)
       .mockResolvedValueOnce([stillPending])
@@ -215,7 +211,7 @@ describe('useShelfData', () => {
 
   it('retries polling on transient errors but stops on 401 auth errors', async () => {
     const pendingBook = mockBook({ id: 'pending-err', processing_state: 'pending' });
-    vi.mocked(api.listBooks).mockResolvedValue([pendingBook]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [pendingBook] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     const getStatus = vi.mocked(api.getBooksStatus)
       .mockRejectedValueOnce(new Error('network blip'))
@@ -236,7 +232,7 @@ describe('useShelfData', () => {
   });
 
   it('shows the first page while progress and summary are still pending', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook()]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
     let resolveProgress!: (value: Awaited<ReturnType<typeof api.listProgress>>) => void;
     let resolveSummary!: (value: Awaited<ReturnType<typeof api.getBookLibrarySummary>>) => void;
     vi.mocked(api.listProgress).mockReturnValue(new Promise((resolve) => {
@@ -420,7 +416,7 @@ describe('useShelfData', () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(result.current.isLoadingBooks).toBe(true);
-    expect(api.listBooks).not.toHaveBeenCalled();
+    expect(api.listBooksPage).not.toHaveBeenCalled();
   });
 
   it('filters books by category', async () => {
@@ -429,7 +425,7 @@ describe('useShelfData', () => {
       mockBook({ id: '2', title: 'Fantasy Book', category: '奇幻' }),
       mockBook({ id: '3', title: 'No Category' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -452,7 +448,7 @@ describe('useShelfData', () => {
       mockBook({ id: '1', title: 'Categorized', category: '科幻' }),
       mockBook({ id: '2', title: 'No Category' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -475,7 +471,7 @@ describe('useShelfData', () => {
       mockBook({ id: '2', category: '奇幻' }),
       mockBook({ id: '3', category: '科幻' }), // duplicate
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -494,7 +490,7 @@ describe('useShelfData', () => {
       mockBook({ id: '3', category: '奇幻' }),
       mockBook({ id: '4' }), // uncategorized
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -515,7 +511,7 @@ describe('useShelfData', () => {
       mockBook({ id: '1', title: 'Old', last_read_at: '2023-01-01', created_at: '2023-01-01' }),
       mockBook({ id: '2', title: 'Recent', last_read_at: '2024-01-01', created_at: '2023-01-01' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -531,9 +527,9 @@ describe('useShelfData', () => {
   });
 
   it('handles upload success', async () => {
-    vi.mocked(api.listBooks)
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([mockBook({ id: 'new-book' })]);
+    vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [] })
+      .mockResolvedValue({ books: [mockBook({ id: 'new-book' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'new-book' }));
 
@@ -595,9 +591,9 @@ describe('useShelfData', () => {
   });
 
   it('does not reparse uploaded books or upload covers from the client', async () => {
-    vi.mocked(api.listBooks)
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([mockBook({ id: 'new-book', cover_path: 'new-book.cover.jpg' })]);
+    vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [] })
+      .mockResolvedValue({ books: [mockBook({ id: 'new-book', cover_path: 'new-book.cover.jpg' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'new-book' }));
 
@@ -619,9 +615,9 @@ describe('useShelfData', () => {
   });
 
   it('uploads multiple supported files', async () => {
-    vi.mocked(api.listBooks)
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([mockBook({ id: 'book-a' }), mockBook({ id: 'book-b' })]);
+    vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [] })
+      .mockResolvedValue({ books: [mockBook({ id: 'book-a' }), mockBook({ id: 'book-b' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook)
       .mockResolvedValueOnce(mockBook({ id: 'book-a', title: 'Book A' }))
@@ -645,7 +641,7 @@ describe('useShelfData', () => {
   });
 
   it('handles upload error', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook).mockRejectedValue(new Error('Upload failed'));
 
@@ -667,7 +663,7 @@ describe('useShelfData', () => {
   });
 
   it('passes unsupported upload formats to the API for backend validation', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook).mockRejectedValue(new Error('支持的格式：EPUB、MOBI、AZW3、PDF'));
 
@@ -689,7 +685,7 @@ describe('useShelfData', () => {
   });
 
   it('uploads epub files when the filename is unusual', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook).mockResolvedValue(mockBook({ id: 'epub-by-mime' }));
 
@@ -709,7 +705,7 @@ describe('useShelfData', () => {
   });
 
   it('uploads every selected file and lets the backend reject unsupported files', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook)
       .mockResolvedValueOnce(mockBook({ id: 'supported' }))
@@ -735,7 +731,7 @@ describe('useShelfData', () => {
 
   it('handles delete success', async () => {
     const book = mockBook();
-    vi.mocked(api.listBooks).mockResolvedValue([book]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.deleteBooks).mockResolvedValue({ deleted_ids: ['book-1', 'book-2'] });
 
@@ -761,7 +757,7 @@ describe('useShelfData', () => {
       mockBook({ id: 'book-2', title: 'Two' }),
       mockBook({ id: 'book-3', title: 'Three' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([
       { book_id: 'book-1', user_id: 'u1', cfi: 'cfi-1', percentage: 10, updated_at: '' },
       { book_id: 'book-2', user_id: 'u1', cfi: 'cfi-2', percentage: 20, updated_at: '' },
@@ -788,7 +784,7 @@ describe('useShelfData', () => {
       mockBook({ id: 'book-1', title: 'One' }),
       mockBook({ id: 'book-2', title: 'Two' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.deleteBooks).mockRejectedValue(new Error('Delete failed'));
 
@@ -811,7 +807,7 @@ describe('useShelfData', () => {
       mockBook({ id: 'book-1', title: 'One' }),
       mockBook({ id: 'book-2', title: 'Two' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.updateBooksCategory).mockResolvedValue({
       books: [
@@ -836,7 +832,7 @@ describe('useShelfData', () => {
   });
 
   it('rejects too long batch category names', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook()]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -859,13 +855,13 @@ describe('useShelfData', () => {
       mockBook({ id: 'book-2', title: 'Two', category: '旧分类' }),
       mockBook({ id: 'book-3', title: 'Three', category: '其他' }),
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.renameBookCategory).mockImplementation(async () => {
-      vi.mocked(api.listBooks).mockResolvedValue([
+      vi.mocked(api.listBooksPage).mockResolvedValue({ books: [
         mockBook({ id: 'book-1', title: 'One', category: '新分类' }),
         mockBook({ id: 'book-2', title: 'Two', category: '新分类' }),
-      ]);
+      ] });
       return { updated_ids: ['book-1', 'book-2'] };
     });
 
@@ -889,9 +885,9 @@ describe('useShelfData', () => {
   });
 
   it('clears selected category after clearing it from category manager', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [
       mockBook({ id: 'book-1', category: '旧分类' }),
-    ]);
+    ] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.renameBookCategory).mockResolvedValue({ updated_ids: ['book-1'] });
 
@@ -914,7 +910,7 @@ describe('useShelfData', () => {
 
   it('handles delete error', async () => {
     const book = mockBook();
-    vi.mocked(api.listBooks).mockResolvedValue([book]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.deleteBook).mockRejectedValue(new Error('Delete failed'));
 
@@ -934,7 +930,7 @@ describe('useShelfData', () => {
   });
 
   it('tracks uploading state', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     // Make upload take some "time"
     vi.mocked(api.uploadBook).mockImplementation(async () => {
@@ -974,7 +970,7 @@ describe('useShelfData', () => {
     const progress = [
       { book_id: 'book-1', user_id: 'u1', cfi: 'epubcfi(/6/2)', percentage: 45, updated_at: '' },
     ];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue(progress);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -987,7 +983,7 @@ describe('useShelfData', () => {
   });
 
   it('handles progress load failure gracefully', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook()]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
     vi.mocked(api.listProgress).mockRejectedValue(new Error('Progress API down'));
 
     const { result } = renderHook(() => useShelfData(true));
@@ -1002,7 +998,7 @@ describe('useShelfData', () => {
   });
 
   it('exposes load error when books fail to load', async () => {
-    vi.mocked(api.listBooks).mockRejectedValue(new Error('Backend unavailable'));
+    vi.mocked(api.listBooksPage).mockRejectedValue(new Error('Backend unavailable'));
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -1027,7 +1023,7 @@ describe('useShelfData', () => {
 
   it('clears selected category when it no longer exists', async () => {
     const books = [mockBook({ id: '1', category: '科幻' })];
-    vi.mocked(api.listBooks).mockResolvedValue(books);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.getBookLibrarySummary).mockResolvedValue({
       total: 1, uncategorized: 0, categories: { 科幻: 1 },
@@ -1045,7 +1041,7 @@ describe('useShelfData', () => {
     expect(result.current.selectedCategoryId).toBe('科幻');
 
     // Change books to different category
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook({ id: '1', category: '奇幻' })]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook({ id: '1', category: '奇幻' })] });
     vi.mocked(api.getBookLibrarySummary).mockResolvedValue({
       total: 1, uncategorized: 0, categories: { 奇幻: 1 },
     });
@@ -1057,7 +1053,7 @@ describe('useShelfData', () => {
   });
 
   it('renames all category books even when none are in the selected page', async () => {
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook({ category: 'A' })]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook({ category: 'A' })] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.getBookLibrarySummary).mockResolvedValue({
       total: 71, uncategorized: 0, categories: { A: 1, B: 70 },
@@ -1076,7 +1072,7 @@ describe('useShelfData', () => {
 
   it('does not overwrite refreshed counts with a late pre-delete summary', async () => {
     let resolveSummary!: (value: Awaited<ReturnType<typeof api.getBookLibrarySummary>>) => void;
-    vi.mocked(api.listBooks).mockResolvedValue([mockBook()]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.deleteBook).mockResolvedValue(undefined);
     vi.mocked(api.getBookLibrarySummary)
@@ -1100,7 +1096,7 @@ describe('useShelfData', () => {
     });
     const updatedBook2 = mockBook({ id: 'book-2', title: 'New 2' });
 
-    vi.mocked(api.listBooks).mockResolvedValue([book1, book2]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book1, book2] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
 
     const { result } = renderHook(() => useShelfData(true));
@@ -1109,7 +1105,7 @@ describe('useShelfData', () => {
     // Full success with pending loading state check
     const pendingReparse = deferred<Awaited<ReturnType<typeof api.batchReparseBooks>>>();
     vi.mocked(api.batchReparseBooks).mockReturnValueOnce(pendingReparse.promise);
-    vi.mocked(api.listBooks).mockResolvedValue([updatedBook1, updatedBook2]);
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [updatedBook1, updatedBook2] });
 
     let reparsePromise!: ReturnType<typeof result.current.handleReparseMany>;
     act(() => {

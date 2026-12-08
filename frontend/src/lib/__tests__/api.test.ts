@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { deferred } from '@/test/deferred';
 import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse } from '@/lib/api';
-import * as config from '@/lib/config';
 import { getAccessGeneration, getOfflineLibrary } from '@/lib/library-access';
 import { offlineProgressKey, offlineProgressQueueKey } from '@/lib/offline-progress-storage';
 import type { Book, ContentSearchStreamEvent } from '@/lib/api';
@@ -61,8 +60,8 @@ describe('library access', () => {
           finishOldRequest = resolve;
         }))
         .mockResolvedValueOnce(Response.json({ valid: true, password_required: true }))
-        .mockResolvedValueOnce(Response.json([]));
-      const oldRequest = api.listBooks();
+        .mockResolvedValueOnce(Response.json({ books: [] }));
+      const oldRequest = api.listBooksPage();
       const rejected = expect(oldRequest).rejects.toMatchObject({ status: 401 });
       const oldLibrary = getOfflineLibrary();
       await api.login('test access');
@@ -73,7 +72,7 @@ describe('library access', () => {
       await rejected;
       expect(getAccessGeneration()).toBe(nextGeneration);
       expect(listener).not.toHaveBeenCalled();
-      await expect(api.listBooks()).resolves.toEqual([]);
+      await expect(api.listBooksPage()).resolves.toEqual({ books: [] });
       expect(fetch).toHaveBeenLastCalledWith(expect.stringContaining('/api/books'),
         expect.objectContaining({ credentials: 'include', cache: 'no-store' }));
     } finally {
@@ -92,7 +91,7 @@ describe('library access', () => {
         return authResponse.promise;
       });
     const previous = getAccessGeneration();
-    const request = expect(api.listBooks()).rejects.toMatchObject({ status: 401 });
+    const request = expect(api.listBooksPage()).rejects.toMatchObject({ status: 401 });
     const change = action === 'login' ? api.login('test access') : api.logout();
     await started.promise;
     oldResponse.resolve(new Response(null, { status: 401 }));
@@ -162,19 +161,14 @@ describe('library access', () => {
     expect(localStorage.getItem('token')).toBeNull();
   });
 
-  it.each([502, 503, 504])('verifies access through the fallback after HTTP %i', async (status) => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['', 'http://reader:8080']);
-    const access = { valid: true, password_required: false };
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(null, { status }))
-      .mockResolvedValueOnce(Response.json(access));
-    await expect(api.verify()).resolves.toEqual(access);
-    expect(fetch).toHaveBeenLastCalledWith('http://reader:8080/api/auth/verify',
+  it.each([502, 503, 504])('returns HTTP %i from the same-origin API', async (status) => {
+    globalThis.fetch = mockFetch({ ok: false, status });
+    await expect(api.verify()).rejects.toMatchObject({ status });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/auth/verify',
       expect.objectContaining({ credentials: 'include' }));
   });
 
-  it('keeps a password rejection on the responding server', async () => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['', 'http://reader:8080']);
+  it('returns a password rejection without changing the session', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ message: '密码错误' }, { status: 401 }));
     const generation = getAccessGeneration();
     await expect(api.login('invalid')).rejects.toMatchObject({ message: '密码错误', status: 401 });
@@ -182,38 +176,9 @@ describe('library access', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the session cookie when the cover request falls back after a network failure', async () => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['', 'http://reader:8080']);
-    globalThis.fetch = vi.fn()
-      .mockRejectedValueOnce(new TypeError('network unavailable'))
-      .mockResolvedValueOnce(new Response('cover'));
-    const cover = await api.fetchCover('book', 'thumb');
-    expect(await cover?.text()).toBe('cover');
-    expect(fetch).toHaveBeenLastCalledWith('http://reader:8080/api/books/book/cover?size=thumb',
-      expect.objectContaining({ credentials: 'include' }));
-  });
-
   it('handles a protected cover returning an empty unauthorized response', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
     await expect(api.fetchCover('book')).resolves.toBeNull();
-  });
-});
-
-describe('api.listBooks', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('returns books array', async () => {
-    const books = [
-      { id: '1', user_id: 'u1', title: 'Book', author: '', filename: 'b.epub', format: 'epub', size: 100, created_at: '2024-01-01' },
-    ];
-    globalThis.fetch = mockFetch({ body: books, ok: true });
-    localStorage.setItem('token', 'token');
-
-    const result = await api.listBooks();
-    expect(result).toHaveLength(1);
-    expect(result[0].title).toBe('Book');
   });
 });
 
@@ -553,7 +518,7 @@ describe('api error handling', () => {
     });
     localStorage.setItem('token', 'token');
 
-    await expect(api.listBooks()).rejects.toThrow('Not found');
+    await expect(api.listBooksPage()).rejects.toThrow('Not found');
   });
 
   it('throws ApiError on 401 response and clears token', async () => {
@@ -563,7 +528,7 @@ describe('api error handling', () => {
       status: 401,
     });
 
-    await expect(api.listBooks()).rejects.toThrow('Unauthorized');
+    await expect(api.listBooksPage()).rejects.toThrow('Unauthorized');
     expect(localStorage.getItem('token')).toBeNull();
   });
 
@@ -571,7 +536,7 @@ describe('api error handling', () => {
     localStorage.setItem('token', 'token');
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
 
-    await expect(api.listBooks()).rejects.toThrow('Network error');
+    await expect(api.listBooksPage()).rejects.toThrow('Network error');
   });
 
   it('throws timeout error when request is slow', async () => {
@@ -580,7 +545,7 @@ describe('api error handling', () => {
     timeoutError.name = 'TimeoutError';
     globalThis.fetch = vi.fn().mockRejectedValue(timeoutError);
 
-    await expect(api.listBooks()).rejects.toThrow('请求超时');
+    await expect(api.listBooksPage()).rejects.toThrow('请求超时');
   });
 });
 
@@ -613,7 +578,7 @@ describe('api.verify', () => {
   });
 });
 
-describe('api error handling, retries, and aborts', () => {
+describe('api response errors and cancellation', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -624,7 +589,7 @@ describe('api error handling, retries, and aborts', () => {
       ok: false,
       status: 422,
     });
-    await expect(api.listBooks()).rejects.toMatchObject({
+    await expect(api.listBooksPage()).rejects.toMatchObject({
       name: 'ApiError',
       message: 'Custom server message',
       status: 422,
@@ -635,7 +600,7 @@ describe('api error handling, retries, and aborts', () => {
       status: 500,
       json: () => Promise.reject(new SyntaxError('Unexpected token')),
     } as Response);
-    await expect(api.listBooks()).rejects.toMatchObject({
+    await expect(api.listBooksPage()).rejects.toMatchObject({
       name: 'ApiError',
       message: '请求失败',
       status: 500,
@@ -657,36 +622,22 @@ describe('api error handling, retries, and aborts', () => {
     );
   });
 
-  it('respects an already-aborted signal without retrying', async () => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['http://primary', 'http://fallback']);
+  it('forwards an already-aborted signal to the same-origin request', async () => {
     const controller = new AbortController();
-    controller.abort(new DOMException('Aborted', 'AbortError'));
-    globalThis.fetch = vi.fn().mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+    const reason = new DOMException('Aborted', 'AbortError');
+    controller.abort(reason);
+    globalThis.fetch = vi.fn().mockRejectedValue(reason);
 
     await expect(api.getBook('book-1', controller.signal)).rejects.toThrow('请求超时');
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/books/book-1',
+      expect.objectContaining({ signal: expect.objectContaining({ aborted: true, reason }) }));
   });
 
-  it('retries with the next API base on 502/503/504 and TypeError in fetchApi', async () => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['http://primary', 'http://fallback']);
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(null, { status: 502 }))
-      .mockResolvedValueOnce(Response.json([]));
+  it('surfaces a network failure without retrying the same-origin request', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
 
-    await expect(api.listBooks()).resolves.toEqual([]);
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, 'http://primary/api/books', expect.any(Object));
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, 'http://fallback/api/books', expect.any(Object));
-
-    globalThis.fetch = vi.fn()
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce(Response.json({ total: 1, uncategorized: 0, categories: {} }));
-
-    await expect(api.getBookLibrarySummary()).resolves.toEqual({
-      total: 1,
-      uncategorized: 0,
-      categories: {},
-    });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    await expect(api.getBookLibrarySummary()).rejects.toThrow('Failed to fetch');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/books/summary', expect.any(Object));
   });
 
   it('ignores non-401 or stale-generation responses in handleAuthResponse', () => {
@@ -718,7 +669,7 @@ describe('api book queries, categories, and CRUD', () => {
     vi.restoreAllMocks();
   });
 
-  it('passes cursor, sort, category, and uncategorized options in listBooksPage and searchBooks', async () => {
+  it('passes cursor, sort, category, and uncategorized options in listBooksPage', async () => {
     globalThis.fetch = mockFetch({ body: { books: [sampleBook], next_cursor: 'c2' } });
 
     const page1 = await api.listBooksPage('c1', 30, 'title', { category: '科幻' });
@@ -731,19 +682,6 @@ describe('api book queries, categories, and CRUD', () => {
     await api.listBooksPage(undefined, 20, 'recent_read', { uncategorized: true });
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
       expect.stringContaining('/api/books?limit=20&sort=recent_read&uncategorized=true'),
-      expect.any(Object),
-    );
-
-    const searchRes = await api.searchBooks('三体', 'c1', 10, 'author', { category: '科幻' });
-    expect(searchRes.books).toEqual([sampleBook]);
-    expect(globalThis.fetch).toHaveBeenLastCalledWith(
-      expect.stringContaining('/api/books/search?q=%E4%B8%89%E4%BD%93&limit=10&cursor=c1&sort=author&category=%E7%A7%91%E5%B9%BB'),
-      expect.any(Object),
-    );
-
-    await api.searchBooks('三体', undefined, 20, 'recent_read', { uncategorized: true });
-    expect(globalThis.fetch).toHaveBeenLastCalledWith(
-      expect.stringContaining('/api/books/search?q=%E4%B8%89%E4%BD%93&limit=20&sort=recent_read&uncategorized=true'),
       expect.any(Object),
     );
   });
@@ -1008,31 +946,21 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     });
   });
 
-  it('fetches covers with thumb query, multi-base fallback, 404/500, and abort handling', async () => {
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['http://primary', 'http://fallback']);
+  it('fetches same-origin covers with thumb query, 404/500, and abort handling', async () => {
     const coverBlob = new Blob(['img']);
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        blob: () => Promise.resolve(coverBlob),
-      } as Response);
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(coverBlob),
+    } as Response);
 
     await expect(api.fetchCover('book/1', 'thumb')).resolves.toBe(coverBlob);
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(
-      1,
-      'http://primary/api/books/book%2F1/cover?size=thumb',
-      expect.any(Object),
-    );
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(
-      2,
-      'http://fallback/api/books/book%2F1/cover?size=thumb',
-      expect.any(Object),
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/books/book%2F1/cover?size=thumb',
+      expect.objectContaining({ credentials: 'include' }),
     );
 
     // 404 returns null
-    vi.spyOn(config, 'getApiBaseCandidates').mockReturnValue(['']);
     globalThis.fetch = mockFetch({ ok: false, status: 404 });
     await expect(api.fetchCover('book-1')).resolves.toBeNull();
 

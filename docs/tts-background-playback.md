@@ -90,7 +90,9 @@ interruption recovery, cancellation races, buffer construction, saved-word
 resumption, Media Session stability, and wake-lock reacquisition. The dedicated
 Playwright suite uses a real browser decoder with generated PCM audio and checks
 continuation while page visibility is hidden. It also checks that detached
-chapter extraction leaves the renderer's current section unchanged.
+chapter extraction leaves the current section unchanged, and that restoring an
+unavailable chapter lets the reader resume there on the same audio element
+without replaying the previous chapter.
 
 For Android device acceptance, test a book longer than 30 minutes with the
 configured speech provider:

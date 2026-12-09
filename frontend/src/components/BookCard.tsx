@@ -28,6 +28,7 @@ interface BookCardProps {
   progressPercentage?: number | null;
   selectionMode?: boolean;
   selected?: boolean;
+  selectionDisabled?: boolean;
   onSelectionToggle?: (bookId: string) => void;
   layout?: 'grid' | 'list';
 }
@@ -174,6 +175,7 @@ export const BookCard = memo(function BookCard({
   progressPercentage = null,
   selectionMode = false,
   selected = false,
+  selectionDisabled = false,
   onSelectionToggle,
   layout = 'grid',
 }: BookCardProps) {
@@ -289,7 +291,7 @@ export const BookCard = memo(function BookCard({
         >
           <button
             type="button"
-            disabled={isDeleting}
+            disabled={isDeleting || (selectionMode && selectionDisabled)}
             onClick={activateCard}
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}
@@ -458,7 +460,7 @@ export const BookCard = memo(function BookCard({
         >
           <button
             type="button"
-            disabled={isDeleting}
+            disabled={isDeleting || (selectionMode && selectionDisabled)}
             onClick={activateCard}
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}

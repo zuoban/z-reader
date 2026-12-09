@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MAX_BATCH_BOOKS } from './constants';
 
 interface BatchResult {
   successCount: number;
@@ -71,6 +72,11 @@ export function useShelfSelection({
 
   const toggleBookSelection = useCallback((bookId: string) => {
     setSelectedBookIds((current) => {
+      if (!current.has(bookId) && current.size >= MAX_BATCH_BOOKS) {
+        const visible = new Set(filteredBookIds.filter((id) => current.has(id)));
+        if (visible.size >= MAX_BATCH_BOOKS) return current;
+        return visible.add(bookId);
+      }
       const next = new Set(current);
       if (next.has(bookId)) {
         next.delete(bookId);
@@ -79,7 +85,7 @@ export function useShelfSelection({
       }
       return next;
     });
-  }, []);
+  }, [filteredBookIds]);
 
   function clearSelectionWhenFiltering() {
     if (selectionMode && selectedBookIds.size > 0) {
@@ -101,11 +107,16 @@ export function useShelfSelection({
 
   function toggleVisibleSelection() {
     setSelectedBookIds((current) => {
-      const next = new Set(current);
-      if (allVisibleSelected) {
+      if (allVisibleSelected || selectedCount === MAX_BATCH_BOOKS) {
+        const next = new Set(current);
         filteredBookIds.forEach((id) => next.delete(id));
-      } else {
-        filteredBookIds.forEach((id) => next.add(id));
+        return next;
+      }
+      if (filteredBookIds.length <= MAX_BATCH_BOOKS) return new Set(filteredBookIds);
+      const next = new Set(selectedExistingIds);
+      for (const id of filteredBookIds) {
+        if (next.size === MAX_BATCH_BOOKS) break;
+        next.add(id);
       }
       return next;
     });

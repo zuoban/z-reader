@@ -51,7 +51,7 @@ const createShelfDataState = () => ({
   isUpdatingManyCategories: false,
   isReparsingMany: false,
   filteredBooks: [sampleBook],
-  bookCounts: { all: 1, uncategorized: 0, 文学: 1 } as Record<string, number>,
+  bookCounts: { total: 1, uncategorized: 0, categories: { 文学: 1 } as Record<string, number> },
   refreshBooks: vi.fn(),
   loadMoreBooks: vi.fn(),
   handleUpload: vi.fn(),
@@ -327,7 +327,7 @@ describe('ShelfPage', () => {
       ...mockShelfData,
       books: [sampleBook, secondBook],
       filteredBooks: [sampleBook, secondBook],
-      bookCounts: { all: 2, uncategorized: 0, 文学: 2 },
+      bookCounts: { total: 2, uncategorized: 0, categories: { 文学: 2 } },
     };
     render(<ShelfPage />);
     const initialBook1 = bookCardRenderProps.find((entry) => entry.bookId === 'book-1');
@@ -377,7 +377,7 @@ describe('ShelfPage', () => {
       ...mockShelfData,
       books: [sampleBook, secondBook],
       filteredBooks: [sampleBook, secondBook],
-      bookCounts: { all: 2, uncategorized: 0, 文学: 2 },
+      bookCounts: { total: 2, uncategorized: 0, categories: { 文学: 2 } },
       handleReparseMany,
     };
 
@@ -481,7 +481,7 @@ describe('ShelfPage', () => {
     mockShelfData = {
       ...mockShelfData,
       categories: ['文学', '科幻', '空分类'],
-      bookCounts: { all: 5, uncategorized: 1, 文学: 3, 科幻: 1, 空分类: 0 },
+      bookCounts: { total: 5, uncategorized: 1, categories: { 文学: 3, 科幻: 1, 空分类: 0 } },
     };
 
     render(<ShelfPage />);

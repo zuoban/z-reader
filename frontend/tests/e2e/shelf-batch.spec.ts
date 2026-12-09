@@ -179,6 +179,50 @@ test.describe('shelf batch operations', () => {
     await expect(page.getByText('书架还是空的')).toBeVisible({ timeout: 10_000 });
   });
 
+  test('keeps named all and uncategorized shelves distinct from system filters', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockAuthVerified(page);
+    const mock = await mockMutableShelfApis(page);
+    mock.books[0].category = 'all';
+    mock.books[1].category = 'uncategorized';
+
+    await gotoStable(page, '/shelf');
+    const filters = page.getByRole('group', { name: '书籍分类筛选' });
+    const chip = (name: string) => filters.getByRole('button', { name, exact: true });
+    await expect(chip('全部')).toContainText(String(mock.books.length));
+    for (const [label, book] of [
+      ['all', mock.books[0]], ['uncategorized', mock.books[1]], ['未分类', mock.books[2]],
+    ] as const) {
+      await chip(label).click();
+      await expect(chip(label)).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: `阅读《${book.title}》` })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^阅读《/ })).toHaveCount(1);
+    }
+    await chip('全部').click();
+    await expect(page.getByRole('button', { name: /^阅读《/ })).toHaveCount(mock.books.length);
+  });
+  test('shows the 500-book limit before submitting a bulk action', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockAuthVerified(page);
+    const mock = await mockMutableShelfApis(page);
+    const sample = mock.books[0];
+    mock.books.splice(0, mock.books.length, ...Array.from({ length: 501 }, (_, i) => ({
+      ...sample, id: `book-${i}`, title: `书籍 ${i}`,
+    })));
+    await gotoStable(page, '/shelf');
+    await page.getByRole('button', { name: '更多书库操作' }).click();
+    await page.getByRole('menuitem', { name: '批量操作' }).click();
+    const bar = page.getByRole('region', { name: '书籍批量操作' });
+    await expect(bar).toContainText('上限 500 本');
+    await bar.getByRole('button', { name: '选满 500 本' }).click();
+    await bar.getByRole('button', { name: '批量删除', exact: true }).click();
+    const dialog = page.getByRole('alertdialog', { name: '删除所选图书' });
+    await expect(dialog).toContainText('选中的 500 本');
+    await dialog.getByRole('button', { name: '确认删除' }).click();
+    await expect.poll(() => mock.deleteCalls[0]?.length).toBe(500);
+    await expect(page.getByRole('button', { name: '阅读《书籍 500》' })).toBeVisible();
+  });
+
   test('keeps filters available after deleting the last uncategorized book', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockAuthVerified(page);

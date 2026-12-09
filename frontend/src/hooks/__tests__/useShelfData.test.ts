@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { deferred } from '@/test/deferred';
+import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useShelfData } from '@/hooks/useShelfData';
 import { api, ApiError } from '@/lib/api';
 import type { Book, BookLibrarySummary, BookUploadResponse } from '@/lib/api';
@@ -172,7 +173,7 @@ describe('useShelfData', () => {
 
     const { result } = renderHook(() => useShelfData(true));
     await waitFor(() => expect(result.current.books).toHaveLength(2));
-    expect(result.current.bookCounts.all).toBe(20);
+    expect(result.current.bookCounts.total).toBe(20);
     expect(result.current.progressByBookId[deletedPending.id]).toBe(15);
     expect(getSummary).toHaveBeenCalledTimes(1);
 
@@ -186,7 +187,7 @@ describe('useShelfData', () => {
     expect(api.listBooksPage).toHaveBeenCalledTimes(1);
 
     await act(async () => refreshedSummary.resolve({ total: 19, uncategorized: 19, categories: {} }));
-    expect(result.current.bookCounts.all).toBe(19);
+    expect(result.current.bookCounts.total).toBe(19);
 
     // Polling must stop cleanly once the remotely deleted pending book is removed.
     await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
@@ -204,12 +205,12 @@ describe('useShelfData', () => {
 
     const { result } = renderHook(() => useShelfData(true));
     await waitFor(() => expect(result.current.books).toHaveLength(2));
-    expect(result.current.bookCounts.all).toBe(2);
+    expect(result.current.bookCounts.total).toBe(2);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
     expect(getStatus).toHaveBeenNthCalledWith(1, [deletedPending.id, stillPending.id], expect.any(AbortSignal));
     expect(result.current.books).toEqual([stillPending]);
-    expect(result.current.bookCounts.all).toBe(1);
+    expect(result.current.bookCounts.total).toBe(1);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
     expect(getStatus).toHaveBeenNthCalledWith(2, [stillPending.id], expect.any(AbortSignal));
@@ -260,7 +261,7 @@ describe('useShelfData', () => {
     expect(result.current.books).toHaveLength(1);
     expect(result.current.isLoadingBooks).toBe(false);
     expect(result.current.progressByBookId).toEqual({});
-    expect(result.current.bookCounts.all).toBe(1);
+    expect(result.current.bookCounts.total).toBe(1);
 
     await act(async () => {
       progress.resolve([{
@@ -269,7 +270,7 @@ describe('useShelfData', () => {
       summary.resolve({ total: 90, uncategorized: 0, categories: { 科幻: 90 } });
     });
     expect(result.current.progressByBookId['book-1']).toBe(42);
-    expect(result.current.bookCounts.all).toBe(90);
+    expect(result.current.bookCounts.total).toBe(90);
   });
 
   it('cancels first-page progress and summary when the shelf query changes', async () => {
@@ -309,7 +310,7 @@ describe('useShelfData', () => {
     });
     expect(result.current.books).toEqual([newBook]);
     expect(result.current.progressByBookId).toEqual({ new: 42 });
-    expect(result.current.bookCounts.all).toBe(2);
+    expect(result.current.bookCounts.total).toBe(2);
 
     unmount();
     expect(currentSignal?.aborted).toBe(true);
@@ -473,7 +474,7 @@ describe('useShelfData', () => {
     });
 
     act(() => {
-      result.current.setSelectedCategoryId(result.current.uncategorizedFilterId);
+      result.current.setSelectedCategoryId(UNCATEGORIZED_FILTER_ID);
     });
 
     expect(result.current.filteredBooks).toHaveLength(1);
@@ -514,10 +515,10 @@ describe('useShelfData', () => {
       expect(result.current.isLoadingBooks).toBe(false);
     });
 
-    expect(result.current.bookCounts['all']).toBe(4);
-    expect(result.current.bookCounts['科幻']).toBe(2);
-    expect(result.current.bookCounts['奇幻']).toBe(1);
-    expect(result.current.bookCounts[result.current.uncategorizedFilterId]).toBe(1);
+    expect(result.current.bookCounts.total).toBe(4);
+    expect(result.current.bookCounts.categories['科幻']).toBe(2);
+    expect(result.current.bookCounts.categories['奇幻']).toBe(1);
+    expect(result.current.bookCounts.uncategorized).toBe(1);
   });
 
   it('preserves the server-provided recent-read order despite a saved sort preference', async () => {
@@ -1144,9 +1145,9 @@ describe('useShelfData', () => {
     await act(async () => { await result.current.handleDelete('book-1'); });
     expect(getSummary).toHaveBeenCalledTimes(2);
     expect(api.listBooksPage).toHaveBeenCalledTimes(1);
-    expect(result.current.bookCounts.all).toBe(19);
+    expect(result.current.bookCounts.total).toBe(19);
     await act(async () => oldSummary.resolve({ total: 20, uncategorized: 20, categories: {} }));
-    expect(result.current.bookCounts.all).toBe(19);
+    expect(result.current.bookCounts.total).toBe(19);
   });
 
   it('keeps the previous summary on page-load failure but falls back on standalone failure', async () => {
@@ -1158,11 +1159,11 @@ describe('useShelfData', () => {
     vi.mocked(api.updateBooksCategory).mockResolvedValue({ books: [{ ...book, category: '奇幻' }] });
 
     const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.bookCounts.all).toBe(80));
+    await waitFor(() => expect(result.current.bookCounts.total).toBe(80));
     act(() => result.current.refreshBooks());
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(getSummary).toHaveBeenCalledTimes(2);
-    expect(result.current.bookCounts.all).toBe(80);
+    expect(result.current.bookCounts.total).toBe(80);
     expect(result.current.categories).toHaveLength(2);
 
     await act(async () => { await result.current.handleUpdateCategoryMany([book.id], '奇幻'); });
@@ -1170,7 +1171,7 @@ describe('useShelfData', () => {
     expect(api.listBooksPage).toHaveBeenCalledTimes(2);
     expect(result.current.categories).toEqual(['奇幻']);
     expect(result.current.bookCounts).toEqual({
-      all: 1, [result.current.uncategorizedFilterId]: 0, 奇幻: 1,
+      total: 1, uncategorized: 0, categories: { 奇幻: 1 },
     });
     expect(result.current.loadError).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
@@ -1189,17 +1190,17 @@ describe('useShelfData', () => {
 
     const { result } = renderHook(() => useShelfData(true));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(result.current.bookCounts.all).toBe(20);
+    expect(result.current.bookCounts.total).toBe(20);
     await act(async () => { await result.current.handleDelete('book-1'); });
 
     act(() => result.current.setSelectedCategoryId('科幻'));
     await act(async () => oldSummary.reject(new Error('stale summary unavailable')));
     expect(getSummary).toHaveBeenCalledTimes(2);
-    expect(result.current.bookCounts.all).toBe(20);
+    expect(result.current.bookCounts.total).toBe(20);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(getSummary).toHaveBeenCalledTimes(3);
-    expect(result.current.bookCounts.all).toBe(19);
+    expect(result.current.bookCounts.total).toBe(19);
   });
 
   it('handles batch metadata reparse for full success, partial failure, and total failure', async () => {

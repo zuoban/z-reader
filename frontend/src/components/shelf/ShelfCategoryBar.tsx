@@ -2,12 +2,13 @@ import { useEffect, useRef } from 'react';
 import { Menu } from '@mantine/core';
 import { CheckSquare, LayoutGrid, List, Settings2, SlidersHorizontal } from 'lucide-react';
 import { UNCATEGORIZED_FILTER_ID } from './constants';
+import type { BookLibrarySummary } from '@/lib/api';
 
 export interface ShelfCategoryBarProps {
   showCategoryFilters: boolean;
   showShelfControlsSkeleton: boolean;
   categories: string[];
-  bookCounts: Record<string, number>;
+  bookCounts: BookLibrarySummary;
   selectedCategoryId: string | null;
   onSelectCategory: (categoryId: string | null) => void;
   selectionMode: boolean;
@@ -72,9 +73,11 @@ export function ShelfCategoryBar({
 
   if (showCategoryFilters) {
     const shortcuts = [
-      { id: null, label: '全部', count: bookCounts.all },
-      { id: UNCATEGORIZED_FILTER_ID, label: '未分类', count: bookCounts[UNCATEGORIZED_FILTER_ID] },
-      ...categories.map((category) => ({ id: category, label: category, count: bookCounts[category] })),
+      { id: null, label: '全部', count: bookCounts.total },
+      { id: UNCATEGORIZED_FILTER_ID, label: '未分类', count: bookCounts.uncategorized },
+      ...categories.map((category) => ({
+        id: category, label: category, count: bookCounts.categories[category],
+      })),
     ].filter(({ id, count }) => id === null || count > 0);
 
     return (
@@ -88,7 +91,7 @@ export function ShelfCategoryBar({
           >
             {shortcuts.map(({ id, label, count }) => (
               <button
-                key={id ?? ''}
+                key={id === null ? 'all' : `category:${id}`}
                 type="button"
                 onClick={() => onSelectCategory(id)}
                 onFocus={(event) => {

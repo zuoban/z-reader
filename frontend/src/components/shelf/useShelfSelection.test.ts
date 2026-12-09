@@ -103,6 +103,22 @@ describe('useShelfSelection', () => {
     expect(result.current.allVisibleSelected).toBe(false);
   });
 
+  it('caps individual and bulk selections at 500 without losing a manually selected book', async () => {
+    const ids = Array.from({ length: 501 }, (_, i) => String(i));
+    const { result } = renderHook(() => useShelfSelection({ ...defaultOptions, filteredBookIds: ids }));
+    act(() => result.current.toggleBookSelection('500'));
+    act(() => result.current.toggleVisibleSelection());
+    expect(result.current.selectedCount).toBe(500);
+    expect(result.current.selectedBookIds.has('500')).toBe(true);
+    expect(result.current.selectedBookIds.has('499')).toBe(false);
+    act(() => result.current.toggleBookSelection('499'));
+    expect(result.current.selectedBookIds.has('499')).toBe(false);
+    act(() => result.current.toggleBookSelection('0'));
+    act(() => result.current.toggleBookSelection('499'));
+    await act(async () => { await result.current.confirmBatchDelete(); });
+    expect(onDeleteMany).toHaveBeenCalledWith(ids.slice(1));
+  });
+
   it('clears selection when filtering only while selectionMode is active and non-empty', () => {
     const { result } = renderHook(() => useShelfSelection(defaultOptions));
 

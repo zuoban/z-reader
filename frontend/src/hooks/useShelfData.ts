@@ -339,7 +339,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
   }, [books, librarySummary]);
 
   useEffect(() => {
-    if (!selectedCategoryId || selectedCategoryId === UNCATEGORIZED_FILTER_ID) return;
+    if (!selectedCategoryId) return;
     // Only the full-library summary can prove a category no longer exists.
     if (librarySummary && !categories.includes(selectedCategoryId)) {
       const timeoutId = window.setTimeout(() => {
@@ -350,7 +350,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
   }, [categories, librarySummary, selectedCategoryId]);
 
   const filteredBooks = useMemo(() => {
-    if (!selectedCategoryId) return books;
+    if (selectedCategoryId === null) return books;
     if (selectedCategoryId === UNCATEGORIZED_FILTER_ID) {
       return books.filter((book) => !book.category?.trim());
     }
@@ -358,27 +358,16 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
   }, [books, selectedCategoryId]);
 
   const bookCounts = useMemo(() => {
-    if (librarySummary) {
-      return {
-        all: librarySummary.total,
-        [UNCATEGORIZED_FILTER_ID]: librarySummary.uncategorized,
-        ...librarySummary.categories,
-      };
-    }
+    if (librarySummary) return librarySummary;
 
-    const counts: Record<string, number> = {
-      all: books.length,
-      [UNCATEGORIZED_FILTER_ID]: 0,
-    };
-    books.forEach((book) => {
+    const categories: Record<string, number> = Object.create(null);
+    let uncategorized = 0;
+    for (const book of books) {
       const category = book.category?.trim();
-      if (category) {
-        counts[category] = (counts[category] || 0) + 1;
-      } else {
-        counts[UNCATEGORIZED_FILTER_ID] += 1;
-      }
-    });
-    return counts;
+      if (category) categories[category] = (categories[category] ?? 0) + 1;
+      else uncategorized++;
+    }
+    return { total: books.length, uncategorized, categories };
   }, [books, librarySummary]);
 
   const runUpload = useCallback(async (files: readonly File[], prior?: UploadResult) => {
@@ -629,6 +618,5 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     handleRenameCategory,
     handleReparseMany,
     formatFileSize,
-    uncategorizedFilterId: UNCATEGORIZED_FILTER_ID,
   };
 }

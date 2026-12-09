@@ -27,6 +27,7 @@ import {
 } from '@/components/shelf/ShelfStateViews';
 import { ShelfFindControls, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
+  MAX_BATCH_BOOKS,
   SUPPORTED_FORMATS_ACCEPT,
   UNCATEGORIZED_FILTER_ID,
 } from '@/components/shelf/constants';
@@ -146,7 +147,7 @@ export default function ShelfPage() {
 
   const isFiltered = selectedCategoryId !== null || Boolean(searchQuery);
   const isSearching = trimmedSearch !== searchQuery;
-  const isLibraryEmpty = !isFiltered && !trimmedSearch && books.length === 0 && bookCounts.all === 0;
+  const isLibraryEmpty = !isFiltered && !trimmedSearch && books.length === 0 && bookCounts.total === 0;
   const categoryLabel = selectedCategoryId === UNCATEGORIZED_FILTER_ID
     ? '未分类书籍'
     : selectedCategoryId ?? '全部书籍';
@@ -193,6 +194,7 @@ export default function ShelfPage() {
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
+  const selectionAtLimit = selectedCount >= MAX_BATCH_BOOKS;
   const showBatchBar =
     showCategoryFilters && !isSearching && selectionMode && filteredBooks.length > 0;
 
@@ -250,7 +252,7 @@ export default function ShelfPage() {
         book={book}
         index={index}
         categories={categories}
-        bookCounts={bookCounts}
+        bookCounts={bookCounts.categories}
         onRead={handleReadBook}
         onPrefetch={handlePrefetchBook}
         onDelete={handleDelete}
@@ -260,13 +262,14 @@ export default function ShelfPage() {
         progressPercentage={progressByBookId[book.id] ?? null}
         selectionMode={selectionMode}
         selected={selectedBookIds.has(book.id)}
+        selectionDisabled={selectionAtLimit && !selectedBookIds.has(book.id)}
         onSelectionToggle={toggleBookSelection}
         layout={viewMode}
       />
     ),
     [
       categories,
-      bookCounts,
+      bookCounts.categories,
       handleReadBook,
       handlePrefetchBook,
       handleDelete,
@@ -276,6 +279,7 @@ export default function ShelfPage() {
       progressByBookId,
       selectionMode,
       selectedBookIds,
+      selectionAtLimit,
       toggleBookSelection,
       viewMode,
     ]
@@ -339,7 +343,7 @@ export default function ShelfPage() {
           isOffline={isOffline}
           isLoadingBooks={isLoadingBooks}
           loadError={loadError}
-          totalBookCount={bookCounts.all}
+          totalBookCount={bookCounts.total}
           uploadAction={!isOffline && !showEmptyLibrary && (
             <FileUploadAction
               accept={SUPPORTED_FORMATS_ACCEPT}
@@ -398,7 +402,7 @@ export default function ShelfPage() {
           />
         )}
 
-        {!isOffline && (bookCounts.all > 0 || isFiltered || Boolean(searchText)) && (
+        {!isOffline && (bookCounts.total > 0 || isFiltered || Boolean(searchText)) && (
           <div className="mb-2 sm:mb-3">
             <ShelfFindControls
               searchText={searchText}
@@ -453,7 +457,7 @@ export default function ShelfPage() {
             <ShelfBookGrid
               books={books}
               filteredBooks={filteredBooks}
-              totalBookCount={bookCounts.all}
+              totalBookCount={bookCounts.total}
               resetKey={JSON.stringify([selectedCategoryId, searchQuery, sort])}
               resultsLabel={resultsLabel}
               isFiltered={isFiltered}
@@ -501,7 +505,7 @@ export default function ShelfPage() {
         <ShelfDialogs
           selectedCount={selectedCount}
           categories={categories}
-          bookCounts={bookCounts}
+          bookCounts={bookCounts.categories}
           batchDeleteOpen={batchDeleteOpen}
           onBatchDeleteOpenChange={setBatchDeleteOpen}
           isDeletingMany={isDeletingMany}

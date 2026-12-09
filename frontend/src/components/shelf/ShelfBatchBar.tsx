@@ -1,5 +1,6 @@
 import { ActionIcon, Button } from '@mantine/core';
 import { Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
+import { MAX_BATCH_BOOKS } from './constants';
 
 export interface ShelfBatchBarProps {
   selectedCount: number;
@@ -32,6 +33,10 @@ export function ShelfBatchBar({
   onBatchReparse,
   onOpenBatchDelete,
 }: ShelfBatchBarProps) {
+  const exceedsLimit = (totalVisibleCount ?? 0) > MAX_BATCH_BOOKS;
+  const selectionAction = exceedsLimit
+    ? selectedCount === MAX_BATCH_BOOKS ? '清空选择' : `选满 ${MAX_BATCH_BOOKS} 本`
+    : allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选';
   return (
     <div className="pointer-events-none fixed left-[max(1rem,env(safe-area-inset-left,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] z-50 mx-auto max-w-[52rem] sm:left-[max(2rem,env(safe-area-inset-left,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))] lg:left-auto lg:right-[max(2.5rem,env(safe-area-inset-right,0px))] lg:max-w-[48rem]">
       <div
@@ -47,7 +52,7 @@ export function ShelfBatchBar({
             </span>
             {typeof totalVisibleCount === 'number' && totalVisibleCount > 0 && (
               <span className="truncate text-muted-foreground">
-                / 共 {totalVisibleCount} 本
+                {exceedsLimit ? `/ 上限 ${MAX_BATCH_BOOKS} 本` : `/ 共 ${totalVisibleCount} 本`}
               </span>
             )}
           </div>
@@ -59,7 +64,7 @@ export function ShelfBatchBar({
             className="min-h-11 shrink-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium hover:bg-secondary sm:min-h-9"
             onClick={onToggleVisibleSelection}
           >
-            {allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选'}
+            {selectionAction}
           </Button>
           <ActionIcon
             type="button"

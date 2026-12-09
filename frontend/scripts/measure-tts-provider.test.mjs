@@ -29,3 +29,20 @@ test('rejects a malformed destination without printing credentials or the suppli
   assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: 'invalid-base-url' });
   assert.equal(result.stderr, '');
 });
+
+for (const [name, value] of [
+  ['TTS_BENCH_SCENARIO', 'unknown'], ['TTS_BENCH_CACHE', 'unknown'],
+  ['TTS_BENCH_ROUNDS', '0'], ['TTS_BENCH_ROUNDS', '1.5'], ['TTS_BENCH_ROUNDS', '31'],
+]) {
+  test(`rejects invalid ${name}=${value} before starting Chromium`, () => {
+    const result = spawnSync(process.execPath, [script], {
+      env: { ...process.env, TTS_BENCH_BASE_URL: 'https://benchmark.invalid',
+        TTS_BENCH_TOKEN: name, TTS_BENCH_SCENARIO: 'short',
+        TTS_BENCH_CACHE: 'normal', TTS_BENCH_ROUNDS: '1', [name]: value },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 2);
+    assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: 'invalid-benchmark-options' });
+    assert.equal(result.stderr, '');
+  });
+}

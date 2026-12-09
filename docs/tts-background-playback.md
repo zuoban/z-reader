@@ -128,9 +128,23 @@ speech service enabled. It requires `TTS_BENCH_BASE_URL` and `TTS_BENCH_TOKEN`
 No destination or token is assumed. Keep credentials in the environment and out
 of command history or report files.
 
-The script synthesizes two generic samples, measures request-to-`playing`,
-request latency and bytes, prefetch readiness, and inter-chunk gaps on one audio
-element. It prints aggregate JSON without text, URLs, credentials, or raw errors.
-Endpoint latency includes any backend cache effects; browser `playing` indicates
-decoder playback onset, not a physical measurement at the speaker. See the
-[recorded isolated sample](performance/tts-provider-2026-10-20.json).
+The script plays two generic Chinese passages per round on one audio element.
+It reports P50 and P95 for first audio, the gap between passages, and both
+synthesis requests, plus the number of rounds whose next audio was ready in time.
+The output contains aggregate JSON with no text, URLs, credentials, or raw errors.
+
+| Variable | Values |
+| --- | --- |
+| `TTS_BENCH_SCENARIO` | `short` (default) plays two short passages. `long` pairs a short opening with a longer passage. |
+| `TTS_BENCH_CACHE` | `normal` (default) uses the normal cache path. `bypass` sends `refresh_audio` for both requests to measure uncached synthesis. |
+| `TTS_BENCH_ROUNDS` | `1`–`30`, default `1`. Use at least 20 rounds for a P95 comparison. Each round makes two requests and waits for the first passage to end. |
+
+Use the same scenario and round count when comparing cache modes. To compare
+warm-cache runs, first prime the scenario with one `normal` round. A `bypass`
+run measures the refresh path of the application cache. Browser `playing`
+measures decoder playback onset. The benchmark exercises the speech endpoint
+and browser decoder. The background TTS browser suite covers reader chapter
+loading and continuation separately.
+
+The [recorded isolated sample](performance/tts-provider-2026-10-20.json) used one
+round of the short scenario through the normal cache path.

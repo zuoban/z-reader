@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -52,6 +53,61 @@ func BenchmarkReaderRenderChapter(b *testing.B) {
 				payload, err := SanitizeAndIndexChapter(0, raw, opts)
 				if err != nil || len(payload.Blocks) != 2_001 {
 					b.Fatalf("render chapter: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// Each iteration starts with no rendered artifacts or decoded book in memory.
+func BenchmarkReaderKindleColdThreeSections(b *testing.B) {
+	const sectionCount = 128
+	chapters := make([]string, sectionCount)
+	for i := range chapters {
+		chapters[i] = fmt.Sprintf("<h1>Chapter %d</h1><p>%s</p>", i, strings.Repeat("read ", 740))
+	}
+	for _, format := range []string{"mobi", "azw3"} {
+		b.Run(format, func(b *testing.B) {
+			var records [][]byte
+			if format == "mobi" {
+				records = [][]byte{testMOBI6Header(sectionCount)}
+				var textSize int
+				for _, chapter := range chapters {
+					record := []byte("<mbp:pagebreak/>" + chapter)
+					records = append(records, record)
+					textSize += len(record)
+				}
+				binary.BigEndian.PutUint32(records[0][4:8], uint32(textSize))
+			} else {
+				records = testKF8Chapters(chapters, nil)
+			}
+			// Printable ASCII bytes are valid PalmDOC literals in both fixtures.
+			binary.BigEndian.PutUint16(records[0][0:2], 2)
+			path := filepath.Join(b.TempDir(), "chapters."+format)
+			if err := os.WriteFile(path, assembleTestPDB("Chapters", records), 0o600); err != nil {
+				b.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer file.Close()
+			book := &models.Book{ID: "chapters", Format: format}
+			b.ReportAllocs()
+			for b.Loop() {
+				engine := NewEngine("", 0)
+				manifest, err := engine.GetManifest(book, file)
+				if err != nil || len(manifest.Sections) != sectionCount {
+					b.Fatalf("manifest: %v", err)
+				}
+				for i := range 3 {
+					section, err := engine.GetSection(book, file, i)
+					if err != nil || !strings.Contains(section.HTML, fmt.Sprintf("Chapter %d", i)) {
+						b.Fatalf("chapter %d: %v", i, err)
+					}
+				}
+				if err := engine.Close(); err != nil {
+					b.Fatal(err)
 				}
 			}
 		})

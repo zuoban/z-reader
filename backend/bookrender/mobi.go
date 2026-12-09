@@ -214,13 +214,17 @@ func parseMOBIEXTHInto(rec []byte, start uint64, h *mobiHeaders) {
 }
 
 type mobiBook struct {
-	pdb           *pdbReader
-	start         int
-	resourceStart uint32
-	headers       *mobiHeaders
-	isKF8         bool
-	decompress    func([]byte) ([]byte, error)
-	rawText       []byte
+	*mobiSections
+	pdb     *pdbReader
+	start   int
+	headers *mobiHeaders
+}
+
+// Immutable after decoding; rendering a section needs no open container.
+type mobiSections struct {
+	isKF8    bool
+	encoding uint32
+	rawText  []byte
 
 	// MOBI6 fields
 	mobi6Sections []mobi6Section
@@ -228,7 +232,6 @@ type mobiBook struct {
 
 	// KF8 fields
 	kf8FDST  [][2]int
-	kf8Skels []kf8SkelEntry
 	kf8Frags []kf8FragEntry
 	kf8Secs  []kf8Section
 }
@@ -238,29 +241,20 @@ type mobi6Section struct {
 	end   int
 }
 
-type kf8SkelEntry struct {
-	index   int
-	name    string
-	numFrag int
-	offset  int
-	length  int
-}
-
 type kf8FragEntry struct {
 	insertOffset int
-	selector     string
 	index        int
 	offset       int
 	length       int
 }
 
 type kf8Section struct {
-	skel  kf8SkelEntry
-	frags []kf8FragEntry
-	size  int
+	offset, length int
+	frags          []kf8FragEntry
+	size           int
 }
 
-func openMOBIBook(r io.ReaderAt, size int64) (*mobiBook, error) {
+func openMOBIContainer(r io.ReaderAt, size int64) (*mobiBook, error) {
 	pdb, err := openPDB(r, size)
 	if err != nil {
 		return nil, err
@@ -273,13 +267,9 @@ func openMOBIBook(r io.ReaderAt, size int64) (*mobiBook, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Crucial: resourceStart from Record 0 is the global PDB record index for embedded images
-	// even in combo MOBI6+KF8 files.
-	resourceStart := hdr.resourceStart
 	start := 0
-	isKF8 := hdr.version >= 8
 
-	if !isKF8 && hdr.kf8Boundary != mobiNoIndex && int(hdr.kf8Boundary) > 0 && int(hdr.kf8Boundary) < len(pdb.offsets) {
+	if hdr.version < 8 && hdr.kf8Boundary != mobiNoIndex && int(hdr.kf8Boundary) > 0 && int(hdr.kf8Boundary) < len(pdb.offsets) {
 		if kf8Rec, recErr := pdb.loadRecord(int(hdr.kf8Boundary)); recErr == nil {
 			if kf8Hdr, parseErr := parseMOBIHeaders(kf8Rec); parseErr == nil && kf8Hdr.version >= 8 {
 				if kf8Hdr.exthTitle == "" {
@@ -288,12 +278,8 @@ func openMOBIBook(r io.ReaderAt, size int64) (*mobiBook, error) {
 				if len(kf8Hdr.exthAuthors) == 0 {
 					kf8Hdr.exthAuthors = hdr.exthAuthors
 				}
-				if resourceStart == mobiNoIndex {
-					resourceStart = kf8Hdr.resourceStart
-				}
 				start = int(hdr.kf8Boundary)
 				hdr = kf8Hdr
-				isKF8 = true
 			}
 		}
 	}
@@ -302,42 +288,25 @@ func openMOBIBook(r io.ReaderAt, size int64) (*mobiBook, error) {
 		return nil, fmt.Errorf("encrypted DRM MOBI/AZW3 files are not supported")
 	}
 
-	book := &mobiBook{
-		pdb:           pdb,
-		start:         start,
-		resourceStart: resourceStart,
-		headers:       hdr,
-		isKF8:         isKF8,
-	}
+	return &mobiBook{pdb: pdb, start: start, headers: hdr}, nil
+}
 
-	switch hdr.compression {
-	case 1:
-		book.decompress = func(b []byte) ([]byte, error) { return b, nil }
-	case 2:
-		book.decompress = decompressPalmDOC
-	case 17480:
-		fn, err := buildHuffCDICDecompressor(book)
-		if err != nil {
-			return nil, err
-		}
-		book.decompress = fn
-	default:
-		return nil, fmt.Errorf("unsupported MOBI compression %d", hdr.compression)
-	}
+func (b *mobiBook) decodeSections() (*mobiSections, error) {
+	b.mobiSections = &mobiSections{isKF8: b.headers.version >= 8, encoding: b.headers.encoding}
 
-	if err := book.loadAllTextRecords(); err != nil {
+	if err := b.loadAllTextRecords(); err != nil {
 		return nil, err
 	}
 
-	if book.isKF8 {
-		if err := book.initKF8(); err != nil {
+	if b.isKF8 {
+		if err := b.initKF8(); err != nil {
 			return nil, err
 		}
 	} else {
-		book.initMOBI6()
+		b.initMOBI6()
 	}
 
-	return book, nil
+	return b.mobiSections, nil
 }
 
 func (b *mobiBook) loadRelRecord(index int) ([]byte, error) {
@@ -366,6 +335,22 @@ func (b *mobiBook) stripTrailingEntries(data []byte) []byte {
 }
 
 func (b *mobiBook) loadAllTextRecords() error {
+	var decompress func([]byte) ([]byte, error)
+	switch b.headers.compression {
+	case 1:
+		decompress = func(data []byte) ([]byte, error) { return data, nil }
+	case 2:
+		decompress = decompressPalmDOC
+	case 17480:
+		fn, err := buildHuffCDICDecompressor(b)
+		if err != nil {
+			return err
+		}
+		decompress = fn
+	default:
+		return fmt.Errorf("unsupported MOBI compression %d", b.headers.compression)
+	}
+
 	var buf bytes.Buffer
 	for i := 0; i < int(b.headers.numTextRecords); i++ {
 		rec, err := b.loadRelRecord(i + 1)
@@ -373,7 +358,7 @@ func (b *mobiBook) loadAllTextRecords() error {
 			return fmt.Errorf("load MOBI text record %d: %w", i, err)
 		}
 		trimmed := b.stripTrailingEntries(rec)
-		plain, err := b.decompress(trimmed)
+		plain, err := decompress(trimmed)
 		if err != nil {
 			return fmt.Errorf("decompress MOBI text record %d: %w", i, err)
 		}
@@ -386,7 +371,7 @@ func (b *mobiBook) loadAllTextRecords() error {
 	return nil
 }
 
-func (b *mobiBook) initMOBI6() {
+func (b *mobiSections) initMOBI6() {
 	matches := mobiPagebreakRe.FindAllIndex(b.rawText, -1)
 	starts := make([]int, 0, len(matches)+1)
 	starts = append(starts, 0)
@@ -455,24 +440,10 @@ func (b *mobiBook) initKF8() error {
 		return nil
 	}
 
-	for i, row := range skelIdx.entries {
-		numFrag := firstInt(row.tags[1])
-		off := firstInt(row.tags[6])
-		ln := secondInt(row.tags[6])
-		b.kf8Skels = append(b.kf8Skels, kf8SkelEntry{
-			index:   i,
-			name:    row.name,
-			numFrag: numFrag,
-			offset:  off,
-			length:  ln,
-		})
-	}
 	for _, row := range fragIdx.entries {
 		insOff, _ := strconv.Atoi(strings.TrimSpace(row.name))
-		sel := fragIdx.cncx[firstInt(row.tags[2])]
 		b.kf8Frags = append(b.kf8Frags, kf8FragEntry{
 			insertOffset: insOff,
-			selector:     sel,
 			index:        firstInt(row.tags[4]),
 			offset:       firstInt(row.tags[6]),
 			length:       secondInt(row.tags[6]),
@@ -480,11 +451,12 @@ func (b *mobiBook) initKF8() error {
 	}
 
 	fragPos := 0
-	for _, skel := range b.kf8Skels {
-		end := min(fragPos+skel.numFrag, len(b.kf8Frags))
+	for _, row := range skelIdx.entries {
+		length := secondInt(row.tags[6])
+		end := min(fragPos+firstInt(row.tags[1]), len(b.kf8Frags))
 		frags := b.kf8Frags[fragPos:end]
 		fragPos = end
-		secSize := skel.length
+		secSize := length
 		for _, f := range frags {
 			secSize += f.length
 		}
@@ -492,9 +464,10 @@ func (b *mobiBook) initKF8() error {
 			continue
 		}
 		b.kf8Secs = append(b.kf8Secs, kf8Section{
-			skel:  skel,
-			frags: frags,
-			size:  secSize,
+			offset: firstInt(row.tags[6]),
+			length: length,
+			frags:  frags,
+			size:   secSize,
 		})
 	}
 
@@ -747,7 +720,7 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 	return []ManifestTOCItem{}
 }
 
-func (b *mobiBook) sectionForFilepos(fp int) int {
+func (b *mobiSections) sectionForFilepos(fp int) int {
 	for i, sec := range b.mobi6Sections {
 		if fp < sec.end {
 			return i
@@ -759,7 +732,7 @@ func (b *mobiBook) sectionForFilepos(fp int) int {
 	return len(b.mobi6Sections) - 1
 }
 
-func (b *mobiBook) mobi6SectionHTML(sectionIndex int) string {
+func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 	sec := b.mobi6Sections[sectionIndex]
 	raw := b.rawText[sec.start:sec.end]
 
@@ -786,21 +759,21 @@ func (b *mobiBook) mobi6SectionHTML(sectionIndex int) string {
 		raw = rebuilt.Bytes()
 	}
 
-	decoded := mobiparse.DecodeText(raw, b.headers.encoding)
+	decoded := mobiparse.DecodeText(raw, b.encoding)
 	return mobiPagebreakRe.ReplaceAllString(decoded, "")
 }
 
-func (b *mobiBook) kf8SectionHTML(sectionIndex int) string {
+func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 	sec := b.kf8Secs[sectionIndex]
-	skelEnd := min(sec.skel.offset+sec.skel.length, len(b.rawText))
-	if sec.skel.offset < 0 || sec.skel.offset > len(b.rawText) || skelEnd < sec.skel.offset {
+	skelEnd := min(sec.offset+sec.length, len(b.rawText))
+	if sec.offset < 0 || sec.offset > len(b.rawText) || skelEnd < sec.offset {
 		return ""
 	}
-	skeleton := append([]byte(nil), b.rawText[sec.skel.offset:skelEnd]...)
-	fragBase := sec.skel.offset + sec.skel.length
+	skeleton := append([]byte(nil), b.rawText[sec.offset:skelEnd]...)
+	fragBase := sec.offset + sec.length
 	inserted := 0
 	for _, frag := range sec.frags {
-		insOff := frag.insertOffset - sec.skel.offset + inserted
+		insOff := frag.insertOffset - sec.offset + inserted
 		if insOff < 0 {
 			insOff = 0
 		}
@@ -823,20 +796,20 @@ func (b *mobiBook) kf8SectionHTML(sectionIndex int) string {
 		skeleton = next
 		inserted += len(fragRaw)
 	}
-	return mobiparse.DecodeText(skeleton, b.headers.encoding)
+	return mobiparse.DecodeText(skeleton, b.encoding)
 }
 
-func (b *mobiBook) resolveKF8Pos(fid, off int) (int, string) {
+func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 	for secIdx, sec := range b.kf8Secs {
 		for _, frag := range sec.frags {
 			if frag.index != fid {
 				continue
 			}
-			fragBase := sec.skel.offset + sec.skel.length + frag.offset
+			fragBase := sec.offset + sec.length + frag.offset
 			start := fragBase + off
 			end := min(fragBase+frag.length, len(b.rawText))
 			if start >= 0 && start < end {
-				snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.headers.encoding)
+				snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.encoding)
 				if m := kf8FragAttrRe.FindStringSubmatch(snippet); len(m) >= 3 {
 					return secIdx, m[2]
 				}
@@ -847,7 +820,7 @@ func (b *mobiBook) resolveKF8Pos(fid, off int) (int, string) {
 	return -1, ""
 }
 
-func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
+func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
 	if b.isKF8 {
 		if sectionIndex < 0 || sectionIndex >= len(b.kf8Secs) {
 			return nil, ErrSectionNotFound
@@ -873,7 +846,7 @@ func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 			if resType == "flow" {
 				if strings.Contains(mimeType, "css") {
 					if cssBytes := b.loadKF8Flow(int(idVal)); len(cssBytes) > 0 {
-						extraCSS = append(extraCSS, mobiparse.DecodeText(cssBytes, b.headers.encoding))
+						extraCSS = append(extraCSS, mobiparse.DecodeText(cssBytes, b.encoding))
 					}
 					return ""
 				}
@@ -970,7 +943,7 @@ func (b *mobiBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 	return SanitizeAndIndexChapter(sectionIndex, rawHTML, opts)
 }
 
-func (b *mobiBook) loadKF8Flow(index int) []byte {
+func (b *mobiSections) loadKF8Flow(index int) []byte {
 	if index < 0 || index >= len(b.kf8FDST) {
 		return nil
 	}

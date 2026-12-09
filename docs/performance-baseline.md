@@ -192,6 +192,26 @@ go test ./bookrender -run '^$' -bench '^BenchmarkReader' -benchmem -benchtime=25
 生产浏览器的 15 次 PDF 冷跳页回归全部通过。空闲、四路搜索、跳页时取消搜索的图像就绪
 时间中位数分别为 53、67、54 ms。四路搜索场景的图像首字节中位数为 62 ms。
 
+#### MOBI/AZW3：读取目录与前三章
+
+在 Apple M1、Go 1.27.4 上，每次读取一份 128 章的 PalmDOC 字面量夹具，先取目录，再读前三章。
+每轮使用新引擎、不使用磁盘渲染缓存，不清空操作系统文件缓存。下表为三次运行的中位数。
+
+```bash
+cd backend
+go test ./bookrender -run '^$' -bench '^BenchmarkReaderKindleColdThreeSections$' -benchmem -benchtime=3x -count=3
+```
+
+| 格式 | 耗时（优化前 → 优化后） | 累计堆分配（优化前 → 优化后） |
+| --- | ---: | ---: |
+| MOBI6 | 6.46 → 1.94 ms | 10,879,885 → 2,878,157 B/op |
+| AZW3（KF8） | 9.76 → 1.45 ms | 11,070,898 → 2,840,477 B/op |
+
+目录、章节和搜索可复用同一版本的已解码正文和章节索引。每个引擎最多保留一册，
+按正文与索引底层数组的容量合计，上限 16 MiB；超预算的书仍可读取，但结果不常驻。
+这些数字不是进程峰值内存或 HTTP 延迟。AZW3 优化前的三次计时跨度为 5.48–14.13 ms，
+不能据此推断其他书的固定加速比。
+
 ## 2026-10-20 TTS 实际服务样本
 
 v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号和独立后端上，

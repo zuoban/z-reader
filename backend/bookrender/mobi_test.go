@@ -16,26 +16,7 @@ func buildTestMOBI6(t *testing.T, imgBytes []byte) string {
 	t.Helper()
 	htmlBody := `<html><body><h1>MOBI Chapter 1</h1><p>Hello MOBI Reader</p><p><img recindex="1"/></p><mbp:pagebreak/><h2>MOBI Chapter 2</h2><p>Second MOBI Section</p></body></html>`
 
-	const mobiHeaderLen = 232
-	rec0 := make([]byte, 16+mobiHeaderLen)
-	binary.BigEndian.PutUint16(rec0[0:2], 1) // uncompressed
-	binary.BigEndian.PutUint16(rec0[8:10], 1)
-	binary.BigEndian.PutUint16(rec0[10:12], 4096)
-	copy(rec0[16:20], "MOBI")
-	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
-	binary.BigEndian.PutUint32(rec0[24:28], 2)
-	binary.BigEndian.PutUint32(rec0[28:32], 65001) // UTF-8
-	binary.BigEndian.PutUint32(rec0[36:40], 6)     // MOBI 6
-	binary.BigEndian.PutUint32(rec0[108:112], 2)   // firstImageIndex = record 2
-	binary.BigEndian.PutUint32(rec0[244:248], mobiNoIndex)
-
-	titleBytes := []byte("Sample MOBI Book")
-	fullNameOff := len(rec0)
-	binary.BigEndian.PutUint32(rec0[84:88], uint32(fullNameOff))
-	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
-	rec0 = append(rec0, titleBytes...)
-
-	records := [][]byte{rec0, []byte(htmlBody), imgBytes}
+	records := [][]byte{testMOBI6Header(1), []byte(htmlBody), imgBytes}
 	pdb := assembleTestPDB("SampleMOBI", records)
 	p := filepath.Join(t.TempDir(), "sample.mobi")
 	if err := os.WriteFile(p, pdb, 0600); err != nil {
@@ -44,11 +25,34 @@ func buildTestMOBI6(t *testing.T, imgBytes []byte) string {
 	return p
 }
 
-func buildTestKF8INDX(tagDefs [][4]byte, numCtrl int, entries []struct {
+func testMOBI6Header(textRecords int) []byte {
+	const mobiHeaderLen = 232
+	rec0 := make([]byte, 16+mobiHeaderLen)
+	binary.BigEndian.PutUint16(rec0[0:2], 1) // uncompressed
+	binary.BigEndian.PutUint16(rec0[8:10], uint16(textRecords))
+	binary.BigEndian.PutUint16(rec0[10:12], 4096)
+	copy(rec0[16:20], "MOBI")
+	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
+	binary.BigEndian.PutUint32(rec0[24:28], 2)
+	binary.BigEndian.PutUint32(rec0[28:32], 65001) // UTF-8
+	binary.BigEndian.PutUint32(rec0[36:40], 6)     // MOBI 6
+	binary.BigEndian.PutUint32(rec0[108:112], uint32(1+textRecords))
+	binary.BigEndian.PutUint32(rec0[244:248], mobiNoIndex)
+
+	titleBytes := []byte("Sample MOBI Book")
+	fullNameOff := len(rec0)
+	binary.BigEndian.PutUint32(rec0[84:88], uint32(fullNameOff))
+	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
+	return append(rec0, titleBytes...)
+}
+
+type testINDXRow struct {
 	name      string
 	ctrlBytes []byte
 	varlens   []int
-}, cncxStrings []string) [][]byte {
+}
+
+func buildTestKF8INDX(tagDefs [][4]byte, numCtrl int, entries []testINDXRow, cncxStrings []string) [][]byte {
 	// Header record (INDX + TAGX)
 	hdr := make([]byte, 192)
 	copy(hdr[0:4], "INDX")
@@ -121,63 +125,48 @@ func encodeTestVarLen(v int) []byte {
 }
 
 func testKF8Records(imgBytes []byte) [][]byte {
-	skel0 := `<html><body></body></html>`
-	frag0 := `<h1 aid="ch1">AZW3 Chapter 1</h1><p>Hello AZW3 Reader</p><img src="kindle:embed:0001"/>`
-	skel1 := `<html><body></body></html>`
-	frag1 := `<h2 aid="ch2">AZW3 Chapter 2</h2><p>Second AZW3 Section</p>`
+	return testKF8Chapters([]string{
+		`<h1 aid="ch1">AZW3 Chapter 1</h1><p>Hello AZW3 Reader</p><img src="kindle:embed:0001"/>`,
+		`<h2 aid="ch2">AZW3 Chapter 2</h2><p>Second AZW3 Section</p>`,
+	}, imgBytes)
+}
 
-	// rawText layout: skel0 + frag0 + skel1 + frag1
-	skel0Off := 0
-	skel1Off := len(skel0) + len(frag0)
-	rawText := []byte(skel0 + frag0 + skel1 + frag1)
+func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
+	const skel = "<html><body></body></html>"
+	var text bytes.Buffer
+	var skels, frags []testINDXRow
+	for i, chapter := range chapters {
+		offset := text.Len()
+		skels = append(skels, testINDXRow{formatDec10(i), []byte{3}, []int{1, offset, len(skel)}})
+		frags = append(frags, testINDXRow{formatDec10(offset + len("<html><body>")), []byte{7}, []int{0, i, 0, len(chapter)}})
+		text.WriteString(skel)
+		text.WriteString(chapter)
+	}
 
 	// SKEL INDX: tag 1 (numFrag, 1 value, mask 0x01), tag 6 (offset+len, 2 values, mask 0x02)
 	skelRecs := buildTestKF8INDX(
 		[][4]byte{{1, 1, 0x01, 0}, {6, 2, 0x02, 0}, {0, 0, 0, 1}},
-		1,
-		[]struct {
-			name      string
-			ctrlBytes []byte
-			varlens   []int
-		}{
-			{name: "SKEL000000", ctrlBytes: []byte{0x03}, varlens: []int{1, skel0Off, len(skel0)}},
-			{name: "SKEL000001", ctrlBytes: []byte{0x03}, varlens: []int{1, skel1Off, len(skel1)}},
-		},
-		nil,
+		1, skels, nil,
 	)
 
 	// FRAG INDX: tag 2 (cncx selector, mask 0x01), tag 4 (index/fid, mask 0x02), tag 6 (offset+len, 2 values, mask 0x04)
 	fragRecs := buildTestKF8INDX(
 		[][4]byte{{2, 1, 0x01, 0}, {4, 1, 0x02, 0}, {6, 2, 0x04, 0}, {0, 0, 0, 1}},
-		1,
-		[]struct {
-			name      string
-			ctrlBytes []byte
-			varlens   []int
-		}{
-			// insertOffset inside skel0 right before </body> -> len("<html><body>") = 12
-			{name: "0000000012", ctrlBytes: []byte{0x07}, varlens: []int{0, 0, 0, len(frag0)}},
-			// insertOffset inside skel1 right before </body> -> skel1Off + 12
-			{name: formatDec10(skel1Off + 12), ctrlBytes: []byte{0x07}, varlens: []int{0, 1, 0, len(frag1)}},
-		},
-		[]string{""},
+		1, frags, []string{""},
 	)
 
-	// Record layout:
-	// 0: rec0 (KF8 header)
-	// 1: rawText
-	// 2..3: skelRecs (2 records)
-	// 4..6: fragRecs (3 records)
-	// 7: imgBytes (resourceStart = 7)
-	skelIdx := uint32(2)
-	fragIdx := uint32(2 + len(skelRecs))
-	resStart := uint32(2 + len(skelRecs) + len(fragRecs))
+	const recordSize = 4096
+	textRecords := (text.Len() + recordSize - 1) / recordSize
+	skelIdx := uint32(1 + textRecords)
+	fragIdx := skelIdx + uint32(len(skelRecs))
+	resStart := fragIdx + uint32(len(fragRecs))
 
 	const mobiHeaderLen = 248
 	rec0 := make([]byte, 16+mobiHeaderLen)
 	binary.BigEndian.PutUint16(rec0[0:2], 1)
-	binary.BigEndian.PutUint16(rec0[8:10], 1)
-	binary.BigEndian.PutUint16(rec0[10:12], 4096)
+	binary.BigEndian.PutUint32(rec0[4:8], uint32(text.Len()))
+	binary.BigEndian.PutUint16(rec0[8:10], uint16(textRecords))
+	binary.BigEndian.PutUint16(rec0[10:12], recordSize)
 	copy(rec0[16:20], "MOBI")
 	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
 	binary.BigEndian.PutUint32(rec0[24:28], 2)
@@ -195,7 +184,10 @@ func testKF8Records(imgBytes []byte) [][]byte {
 	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
 	rec0 = append(rec0, titleBytes...)
 
-	records := [][]byte{rec0, rawText}
+	records := [][]byte{rec0}
+	for text.Len() > 0 {
+		records = append(records, text.Next(recordSize))
+	}
 	records = append(records, skelRecs...)
 	records = append(records, fragRecs...)
 	records = append(records, imgBytes)
@@ -290,7 +282,11 @@ func TestComboMOBIReadsKF8BodyUsingOuterBoundary(t *testing.T) {
 	binary.BigEndian.PutUint32(outer[108:112], boundary+uint32(len(kf8))-1)
 	records := [][]byte{append(outer, exth...), []byte("Legacy text"), []byte("BOUNDARY")}
 	data := assembleTestPDB("Combo", append(records, kf8...))
-	book, err := openMOBIBook(bytes.NewReader(data), int64(len(data)))
+	container, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := container.decodeSections()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,9 +472,9 @@ func TestMOBIExtractTOCHandlesCyclicParentReferences(t *testing.T) {
 		t.Fatalf("openPDB: %v", err)
 	}
 	book := &mobiBook{
-		pdb:           pdb,
-		headers:       &mobiHeaders{indx: 0, guide: mobiNoIndex},
-		mobi6Sections: []mobi6Section{{start: 0, end: 100}},
+		pdb:          pdb,
+		headers:      &mobiHeaders{indx: 0, guide: mobiNoIndex},
+		mobiSections: &mobiSections{mobi6Sections: []mobi6Section{{start: 0, end: 100}}},
 	}
 	// Must terminate without stack overflow!
 	toc := book.extractTOC()

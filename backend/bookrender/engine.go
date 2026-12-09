@@ -26,6 +26,7 @@ type epubPackageKey struct {
 type Engine struct {
 	resourcePackages [16]atomic.Pointer[epubPackageKey]
 	epubStyles       stylesheetMemo
+	mobiText         mobiSectionMemo
 	cache            *diskCache
 	pdf              *pdfRuntime
 	manifestSF       singleflight.Group[*BookManifest]
@@ -45,6 +46,7 @@ func (e *Engine) Close() error {
 	if e == nil {
 		return nil
 	}
+	e.mobiText.purge("")
 	e.cache.Close()
 	if e.pdf != nil {
 		return e.pdf.Close()
@@ -56,15 +58,16 @@ func (e *Engine) PurgeBook(bookID string) error {
 	if e == nil || e.cache == nil {
 		return nil
 	}
+	e.mobiText.purge(bookID)
 	return e.cache.PurgeBook(bookID)
 }
 
-func (e *Engine) cacheKeyForBook(book *models.Book, file *os.File) (string, int64, error) {
+func (e *Engine) cacheKeyForBook(book *models.Book, file *os.File) (string, os.FileInfo, error) {
 	info, err := file.Stat()
 	if err != nil {
-		return "", 0, err
+		return "", nil, err
 	}
-	return bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime()), info.Size(), nil
+	return bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime()), info, nil
 }
 
 func versionTagForBook(book *models.Book, cacheKey string) string {
@@ -108,7 +111,7 @@ func PDFTextETag(book *models.Book, info os.FileInfo, pageIndex int) string {
 }
 
 func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, error) {
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
+	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return nil, err
 	}
@@ -131,19 +134,23 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 		var manifest *BookManifest
 		switch format {
 		case "epub":
-			eb, err := openEPUBBook(file, size)
+			eb, err := openEPUBBook(file, info.Size())
 			if err != nil {
 				return nil, err
 			}
 			manifest = eb.buildManifest(book.ID, book.ContentHash, book.Title, book.Author)
 		case "mobi", "azw3":
-			mb, err := openMOBIBook(file, size)
+			mb, err := openMOBIContainer(file, info.Size())
+			if err != nil {
+				return nil, err
+			}
+			mb.mobiSections, err = e.mobiText.load(book, info, mb.decodeSections)
 			if err != nil {
 				return nil, err
 			}
 			manifest = mb.buildManifest(book.ID, book.ContentHash, format, book.Title, book.Author)
 		case "pdf":
-			manifest, err = e.pdf.buildManifest(file, size, book.ID, book.ContentHash, book.Title, book.Author)
+			manifest, err = e.pdf.buildManifest(file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author)
 			if err != nil {
 				return nil, err
 			}
@@ -160,7 +167,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 	if sectionIndex < 0 {
 		return nil, ErrSectionNotFound
 	}
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
+	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +196,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 		var payload *SectionCachePayload
 		switch format {
 		case "epub":
-			eb, err := openEPUBBook(file, size)
+			eb, err := openEPUBBook(file, info.Size())
 			if err != nil {
 				return nil, err
 			}
@@ -198,11 +205,11 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 				return nil, err
 			}
 		case "mobi", "azw3":
-			mb, err := openMOBIBook(file, size)
+			sections, err := e.mobiText.read(book, file, info)
 			if err != nil {
 				return nil, err
 			}
-			payload, err = mb.renderSection(book.ID, versionTag, sectionIndex)
+			payload, err = sections.renderSection(book.ID, versionTag, sectionIndex)
 			if err != nil {
 				return nil, err
 			}
@@ -221,7 +228,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 }
 
 func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (*ResourceData, error) {
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
+	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +236,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	var res *ResourceData
 	switch format {
 	case "epub":
-		archive, err := openEPUBArchive(file, size)
+		archive, err := openEPUBArchive(file, info.Size())
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +248,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 			return nil, err
 		}
 	case "mobi", "azw3":
-		res, err = readMOBIResource(file, size, relPath)
+		res, err = readMOBIResource(file, info.Size(), relPath)
 		if err != nil {
 			return nil, err
 		}
@@ -510,7 +517,7 @@ func (e *Engine) SearchContent(
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
 
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
+	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return err
 	}
@@ -569,7 +576,7 @@ func (e *Engine) SearchContent(
 		var batch [pdfSearchBatchSize]pdfSearchPage
 		for start := 0; start < totalSections && !truncated; start += pdfSearchBatchSize {
 			pages := batch[:min(pdfSearchBatchSize, totalSections-start)]
-			if err := e.loadPDFSearchBatch(ctx, file, size, cacheKey, start, pages); err != nil {
+			if err := e.loadPDFSearchBatch(ctx, file, info.Size(), cacheKey, start, pages); err != nil {
 				return err
 			}
 			for offset, page := range pages {
@@ -602,7 +609,7 @@ func (e *Engine) SearchContent(
 	// Reflow formats (EPUB / MOBI / AZW3): lazily open the archive/container at most once on cache miss.
 	var (
 		openedEPUB *epubBook
-		openedMOBI *mobiBook
+		openedMOBI *mobiSections
 	)
 
 	for i, secMeta := range manifest.Sections {
@@ -626,7 +633,7 @@ func (e *Engine) SearchContent(
 					break
 				}
 				if openedEPUB == nil {
-					openedEPUB, secErr = openEPUBBook(file, size)
+					openedEPUB, secErr = openEPUBBook(file, info.Size())
 					if secErr != nil {
 						return secErr
 					}
@@ -642,7 +649,7 @@ func (e *Engine) SearchContent(
 				}
 			case "mobi", "azw3":
 				if openedMOBI == nil {
-					openedMOBI, secErr = openMOBIBook(file, size)
+					openedMOBI, secErr = e.mobiText.read(book, file, info)
 					if secErr != nil {
 						return secErr
 					}

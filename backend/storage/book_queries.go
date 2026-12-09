@@ -2,6 +2,8 @@ package storage
 
 import (
 	"bytes"
+	"encoding/base64"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -37,43 +39,50 @@ func bookQuerySortKey(book *models.Book, sortKey string, category *string) []byt
 	return bookSortIndexKey(book, sortKey)
 }
 
-func bookQueryStart(tx *bbolt.Tx, userID, cursor, sortKey string, category *string, prefix []byte) ([]byte, error) {
-	if cursor == "" {
-		return prefix, nil
-	}
-	data := tx.Bucket(BooksBucket).Get([]byte(cursor))
-	if data == nil {
-		return prefix, nil
-	}
-	var book models.Book
-	if err := book.UnmarshalDB(data); err != nil {
-		return nil, err
-	}
-	if book.UserID != userID || (category != nil && categoryForBook(&book) != *category) {
-		return prefix, nil
-	}
-	return bookQuerySortKey(&book, sortKey, category), nil
+var ErrInvalidBookCursor = errors.New("invalid book cursor")
+
+// A cursor is the last index key as it was read, not a pointer to a mutable book.
+type bookPageRange struct {
+	index             *bbolt.Bucket
+	prefix, start, id []byte
 }
 
-func bookCursorPage(books []models.Book, limit int) ([]models.Book, string, error) {
+func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, category *string, cursor string) (bookPageRange, error) {
+	index, prefix := bookQueryIndex(tx, userID, sortKey, category)
+	page := bookPageRange{index: index, prefix: prefix, start: prefix}
+	if cursor == "" {
+		return page, nil
+	}
+	key, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || !bytes.HasPrefix(key, prefix) {
+		return page, ErrInvalidBookCursor
+	}
+	_, id, ok := bytes.Cut(key[len(prefix):], []byte(bookSortSeparator))
+	if !ok || len(id) == 0 || bytes.IndexByte(id, 0) >= 0 {
+		return page, ErrInvalidBookCursor
+	}
+	page.start, page.id = key, id
+	return page, nil
+}
+
+func encodeBookCursor(book *models.Book, sortKey string, category *string) string {
+	return base64.RawURLEncoding.EncodeToString(bookQuerySortKey(book, sortKey, category))
+}
+
+func sortedBookPage(books []models.Book, limit int, sortKey string, category *string) ([]models.Book, string, error) {
 	if len(books) <= limit {
 		return books, "", nil
 	}
-	return books[:limit], books[limit-1].ID, nil
+	return books[:limit], encodeBookCursor(&books[limit-1], sortKey, category), nil
 }
 
 // scanSortedBooks stops after one page plus its lookahead. Search checks small
 // indexed text values before decoding a matching book record.
 func scanSortedBooks(
-	tx *bbolt.Tx, userID, query, cursor string, limit int, sortKey string,
+	tx *bbolt.Tx, userID, query string, limit int, page bookPageRange,
 	category *string, candidateCount *int,
 ) ([]models.Book, error) {
 	books := []models.Book{}
-	index, prefix := bookQueryIndex(tx, userID, sortKey, category)
-	start, err := bookQueryStart(tx, userID, cursor, sortKey, category, prefix)
-	if err != nil {
-		return nil, err
-	}
 	booksBucket, searchBucket := tx.Bucket(BooksBucket), tx.Bucket(BookSearchIndex)
 	queryBytes := []byte(query)
 	var searchKey []byte
@@ -81,9 +90,9 @@ func scanSortedBooks(
 		searchKey = bookSearchIndexKey(userID, "")
 	}
 	searchPrefixLen := len(searchKey)
-	c := index.Cursor()
-	for key, id := c.Seek(start); key != nil && bytes.HasPrefix(key, prefix); key, id = c.Next() {
-		if string(id) == cursor {
+	c := page.index.Cursor()
+	for key, id := c.Seek(page.start); key != nil && bytes.HasPrefix(key, page.prefix); key, id = c.Next() {
+		if bytes.Equal(id, page.id) {
 			continue
 		}
 		if candidateCount != nil {
@@ -125,16 +134,20 @@ func (db *DB) ListBooksBySortedCursor(
 		return []models.Book{}, "", nil
 	}
 	sortKey = NormalizeBookSort(sortKey)
+	category := selectedBookCategory(filters)
 	var books []models.Book
 	err := db.View(func(tx *bbolt.Tx) error {
-		var err error
-		books, err = scanSortedBooks(tx, userID, "", cursor, limit, sortKey, selectedBookCategory(filters), nil)
+		page, err := newBookPageRange(tx, userID, sortKey, category, cursor)
+		if err != nil {
+			return err
+		}
+		books, err = scanSortedBooks(tx, userID, "", limit, page, category, nil)
 		return err
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	return bookCursorPage(books, limit)
+	return sortedBookPage(books, limit, sortKey, category)
 }
 
 // ListBooksByCursor reads only one page of a user's books. The cursor is the
@@ -181,7 +194,10 @@ func (db *DB) ListBooksByCursor(userID, cursor string, limit int) ([]models.Book
 		return nil, "", err
 	}
 
-	return bookCursorPage(books, limit)
+	if len(books) > limit {
+		return books[:limit], books[limit-1].ID, nil
+	}
+	return books, "", nil
 }
 
 func (db *DB) ListBooksPaginated(userID string, page int, pageSize int) ([]models.Book, error) {
@@ -258,6 +274,10 @@ func (db *DB) SearchBooks(
 	category := selectedBookCategory(filters)
 	books := []models.Book{}
 	err := db.View(func(tx *bbolt.Tx) error {
+		page, err := newBookPageRange(tx, userID, sortKey, category, cursor)
+		if err != nil {
+			return err
+		}
 		grams := bookSearchGrams(query)
 		gram, count := mostSelectiveBookSearchGram(tx.Bucket(BookSearchGramIndex), userID, grams)
 		if len(grams) > 0 && count == 0 {
@@ -281,17 +301,10 @@ func (db *DB) SearchBooks(
 			broad = count > population/4
 		}
 		if broad {
-			var err error
-			books, err = scanSortedBooks(tx, userID, query, cursor, limit, sortKey, category, &candidateCount)
+			books, err = scanSortedBooks(tx, userID, query, limit, page, category, &candidateCount)
 			return err
 		}
-		_, sortPrefix := bookQueryIndex(tx, userID, sortKey, category)
-		start, err := bookQueryStart(tx, userID, cursor, sortKey, category, sortPrefix)
-		if err != nil {
-			return err
-		}
-		// Eligible books share the same persisted sort prefix, including the cursor.
-		startSuffix := string(start[len(sortPrefix):])
+		startSuffix := string(page.start[len(page.prefix):])
 		type candidate struct {
 			book models.Book
 			key  string
@@ -310,6 +323,9 @@ func (db *DB) SearchBooks(
 		for key, _ := c.Seek(prefix); key != nil && bytes.HasPrefix(key, prefix); key, _ = c.Next() {
 			candidateCount++
 			id := key[len(prefix):]
+			if bytes.Equal(id, page.id) {
+				continue
+			}
 			// The rarest posting list already bounds this scan. Checking the
 			// compact exact text once is cheaper than probing every other gram.
 			searchKey = append(searchKey[:searchPrefixLen], id...)
@@ -348,5 +364,5 @@ func (db *DB) SearchBooks(
 	if err != nil {
 		return nil, "", err
 	}
-	return bookCursorPage(books, limit)
+	return sortedBookPage(books, limit, sortKey, category)
 }

@@ -776,7 +776,7 @@ func TestListBooksBySortedCursorUsesPersistentTitleIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListBooksBySortedCursor returned error: %v", err)
 	}
-	if len(firstPage) != 1 || firstPage[0].ID != "book-a" || nextCursor != "book-a" {
+	if len(firstPage) != 1 || firstPage[0].ID != "book-a" || nextCursor == "" {
 		t.Fatalf("unexpected first title page: %+v next=%q", firstPage, nextCursor)
 	}
 

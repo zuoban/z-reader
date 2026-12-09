@@ -37,20 +37,25 @@ func TestBookCategoryCursorAndSearchFilters(t *testing.T) {
 		url    string
 		search bool
 		want   string
-		cursor string
+		more   bool
 	}{
-		{"/books?limit=1&sort=title&category=Fiction", false, "a", "a"},
-		{"/books?limit=1&sort=title&category=Fiction&cursor=a", false, "d", ""},
-		{"/books?limit=10&sort=title&uncategorized=true", false, "b", ""},
-		{"/books/search?q=Shared&limit=10&sort=title&uncategorized=true", true, "b", ""},
-		{"/books/search?q=Shared&limit=1&sort=title&category=Fiction&cursor=a", true, "d", ""},
+		{"/books?limit=1&sort=title&category=Fiction", false, "a", true},
+		{"/books?limit=1&sort=title&category=Fiction&cursor=", false, "d", false},
+		{"/books?limit=10&sort=title&uncategorized=true", false, "b", false},
+		{"/books/search?q=Shared&limit=10&sort=title&uncategorized=true", true, "b", false},
+		{"/books/search?q=Shared&limit=1&sort=title&category=Fiction&cursor=", true, "d", false},
 	}
+	var cursor string
 	for _, tc := range cases {
 		t.Run(tc.url, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(rec)
 
-			ctx.Request = httptest.NewRequest("GET", tc.url, nil)
+			path := tc.url
+			if strings.HasSuffix(path, "&cursor=") {
+				path += cursor
+			}
+			ctx.Request = httptest.NewRequest("GET", path, nil)
 			if tc.search {
 				handler.Search(ctx)
 			} else {
@@ -60,10 +65,26 @@ func TestBookCategoryCursorAndSearchFilters(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
 				t.Fatal(err)
 			}
-			if rec.Code != 200 || len(page.Books) != 1 || page.Books[0].ID != tc.want || page.NextCursor != tc.cursor {
+			if rec.Code != 200 || len(page.Books) != 1 || page.Books[0].ID != tc.want || (page.NextCursor != "") != tc.more {
 				t.Fatalf("response = %d %s", rec.Code, rec.Body.String())
 			}
+			if tc.more {
+				cursor = page.NextCursor
+			}
 		})
+	}
+	for _, path := range []string{"/books?cursor=invalid", "/books/search?q=missing&cursor=invalid"} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest("GET", path, nil)
+		if strings.HasPrefix(path, "/books/search") {
+			handler.Search(ctx)
+		} else {
+			handler.List(ctx)
+		}
+		if rec.Code != 400 {
+			t.Errorf("invalid cursor: %s returned %d", path, rec.Code)
+		}
 	}
 }
 

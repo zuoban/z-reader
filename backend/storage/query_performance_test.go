@@ -522,7 +522,7 @@ func TestBroadSearchStopsBeforeDeserializingLaterPages(t *testing.T) {
 	}
 	for _, q := range []string{"Common", "o"} {
 		books, cursor, err := db.SearchBooks("u", q, "", 10, "title")
-		if err != nil || len(books) != 10 || cursor != "b009" {
+		if err != nil || len(books) != 10 || books[9].ID != "b009" || cursor == "" {
 			t.Fatalf("query %q page = %d, %q, %v", q, len(books), cursor, err)
 		}
 	}
@@ -558,13 +558,13 @@ func TestSelectiveSearchKeepsBestMatchesAcrossCandidateBatches(t *testing.T) {
 	var cursor string
 	for _, page := range []struct {
 		ids  []string
-		next string
+		more bool
 	}{
-		{[]string{"b8", "b7"}, "b7"},
-		{[]string{"b6", "b5"}, "b5"},
-		{[]string{"b4", "b3"}, "b3"},
-		{[]string{"b2", "b1"}, "b1"},
-		{[]string{"b0"}, ""},
+		{[]string{"b8", "b7"}, true},
+		{[]string{"b6", "b5"}, true},
+		{[]string{"b4", "b3"}, true},
+		{[]string{"b2", "b1"}, true},
+		{[]string{"b0"}, false},
 	} {
 		books, next, err := db.SearchBooks("u", "Needle", cursor, 2, "title")
 		if err != nil {
@@ -574,10 +574,58 @@ func TestSelectiveSearchKeepsBestMatchesAcrossCandidateBatches(t *testing.T) {
 		for i := range books {
 			ids[i] = books[i].ID
 		}
-		if !slices.Equal(ids, page.ids) || next != page.next {
-			t.Fatalf("page after %q = %v, next cursor = %q; want %v, %q", cursor, ids, next, page.ids, page.next)
+		if !slices.Equal(ids, page.ids) || (next != "") != page.more {
+			t.Fatalf("page after %q = %v, next cursor = %q; want %v, more %t", cursor, ids, next, page.ids, page.more)
 		}
 		cursor = next
+	}
+}
+
+func TestShelfCursorSurvivesAnchorChanges(t *testing.T) {
+	for _, query := range []string{"", "m", "match"} {
+		for _, change := range []string{"delete", "recategorize", "read"} {
+			t.Run(query+"/"+change, func(t *testing.T) {
+				db := openTestDB(t)
+				category := "fiction"
+				for i, id := range []string{"a", "b", "c", "d"} {
+					book := &models.Book{ID: id, UserID: "u", Title: "match", Category: &category,
+						CreatedAt: time.Unix(int64(4-i), 0)}
+					if err := db.CreateBook(book); err != nil {
+						t.Fatal(err)
+					}
+				}
+				list := func(cursor string) ([]models.Book, string, error) {
+					if query == "" {
+						return db.ListBooksBySortedCursor("u", cursor, 2, "recent_read", &category)
+					}
+					return db.SearchBooks("u", query, cursor, 2, "recent_read", &category)
+				}
+				books, cursor, err := list("")
+				if err != nil || len(books) != 2 || books[1].ID != "b" || cursor == "" {
+					t.Fatalf("unexpected first page: %v, %q, %v", books, cursor, err)
+				}
+				if change == "delete" {
+					_, err = db.DeleteBook("b", "u")
+				} else {
+					_, err = db.UpdateBook("b", "u", func(book *models.Book) bool {
+						if change == "recategorize" {
+							book.Category = nil
+						} else {
+							now := time.Unix(5, 0)
+							book.LastReadAt = &now
+						}
+						return true
+					})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				books, next, err := list(cursor)
+				if err != nil || len(books) != 2 || books[0].ID != "c" || books[1].ID != "d" || next != "" {
+					t.Fatalf("unexpected continuation: %v, %q, %v", books, next, err)
+				}
+			})
+		}
 	}
 }
 
@@ -601,7 +649,7 @@ func TestSelectiveSearchUsesShelfOrderForEverySort(t *testing.T) {
 
 	for _, sortKey := range supportedBookSorts {
 		for _, filter := range []*string{nil, &category, &uncategorized} {
-			cursor := "missing"
+			cursor := ""
 			for range 5 {
 				want, next, err := db.ListBooksBySortedCursor("u", cursor, 2, sortKey, filter)
 				if err != nil {

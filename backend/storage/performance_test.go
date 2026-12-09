@@ -330,9 +330,22 @@ func BenchmarkLibraryCategorySearch10000(b *testing.B) {
 	benchmarkLibrarySearchScenario(b, "性能测试", "benchmark-08993", &category)
 }
 
-func benchmarkLibrarySearchScenario(b *testing.B, query, cursor string, category *string) {
+func benchmarkTitleCursor(b *testing.B, db *DB, id string, category *string) string {
+	b.Helper()
+	book, err := db.GetBookForUser(id, "benchmark-user")
+	if err != nil || book == nil {
+		b.Fatalf("cursor book %q: %v", id, err)
+	}
+	return encodeBookCursor(book, "title", category)
+}
+
+func benchmarkLibrarySearchScenario(b *testing.B, query, anchorID string, category *string) {
 	b.Helper()
 	db := openBenchmarkLibrary(b, benchmarkLibrarySize10000)
+	cursor := ""
+	if anchorID != "" {
+		cursor = benchmarkTitleCursor(b, db, anchorID, category)
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -346,10 +359,11 @@ func benchmarkLibrarySearchScenario(b *testing.B, query, cursor string, category
 func BenchmarkLibraryDeepCategoryPage10000(b *testing.B) {
 	db := openBenchmarkLibrary(b, benchmarkLibrarySize10000)
 	category := "分类-03"
+	cursor := benchmarkTitleCursor(b, db, "benchmark-08993", &category)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		books, _, err := db.ListBooksBySortedCursor("benchmark-user", "benchmark-08993", 50, "title", &category)
+		books, _, err := db.ListBooksBySortedCursor("benchmark-user", cursor, 50, "title", &category)
 		if err != nil || len(books) != 50 {
 			b.Fatalf("page = %d books, %v", len(books), err)
 		}

@@ -108,6 +108,10 @@ func (h *BooksHandler) List(c *gin.Context) {
 
 		books, nextCursor, err := h.db.ListBooksBySortedCursor(storage.PersonalLibrary, c.Query("cursor"), limit, sortValue, category)
 		if err != nil {
+			if errors.Is(err, storage.ErrInvalidBookCursor) {
+				response.BadRequest(c, "分页游标无效，请刷新书架")
+				return
+			}
 			response.InternalError(c, "获取书籍列表失败")
 			return
 		}
@@ -188,6 +192,10 @@ func (h *BooksHandler) Search(c *gin.Context) {
 		requestedBookCategory(c),
 	)
 	if err != nil {
+		if errors.Is(err, storage.ErrInvalidBookCursor) {
+			response.BadRequest(c, "分页游标无效，请刷新书架")
+			return
+		}
 		response.InternalError(c, "搜索图书失败")
 		return
 	}

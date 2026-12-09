@@ -167,7 +167,7 @@ func TestBooksListReturnsCursorPageWhenRequested(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if len(page.Books) != 1 || page.Books[0].ID != "book-b" || page.NextCursor != "book-b" {
+	if len(page.Books) != 1 || page.Books[0].ID != "book-b" || page.NextCursor == "" {
 		t.Fatalf("unexpected cursor page: %+v", page)
 	}
 }

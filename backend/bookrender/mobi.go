@@ -339,12 +339,17 @@ func (b *mobiBook) stripTrailingEntries(data []byte) []byte {
 }
 
 func (b *mobiBook) loadAllTextRecords() error {
+	var buf bytes.Buffer
 	var decompress func([]byte) ([]byte, error)
 	switch b.headers.compression {
 	case 1:
 		decompress = func(data []byte) ([]byte, error) { return data, nil }
 	case 2:
-		decompress = decompressPalmDOC
+		decompress = func(data []byte) ([]byte, error) {
+			// Decode into the unused tail when it fits. Write below commits it
+			// only after checking the whole-book limit.
+			return decompressPalmDOC(buf.AvailableBuffer(), data)
+		}
 	case 17480:
 		fn, err := buildHuffCDICDecompressor(b)
 		if err != nil {
@@ -355,7 +360,6 @@ func (b *mobiBook) loadAllTextRecords() error {
 		return fmt.Errorf("unsupported MOBI compression %d", b.headers.compression)
 	}
 
-	var buf bytes.Buffer
 	for i := 0; i < int(b.headers.numTextRecords); i++ {
 		rec, err := b.loadRelRecord(i + 1)
 		if err != nil {
@@ -1014,8 +1018,11 @@ func readMOBIResource(r io.ReaderAt, size int64, relPath string) (*ResourceData,
 
 // --- PalmDOC, HUFF/CDIC, and INDX helpers ---
 
-func decompressPalmDOC(in []byte) ([]byte, error) {
-	out := make([]byte, 0, len(in)*2)
+func decompressPalmDOC(scratch, in []byte) ([]byte, error) {
+	out := scratch[:0] // Back-references are relative to this record only.
+	if cap(out) < min(len(in), mobiMaxRecordPlainBytes) {
+		out = make([]byte, 0, min(2*len(in), mobiMaxRecordPlainBytes))
+	}
 	for i := 0; i < len(in); i++ {
 		b := in[i]
 		switch {
@@ -1039,8 +1046,11 @@ func decompressPalmDOC(in []byte) ([]byte, error) {
 			if distance == 0 || distance > len(out) {
 				continue
 			}
-			for range length {
-				out = append(out, out[len(out)-distance])
+			// For overlapping runs, each copy also extends the readable source.
+			for src := len(out) - distance; length > 0; {
+				n := min(length, len(out)-src)
+				out = append(out, out[src:src+n]...)
+				length -= n
 			}
 		default:
 			out = append(out, ' ', b^0x80)

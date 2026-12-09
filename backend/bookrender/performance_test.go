@@ -183,6 +183,30 @@ func BenchmarkReaderKF8Navigation(b *testing.B) {
 	})
 }
 
+func BenchmarkReaderPalmDOCTextRecords(b *testing.B) {
+	const count, groups = 128, 256
+	// Each group expands to four copies of "a b" followed by 文 (15 bytes).
+	record := bytes.Repeat([]byte{'a', 0x80 | 'b', 0x80, 0x1e, 3, 0xe6, 0x96, 0x87}, groups)
+	records := make([][]byte, count)
+	for i := range records {
+		records[i] = record
+	}
+	const textSize = count * groups * 15
+	book := testPalmDOCBook(b, textSize, records...)
+	book.mobiSections = &mobiSections{}
+	b.SetBytes(textSize)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := book.loadAllTextRecords(); err != nil {
+			b.Fatal(err)
+		}
+		if len(book.rawText) != textSize {
+			b.Fatalf("decoded %d bytes, want %d", len(book.rawText), textSize)
+		}
+		book.rawText = nil
+	}
+}
+
 // Each iteration starts with no rendered artifacts or decoded book in memory.
 func BenchmarkReaderKindleColdThreeSections(b *testing.B) {
 	const sectionCount = 128

@@ -383,18 +383,51 @@ func TestMOBI6AndAZW3Engines(t *testing.T) {
 	})
 }
 
-func TestDecompressPalmDOC(t *testing.T) {
-	// 'a', 'b', 'c', space+'d' (0x80|'d'), copy len 3 dist 3 (0x80|(3<<3)|0 -> 0x8018)
-	input := []byte{'a', 'b', 'c', 0x80 | 'd', 0x80, 0x18}
-	got, err := decompressPalmDOC(input)
+func testPalmDOCBook(t testing.TB, textSize int, records ...[]byte) *mobiBook {
+	t.Helper()
+	header := testMOBI6Header(len(records))
+	binary.BigEndian.PutUint16(header[:2], 2)
+	binary.BigEndian.PutUint32(header[4:8], uint32(textSize))
+	data := assembleTestPDB("PalmDOC", append([][]byte{header}, records...))
+	book, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		t.Fatalf("decompressPalmDOC: %v", err)
+		t.Fatal(err)
 	}
-	want := "abc d c "
-	// distance 3 from "abc d" (len 5) starts at index 2 ('c'), copies 3 bytes: "c d"
-	want = "abc dc d"
-	if string(got) != want {
-		t.Fatalf("decompressPalmDOC = %q, want %q", string(got), want)
+	return book
+}
+
+func TestDecompressPalmDOC(t *testing.T) {
+	const want = "prev|abc dc d文xyxyxyxyx"
+	book := testPalmDOCBook(t, len(want), []byte("prev|"),
+		// The initial back-reference has no history in this record. The last
+		// literal and the next record together encode 文.
+		[]byte{0x80, 0x08, 'a', 'b', 'c', 0x80 | 'd', 0x80, 0x18, 1, 0xe6},
+		[]byte{2, 0x96, 0x87, 'x', 'y', 0x80, 0x14}) // Overlapping copy ending mid-pattern.
+	sections, err := book.decodeSections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sections.mobi6SectionHTML(0); got != want {
+		t.Fatalf("decoded chapter = %q, want %q", got, want)
+	}
+}
+
+func TestPalmDOCRecordOutputLimit(t *testing.T) {
+	const limit = mobiMaxRecordPlainBytes
+	pairs := bytes.Repeat([]byte{0x80 | 'a'}, limit/2+1)
+	book := testPalmDOCBook(t, limit+1, []byte("p"), pairs[:limit/2])
+	sections, err := book.decodeSections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := sections.rawText
+	if len(raw) != limit+1 || raw[0] != 'p' || string(raw[len(raw)-2:]) != " a" {
+		t.Fatalf("incorrect chapter at record limit (%d bytes)", len(raw))
+	}
+	book = testPalmDOCBook(t, limit+2, pairs)
+	_, err = book.decodeSections()
+	if err == nil || !strings.Contains(err.Error(), "PalmDOC record output exceeds limit") {
+		t.Fatalf("oversized PalmDOC record: got %v", err)
 	}
 }
 

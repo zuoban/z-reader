@@ -71,6 +71,46 @@ describe('continuous TTS session', () => {
     expect(JSON.parse(localStorage.getItem('z-reader-tts-session:book')!).cfi).toBe('cfi-1');
   });
 
+  it('preloads and plays the next chunk while a later chapter is still loading', async () => {
+    const nextChapter = deferred<void>();
+    const laterChapter = deferred<void>();
+    const readingNext = vi.fn();
+    const readingLater = vi.fn();
+    const view = createView();
+    view.getTTSSentences = async function* () {
+      const firstText = '文'.repeat(48);
+      yield { text: firstText, ssml: `<speak>${firstText}</speak>`, cfi: 'cfi-0', sectionIndex: 0, words: [] };
+      readingNext();
+      await nextChapter.promise;
+      const secondText = '字'.repeat(360);
+      yield { text: secondText, ssml: `<speak>${secondText}</speak>`, cfi: 'cfi-1', sectionIndex: 1, words: [] };
+      readingLater();
+      await laterChapter.promise;
+    };
+    const viewRef = { current: view };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
+    try {
+      await act(() => result.current.start());
+      await waitFor(() => expect(readingNext).toHaveBeenCalled());
+      const audio = TestAudio.instances.at(-1)!;
+      const sources = audio.sources.length;
+      await act(async () => { audio.finish(); await flushMediaEvents(); });
+      expect(audio.sources).toHaveLength(sources);
+
+      await act(async () => { nextChapter.resolve(); });
+      await waitFor(() => expect(readingLater).toHaveBeenCalled());
+      await waitFor(() => expect(audio.sources).toHaveLength(sources + 1));
+      expect(result.current.state).toBe('playing');
+      expect(result.current.currentMark?.cfi).toBe('cfi-1');
+    } finally {
+      nextChapter.resolve();
+      await act(async () => {
+        result.current.stop();
+        laterChapter.resolve();
+      });
+    }
+  });
+
   it('does not resume an explicit pause when the page becomes visible again', async () => {
     const view = createView();
     const viewRef = { current: view };
@@ -317,14 +357,31 @@ describe('continuous TTS session', () => {
     expect(result.current.currentMark?.sentenceIndex).toBe(0);
   });
 
-  it('applies new speech settings from the saved spoken location', async () => {
+  it('applies new speech settings from the current word inside a sentence', async () => {
     const view = createView();
+    view.getTTSSentences = vi.fn(async function* (fromCFI) {
+      const atSecondWord = fromCFI === 'word-2';
+      const text = atSecondWord ? 'take this path.' : 'Please take this path.';
+      yield {
+        text, ssml: `<speak>${text}</speak>`, cfi: atSecondWord ? 'sentence-tail' : 'sentence',
+        sectionIndex: 0,
+        words: atSecondWord ? [{ text: 'take', cfi: 'word-2', start: 0, end: 4 }] : [
+          { text: 'Please', cfi: 'word-1', start: 0, end: 6 },
+          { text: 'take', cfi: 'word-2', start: 7, end: 11 },
+        ],
+        ...(atSecondWord ? { originalSentence: { cfi: 'sentence', text: 'Please take this path.' } } : {}),
+      };
+    });
     const viewRef = { current: view };
     const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
     await act(() => result.current.start());
+    const audio = TestAudio.instances.at(-1)!;
+    await act(async () => { audio.tick(audio.duration - 0.1); });
+    expect(result.current.currentMark?.cfi).toBe('word-2');
     await act(async () => { result.current.updateSettings({ rate: 20 }); });
     await waitFor(() => expect(result.current.state).toBe('playing'));
-    expect(view.getTTSSentences).toHaveBeenLastCalledWith('cfi-0');
+    expect(view.getTTSSentences).toHaveBeenLastCalledWith('word-2');
+    expect(result.current.currentMark).toMatchObject({ cfi: 'word-2', sentenceCfi: 'sentence' });
     expect(backendTTS.getSettings().rate).toBe(20);
   });
 
@@ -638,43 +695,39 @@ describe('continuous TTS session', () => {
     expect(result.current.state).toBe('paused');
     expect(result.current.resumePromptVisible).toBe(true);
 
-    // Continuation failure after first chunk finishes (iterator keeps throwing after first chunk)
-    view.getTTSSentences = vi.fn(() => {
-      let count = 0;
-      return {
-        [Symbol.asyncIterator]() {
-          return {
-            async next() {
-              if (count < 2) {
-                const index = count++;
-                const text = `第${index}段，` + '连续朗读的测试文本。'.repeat(3);
-                return {
-                  done: false,
-                  value: {
-                    text,
-                    ssml: `<speak>${text}</speak>`,
-                    cfi: `cfi-${index}`,
-                    sectionIndex: 0,
-                    words: [],
-                  },
-                };
-              }
-              throw new Error('next section broken');
-            },
-          };
-        },
-      } as unknown as AsyncGenerator<TTSSentence>;
-    });
+    let chapterAvailable = false;
+    view.getTTSSentences = vi.fn(() => ({
+      [Symbol.asyncIterator]() {
+        let count = 0;
+        return {
+          async next(): Promise<IteratorResult<TTSSentence>> {
+            if (count === 2 && !chapterAvailable) throw new Error('next section unavailable');
+            if (count === 3) return { done: true, value: undefined };
+            const index = count++;
+            const text = `第${index}段，` + '连续朗读的测试文本。'.repeat(3);
+            return { done: false, value: { text, ssml: `<speak>${text}</speak>`, cfi: `cfi-${index}`,
+              sectionIndex: index === 2 ? 1 : 0, words: [] } };
+          },
+        };
+      },
+    }));
     await act(() => result.current.stop());
     await act(() => result.current.start());
     expect(result.current.state).toBe('playing');
     const audio = TestAudio.instances.at(-1)!;
-    await act(async () => {
-      audio.finish();
-      await flushMediaEvents();
-    });
+    await act(async () => { audio.finish(); await flushMediaEvents(); });
+    await waitFor(() => expect(result.current.currentMark?.cfi).toBe('cfi-1'));
+    await act(async () => { audio.finish(); await flushMediaEvents(); });
     await waitFor(() => expect(result.current.state).toBe('paused'));
-    expect(result.current.resumePromptVisible).toBe(true);
+    expect(result.current.resumePromptMessage).toContain('重新加载');
+    expect(JSON.parse(localStorage.getItem('z-reader-tts-session:book')!).cfi).toBe('cfi-1');
+
+    chapterAvailable = true;
+    await act(() => result.current.resume());
+    expect(result.current.state).toBe('playing');
+    expect(result.current.currentMark?.cfi).toBe('cfi-2');
+    expect(result.current.resumePromptVisible).toBe(false);
+    expect(view.getTTSSentences).toHaveBeenCalledTimes(1);
   });
 
   it('cancels preparation when start() is toggled while preparing and handles resume races/errors', async () => {

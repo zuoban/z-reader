@@ -187,16 +187,17 @@ export class TTSPreloadManager {
   }
 
   async preloadMultiple(ssmlList: string[]): Promise<void> {
-    const validList = ssmlList.filter(
+    const available = this.maxPreloadCount - this.preloadedQueue.length - this.preloadPromises.size;
+    if (available <= 0) return;
+
+    const validList = [...new Set(ssmlList)].filter(
       (ssml) =>
         ssml &&
         !this.audioCache.has(ssml) &&
+        !this.preloadPromises.has(ssml) &&
         !this.preloadedQueue.some((p) => p.ssml === ssml),
     );
-
-    if (validList.length === 0) return;
-
-    const toPreload = validList.slice(0, this.maxPreloadCount - this.preloadedQueue.length);
+    const toPreload = validList.slice(0, available);
     if (toPreload.length === 0) return;
 
     await Promise.allSettled(toPreload.map((ssml) => this.preload(ssml)));

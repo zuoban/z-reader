@@ -17,14 +17,18 @@ dropping their text.
 The text queue reads detached book sections and stores text plus EPUB CFIs.
 Consumed text history is bounded; moving backward beyond that history reloads
 the previous sentence by CFI instead of retaining the entire book in memory.
+Each chunk starts audio prefetch as soon as its text is ready. A failed chapter
+read leaves the speech cursor at that chapter. Playback can finish the text it
+already has and continue after the chapter is available again.
 Next/previous controls navigate original sentences rather than internal slices;
-skipping never waits for unrelated audio prefetch. Numeric body text is read,
-while semantic page markers, footnotes, hidden content, scripts, and styles are
-excluded. Oversized pronunciation overrides use plain text when they must be split.
+skipping never waits for unrelated audio prefetch. Numeric body text and ruby
+base text are read. Semantic page markers, footnotes and their paragraphs, hidden
+content, ruby annotations, scripts, and styles are excluded from speech.
+Inline pronunciation overrides are used where they fit in the synthesized chunk.
 Playback and prefetching do not navigate the visible renderer. Highlighting and
 scrolling run only while the page is visible. Returning to the foreground aligns
 the view with the current spoken location. Voice, rate, and style changes rebuild
-the buffer from the saved spoken location. Highlight mode switches the visual
+the buffer from the current word when available. Highlight mode switches the visual
 range without replacing audio, losing playback time, or rebuilding speech.
 Progress writes are coalesced over two seconds and flushed on pause, navigation,
 visibility changes, settings updates, and teardown.

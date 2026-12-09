@@ -251,7 +251,8 @@ export class TTSSpeechBuffer {
         encoder.encode(sentence.ssml).length <= 512 &&
         !/<(?:[\w.-]+:)?(?:phoneme|sub|say-as)(?:\s|>)/i.test(sentence.ssml)) {
       this.sentences.push({ sentence, sourceIndex: this.sourceIndex++,
-        sentenceCfi: sentence.cfi, sentenceText: sentence.text, rawRoot: null, rawBytes: null,
+        sentenceCfi: sentence.originalSentence?.cfi ?? sentence.cfi,
+        sentenceText: sentence.originalSentence?.text ?? sentence.text, rawRoot: null, rawBytes: null,
         durationAtBaseRate: estimateTTSDuration(sentence.text) });
       return;
     }
@@ -319,22 +320,30 @@ export class TTSSpeechBuffer {
     }
     if (rawBytes > MAX_CHUNK_BYTES - ENVELOPE_BYTES)
       throw new Error('朗读片段超出语音服务限制');
-    this.sentences.push({ sentence, sourceIndex, sentenceCfi: source.cfi,
-      sentenceText: source.text, rawRoot, rawBytes,
+    this.sentences.push({ sentence, sourceIndex,
+      sentenceCfi: source.originalSentence?.cfi ?? source.cfi,
+      sentenceText: source.originalSentence?.text ?? source.text, rawRoot, rawBytes,
       durationAtBaseRate: duration(best) * speechSpeed(settings.rate) });
     pending.position = best;
     if (best === length) this.pending = null;
   }
 
   private async ensure(
-    index: number, targetSeconds: number, settings: TTSSettings,
+    index: number, targetSeconds: number, settings: TTSSettings, allowPartial = false,
   ): Promise<boolean> {
     while (!this.disposed && !this.done && this.baseIndex + this.sentences.length <= index) {
       if (this.pending) {
         this.appendNext(targetSeconds, settings);
         continue;
       }
-      const next = await this.iterator.next();
+      let next: IteratorResult<TTSSentence>;
+      try {
+        next = await this.iterator.next();
+      } catch (error) {
+        // Play the text already collected. The next chunk can retry the failed read.
+        if (allowPartial) return false;
+        throw error;
+      }
       if (this.disposed) return false;
       if (next.done) { this.done = true; break; }
       if (isSkippableTTSText(next.value.text)) continue;
@@ -402,7 +411,8 @@ export class TTSSpeechBuffer {
     const batch: BufferedSentence[] = [];
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
-    for (let index = startIndex; await this.ensure(index, targetSeconds, settings); index += 1) {
+    for (let index = startIndex; ; index += 1) {
+      if (!await this.ensure(index, targetSeconds, settings, batch.length > 0)) break;
       const entry = this.sentences[index - this.baseIndex];
       const addPause = batch.length > 0 && batch.at(-1)!.sourceIndex !== entry.sourceIndex;
       const seconds = entry.durationAtBaseRate / speechSpeed(settings.rate) +

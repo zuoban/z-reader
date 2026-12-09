@@ -51,7 +51,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   const pendingRef = useRef<TTSAudioChunk[]>([]);
   const generationRef = useRef(0);
   const operationRef = useRef(0);
-  const fillingRef = useRef<{ generation: number; promise: Promise<void> } | null>(null);
+  const fillingRef = useRef<{ generation: number; next: Promise<void> } | null>(null);
   const retryControllerRef = useRef<AbortController | null>(null);
   const durationRatioRef = useRef(new Map<string, number>());
   const measuredChunkRef = useRef<TTSAudioChunk | null>(null);
@@ -196,36 +196,44 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     const chunk = currentChunkRef.current;
     const generation = generationRef.current;
     if (!source || !chunk) return;
-    if (fillingRef.current?.generation === generation) return fillingRef.current.promise;
-    const fill = async () => {
-      const ratio = durationRatioRef.current.get(synthesisKey()) ?? 1;
-      let seconds = pendingRef.current.reduce((sum, item) => sum + item.estimatedSeconds * ratio, 0);
-      while (seconds < TTS_BUFFER_SECONDS && source === sourceRef.current &&
-          generation === generationRef.current) {
-        const from = (pendingRef.current.at(-1) ?? currentChunkRef.current)?.endIndex;
-        if (from === undefined) return;
-        const next = await source.chunk(from + 1, calibratedTarget(TTS_CHUNK_SECONDS), settingsRef.current);
-        if (generation !== generationRef.current || !next) break;
-        pendingRef.current.push(next);
-        seconds += next.estimatedSeconds * ratio;
-      }
-      if (generation !== generationRef.current) return;
-      const pending = [...pendingRef.current];
-      // This promise tracks text preparation only. Network prefetch never blocks
-      // user navigation or continuation when another chunk is already available.
-      void backendTTS.preloadMultiple(pending.map(item => item.ssml)).then(() => {
+    if (fillingRef.current?.generation === generation) return;
+    const entry = { generation, next: Promise.resolve() };
+    fillingRef.current = entry;
+    const ratio = durationRatioRef.current.get(synthesisKey()) ?? 1;
+    const bufferSeconds = (chunks: TTSAudioChunk[]) =>
+      chunks.reduce((sum, item) => sum + item.estimatedSeconds * ratio, 0);
+    const preloadPending = () => {
+      const pending = pendingRef.current.map(item => item.ssml);
+      void backendTTS.preloadMultiple(pending).then(() => {
         if (generation !== generationRef.current) return;
-        const readySeconds = pending.filter(item => backendTTS.hasAudio(item.ssml))
-          .reduce((sum, item) => sum + item.estimatedSeconds * ratio, 0);
-        logTTS('buffer-ready', { seconds: Math.round(readySeconds), chunks: pending.length });
+        const ready = pendingRef.current.filter(item => backendTTS.hasAudio(item.ssml));
+        logTTS('buffer-ready', { seconds: Math.round(bufferSeconds(ready)), chunks: ready.length });
       });
     };
-    const entry = { generation, promise: Promise.resolve() };
-    fillingRef.current = entry;
-    entry.promise = fill().catch(error => {
-      logTTS('buffer-error', { message: error instanceof Error ? error.message : 'unknown' });
-    }).finally(() => { if (fillingRef.current === entry) fillingRef.current = null; });
-    return entry.promise;
+    try {
+      preloadPending();
+      while (generation === generationRef.current && bufferSeconds(pendingRef.current) < TTS_BUFFER_SECONDS) {
+        const from = (pendingRef.current.at(-1) ?? currentChunkRef.current)?.endIndex;
+        if (from === undefined) break;
+        const read = source.chunk(from + 1, calibratedTarget(TTS_CHUNK_SECONDS), settingsRef.current)
+          .then(next => {
+            if (generation !== generationRef.current || !next) return false;
+            pendingRef.current.push(next);
+            preloadPending();
+            return true;
+          });
+        // Continuation waits only until the next chunk is queued, even if a
+        // later chapter read is still in progress.
+        entry.next = read.then(() => {}, () => {});
+        if (!await read) break;
+      }
+    } catch (error) {
+      if (generation === generationRef.current) {
+        logTTS('buffer-error', { message: error instanceof Error ? error.message : 'unknown' });
+      }
+    } finally {
+      if (fillingRef.current === entry) fillingRef.current = null;
+    }
   }, [calibratedTarget, logTTS, synthesisKey]);
   useEffect(() => { preloadRef.current = preloadBuffer; }, [preloadBuffer]);
 
@@ -299,7 +307,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     chunkTransitionRef.current = operation;
     try {
       // Wait only for an already running buffer fill, never for reader layout.
-      if (!pendingRef.current.length) await fillingRef.current?.promise;
+      if (!pendingRef.current.length) await fillingRef.current?.next;
       if (operation !== operationRef.current || !shouldResumeOnForegroundRef.current) return;
       const chunk = pendingRef.current.shift() ?? await sourceRef.current?.chunk(
         (currentChunkRef.current?.endIndex ?? -1) + 1, calibratedTarget(TTS_CHUNK_SECONDS),
@@ -311,12 +319,14 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     } catch (error) {
       if (operation !== operationRef.current) return;
       logTTS('continuation-error', { message: error instanceof Error ? error.message : 'unknown' });
+      shouldResumeOnForegroundRef.current = false;
       backendTTS.pause();
-      setResumePrompt({});
+      flushTTSSession();
+      setResumePrompt({ message: '暂时无法读取后续正文，点击继续可重新加载。', requiresExplicitResume: true });
     } finally {
       if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
     }
-  }, [calibratedTarget, logTTS, sleepExpired]);
+  }, [calibratedTarget, flushTTSSession, logTTS, sleepExpired]);
   useEffect(() => { advanceRef.current = advance; }, [advance]);
 
   const begin = useCallback(async (fromCFI?: string) => {
@@ -331,8 +341,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     const operation = operationRef.current;
     const source = new TTSSpeechBuffer(view.getTTSSentences(
       fromCFI ||
-      currentMarkRef.current?.sentenceCfi ||
       currentMarkRef.current?.cfi ||
+      currentMarkRef.current?.sentenceCfi ||
       loadTTSSession()?.cfi ||
       view.lastLocation?.cfi,
     ));
@@ -468,7 +478,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       return;
     }
     if (shouldResumeOnForegroundRef.current) {
-      void begin(currentMarkRef.current?.sentenceCfi || currentMarkRef.current?.cfi);
+      void begin(currentMarkRef.current?.cfi || currentMarkRef.current?.sentenceCfi);
     } else if (stateRef.current === 'paused') {
       resetBuffer();
       backendTTS.pause();

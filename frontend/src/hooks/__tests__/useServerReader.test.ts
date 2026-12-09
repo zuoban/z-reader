@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useServerReader } from '@/hooks/useServerReader';
 import { DEFAULT_READER_THEME, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { api } from '@/lib/api';
+import { deferred } from '@/test/deferred';
 import type {
   BookManifest,
   ReaderViewHandle,
@@ -189,6 +190,31 @@ describe('useServerReader', () => {
 
     unmount();
     expect(viewRef.current).toBeNull();
+  });
+
+  it('retries the same chapter on the active speech iterator after a failed section request', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(REFLOW_MANIFEST);
+    const firstRequest = deferred<RenderedSection>();
+    let chapterRequests = 0;
+    vi.spyOn(api, 'getBookSection').mockImplementation(async (_id, index) => {
+      if (index === 1 && ++chapterRequests === 1) return firstRequest.promise;
+      return REFLOW_SECTIONS[index];
+    });
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const { result } = renderHook(() => useServerReader({
+      bookId: 'epub-1', containerRef: { current: container }, viewRef, isAuthenticated: true,
+      progressLoading: false, progress: null, theme: DEFAULT_READER_THEME,
+      getStylesheet: () => '', updateProgress: vi.fn(), bindReaderDocument: () => () => {},
+      onInternalJump: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const speech = viewRef.current!.getTTSSentences!('zr:v1:sec=1')[Symbol.asyncIterator]();
+    const failed = expect(speech.next()).rejects.toThrow('section unavailable');
+    firstRequest.reject(new Error('section unavailable'));
+    await failed;
+    expect(await speech.next()).toMatchObject({ done: false, value: { sectionIndex: 1 } });
+    expect(chapterRequests).toBe(2);
+    expect(viewRef.current?.renderer?.getContents?.()[0]?.index).toBe(0);
   });
 
   it('restores legacy epubcfi progress to the mapped spine section', async () => {

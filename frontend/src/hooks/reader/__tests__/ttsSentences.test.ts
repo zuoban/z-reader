@@ -48,6 +48,26 @@ describe('ttsSentences & DOM locator helpers', () => {
     });
   });
 
+  it('skips nested footnotes and ruby annotations while preserving inline pronunciation and locators', () => {
+    const root = createRoot(`
+      <aside role="doc-footnote"><p data-zr-block="0">A footnote.</p></aside>
+      <div hidden><p data-zr-block="1">Hidden paragraph.</p></div>
+      <p data-zr-block="2"><ruby>Mount<rp>(</rp><rt>mount</rt><rp>)</rp></ruby> <span data-ssml-ph="fudʒi" data-ssml-alphabet="ipa">Fuji</span> is tall.</p>
+    `);
+    const [sentence, extra] = extractSectionTTSSentences(0, root);
+    expect(extra).toBeUndefined();
+    expect(sentence.text).toBe('Mount Fuji is tall.');
+    expect(sentence.ssml).toContain('<phoneme alphabet="ipa" ph="fudʒi">Fuji</phoneme>');
+    const word = sentence.words.find(item => item.text === 'Fuji')!;
+    const locator = parseReaderLocator(word.cfi);
+    if (locator?.kind !== 'reflow') throw new Error('Expected a reflow locator');
+    expect(resolveDomRangeFromLocator(root, locator)?.toString()).toBe('Fuji');
+    const [resumed] = extractSectionTTSSentences(0, root, locator);
+    expect(resumed.text).toBe('Fuji is tall.');
+    expect(resumed.originalSentence).toEqual({ cfi: sentence.cfi, text: sentence.text });
+    expect(resumed.ssml).toContain('<phoneme alphabet="ipa" ph="fudʒi">Fuji</phoneme>');
+  });
+
   it('respects startLocator block and offset slicing', () => {
     const root = createRoot(`
       <p data-zr-block="0">Alpha. Beta.</p>

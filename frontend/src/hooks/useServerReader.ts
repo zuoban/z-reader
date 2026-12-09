@@ -424,32 +424,50 @@ export function useServerReader({
         return div;
       };
 
-      const getTTSSentences = async function* (startCFI?: string): AsyncIterable<TTSSentence> {
-        if (manifest.mode !== 'reflow') return;
+      const getTTSSentences = (startCFI?: string): AsyncIterable<TTSSentence> => {
         const parsed = parseReaderLocator(startCFI);
         const startSection =
           parsed?.kind === 'reflow' || parsed?.kind === 'legacy-cfi'
             ? clamp(parsed.section, 0, Math.max(0, manifest.sections.length - 1))
             : reflowStageRef.current?.sectionIndex ?? 0;
 
-        for (let idx = startSection; idx < manifest.sections.length; idx += 1) {
-          const secMeta = manifest.sections[idx];
-          if (secMeta && !secMeta.linear) continue;
-          const liveStage = reflowStageRef.current;
-          let root: ParentNode;
-          if (liveStage && liveStage.sectionIndex === idx) {
-            // Navigation can replace the live DOM while the speech buffer is paused.
-            root = liveStage.chapterBody.cloneNode(true) as HTMLElement;
-          } else {
-            const sec = await fetchSection(idx);
-            root = parseDetachedSection(sec.html);
-          }
-          yield* iterateSectionTTSSentences(
-            idx,
-            root,
-            idx === startSection && parsed?.kind === 'reflow' ? parsed : null,
-          );
-        }
+        return {
+          [Symbol.asyncIterator]() {
+            let index = startSection;
+            let sentences: IterableIterator<TTSSentence> | undefined;
+            let closed = false;
+            return {
+              async next(): Promise<IteratorResult<TTSSentence>> {
+                while (!closed && index < manifest.sections.length) {
+                  if (!manifest.sections[index].linear) {
+                    index += 1;
+                    continue;
+                  }
+                  if (!sentences) {
+                    const stage = reflowStageRef.current;
+                    // Read a detached snapshot so navigation can replace the live DOM.
+                    // Leave the cursor on this section if loading it fails.
+                    const root = stage?.sectionIndex === index
+                      ? stage.chapterBody.cloneNode(true) as HTMLElement
+                      : parseDetachedSection((await fetchSection(index)).html);
+                    if (closed) break;
+                    sentences = iterateSectionTTSSentences(index, root, parsed?.kind === 'reflow' ? parsed : null);
+                  }
+                  const sentence = sentences.next();
+                  if (!sentence.done) return sentence;
+                  sentences = undefined;
+                  index += 1;
+                }
+                return { done: true, value: undefined };
+              },
+              async return(): Promise<IteratorResult<TTSSentence>> {
+                closed = true;
+                sentences = undefined;
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        };
       };
 
       const getTTSPreviousCFI = async (cfi: string): Promise<string | null> => {

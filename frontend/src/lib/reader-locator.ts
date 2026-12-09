@@ -176,7 +176,7 @@ function firstEndingAfter<T extends { end: number }>(
  * without relying on EPUB CFI parsing.
  */
 export function sliceReaderLocator(
-  sentence: TTSSentence,
+  sentence: Pick<TTSSentence, 'cfi' | 'textRanges'>,
   start: number,
   end: number,
 ): string {

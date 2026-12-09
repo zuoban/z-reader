@@ -71,6 +71,8 @@ export interface TTSSentence {
   text: string;
   cfi: string;
   sectionIndex: number;
+  /** Full sentence when narration starts partway through it. */
+  originalSentence?: { cfi: string; text: string };
   /** UTF-16 offsets into text, materialized while the source section DOM is available. */
   textRanges?: Array<{ start: number; end: number; cfi: string }>;
   words: Array<{ text: string; cfi: string; start?: number; end?: number }>;

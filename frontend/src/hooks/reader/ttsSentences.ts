@@ -1,5 +1,6 @@
 import {
   formatReflowRange,
+  sliceReaderLocator,
   type ParsedReflowLocator,
 } from '@/lib/reader-locator';
 import type { TTSSentence } from '@/lib/types';
@@ -55,10 +56,11 @@ interface TextRun {
   end: number;
 }
 
-function collectBlockTextRuns(blockEl: Element): { runs: TextRun[]; fullText: string } {
-  if (!isElementAllowedForTTS(blockEl)) {
-    return { runs: [], fullText: '' };
-  }
+function collectBlockTextRuns(
+  blockEl: Element,
+  onText?: (text: string, offset: number, element: Element | null) => void,
+): TextRun[] {
+  if (!isElementAllowedForTTS(blockEl)) return [];
   const ownerDoc = blockEl.ownerDocument ?? document;
   const walker = ownerDoc.createTreeWalker(
     blockEl,
@@ -78,22 +80,21 @@ function collectBlockTextRuns(blockEl: Element): { runs: TextRun[]; fullText: st
   );
   const runs: TextRun[] = [];
   let offset = 0;
-  const parts: string[] = [];
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
     if (current.nodeType === Node.ELEMENT_NODE) {
-      // Align with backend extractNodeText, which emits '\n' (1 UTF-16 unit) for <br>.
-      parts.push('\n');
+      // Match the reader's UTF-16 offsets, where <br> occupies one unit.
+      onText?.('\n', offset, current.parentElement);
       offset += 1;
       continue;
     }
     const textNode = current as Text;
     const text = textNode.nodeValue ?? '';
     if (!text) continue;
-    runs.push({ node: textNode, start: offset, end: offset + text.length });
-    parts.push(text);
+    if (onText) onText(text, offset, textNode.parentElement);
+    else runs.push({ node: textNode, start: offset, end: offset + text.length });
     offset += text.length;
   }
-  return { runs, fullText: parts.join('') };
+  return runs;
 }
 
 function findBlockPosition(
@@ -150,9 +151,9 @@ export function resolveDomRangeFromLocator(
       ? startBlock
       : findBlock(endBlockIdx) ?? startBlock;
 
-  const startRuns = collectBlockTextRuns(startBlock).runs;
+  const startRuns = collectBlockTextRuns(startBlock);
   const endRuns =
-    endBlock === startBlock ? startRuns : collectBlockTextRuns(endBlock).runs;
+    endBlock === startBlock ? startRuns : collectBlockTextRuns(endBlock);
 
   if (startRuns.length === 0 || endRuns.length === 0) {
     const range = ownerDoc.createRange();
@@ -201,8 +202,8 @@ export function computeLocatorFromDomRange(
   const offsetInBlock = (block: Element, container: Node, containerOffset: number): number => {
     if (container.nodeType === Node.TEXT_NODE) {
       const runs = block === startBlock
-        ? (startRuns ??= collectBlockTextRuns(block).runs)
-        : collectBlockTextRuns(block).runs;
+        ? (startRuns ??= collectBlockTextRuns(block))
+        : collectBlockTextRuns(block);
       const found = runs.find((run) => run.node === container);
       if (found) return found.start + containerOffset;
     }
@@ -274,23 +275,77 @@ function getInheritedLang(el: Element | null): string | undefined {
   return undefined;
 }
 
-function buildSentenceSSML(blockEl: Element, sliceText: string, lang?: string): string {
-  const ownerDoc = blockEl.ownerDocument ?? document;
-  const ssmlDoc = ownerDoc.implementation.createDocument(SSML_NS, 'speak');
-  if (lang) {
-    ssmlDoc.documentElement.setAttributeNS(XML_NS, 'lang', lang);
-  }
-  const ph = blockEl.getAttribute('data-ssml-ph');
-  if (ph) {
+interface SpeechRange {
+  start: number;
+  end: number;
+  sourceStart: number;
+}
+
+interface Pronunciation {
+  start: number;
+  end: number;
+  element: Element;
+  ph: string;
+}
+
+function collectSpeechText(block: Element) {
+  const parts: string[] = [];
+  const ranges: SpeechRange[] = [];
+  const pronunciations: Pronunciation[] = [];
+  let length = 0;
+  collectBlockTextRuns(block, (text, sourceStart, parent) => {
+    // Use the ruby base text for speech and keep the original locator offsets.
+    if (parent?.closest('rt, rp')) return;
+    const start = length;
+    length += text.length;
+    parts.push(text);
+    const previous = ranges.at(-1);
+    if (previous && previous.sourceStart + previous.end - previous.start === sourceStart) {
+      previous.end = length;
+    } else {
+      ranges.push({ start, end: length, sourceStart });
+    }
+
+    const element = parent?.closest('[data-ssml-ph]');
+    const ph = element?.getAttribute('data-ssml-ph');
+    if (!element || !ph || !block.contains(element)) return;
+    const previousPronunciation = pronunciations.at(-1);
+    if (previousPronunciation?.element === element && previousPronunciation.end === start) {
+      previousPronunciation.end = length;
+    } else {
+      pronunciations.push({ start, end: length, element, ph });
+    }
+  });
+  return { text: parts.join(''), ranges, pronunciations };
+}
+
+function buildSentenceSSML(
+  block: Element, text: string, start: number, end: number,
+  pronunciations: Pronunciation[], firstPronunciation: number, lang?: string,
+): string {
+  const ssmlDoc = block.ownerDocument.implementation.createDocument(SSML_NS, 'speak');
+  const speak = ssmlDoc.documentElement;
+  if (lang) speak.setAttributeNS(XML_NS, 'lang', lang);
+  let cursor = start;
+  for (let index = firstPronunciation; index < pronunciations.length; index += 1) {
+    const pronunciation = pronunciations[index];
+    if (pronunciation.start >= end) break;
+    // An inline override applies to its full text. Resume inside it with plain text.
+    if (pronunciation.element !== block && (pronunciation.start < start || pronunciation.end > end)) {
+      continue;
+    }
+    const from = Math.max(start, pronunciation.start);
+    const to = Math.min(end, pronunciation.end);
+    if (from > cursor) speak.append(text.slice(cursor, from));
     const phoneme = ssmlDoc.createElementNS(SSML_NS, 'phoneme');
-    const alphabet = blockEl.getAttribute('data-ssml-alphabet');
+    const alphabet = pronunciation.element.getAttribute('data-ssml-alphabet');
     if (alphabet) phoneme.setAttribute('alphabet', alphabet);
-    phoneme.setAttribute('ph', ph);
-    phoneme.textContent = sliceText;
-    ssmlDoc.documentElement.appendChild(phoneme);
-  } else {
-    ssmlDoc.documentElement.textContent = sliceText;
+    phoneme.setAttribute('ph', pronunciation.ph);
+    phoneme.textContent = text.slice(from, to);
+    speak.append(phoneme);
+    cursor = to;
   }
+  if (cursor < end) speak.append(text.slice(cursor, end));
   return new XMLSerializer().serializeToString(ssmlDoc);
 }
 
@@ -313,71 +368,77 @@ export function* iterateSectionTTSSentences(
       ? startLocator.offset
       : 0;
 
-  for (const blockEl of blocks) {
-    if (!isElementAllowedForTTS(blockEl)) continue;
-    const blockIdx = Number.parseInt(blockEl.getAttribute('data-zr-block') ?? '', 10);
+  for (const block of blocks) {
+    const blockIdx = Number.parseInt(block.getAttribute('data-zr-block') ?? '', 10);
     if (!Number.isFinite(blockIdx) || blockIdx < startBlockIdx) continue;
+    let ancestor: Element | null = block;
+    while (ancestor && ancestor !== root && isElementAllowedForTTS(ancestor)) {
+      ancestor = ancestor.parentElement;
+    }
+    if (ancestor && ancestor !== root) continue;
 
-    const { fullText } = collectBlockTextRuns(blockEl);
+    const { text: fullText, ranges, pronunciations } = collectSpeechText(block);
     if (!fullText.trim()) continue;
+    const formatRange = (start: number, end: number) =>
+      formatReflowRange(sectionIndex, blockIdx, start, blockIdx, end);
+    const blockLocation = {
+      cfi: formatRange(0, 0),
+      textRanges: ranges.map(({ start, end, sourceStart }) => ({
+        start, end, cfi: formatRange(sourceStart, sourceStart + end - start),
+      })),
+    };
+    const locate = (start: number, end: number) => ranges.length === 1
+      ? formatRange(ranges[0].sourceStart + start, ranges[0].sourceStart + end)
+      : sliceReaderLocator(blockLocation, start, end);
+    let startInSpeech = 0;
+    if (blockIdx === startBlockIdx && startOffset > 0) {
+      const range = ranges.find(item => startOffset < item.sourceStart + item.end - item.start);
+      startInSpeech = range
+        ? range.start + Math.max(0, startOffset - range.sourceStart) : fullText.length;
+    }
 
-    const lang = getInheritedLang(blockEl);
-    const rawSentences = segmentText(fullText, lang, 'sentence');
-
-    for (const seg of rawSentences) {
-      let segStart = seg.index;
-      const segEnd = seg.index + seg.segment.length;
-      if (blockIdx === startBlockIdx && startOffset > 0) {
-        if (segEnd <= startOffset) continue;
-        if (segStart < startOffset) segStart = startOffset;
+    const lang = getInheritedLang(block);
+    let rangeIndex = 0;
+    let pronunciationIndex = 0;
+    for (const seg of segmentText(fullText, lang, 'sentence')) {
+      const originalStart = seg.index + seg.segment.length - seg.segment.trimStart().length;
+      const end = seg.index + seg.segment.trimEnd().length;
+      const from = Math.max(originalStart, startInSpeech);
+      const text = fullText.slice(from, end).trimStart();
+      if (!text) continue;
+      const start = end - text.length;
+      const cfi = locate(start, end);
+      const textRanges: NonNullable<TTSSentence['textRanges']> = [];
+      while (rangeIndex < ranges.length && ranges[rangeIndex].end <= start) rangeIndex += 1;
+      for (let index = rangeIndex; index < ranges.length && ranges[index].start < end; index += 1) {
+        const range = ranges[index];
+        const a = Math.max(start, range.start);
+        const b = Math.min(end, range.end);
+        textRanges.push({ start: a - start, end: b - start,
+          cfi: formatRange(range.sourceStart + a - range.start, range.sourceStart + b - range.start) });
       }
-
-      const rawSlice = fullText.slice(segStart, segEnd);
-      const leadingTrim = rawSlice.length - rawSlice.trimStart().length;
-      const trailingTrim = rawSlice.length - rawSlice.trimEnd().length;
-      const trimmedStart = segStart + leadingTrim;
-      const trimmedEnd = segEnd - trailingTrim;
-      if (trimmedEnd <= trimmedStart) continue;
-
-      const text = fullText.slice(trimmedStart, trimmedEnd);
-      const sentenceCfi = formatReflowRange(
-        sectionIndex,
-        blockIdx,
-        trimmedStart,
-        blockIdx,
-        trimmedEnd,
-      );
 
       const words: TTSSentence['words'] = [];
       for (const word of segmentText(text, lang, 'word')) {
         if (word.isWordLike === false || !word.segment.trim()) continue;
-        const start = word.index;
-        const end = start + word.segment.length;
-        words.push({
-          text: word.segment,
-          cfi: formatReflowRange(sectionIndex, blockIdx, trimmedStart + start, blockIdx,
-            trimmedStart + end),
-          start,
-          end,
-        });
+        const wordEnd = word.index + word.segment.length;
+        words.push({ text: word.segment, cfi: locate(start + word.index, start + wordEnd),
+          start: word.index, end: wordEnd });
       }
 
+      while (pronunciationIndex < pronunciations.length && pronunciations[pronunciationIndex].end <= start) {
+        pronunciationIndex += 1;
+      }
       yield {
-        ssml: buildSentenceSSML(blockEl, text, lang),
+        ssml: buildSentenceSSML(block, fullText, start, end, pronunciations, pronunciationIndex, lang),
         text,
-        cfi: sentenceCfi,
+        cfi,
         sectionIndex,
-        textRanges: [
-          {
-            start: 0,
-            end: text.length,
-            cfi: sentenceCfi,
-          },
-        ],
-        words:
-          words.length > 0
-            ? words
-            : [{ text, cfi: sentenceCfi, start: 0, end: text.length }],
+        ...(start > originalStart && { originalSentence: {
+          cfi: locate(originalStart, end), text: fullText.slice(originalStart, end),
+        } }),
+        textRanges,
+        words: words.length > 0 ? words : [{ text, cfi, start: 0, end: text.length }],
       };
     }
   }

@@ -16,6 +16,7 @@ import type {
   RenderedSection,
   TOCItem,
   TTSSentence,
+  TTSSentenceSource,
 } from '@/lib/types';
 import { PagedPDFStage } from './reader/pagedStage';
 import { ReflowReaderStage, type ReflowSectionMountOptions } from './reader/reflowStage';
@@ -424,7 +425,7 @@ export function useServerReader({
         return div;
       };
 
-      const getTTSSentences = (startCFI?: string): AsyncIterable<TTSSentence> => {
+      const getTTSSentences = (startCFI?: string): TTSSentenceSource => {
         const parsed = parseReaderLocator(startCFI);
         const startSection =
           parsed?.kind === 'reflow' || parsed?.kind === 'legacy-cfi'
@@ -437,6 +438,9 @@ export function useServerReader({
             let sentences: IterableIterator<TTSSentence> | undefined;
             let closed = false;
             return {
+              nextInSection(): IteratorResult<TTSSentence> {
+                return sentences?.next() ?? { done: true, value: undefined };
+              },
               async next(): Promise<IteratorResult<TTSSentence>> {
                 while (!closed && index < manifest.sections.length) {
                   if (!manifest.sections[index].linear) {

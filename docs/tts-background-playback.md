@@ -5,7 +5,8 @@ prefetching store MP3 blobs; they do not create additional media players. A new
 chunk replaces the element's source directly. The source is emptied only when
 the user stops reading or leaves the reader.
 
-The first chunk is capped at 12 estimated seconds. Stable text slices of at most
+The first chunk is capped at 12 estimated seconds and can end sooner to start
+playing without waiting for the next chapter. Stable text slices of at most
 6 estimated seconds retain exact source offsets, word CFIs, and the original
 sentence range. Later chunks target 90 seconds, with about 180 seconds of future
 speech prepared in advance. Estimates include punctuation, Latin word

@@ -138,10 +138,13 @@ test.describe('background TTS', () => {
     const chapterTexts = ['本章到这里结束。', '下一章从远处的钟声开始。'];
     let nextChapterAvailable = false;
     let failures = 0;
-    await page.route(/\/api\/books\/book-1\/sections\/[01]$/, route => {
+    let releaseNextChapterResponse!: () => void;
+    const nextChapterResponse = new Promise<void>(resolve => { releaseNextChapterResponse = resolve; });
+    await page.route(/\/api\/books\/book-1\/sections\/[01]$/, async route => {
       const index = Number(new URL(route.request().url()).pathname.at(-1));
       if (index === 1 && !nextChapterAvailable) {
         failures += 1;
+        if (failures === 1) await nextChapterResponse;
         return route.fulfill({ status: 503, body: 'Chapter temporarily unavailable' });
       }
       const text = chapterTexts[index];
@@ -164,8 +167,17 @@ test.describe('background TTS', () => {
       return saved ? JSON.parse(saved).cfi as string : null;
     });
 
-    await openSpeech(page);
-    await page.getByTitle('开始', { exact: true }).click();
+    try {
+      await openSpeech(page);
+      await expect.poll(() => failures).toBe(1);
+      await page.getByTitle('开始', { exact: true }).click();
+      await page.waitForFunction(() => {
+        const audio = (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0];
+        return audio && !audio.paused && audio.currentTime > 0;
+      }, undefined, { timeout: 5000 });
+    } finally {
+      releaseNextChapterResponse();
+    }
     await expect(page.getByText('暂时无法读取后续正文，点击继续可重新加载。').first()).toBeVisible();
     expect(spoken).toHaveLength(1);
     expect(spoken[0]).toContain(chapterTexts[0]);

@@ -2,7 +2,7 @@ import { buildAzureSSML, isSkippableTTSText } from '@/lib/tts';
 import { estimateSpokenSeconds } from '@/lib/tts-text';
 import { sliceReaderLocator } from '@/lib/reader-locator';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
-import type { TTSSentence } from '@/lib/types';
+import type { TTSSentence, TTSSentenceIterator, TTSSentenceSource } from '@/lib/types';
 
 export const TTS_FIRST_CHUNK_SECONDS = 12;
 export const TTS_CHUNK_SECONDS = 90;
@@ -219,7 +219,7 @@ interface PendingSentence {
 
 /** A text/CFI queue: playback never has to wait for renderer navigation or layout. */
 export class TTSSpeechBuffer {
-  private iterator: AsyncIterator<TTSSentence>;
+  private iterator: TTSSentenceIterator;
   private sentences: BufferedSentence[] = [];
   private baseIndex = 0;
   private sourceIndex = 0;
@@ -228,7 +228,7 @@ export class TTSSpeechBuffer {
   private disposed = false;
   private reading: Promise<unknown> = Promise.resolve();
 
-  constructor(source: AsyncIterable<TTSSentence>) {
+  constructor(source: TTSSentenceSource) {
     this.iterator = source[Symbol.asyncIterator]();
   }
 
@@ -329,7 +329,8 @@ export class TTSSpeechBuffer {
   }
 
   private async ensure(
-    index: number, targetSeconds: number, settings: TTSSettings, allowPartial = false,
+    index: number, targetSeconds: number, settings: TTSSettings,
+    lookahead?: 'current-section' | 'any-section',
   ): Promise<boolean> {
     while (!this.disposed && !this.done && this.baseIndex + this.sentences.length <= index) {
       if (this.pending) {
@@ -337,15 +338,20 @@ export class TTSSpeechBuffer {
         continue;
       }
       let next: IteratorResult<TTSSentence>;
-      try {
-        next = await this.iterator.next();
-      } catch (error) {
-        // Play the text already collected. The next chunk can retry the failed read.
-        if (allowPartial) return false;
-        throw error;
+      if (lookahead === 'current-section' && this.iterator.nextInSection) {
+        next = this.iterator.nextInSection();
+        if (next.done) break;
+      } else {
+        try {
+          next = await this.iterator.next();
+        } catch (error) {
+          // Play the text already collected. The next chunk can retry the failed read.
+          if (lookahead) return false;
+          throw error;
+        }
+        if (this.disposed) return false;
+        if (next.done) { this.done = true; break; }
       }
-      if (this.disposed) return false;
-      if (next.done) { this.done = true; break; }
       if (isSkippableTTSText(next.value.text)) continue;
       this.beginSentence(next.value, targetSeconds, settings);
     }
@@ -355,8 +361,10 @@ export class TTSSpeechBuffer {
 
   async chunk(
     startIndex: number, targetSeconds: number, settings: TTSSettings,
+    options?: { stopAtSectionEnd?: boolean },
   ): Promise<TTSAudioChunk | null> {
-    const result = this.reading.then(() => this.readChunk(startIndex, targetSeconds, settings));
+    const result = this.reading.then(() => this.readChunk(startIndex, targetSeconds, settings,
+      options?.stopAtSectionEnd ?? false));
     this.reading = result.catch(() => {});
     return result;
   }
@@ -398,7 +406,7 @@ export class TTSSpeechBuffer {
   }
 
   private async readChunk(
-    startIndex: number, targetSeconds: number, settings: TTSSettings,
+    startIndex: number, targetSeconds: number, settings: TTSSettings, stopAtSectionEnd: boolean,
   ): Promise<TTSAudioChunk | null> {
     if (!Number.isFinite(targetSeconds) || targetSeconds <= 0) return null;
     if (!await this.ensure(startIndex, targetSeconds, settings)) return null;
@@ -411,8 +419,9 @@ export class TTSSpeechBuffer {
     const batch: BufferedSentence[] = [];
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
+    const lookahead = stopAtSectionEnd ? 'current-section' : 'any-section';
     for (let index = startIndex; ; index += 1) {
-      if (!await this.ensure(index, targetSeconds, settings, batch.length > 0)) break;
+      if (!await this.ensure(index, targetSeconds, settings, batch.length ? lookahead : undefined)) break;
       const entry = this.sentences[index - this.baseIndex];
       const addPause = batch.length > 0 && batch.at(-1)!.sourceIndex !== entry.sourceIndex;
       const seconds = entry.durationAtBaseRate / speechSpeed(settings.rate) +

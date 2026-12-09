@@ -78,6 +78,15 @@ export interface TTSSentence {
   words: Array<{ text: string; cfi: string; start?: number; end?: number }>;
 }
 
+export interface TTSSentenceIterator extends AsyncIterator<TTSSentence> {
+  /** Reads from the open section without loading another one. */
+  nextInSection?: () => IteratorResult<TTSSentence>;
+}
+
+export interface TTSSentenceSource extends AsyncIterable<TTSSentence> {
+  [Symbol.asyncIterator](): TTSSentenceIterator;
+}
+
 export interface ReaderRendererHandle {
   scrollToAnchor?: (range: Range, highlight?: boolean) => void;
   clearHighlight?: () => void;
@@ -99,7 +108,7 @@ export interface ReaderViewHandle {
   };
   renderer?: ReaderRendererHandle;
   lastLocation?: LastLocation;
-  getTTSSentences?: (cfi?: string) => AsyncIterable<TTSSentence>;
+  getTTSSentences?: (cfi?: string) => TTSSentenceSource;
   getTTSPreviousCFI?: (cfi: string) => Promise<string | null>;
   resolveCFI?: (cfi: string) => { index: number; anchor: (doc: Document, root?: ParentNode) => Range | null };
   goTo?: (target: string | number, signal?: AbortSignal) => Promise<void>;

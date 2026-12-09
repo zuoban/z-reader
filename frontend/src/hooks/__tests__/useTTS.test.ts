@@ -859,6 +859,41 @@ describe('continuous TTS session', () => {
     }
   });
 
+  it('keeps the last spoken location when the sleep timer stops hidden playback', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const viewRef = { current: createView() };
+    const options = { viewRef, bookId: 'book' };
+    const sessionKey = 'z-reader-tts-session:book';
+    const first = renderHook(() => useTTS(options));
+    try {
+      await act(() => first.result.current.start());
+      await waitFor(() => expect(backendTTS.getPreloadQueueLength()).toBeGreaterThan(0));
+      const audio = TestAudio.instances.at(-1)!;
+      await act(async () => {
+        first.result.current.setSleepTimerForMinutes(1);
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(sessionKey)!).cfi).toBe('cfi-1'));
+      now.mockReturnValue(1_060_001);
+      await act(async () => { audio.tick(0.1); });
+      expect(first.result.current.state).toBe('stopped');
+      expect(first.result.current.ttsStatus.headline).toBe('睡眠定时已结束');
+      expect(backendTTS.getPreloadQueueLength()).toBe(0);
+      first.unmount();
+      expect(JSON.parse(localStorage.getItem(sessionKey)!).cfi).toBe('cfi-1');
+
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+      const reopened = renderHook(() => useTTS(options));
+      await act(() => reopened.result.current.start());
+      expect(viewRef.current.getTTSSentences).toHaveBeenLastCalledWith('cfi-1');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('advances via resume() when audio already ended before resume is called', async () => {
     const viewRef = { current: createView() };
     const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));

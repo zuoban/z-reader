@@ -22,6 +22,7 @@ import { PagedPDFStage } from './reader/pagedStage';
 import { ReflowReaderStage, type ReflowSectionMountOptions } from './reader/reflowStage';
 import { MAX_BOOK_SEARCH_RESULTS, searchBookContent } from './reader/search';
 import {
+  computeLocatorFromDomRange,
   iterateSectionTTSSentences,
   resolveDomRangeFromLocator,
 } from './reader/ttsSentences';
@@ -500,8 +501,14 @@ export function useServerReader({
             liveStage && liveStage.sectionIndex === idx
               ? liveStage.chapterBody
               : parseDetachedSection((await fetchSection(idx)).html);
-          const targetBlock = parsed.block ?? 0;
-          const targetOffset = parsed.offset ?? 0;
+          let target = parsed;
+          if (idx === parsed.section && !parsed.sourceOffsets && parsed.offset) {
+            const range = resolveDomRangeFromLocator(root, parsed);
+            const converted = range && parseReaderLocator(computeLocatorFromDomRange(idx, root, range));
+            if (converted?.kind === 'reflow') target = converted;
+          }
+          const targetBlock = target.block ?? 0;
+          const targetOffset = target.offset ?? 0;
           let previous: string | null = null;
           for (const sentence of iterateSectionTTSSentences(idx, root)) {
             if (idx === parsed.section) {

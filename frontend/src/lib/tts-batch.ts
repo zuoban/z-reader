@@ -291,29 +291,33 @@ export class TTSSpeechBuffer {
         low = middle + 1;
       } else high = middle - 1;
     }
-    // A single code point is the smallest safe unit; real targets are at least several seconds.
-    if (best === position) best = position + 1;
-    for (let index = firstEndingAfter(tree.atomics, offsets[position]);
-      index < tree.atomics.length && tree.atomics[index].start < offsets[best]; index += 1) {
-      const atomic = tree.atomics[index];
-      if (atomic.start > offsets[position] && atomic.end > offsets[best] &&
-          atomic.pronunciationSeconds / speechSpeed(settings.rate) <= budget) {
-        let from = position + 1;
-        let to = best;
-        while (from < to) {
-          const middle = Math.floor((from + to) / 2);
-          if (offsets[middle] >= atomic.start) to = middle;
-          else from = middle + 1;
+    const words = source.words as Array<{ start: number; end: number }>;
+    const wordBoundary = (limit: number) => {
+      const word = words[firstEndingAfter(words, offsets[limit])];
+      if (!word || word.start >= offsets[limit] || word.start <= offsets[position]) return limit;
+      while (offsets[limit] > word.start) limit -= 1;
+      return limit;
+    };
+    const sliceBoundary = (limit: number) => {
+      limit = wordBoundary(limit);
+      for (let index = firstEndingAfter(tree.atomics, offsets[position]);
+        index < tree.atomics.length && tree.atomics[index].start < offsets[limit]; index += 1) {
+        const atomic = tree.atomics[index];
+        if (atomic.start > offsets[position] && atomic.end > offsets[limit] &&
+            atomic.pronunciationSeconds / speechSpeed(settings.rate) <= budget) {
+          while (offsets[limit - 1] >= atomic.start) limit -= 1;
+          return wordBoundary(limit);
         }
-        best = from;
-        break;
       }
-    }
+      return limit;
+    };
+    // Oversized words and input with no finer boundaries still advance by a code point.
+    best = sliceBoundary(Math.max(position + 1, best));
     let rawRoot = sliceSSML(tree, offsets[position], offsets[best], settings.rate, budget);
     let sentence = sliceSentence(source, tree, offsets[position], offsets[best], rawRoot);
     let rawBytes = conservativeBytes(rawRoot, sentence.text);
     while (rawBytes > MAX_CHUNK_BYTES - ENVELOPE_BYTES && best > position + 1) {
-      best = position + Math.max(1, Math.floor((best - position) / 2));
+      best = sliceBoundary(position + Math.max(1, Math.floor((best - position) / 2)));
       rawRoot = sliceSSML(tree, offsets[position], offsets[best], settings.rate, budget);
       sentence = sliceSentence(source, tree, offsets[position], offsets[best], rawRoot);
       rawBytes = conservativeBytes(rawRoot, sentence.text);

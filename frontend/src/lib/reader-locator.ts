@@ -7,6 +7,8 @@ export interface ParsedReflowLocator {
   offset?: number;
   endBlock?: number;
   endOffset?: number;
+  /** Offsets include original inline text omitted from narration. */
+  sourceOffsets?: boolean;
   anchor?: string;
 }
 
@@ -56,11 +58,13 @@ export function formatReflowRange(
   startOffset: number,
   endBlock: number,
   endOffset: number,
+  sourceOffsets = false,
 ): string {
   return (
     `${REFLOW_PREFIX}${Math.max(0, Math.floor(section))}` +
     `&blk=${Math.max(0, Math.floor(startBlock))}` +
     `&off=${Math.max(0, Math.floor(startOffset))}` +
+    (sourceOffsets ? '&src=1' : '') +
     `&eblk=${Math.max(0, Math.floor(endBlock))}` +
     `&eoff=${Math.max(0, Math.floor(endOffset))}`
   );
@@ -130,6 +134,7 @@ export function parseReaderLocator(raw: string | null | undefined): ParsedReader
       ...(offset !== undefined ? { offset } : {}),
       ...(endBlock !== undefined ? { endBlock } : {}),
       ...(endOffset !== undefined ? { endOffset } : {}),
+      ...(params.get('src') === '1' ? { sourceOffsets: true } : {}),
       ...(anchor ? { anchor } : {}),
     };
   }
@@ -205,5 +210,6 @@ export function sliceReaderLocator(
     startOffset,
     lastParsed.block,
     endOffset,
+    firstParsed.sourceOffsets,
   );
 }

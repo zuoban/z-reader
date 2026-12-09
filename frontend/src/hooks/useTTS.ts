@@ -60,7 +60,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   const resumingRef = useRef<number | null>(null);
   const shouldResumeOnForegroundRef = useRef(false);
   const startRef = useRef<() => Promise<void>>(async () => {});
-  const stopRef = useRef<() => void>(() => {});
+  const stopRef = useRef<(reason?: 'sleep') => void>(() => {});
   const nextRef = useRef<() => Promise<void>>(async () => {});
   const prevRef = useRef<() => Promise<void>>(async () => {});
   const playChunkRef = useRef<(chunk: TTSAudioChunk, op: number) => Promise<boolean>>(
@@ -81,10 +81,13 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     toast.dismiss('tts-resume-hint');
   }, []);
   const getSettings = useCallback(() => backendTTS.getSettings(), []);
-  const { loadTTSSession, saveTTSSession, flushTTSSession, clearTTSSession } = useTTSSession({
+  const { loadTTSSession, saveTTSSession, flushTTSSession: writeTTSSession, clearTTSSession } = useTTSSession({
     bookId, viewRef, currentMarkRef, getSettings,
   });
-  const handleSleepExpire = useCallback(() => stopRef.current(), []);
+  const flushTTSSession = useCallback(() => {
+    if (currentMarkRef.current || stateRef.current !== 'stopped') writeTTSSession();
+  }, [writeTTSSession]);
+  const handleSleepExpire = useCallback(() => stopRef.current('sleep'), []);
   const {
     sleepTimer, sleepTimerRef, setSleepTimerForMinutes, clearSleepTimer, clearSleepTimerTimeout,
   } = useTTSSleepTimer({ onExpire: handleSleepExpire, updateVisibleStatus: setTTSStatus });
@@ -101,10 +104,9 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   const sleepExpired = useCallback(() => {
     const timer = sleepTimerRef.current;
     if (timer.mode !== 'minutes' || !timer.endsAt || Date.now() < timer.endsAt) return false;
-    stopRef.current();
-    clearSleepTimer();
+    handleSleepExpire();
     return true;
-  }, [clearSleepTimer, sleepTimerRef]);
+  }, [handleSleepExpire, sleepTimerRef]);
 
   const syncHighlight = useCallback(async () => {
     if (document.visibilityState !== 'visible') return;
@@ -159,11 +161,18 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     backendTTS.clearPreloadQueueOnly();
   }, []);
 
-  const stop = useCallback(() => {
+  const stop = useCallback((reason?: 'sleep') => {
     shouldResumeOnForegroundRef.current = false;
+    if (reason === 'sleep') {
+      if (currentMarkRef.current) flushTTSSession();
+    } else {
+      clearTTSSession();
+    }
     resetBuffer();
     clearSleepTimer();
-    clearTTSSession();
+    if (reason === 'sleep') {
+      setTTSStatus({ headline: '睡眠定时已结束', detail: '已自动停止朗读', tone: 'idle' });
+    }
     dismissResumePrompt();
     currentMarkRef.current = null;
     setCurrentMark(null);
@@ -173,8 +182,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       doc.getSelection?.()?.removeAllRanges();
     });
     void releaseWakeLock();
-  }, [clearSleepTimer, clearTTSSession, dismissResumePrompt, releaseWakeLock,
-    resetBuffer, viewRef]);
+  }, [clearSleepTimer, clearTTSSession, dismissResumePrompt, flushTTSSession,
+    releaseWakeLock, resetBuffer, viewRef]);
   useEffect(() => { stopRef.current = stop; }, [stop]);
 
   const pause = useCallback(() => {

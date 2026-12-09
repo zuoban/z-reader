@@ -1200,7 +1200,7 @@ export async function mockReaderHappyPath(
             const pos = text.toLowerCase().indexOf(qLower);
             if (qLower && pos >= 0) {
               items.push({
-                cfi: `zr:v1:sec=${idx}&blk=${blkIdx}&off=${pos}&eblk=${blkIdx}&eoff=${pos + q.length}`,
+                cfi: `zr:v1:sec=${idx}&blk=${blkIdx}&off=${pos}&src=1&eblk=${blkIdx}&eoff=${pos + q.length}`,
                 excerpt: {
                   pre: text.slice(Math.max(0, pos - 20), pos),
                   match: text.slice(pos, pos + q.length),

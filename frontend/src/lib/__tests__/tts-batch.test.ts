@@ -73,6 +73,34 @@ describe('TTS text buffer', () => {
       } finally { parser.mockRestore(); }
     });
 
+  it('separates synthesis requests at complete words in long prose', async () => {
+    const phrase = 'This extraordinary expedition crossed a remarkable mountain range and continued towards the horizon ';
+    const text = `${phrase.repeat(30).trim()}.`;
+    const doc = document.implementation.createHTMLDocument();
+    doc.body.innerHTML = `<p data-zr-block="0" lang="en">${text}</p>`;
+    async function* long() { yield* extractSectionTTSSentences(0, doc.body); }
+    const buffer = new TTSSpeechBuffer(long());
+    const parts: string[] = [];
+    let index = 0;
+    for (;;) {
+      const limit = index === 0 ? 12 : 90;
+      const chunk = await buffer.chunk(index, limit, settings);
+      if (!chunk) break;
+      expect(chunk.estimatedSeconds).toBeLessThanOrEqual(limit);
+      expect(new TextEncoder().encode(chunk.ssml).length).toBeLessThanOrEqual(30 * 1024);
+      const range = parseReaderLocator(chunk.marks[0].cfi);
+      expect(range).toMatchObject({ kind: 'reflow', sourceOffsets: true });
+      const parsed = new DOMParser().parseFromString(chunk.ssml, 'application/xml');
+      parts.push(parsed.documentElement.textContent ?? '');
+      index = chunk.endIndex + 1;
+    }
+    expect(parts.length).toBeGreaterThan(2);
+    expect(parts.join('')).toBe(text);
+    for (let index = 1; index < parts.length; index += 1) {
+      expect(parts[index - 1].slice(-1) + parts[index].slice(0, 1)).toMatch(/\s/);
+    }
+  });
+
   it('caps the first chunk inside a long indivisible token and preserves resumable ranges', async () => {
     const text = '汉'.repeat(300);
     const doc = document.implementation.createHTMLDocument();

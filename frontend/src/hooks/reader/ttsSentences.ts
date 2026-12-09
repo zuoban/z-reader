@@ -58,9 +58,10 @@ interface TextRun {
 
 function collectBlockTextRuns(
   blockEl: Element,
+  sourceOffsets = false,
   onText?: (text: string, offset: number, element: Element | null) => void,
 ): TextRun[] {
-  if (!isElementAllowedForTTS(blockEl)) return [];
+  if (!sourceOffsets && !isElementAllowedForTTS(blockEl)) return [];
   const ownerDoc = blockEl.ownerDocument ?? document;
   const walker = ownerDoc.createTreeWalker(
     blockEl,
@@ -69,7 +70,7 @@ function collectBlockTextRuns(
       acceptNode: (node) => {
         if (node.nodeType === Node.ELEMENT_NODE) {
           const el = node as Element;
-          if (!isElementAllowedForTTS(el)) return NodeFilter.FILTER_REJECT;
+          if (!sourceOffsets && !isElementAllowedForTTS(el)) return NodeFilter.FILTER_REJECT;
           return el.localName.toLowerCase() === 'br'
             ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_SKIP;
@@ -83,7 +84,7 @@ function collectBlockTextRuns(
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
     if (current.nodeType === Node.ELEMENT_NODE) {
       // Match the reader's UTF-16 offsets, where <br> occupies one unit.
-      onText?.('\n', offset, current.parentElement);
+      onText?.('\n', offset, current as Element);
       offset += 1;
       continue;
     }
@@ -151,9 +152,9 @@ export function resolveDomRangeFromLocator(
       ? startBlock
       : findBlock(endBlockIdx) ?? startBlock;
 
-  const startRuns = collectBlockTextRuns(startBlock);
+  const startRuns = collectBlockTextRuns(startBlock, locator.sourceOffsets);
   const endRuns =
-    endBlock === startBlock ? startRuns : collectBlockTextRuns(endBlock);
+    endBlock === startBlock ? startRuns : collectBlockTextRuns(endBlock, locator.sourceOffsets);
 
   if (startRuns.length === 0 || endRuns.length === 0) {
     const range = ownerDoc.createRange();
@@ -202,8 +203,8 @@ export function computeLocatorFromDomRange(
   const offsetInBlock = (block: Element, container: Node, containerOffset: number): number => {
     if (container.nodeType === Node.TEXT_NODE) {
       const runs = block === startBlock
-        ? (startRuns ??= collectBlockTextRuns(block))
-        : collectBlockTextRuns(block);
+        ? (startRuns ??= collectBlockTextRuns(block, true))
+        : collectBlockTextRuns(block, true);
       const found = runs.find((run) => run.node === container);
       if (found) return found.start + containerOffset;
     }
@@ -212,7 +213,8 @@ export function computeLocatorFromDomRange(
     prefixRange.selectNodeContents(block);
     try {
       prefixRange.setEnd(container, containerOffset);
-      return prefixRange.toString().length;
+      const prefix = prefixRange.cloneContents();
+      return (prefix.textContent?.length ?? 0) + prefix.querySelectorAll('br').length;
     } catch {
       return 0;
     }
@@ -223,7 +225,7 @@ export function computeLocatorFromDomRange(
     ? startOffset
     : offsetInBlock(endBlock, range.endContainer, range.endOffset);
   if (root && startBlockIdx >= 0) {
-    return formatReflowRange(sectionIndex, startBlockIdx, startOffset, endBlockIdx, endOffset);
+    return formatReflowRange(sectionIndex, startBlockIdx, startOffset, endBlockIdx, endOffset, true);
   }
   return null;
 }
@@ -279,6 +281,7 @@ interface SpeechRange {
   start: number;
   end: number;
   sourceStart: number;
+  legacyStart: number;
 }
 
 interface Pronunciation {
@@ -293,17 +296,31 @@ function collectSpeechText(block: Element) {
   const ranges: SpeechRange[] = [];
   const pronunciations: Pronunciation[] = [];
   let length = 0;
-  collectBlockTextRuns(block, (text, sourceStart, parent) => {
-    // Use the ruby base text for speech and keep the original locator offsets.
+  let legacyLength = 0;
+  const allowedParents = new WeakMap<Element, boolean>();
+  const isAllowedParent = (element: Element | null): boolean => {
+    if (!element || element === block) return true;
+    const cached = allowedParents.get(element);
+    if (cached !== undefined) return cached;
+    const allowed = isElementAllowedForTTS(element) && isAllowedParent(element.parentElement);
+    allowedParents.set(element, allowed);
+    return allowed;
+  };
+  collectBlockTextRuns(block, true, (text, sourceStart, parent) => {
+    if (!isAllowedParent(parent)) return;
+    const legacyStart = legacyLength;
+    legacyLength += text.length;
+    // Existing saved locations counted ruby annotations but omitted excluded nodes.
     if (parent?.closest('rt, rp')) return;
     const start = length;
     length += text.length;
     parts.push(text);
     const previous = ranges.at(-1);
-    if (previous && previous.sourceStart + previous.end - previous.start === sourceStart) {
+    if (previous && previous.sourceStart + previous.end - previous.start === sourceStart &&
+        previous.legacyStart + previous.end - previous.start === legacyStart) {
       previous.end = length;
     } else {
-      ranges.push({ start, end: length, sourceStart });
+      ranges.push({ start, end: length, sourceStart, legacyStart });
     }
 
     const element = parent?.closest('[data-ssml-ph]');
@@ -380,7 +397,7 @@ export function* iterateSectionTTSSentences(
     const { text: fullText, ranges, pronunciations } = collectSpeechText(block);
     if (!fullText.trim()) continue;
     const formatRange = (start: number, end: number) =>
-      formatReflowRange(sectionIndex, blockIdx, start, blockIdx, end);
+      formatReflowRange(sectionIndex, blockIdx, start, blockIdx, end, true);
     const blockLocation = {
       cfi: formatRange(0, 0),
       textRanges: ranges.map(({ start, end, sourceStart }) => ({
@@ -392,9 +409,10 @@ export function* iterateSectionTTSSentences(
       : sliceReaderLocator(blockLocation, start, end);
     let startInSpeech = 0;
     if (blockIdx === startBlockIdx && startOffset > 0) {
-      const range = ranges.find(item => startOffset < item.sourceStart + item.end - item.start);
+      const rangeStart = startLocator?.sourceOffsets ? 'sourceStart' : 'legacyStart';
+      const range = ranges.find(item => startOffset < item[rangeStart] + item.end - item.start);
       startInSpeech = range
-        ? range.start + Math.max(0, startOffset - range.sourceStart) : fullText.length;
+        ? range.start + Math.max(0, startOffset - range[rangeStart]) : fullText.length;
     }
 
     const lang = getInheritedLang(block);

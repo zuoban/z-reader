@@ -12,8 +12,9 @@ sentence range. Later chunks target 90 seconds, with about 180 seconds of future
 speech prepared in advance. Estimates include punctuation, Latin word
 length/syllables, and the selected speech rate. Buffer planning learns a bounded
 correction from decoded audio duration. SSML remains
-below the backend's 32 KiB limit. Exceptionally long sentences are split without
-dropping their text.
+below the backend's 32 KiB limit. Long sentences are split at word boundaries
+when a complete word fits the chunk. Oversized words can still be split, with all
+of their source text retained.
 
 The text queue reads detached book sections and stores text plus EPUB CFIs.
 Consumed text history is bounded; moving backward beyond that history reloads
@@ -27,6 +28,8 @@ skipping never waits for unrelated audio prefetch. Numeric body text and ruby
 base text are read. Semantic page markers, footnotes and their paragraphs, hidden
 content, ruby annotations, scripts, and styles are excluded from speech.
 Inline pronunciation overrides are used where they fit in the synthesized chunk.
+Search and narration use UTF-16 offsets into the original text, including inline
+content excluded from speech. Existing saved offsets remain readable.
 Playback and prefetching do not navigate the visible renderer. Highlighting and
 scrolling run only while the page is visible. Returning to the foreground aligns
 the view with the current spoken location. Voice, rate, and style changes rebuild
@@ -41,6 +44,7 @@ visibility changes, settings updates, and teardown.
   the actual element's `ended` state, then continues to the next chunk.
 - User pause and lock-screen pause preserve position and disable automatic
   foreground resumption. Lock-screen play is an idempotent resume operation.
+  The sleep timer preserves the last spoken location when it stops playback.
 - External pauses update application state. Foreground recovery checks the real
   element's paused state, and resumes the same audio position when available.
 - Stopping, skipping, or starting another session invalidates older asynchronous

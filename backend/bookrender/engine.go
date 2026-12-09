@@ -666,7 +666,7 @@ func (e *Engine) SearchContent(
 		for _, blk := range blocks {
 			for m := range matcher.matches(blk.Text) {
 				items = append(items, SearchMatchItem{
-					CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+					CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&src=1&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
 					Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
 				})
 				if totalMatches+len(items) >= MaxSearchResults {

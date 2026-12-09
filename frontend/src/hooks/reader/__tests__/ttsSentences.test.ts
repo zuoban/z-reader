@@ -34,7 +34,7 @@ describe('ttsSentences & DOM locator helpers', () => {
       'Second sentence.',
     ]);
     expect(sentences[0].sectionIndex).toBe(2);
-    expect(sentences[0].cfi).toBe('zr:v1:sec=2&blk=0&off=0&eblk=0&eoff=5');
+    expect(sentences[0].cfi).toBe('zr:v1:sec=2&blk=0&off=0&src=1&eblk=0&eoff=5');
     expect(sentences[0].ssml).toContain('xml:lang="zh-CN"');
     expect(sentences[2].ssml).toContain('phoneme');
     expect(sentences[2].ssml).toContain('alphabet="pinyin"');
@@ -42,7 +42,7 @@ describe('ttsSentences & DOM locator helpers', () => {
     expect(sentences[3].words?.length).toBeGreaterThanOrEqual(2);
     expect(sentences[3].words?.[0]).toEqual({
       text: 'Hello',
-      cfi: 'zr:v1:sec=2&blk=4&off=0&eblk=4&eoff=5',
+      cfi: 'zr:v1:sec=2&blk=4&off=0&src=1&eblk=4&eoff=5',
       start: 0,
       end: 5,
     });
@@ -66,6 +66,22 @@ describe('ttsSentences & DOM locator helpers', () => {
     expect(resumed.text).toBe('Fuji is tall.');
     expect(resumed.originalSentence).toEqual({ cfi: sentence.cfi, text: sentence.text });
     expect(resumed.ssml).toContain('<phoneme alphabet="ipa" ph="fudʒi">Fuji</phoneme>');
+  });
+
+  it('shares source offsets with search and still resumes legacy locations after filtered notes', () => {
+    const root = createRoot('<p data-zr-block="0">甲<span role="doc-noteref">[1]</span>乙丙丁。</p>');
+    const source = parseReaderLocator('zr:v1:sec=0&blk=0&off=4&src=1&eblk=0&eoff=5');
+    const legacy = parseReaderLocator('zr:v1:sec=0&blk=0&off=1&eblk=0&eoff=2');
+    if (source?.kind !== 'reflow' || legacy?.kind !== 'reflow') throw new Error('Expected reflow locators');
+    for (const locator of [source, legacy]) {
+      const range = resolveDomRangeFromLocator(root, locator)!;
+      expect(range.toString()).toBe('乙');
+      const [sentence] = extractSectionTTSSentences(0, root, locator);
+      expect(sentence.text).toBe('乙丙丁。');
+      expect(parseReaderLocator(sentence.words[0].cfi)).toMatchObject({ offset: 4, sourceOffsets: true });
+    }
+    const range = resolveDomRangeFromLocator(root, legacy)!;
+    expect(computeLocatorFromDomRange(0, root, range)).toBe('zr:v1:sec=0&blk=0&off=4&src=1&eblk=0&eoff=5');
   });
 
   it('respects startLocator block and offset slicing', () => {
@@ -218,7 +234,7 @@ describe('ttsSentences & DOM locator helpers', () => {
     range.setStart(p0.firstChild!, 2);
     range.setEnd(p1.firstChild!, 6);
     expect(computeLocatorFromDomRange(3, root, range)).toBe(
-      'zr:v1:sec=3&blk=0&off=2&eblk=1&eoff=6',
+      'zr:v1:sec=3&blk=0&off=2&src=1&eblk=1&eoff=6',
     );
 
     // Element-node endpoints
@@ -226,7 +242,7 @@ describe('ttsSentences & DOM locator helpers', () => {
     elRange.setStart(p0, 0);
     elRange.setEnd(p0, 2);
     expect(computeLocatorFromDomRange(3, root, elRange)).toBe(
-      'zr:v1:sec=3&blk=0&off=0&eblk=0&eoff=11',
+      'zr:v1:sec=3&blk=0&off=0&src=1&eblk=0&eoff=11',
     );
 
     // Outside [data-zr-block] returns null

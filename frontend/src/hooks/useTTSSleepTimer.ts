@@ -53,11 +53,6 @@ export function useTTSSleepTimer({
       sleepTimerRef.current = nextTimer;
       setSleepTimer(nextTimer);
       sleepTimerTimeoutRef.current = window.setTimeout(() => {
-        updateVisibleStatus({
-          headline: '睡眠定时已结束',
-          detail: '已自动停止朗读',
-          tone: 'idle',
-        });
         clearSleepTimer();
         onExpireRef.current();
       }, Math.max(0, endsAt - Date.now()));

@@ -253,6 +253,9 @@ func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	for _, ev := range events {
 		if ev.Type == "results" && len(ev.Items) == 1 && strings.HasPrefix(ev.Items[0].CFI, "zr:v1:sec=1&blk=") {
 			foundMatch = true
+			if !strings.Contains(ev.Items[0].CFI, "&src=1&") {
+				t.Fatalf("expected source offsets in search locator: %s", ev.Items[0].CFI)
+			}
 			if ev.Items[0].Excerpt.Match != "样例书第二章" {
 				t.Fatalf("unexpected match excerpt: %+v", ev.Items[0].Excerpt)
 			}

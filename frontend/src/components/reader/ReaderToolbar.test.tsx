@@ -46,7 +46,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(desktopActions as HTMLElement);
     const add = desktop.getByText('添加');
     const readAloud = desktop.getByText('朗读');
-    const settings = desktop.getByRole('button', { name: '设置' });
+    const settings = desktop.getByRole('button', { name: '字号与排版' });
 
     expect(add.compareDocumentPosition(readAloud)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(readAloud.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -103,7 +103,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    expect(desktop.getByRole('button', { name: '设置' })).toHaveTextContent(/^$/);
+    expect(desktop.getByRole('button', { name: '字号与排版' })).toHaveTextContent('Aa');
     expect(screen.getByRole('button', { name: '目录' })).toHaveTextContent(/^$/);
     expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
@@ -147,7 +147,7 @@ describe('ReaderToolbar', () => {
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
     const bookmarksButton = within(mobileActions).getByRole('button', { name: '书签' });
     const addBookmarkButton = within(mobileActions).getByRole('button', { name: '添加书签' });
-    const settingsButton = within(mobileActions).getByRole('button', { name: '设置' });
+    const settingsButton = within(mobileActions).getByRole('button', { name: '字号与排版' });
 
     await waitFor(() => expect(bookmarksButton).toHaveFocus());
 
@@ -179,7 +179,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       container.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    const settingsButton = desktop.getByTitle('阅读设置');
+    const settingsButton = desktop.getByTitle('字号与排版');
     expect(settingsButton).toHaveAttribute('aria-expanded', 'false');
     expect(settingsButton).toHaveAttribute('aria-haspopup', 'dialog');
 

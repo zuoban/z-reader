@@ -98,7 +98,7 @@ test.describe('reader happy path', () => {
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
       await page.keyboard.press('Enter');
-      await actions.getByRole('button', { name: '设置', exact: true }).press('Enter');
+      await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
 
       const preferences = page.getByRole('dialog', { name: '阅读偏好' });
       const common = preferences.getByRole('tabpanel', { name: '常用设置' });
@@ -129,7 +129,7 @@ test.describe('reader happy path', () => {
       await expect(preferences).toBeHidden();
 
       await page.keyboard.press('Enter');
-      await actions.getByRole('button', { name: '设置', exact: true }).press('Enter');
+      await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
       await expect(common).toBeVisible();
       await expect(expand).toHaveAttribute('aria-expanded', 'false');
       await expect(size).toHaveAttribute('aria-valuenow', '18');
@@ -393,7 +393,7 @@ test.describe('reader happy path', () => {
     await expect(page.getByRole('dialog', { name: '目录', exact: true })).toBeHidden();
 
     await ensureToolbarVisible(page);
-    await page.getByTitle('阅读设置').click();
+    await page.getByTitle('字号与排版').click();
     const fontSize = page.getByRole('tabpanel', { name: '常用设置' })
       .getByRole('slider', { name: '字号大小' });
     const initialSize = Number(await fontSize.getAttribute('aria-valuenow'));
@@ -402,7 +402,7 @@ test.describe('reader happy path', () => {
     await expect(reader).toHaveAttribute('data-page-shortcut', 'none');
     await page.keyboard.press('Escape');
     await expect(fontSize).toBeHidden();
-    await expect(page.getByTitle('阅读设置')).toBeFocused();
+    await expect(page.getByTitle('字号与排版')).toBeFocused();
     await expect(page).toHaveURL(/\/read\/book-1$/);
 
     await reader.evaluate((element) => {

@@ -973,8 +973,8 @@ export class ReflowReaderStage {
       : null;
     const pageLabel =
       this.theme.flow === 'paginated'
-        ? `${this.pageIndex + 1} / ${this.totalPages}`
-        : `第 ${secIdx + 1} / ${this.manifest.sections.length} 章`;
+        ? `本章 ${this.pageIndex + 1}/${this.totalPages} 页`
+        : `第 ${secIdx + 1}/${this.manifest.sections.length} 章`;
 
     this.callbacks.onRelocate({
       sectionIndex: secIdx,

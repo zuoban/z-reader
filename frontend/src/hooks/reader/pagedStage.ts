@@ -699,7 +699,7 @@ export class PagedPDFStage {
       pageIndex: this.currentPageIndex,
       cfi: formatPagedLocator(this.currentPageIndex),
       percentage: clamp(pct, 0, 100),
-      pageLabel: `${this.currentPageIndex + 1} / ${total}`,
+      pageLabel: `第 ${this.currentPageIndex + 1}/${total} 页`,
       excerpt: this.getBookmarkExcerpt(),
     });
   }

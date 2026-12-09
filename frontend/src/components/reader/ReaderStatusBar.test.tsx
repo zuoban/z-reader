@@ -49,8 +49,8 @@ describe('ReaderStatusBar', () => {
 
     const collapseButton = screen.getByRole('button', { name: '收起顶部操作栏' });
     expect(collapseButton).toHaveAttribute('aria-expanded', 'true');
-    expect(collapseButton).toHaveAccessibleDescription('已读 100.0% · 前言 · 1/4');
-    expect(collapseButton).toHaveTextContent('100.0%');
+    expect(collapseButton).toHaveAccessibleDescription('全书 100.0% · 前言 · 1/4');
+    expect(collapseButton).toHaveTextContent('全书 100.0%');
     expect(screen.getByText('前言')).toHaveAttribute('title', '前言');
     expect(collapseButton).toHaveTextContent('1/4');
 

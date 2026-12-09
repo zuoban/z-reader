@@ -67,13 +67,24 @@ export interface BookPage {
 export interface BookQueryOptions {
   category?: string;
   uncategorized?: boolean;
+  query?: string;
   signal?: AbortSignal;
+}
+
+export type BookSort = 'recent_read' | 'recent_added' | 'title' | 'author';
+
+export interface ResumeBook {
+  id: string;
+  title: string;
+  author: string;
+  percentage: number;
 }
 
 export interface BookLibrarySummary {
 	total: number;
 	uncategorized: number;
 	categories: Record<string, number>;
+  resume_book?: ResumeBook | null;
 }
 
 export interface BatchReparseBooksResponse {
@@ -313,14 +324,17 @@ export const api = {
   verify: () => fetchApi<AccessStatus>('/api/auth/verify'),
 
   listBooksPage: async (
-    cursor?: string, limit = 20, sort = 'recent_read', options: BookQueryOptions = {}
+    cursor?: string, limit = 20, sort: BookSort = 'recent_read', options: BookQueryOptions = {}
   ): Promise<BookPage> => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor) params.set('cursor', cursor);
     if (sort) params.set('sort', sort);
     if (options.category) params.set('category', options.category);
     else if (options.uncategorized) params.set('uncategorized', 'true');
-    return fetchApi<BookPage>(`/api/books?${params}`, { signal: options.signal });
+    const query = options.query?.trim();
+    if (query) params.set('q', query);
+    const path = query ? '/api/books/search' : '/api/books';
+    return fetchApi<BookPage>(`${path}?${params}`, { signal: options.signal });
   },
 
   getBooksStatus: async (bookIds: string[], signal?: AbortSignal): Promise<Book[]> => {

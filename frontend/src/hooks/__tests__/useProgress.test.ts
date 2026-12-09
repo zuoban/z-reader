@@ -425,6 +425,8 @@ describe('useProgress', () => {
     expect(JSON.parse(localStorage.getItem('z-reader-offline-pending-sync-books')!)).toEqual(['book-1']);
     expect(result.current.progress).toMatchObject({ cfi: 'epubcfi(/6/6)', percentage: 55, remote: false });
 
+    expect(result.current.syncStatus).toBe('pending');
+
     // Trigger online recovery
     await act(async () => {
       window.dispatchEvent(new Event('online'));
@@ -439,6 +441,9 @@ describe('useProgress', () => {
     });
     expect(localStorage.getItem('z-reader-offline-progress:book-1')).toBeNull();
     expect(JSON.parse(localStorage.getItem('z-reader-offline-pending-sync-books')!)).toEqual([]);
+    expect(result.current.syncStatus).toBe('synced');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(result.current.syncStatus).toBeNull();
   });
 
   it('keeps B’s server progress when A reconnects with a stale offline position', async () => {
@@ -696,6 +701,7 @@ describe('useProgress', () => {
       expectedUpdatedAt: initial.updated_at, deviceId: expect.any(String),
     });
     expect(result.current.progress?.cfi).toBe('epubcfi(/6/8)');
+    expect(result.current.syncStatus).toBe('conflict');
   });
 
   it('reloads latest remote progress on 409 conflict and ignores offline queue on non-409 ApiError', async () => {

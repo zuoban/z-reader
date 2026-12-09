@@ -43,6 +43,13 @@ export function useReaderTTSBridge({
     return ttsRuntimeRef.current?.resume();
   }, []);
 
+  const toggleTTSPlayback = useCallback(() => {
+    const runtime = ttsRuntimeRef.current;
+    if (!runtime || runtime.preparing) return;
+    if (runtime.state === 'playing') runtime.pause();
+    else if (runtime.state === 'paused') void runtime.resume();
+  }, []);
+
   const prevTtsOpenRef = useRef(ttsOpen);
   useEffect(() => {
     if (prevTtsOpenRef.current && !ttsOpen) {
@@ -115,6 +122,7 @@ export function useReaderTTSBridge({
     resumePromptVisible,
     resumePromptMessage,
     requestTTS,
+    toggleTTSPlayback,
     handleSyncTTSRuntime,
     stopTTS,
     resumeTTS,

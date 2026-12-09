@@ -151,7 +151,16 @@ func (h *BooksHandler) Summary(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, summary)
+	resumeBook, err := h.db.GetResumeBook(storage.PersonalLibrary)
+	if err != nil {
+		response.InternalError(c, "获取续读书籍失败")
+		return
+	}
+
+	c.JSON(http.StatusOK, struct {
+		storage.BookLibrarySummary
+		ResumeBook *storage.ResumeBook `json:"resume_book"`
+	}{summary, resumeBook})
 }
 
 func (h *BooksHandler) Search(c *gin.Context) {

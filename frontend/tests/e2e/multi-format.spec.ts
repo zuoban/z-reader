@@ -116,7 +116,7 @@ test.describe('multi-format reader E2E', () => {
     await expect(textMode).toHaveAttribute('aria-pressed', 'false');
     const toggleToolbar = page.getByRole('button', { name: '展开操作栏' });
     if (await toggleToolbar.isVisible()) await toggleToolbar.click();
-    await page.getByTitle('阅读设置').press('Enter');
+    await page.getByTitle('字号与排版').press('Enter');
     const common = page.getByRole('tabpanel', { name: '常用设置' });
     await common.getByRole('slider', { name: '字号大小' }).press('ArrowRight');
     await common.getByRole('button', { name: '滚动模式' }).click();

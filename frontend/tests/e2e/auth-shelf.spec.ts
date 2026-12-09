@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { gotoStable, installBrowserStubs, mockAuthVerified, mockMutableShelfApis } from './helpers/fixtures';
+import {
+  gotoStable, installBrowserStubs, mockAuthVerified, mockMutableShelfApis, mockPopulatedShelfApis,
+} from './helpers/fixtures';
 
 async function mockShelfData(page: Page) {
   await page.route(/\/api\/books(?:\?.*)?$/, async (route) => {
@@ -35,6 +37,39 @@ async function mockShelfData(page: Page) {
     });
   });
 }
+
+test('finds books on mobile without changing the library resume target', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installBrowserStubs(page, { authenticated: true });
+  await mockPopulatedShelfApis(page);
+  await gotoStable(page, '/shelf');
+
+  const resume = page.getByRole('button', { name: /继续阅读：红楼梦/ });
+  await expect(resume).toBeVisible();
+  await page.getByRole('button', { name: '随笔', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '共 1 本' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '阅读《三体》' })).toBeHidden();
+  await expect(resume).toBeVisible();
+
+  await page.getByRole('button', { name: '搜索书架' }).click();
+  const search = page.getByRole('searchbox', { name: '搜索书名或作者' });
+  await expect(search).toBeFocused();
+  await search.fill('刘慈欣');
+  await expect(page.getByRole('button', { name: '阅读《三体》' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeHidden();
+  await expect(resume).toBeVisible();
+
+  const sortedSearch = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/books/search' && url.searchParams.get('sort') === 'title' &&
+      url.searchParams.get('q') === '刘慈欣';
+  });
+  await page.getByRole('combobox', { name: '书库排序' }).selectOption('title');
+  await sortedSearch;
+  await expect(page.getByRole('button', { name: '阅读《三体》' })).toBeVisible();
+  await search.press('Escape');
+  await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeVisible();
+});
 
 test('redirects unauthenticated shelf visitors to login', async ({ page }) => {
   await page.route('**/api/auth/verify', async (route) => {

@@ -11,7 +11,7 @@ export interface ShelfBookGridProps {
   books: Book[];
   filteredBooks: Book[];
   totalBookCount: number;
-  selectedCategoryId: string | null;
+  resetKey: string;
   resultsLabel: string;
   isFiltered: boolean;
   isLoadingBooks: boolean;
@@ -29,7 +29,7 @@ export function ShelfBookGrid({
   books,
   filteredBooks,
   totalBookCount,
-  selectedCategoryId,
+  resetKey,
   resultsLabel,
   isFiltered,
   isLoadingBooks,
@@ -46,7 +46,7 @@ export function ShelfBookGrid({
     <VirtualBookGrid
       items={filteredBooks}
       layout={viewMode}
-      resetKey={`category:${selectedCategoryId ?? ''}`}
+      resetKey={resetKey}
       canLoadMore={canAutoLoadMore}
       isLoadingMore={isLoadingMoreBooks}
       onEndReached={onLoadMore}
@@ -123,7 +123,7 @@ export function ShelfBookGrid({
         <div className="relative z-0">{bookGrid}</div>
       )}
 
-      {(hasMoreBooks || isLoadingMoreBooks) && (
+      {!isLoadingBooks && (hasMoreBooks || isLoadingMoreBooks) && (
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           {isLoadingMoreBooks ? (
             <div

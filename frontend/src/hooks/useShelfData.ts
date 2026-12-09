@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { api, ApiError } from '@/lib/api';
-import type { Book, BookLibrarySummary } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookSort } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 
 const BOOK_PAGE_SIZE = 50;
@@ -42,7 +42,7 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}M`;
 }
 
-export function useShelfData(isAuthenticated: boolean) {
+export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSort = 'recent_read') {
   const [books, setBooks] = useState<Book[]>([]);
   const [progressByBookId, setProgressByBookId] = useState<Record<string, number>>({});
   const [librarySummary, setLibrarySummary] = useState<BookLibrarySummary | null>(null);
@@ -65,9 +65,11 @@ export function useShelfData(isAuthenticated: boolean) {
   const summaryGenerationRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const moreAbortRef = useRef<AbortController | null>(null);
-  const categoryOptions = useMemo(() => selectedCategoryId === UNCATEGORIZED_FILTER_ID
-    ? { uncategorized: true }
-    : selectedCategoryId ? { category: selectedCategoryId } : {}, [selectedCategoryId]);
+  const queryOptions = useMemo(() => ({
+    ...(selectedCategoryId === UNCATEGORIZED_FILTER_ID ? { uncategorized: true }
+      : selectedCategoryId ? { category: selectedCategoryId } : {}),
+    ...(query ? { query } : {}),
+  }), [query, selectedCategoryId]);
 
   const loadLibrarySummary = useCallback(async ({
     signal, clearOnError = true,
@@ -130,8 +132,8 @@ export function useShelfData(isAuthenticated: boolean) {
     // Aggregate data enriches the shelf; it must never hold up the first page.
     void loadLibrarySummary({ signal: controller.signal, clearOnError: false });
     try {
-      const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, 'recent_read', {
-        ...categoryOptions, signal: controller.signal,
+      const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, sort, {
+        ...queryOptions, signal: controller.signal,
       });
       if (loadGeneration !== loadGenerationRef.current || controller.signal.aborted) return;
 
@@ -154,7 +156,7 @@ export function useShelfData(isAuthenticated: boolean) {
         setIsLoadingBooks(false);
       }
     }
-  }, [categoryOptions, hydrateBooksProgress, loadLibrarySummary]);
+  }, [queryOptions, sort, hydrateBooksProgress, loadLibrarySummary]);
 
   const refreshBooks = useCallback(() => {
     setQueryRevision((revision) => revision + 1);
@@ -174,8 +176,8 @@ export function useShelfData(isAuthenticated: boolean) {
     loadingMoreRef.current = true;
     setIsLoadingMoreBooks(true);
     try {
-      const page = await api.listBooksPage(cursor, BOOK_PAGE_SIZE, 'recent_read', {
-        ...categoryOptions, signal: controller.signal,
+      const page = await api.listBooksPage(cursor, BOOK_PAGE_SIZE, sort, {
+        ...queryOptions, signal: controller.signal,
       });
       const isCurrent = () => !controller.signal.aborted &&
         loadGeneration === loadGenerationRef.current;
@@ -200,7 +202,7 @@ export function useShelfData(isAuthenticated: boolean) {
         setIsLoadingMoreBooks(false);
       }
     }
-  }, [categoryOptions, hydrateBooksProgress, nextCursor]);
+  }, [queryOptions, sort, hydrateBooksProgress, nextCursor]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -597,6 +599,7 @@ export function useShelfData(isAuthenticated: boolean) {
   return {
     books,
     progressByBookId,
+    resumeBook: librarySummary?.resume_book ?? null,
     categories,
     isLoadingBooks,
     isLoadingMoreBooks,

@@ -2,7 +2,16 @@ import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import type { ProgressSyncStatus } from '@/hooks/useProgress';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
+
+const SYNC_LABELS: Record<ProgressSyncStatus, string> = {
+  pending: '进度已存到本机，等待同步',
+  synced: '阅读进度已同步',
+  conflict: '进度未同步，另一台设备有更新',
+  'local-error': '进度未能保存到本机',
+  'sync-error': '阅读进度同步失败',
+};
 
 interface ReaderStatusBarProps {
   percentage: number;
@@ -11,6 +20,7 @@ interface ReaderStatusBarProps {
   safeAreaPaddingBottom: string;
   uiScheme: ThemeColors;
   isToolbarVisible: boolean;
+  syncStatus?: ProgressSyncStatus | null;
   onToggleToolbar: () => void;
   compactTrailingAction?: ReactNode;
 }
@@ -22,6 +32,7 @@ export function ReaderStatusBar({
   safeAreaPaddingBottom,
   uiScheme,
   isToolbarVisible,
+  syncStatus,
   onToggleToolbar,
   compactTrailingAction,
 }: ReaderStatusBarProps) {
@@ -30,7 +41,8 @@ export function ReaderStatusBar({
     : 0;
   const formattedPercentage = `${clampedPercentage.toFixed(1)}%`;
   const actionLabel = isToolbarVisible ? "收起顶部操作栏" : "展开操作栏";
-  const description = [`已读 ${formattedPercentage}`, currentChapter, currentPageLabel]
+  const bookProgressLabel = `全书 ${formattedPercentage}`;
+  const description = [bookProgressLabel, currentChapter, currentPageLabel]
     .filter(Boolean)
     .join(" · ");
 
@@ -48,6 +60,21 @@ export function ReaderStatusBar({
       className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex h-[var(--status-bar-reserved)] items-center justify-center"
       style={{ ...statusThemeVars, paddingBottom: safeAreaPaddingBottom }}
     >
+      <div
+        role="status"
+        className="fixed inset-x-0 flex justify-end px-3"
+        style={{
+          top: isToolbarVisible
+            ? 'calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height) + 0.5rem)'
+            : 'calc(env(safe-area-inset-top, 0px) + 0.5rem)',
+        }}
+      >
+        {syncStatus && (
+          <span className="reader-progress-sync rounded-lg border px-3 py-1.5 text-xs leading-5">
+            {SYNC_LABELS[syncStatus]}
+          </span>
+        )}
+      </div>
       <span
         aria-hidden="true"
         className={cn(
@@ -81,7 +108,7 @@ export function ReaderStatusBar({
           {isToolbarVisible ? (
             <span className="reader-status-details">
               <span className="reader-status-percentage justify-self-start font-medium tabular-nums">
-                {formattedPercentage}
+                {bookProgressLabel}
               </span>
               <span className="reader-status-chapter truncate text-center" title={currentChapter || undefined}>
                 {currentChapter || "—"}

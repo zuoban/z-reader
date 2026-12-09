@@ -270,7 +270,7 @@ test.describe('visual regression', () => {
         timeout: 30_000,
       });
       await page.getByRole('button', { name: '更多阅读操作' }).click();
-      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await page.getByRole('button', { name: '字号与排版', exact: true }).click();
       await expect(page.getByRole('heading', { name: '阅读偏好' })).toBeVisible();
       await prepareVisualPage(page);
       await expectStableScreenshot(page, `reader-settings-mobile-${preset}.png`);

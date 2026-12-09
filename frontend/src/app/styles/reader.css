@@ -1003,8 +1003,14 @@
       border-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
+  .reader-progress-sync {
+    background: var(--reader-status-bg);
+    border-color: var(--reader-status-rule);
+    color: var(--reader-status-fg);
+  }
+
   .reader-status-details {
-    @apply grid w-full max-w-6xl grid-cols-[minmax(4.25rem,1fr)_minmax(0,3fr)_minmax(4.25rem,1fr)] items-center gap-2;
+    @apply grid w-full max-w-6xl grid-cols-[minmax(4.5rem,1fr)_minmax(0,3fr)_minmax(6.75rem,1fr)] items-center gap-2;
     --reader-status-gutter: 1rem;
     padding-left: max(var(--reader-status-gutter), env(safe-area-inset-left, 0px));
     padding-right: max(var(--reader-status-gutter), env(safe-area-inset-right, 0px));

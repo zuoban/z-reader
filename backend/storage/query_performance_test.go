@@ -12,6 +12,47 @@ import (
 	"z-reader/backend/models"
 )
 
+func TestGetResumeBookUsesNewestUnfinishedProgress(t *testing.T) {
+	db := openTestDB(t)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	entries := []struct {
+		id, user string
+		percent  float64
+	}{
+		{"first-pages", "u", 0.4},
+		{"nearly-finished", "u", 99.6},
+		{"finished", "u", 100},
+		{"not-started", "u", 0},
+		{"another-library", "v", 20},
+	}
+	for index, entry := range entries {
+		book := &models.Book{ID: entry.id, UserID: entry.user, Filename: entry.id + ".epub"}
+		if err := db.CreateBook(book); err != nil {
+			t.Fatal(err)
+		}
+		progress := &models.Progress{
+			BookID: book.ID, CFI: "saved-position", Percentage: entry.percent,
+			UpdatedAt: start.Add(time.Duration(index) * time.Minute),
+		}
+		if err := db.CreateProgress(progress, entry.user); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resume, err := db.GetResumeBook("u")
+	if err != nil || resume == nil || resume.ID != "nearly-finished" ||
+		resume.Title != "nearly-finished.epub" || resume.Percentage != 99.6 {
+		t.Fatalf("resume = %+v, %v", resume, err)
+	}
+	if _, err := db.DeleteBook("nearly-finished", "u"); err != nil {
+		t.Fatal(err)
+	}
+	resume, err = db.GetResumeBook("u")
+	if err != nil || resume == nil || resume.ID != "first-pages" || resume.Percentage != 0.4 {
+		t.Fatalf("resume after deletion = %+v, %v", resume, err)
+	}
+}
+
 func TestUpdateBookKeepsPreviousPointerFields(t *testing.T) {
 	db := openTestDB(t)
 	oldCategory, newCategory := "旧书目", "新目录"

@@ -71,10 +71,12 @@ describe('BookCard', () => {
     expect(onRead).toHaveBeenCalledWith('book-1');
   });
 
-  it('shows the fallback author only once with tooltip', () => {
-    renderCard();
-    const author = screen.getByText('曹雪芹');
-    expect(author).toHaveAttribute('title', '曹雪芹');
+  it('shows the author on the fallback cover and in the card metadata', () => {
+    const { container } = renderCard();
+    const cover = container.querySelector('.book-cover-fallback');
+    expect(cover).toHaveTextContent('曹雪芹');
+    expect(cover).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByTitle('曹雪芹')).toHaveTextContent('曹雪芹');
     expect(screen.getAllByRole('heading', { name: '红楼梦' })).toHaveLength(1);
   });
 

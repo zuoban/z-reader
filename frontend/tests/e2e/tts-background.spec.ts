@@ -185,6 +185,7 @@ test.describe('background TTS', () => {
     expect(await savedLocation()).toMatch(/^zr:v1:sec=0&/);
 
     nextChapterAvailable = true;
+    await page.getByRole('button', { name: '展开操作栏' }).click();
     await page.getByRole('button', { name: '朗读控制（已暂停）', exact: true }).click();
     const controls = page.getByRole('dialog', { name: '朗读控制' });
     const retry = controls.getByRole('button', { name: '继续', exact: true });
@@ -263,6 +264,14 @@ test.describe('background TTS', () => {
       const audio = (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0];
       return audio && !audio.paused && audio.currentTime > 0;
     });
+    await page.getByRole('button', { name: '暂停朗读', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => {
+      return (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0].paused;
+    })).toBe(true);
+    await page.getByRole('button', { name: '继续朗读', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => {
+      return (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0].paused;
+    })).toBe(false);
     const before = await page.evaluate(() => {
       const audio = (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0];
       return { src: audio.src, time: audio.currentTime };

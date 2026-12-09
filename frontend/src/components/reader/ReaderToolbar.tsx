@@ -19,7 +19,6 @@ import {
   Minimize,
   MoreHorizontal,
   Search,
-  Settings,
 } from "lucide-react";
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -384,12 +383,12 @@ export function ReaderToolbar({
             {ttsControls}
 
             {renderToolbarButton({
-              title: "阅读设置",
-              ariaLabel: "设置",
+              title: "字号与排版",
+              ariaLabel: "字号与排版",
               expanded: themeSettingsOpen,
               hasPopup: "dialog",
               onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
-              children: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+              children: <span className="font-serif text-base leading-none" aria-hidden="true">Aa</span>,
             })}
           </div>
           <div>
@@ -454,8 +453,8 @@ export function ReaderToolbar({
                   )}
                   {mobileTtsControls}
                   {renderMenuItem({
-                    label: "设置",
-                    icon: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+                    label: "字号与排版",
+                    icon: <span className="inline-flex size-4 shrink-0 items-center justify-center font-serif leading-none" aria-hidden="true">Aa</span>,
                     onAction: () => onThemeSettingsOpenChange(true),
                   })}
                   {(isFullscreenSupported || onOpenShortcuts) && (

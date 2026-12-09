@@ -74,21 +74,28 @@ export const SHELF_COVER_PRIORITY_COUNT = 6;
 interface BookCoverFaceProps {
   coverUrl: string | null;
   titleLabel: string;
+  author?: string;
   bookId: string;
   formatLabel: string;
   priority?: boolean;
   compact?: boolean;
 }
 
-// Pair each cloth color with the same warm paper lettering in both themes.
-const fallbackCoverColors = [
-  '#292929', '#474747', '#363636', '#585858',
-  '#434343', '#505050', '#393939', '#606060',
+const fallbackCoverPalettes = [
+  { paper: '#eee8db', ink: '#35291e' },
+  { paper: '#354345', ink: '#eef3ed' },
+  { paper: '#d8e0d1', ink: '#26372b' },
+  { paper: '#5e493e', ink: '#fff2de' },
+  { paper: '#d8e0e6', ink: '#263946' },
+  { paper: '#333b35', ink: '#eff3e8' },
+  { paper: '#dfcfbb', ink: '#432e24' },
+  { paper: '#27282c', ink: '#f0eff5' },
 ];
 
 function BookCoverFace({
   coverUrl,
   titleLabel,
+  author,
   bookId,
   formatLabel,
   priority = false,
@@ -116,7 +123,8 @@ function BookCoverFace({
   for (let i = 0; i < bookId.length; i += 1) {
     hash = Math.imul(31, hash) + bookId.charCodeAt(i);
   }
-  const coverColor = fallbackCoverColors[(hash >>> 0) % fallbackCoverColors.length];
+  const palette = fallbackCoverPalettes[(hash >>> 0) % fallbackCoverPalettes.length];
+  const coverStyle = { '--cover-color': palette.paper, '--cover-ink': palette.ink } as CSSProperties;
 
   if (compact) {
     return (
@@ -124,7 +132,7 @@ function BookCoverFace({
         aria-hidden="true"
         data-compact="true"
         className="book-cover-fallback relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
-        style={{ '--cover-color': coverColor } as CSSProperties}
+        style={coverStyle}
       >
         <p className="line-clamp-3 [overflow-wrap:anywhere] font-serif text-[10px] leading-tight">
           {titleLabel}
@@ -137,11 +145,14 @@ function BookCoverFace({
     <div
       aria-hidden="true"
       className="book-cover-fallback relative flex size-full flex-col justify-between gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-7 sm:pr-5"
-      style={{ '--cover-color': coverColor } as CSSProperties}
+      style={coverStyle}
     >
-      <p className="line-clamp-4 min-h-0 wrap-anywhere text-pretty font-serif text-xl leading-snug sm:text-2xl">
-        {titleLabel}
-      </p>
+      <div className="min-h-0 overflow-hidden">
+        <p className="line-clamp-4 wrap-anywhere text-pretty font-serif text-xl leading-snug sm:text-2xl">
+          {titleLabel}
+        </p>
+        {author && <p className="mt-2 truncate font-serif text-sm">{author}</p>}
+      </div>
       <span className="shrink-0 truncate border-t border-current/30 pt-2 text-xs leading-4 text-current/85">
         {formatLabel}
       </span>
@@ -459,6 +470,7 @@ export const BookCard = memo(function BookCard({
               <BookCoverFace
                 coverUrl={coverUrl}
                 titleLabel={titleLabel}
+                author={book.author?.trim()}
                 bookId={book.id}
                 formatLabel={formatLabel}
                 priority={index < SHELF_COVER_PRIORITY_COUNT}

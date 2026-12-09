@@ -1,5 +1,5 @@
 import { ActionIcon, UnstyledButton } from "@mantine/core";
-import { Loader2, Volume2 } from "lucide-react";
+import { Loader2, Pause, Play, Volume2 } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TTSState } from "@/lib/tts";
 
@@ -12,6 +12,7 @@ interface ReaderTTSControlTriggerProps {
   isLoading?: boolean;
   uiScheme: ThemeColors;
   onClick: () => void;
+  onTogglePlayback?: () => void;
 }
 
 export function ReaderTTSControlTrigger({
@@ -21,6 +22,7 @@ export function ReaderTTSControlTrigger({
   isLoading = false,
   uiScheme,
   onClick,
+  onTogglePlayback,
 }: ReaderTTSControlTriggerProps) {
   const isActive = state !== "stopped";
   const label = isLoading
@@ -46,9 +48,19 @@ export function ReaderTTSControlTrigger({
   };
 
   if (slot === "status-bar") {
+    const playbackAction = isActive ? onTogglePlayback : undefined;
+    const playbackLabel = state === "playing" ? "暂停朗读" : "继续朗读";
+    const Icon = !playbackAction ? Volume2 : state === "playing" ? Pause : Play;
     return (
       <ActionIcon
         {...sharedProps}
+        {...(playbackAction && {
+          onClick: playbackAction,
+          title: playbackLabel,
+          "aria-label": playbackLabel,
+          "aria-expanded": undefined,
+          "aria-haspopup": undefined,
+        })}
         variant="subtle"
         size={44}
         radius="md"
@@ -57,11 +69,11 @@ export function ReaderTTSControlTrigger({
       >
         {isLoading ? (
           <Loader2
-            className="relative z-10 h-4 w-4 animate-spin motion-reduce:animate-none"
+            className="h-4 w-4 animate-spin motion-reduce:animate-none"
             aria-hidden="true"
           />
         ) : (
-          <Volume2 className="relative z-10 h-4 w-4" aria-hidden="true" />
+          <Icon className="relative z-10 h-4 w-4" aria-hidden="true" />
         )}
         {state === "playing" && !isLoading && (
           <span aria-hidden="true" className="reader-tts-live-dot" />

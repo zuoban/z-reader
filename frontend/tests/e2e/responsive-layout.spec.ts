@@ -174,13 +174,15 @@ test.describe('responsive reading and shelf controls', () => {
       await more.click();
       const actions = page.getByRole('dialog', { name: '阅读操作' });
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
-      await actions.getByRole('button', { name: '设置', exact: true }).click();
-      await expect(page.getByRole('heading', { name: '阅读偏好' })).toBeVisible();
+      await actions.getByRole('button', { name: '字号与排版', exact: true }).click();
+      const preferences = page.getByRole('dialog', { name: '阅读偏好' });
+      await expect(preferences).toBeVisible();
       await page.keyboard.press('Escape');
+      await expect(preferences).toBeHidden();
+      await expect(more).toBeFocused();
 
       const collapse = page.getByRole('button', { name: '收起顶部操作栏' });
-      await collapse.focus();
-      await page.keyboard.press('Enter');
+      await collapse.press('Enter');
       const expand = page.getByRole('button', { name: '展开操作栏' });
       await expect(expand).toBeFocused();
       await expect(expand).toBeInViewport({ ratio: 1 });
@@ -212,8 +214,8 @@ test.describe('responsive reading and shelf controls', () => {
         await expect(buttons).toHaveCount(6);
         const geometry = await buttons.evaluateAll((elements) => elements.map((button) => {
           const row = button.getBoundingClientRect();
-          const icon = button.querySelector('svg')!.getBoundingClientRect();
-          const label = button.querySelector('span')!.getBoundingClientRect();
+          const icon = button.firstElementChild!.getBoundingClientRect();
+          const label = button.lastElementChild!.getBoundingClientRect();
           return {
             iconLeft: icon.x,
             iconWidth: icon.width,
@@ -282,7 +284,7 @@ test.describe('responsive reading and shelf controls', () => {
     expect(upload.y + upload.height).toBeLessThan(resume.y);
     await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toHaveCount(1);
     const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });
-    await expect(read.getByText('曹雪芹', { exact: true })).toBeVisible();
+    await expect(read.locator('.shelf-book-details').getByText('曹雪芹', { exact: true })).toBeVisible();
     const category = (await page.getByRole('group', { name: '书籍分类筛选' }).boundingBox())!;
     const organize = (await page.getByRole('button', { name: '更多书库操作' }).boundingBox())!;
     expect(category.y).toBe(organize.y);
@@ -412,7 +414,7 @@ test.describe('responsive reading and shelf controls', () => {
     const cover = card.locator('.book-cover-fallback');
     const coverBounds = (await cover.boundingBox())!;
     const format = (await cover.getByText('EPUB', { exact: true }).boundingBox())!;
-    const coverTitle = (await cover.locator('p').boundingBox())!;
+    const coverTitle = (await cover.getByText(title, { exact: true }).boundingBox())!;
     expect(coverTitle.y).toBeGreaterThan(coverBounds.y);
     expect(coverTitle.y + coverTitle.height).toBeLessThan(format.y);
   });
@@ -446,7 +448,7 @@ test.describe('responsive reading and shelf controls', () => {
       return getComputedStyle(body).fontFamily;
     });
     expect(bodyFont).toContain('LXGW WenKai TC');
-    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '字号与排版', exact: true }).click();
     const preview = page.getByRole('region', { name: '阅读效果预览' });
     const passage = preview.getByText('文字应该安静地留在页面里。');
     await expect(passage).toBeHidden();
@@ -586,7 +588,7 @@ test.describe('responsive reading and shelf controls', () => {
 
     await page.keyboard.press('Enter');
     await expect(actions.getByRole('button', { name: '书签', exact: true })).toBeFocused();
-    const settings = actions.getByRole('button', { name: '设置', exact: true });
+    const settings = actions.getByRole('button', { name: '字号与排版', exact: true });
     await settings.focus();
     await page.keyboard.press('Enter');
     const sheet = page.getByRole('dialog').filter({

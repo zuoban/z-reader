@@ -278,6 +278,7 @@ export async function mockPopulatedShelfApis(page: Page) {
         total: MOCK_BOOKS.length,
         uncategorized: MOCK_BOOKS.filter((book) => !book.category).length,
         categories: buildCategoryCounts(MOCK_BOOKS),
+        resume_book: { id: 'book-1', title: '红楼梦', author: '曹雪芹', percentage: 42.5 },
       });
       return;
     }

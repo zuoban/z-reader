@@ -78,6 +78,7 @@ function Reader({ bookId }: { bookId: string }) {
   const {
     progress,
     isLoading: progressLoading,
+    syncStatus,
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
@@ -579,6 +580,7 @@ function Reader({ bookId }: { bookId: string }) {
             safeAreaPaddingBottom={STATUS_BAR_SAFE_AREA_PADDING_BOTTOM}
             uiScheme={uiScheme}
             isToolbarVisible={chrome.isHeaderVisible}
+            syncStatus={syncStatus}
             onToggleToolbar={
               chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
             }
@@ -591,6 +593,7 @@ function Reader({ bookId }: { bookId: string }) {
                   isLoading={ttsLoading}
                   uiScheme={uiScheme}
                   onClick={tts.requestTTS}
+                  onTogglePlayback={tts.toggleTTSPlayback}
                 />
               ) : undefined
             }

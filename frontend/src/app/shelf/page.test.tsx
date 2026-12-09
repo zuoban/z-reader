@@ -35,6 +35,7 @@ const sampleBook: Book = {
 const createShelfDataState = () => ({
   books: [sampleBook],
   progressByBookId: {} as Record<string, number>,
+  resumeBook: null as { id: string; title: string; author: string; percentage: number } | null,
   categories: ['文学'],
   isLoadingBooks: false,
   isLoadingMoreBooks: false,
@@ -441,31 +442,23 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
-  it('resumes the most recently read unfinished book, independent of shelf order', () => {
-    const olderBook = {
-      ...sampleBook,
-      id: 'book-2',
-      title: 'Earlier read',
-      last_read_at: '2026-01-01T10:00:00Z',
-    };
-    const latestBook = { ...sampleBook, last_read_at: '2026-01-02T10:00:00Z' };
+  it('resumes the library pick even when it is outside the filtered shelf', () => {
     mockShelfData = {
       ...mockShelfData,
-      books: [olderBook, latestBook],
-      filteredBooks: [olderBook, latestBook],
-      progressByBookId: { 'book-1': 57, 'book-2': 64 },
+      selectedCategoryId: '文学',
+      resumeBook: { id: 'book-2', title: '继续读的书', author: '作者', percentage: 99.6 },
     };
 
     render(<ShelfPage />);
 
-    const resumeBtn = screen.getByRole('button', { name: `继续阅读：${sampleBook.title}（57%）` });
+    const resumeBtn = screen.getByRole('button', { name: '继续阅读：继续读的书（99%）' });
     expect(screen.getByRole('main')).toContainElement(resumeBtn);
-    expect(resumeBtn).toHaveTextContent('57%');
+    expect(resumeBtn).toHaveTextContent('99%');
 
     fireEvent.focus(resumeBtn);
-    expect(mockPrefetch).toHaveBeenCalledWith(`/read/${sampleBook.id}`);
+    expect(mockPrefetch).toHaveBeenCalledWith('/read/book-2');
     fireEvent.click(resumeBtn);
-    expect(mockPush).toHaveBeenCalledWith(`/read/${sampleBook.id}`);
+    expect(mockPush).toHaveBeenCalledWith('/read/book-2');
   });
 
   it('renders list-mode skeletons while loading in list view mode', () => {

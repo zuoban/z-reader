@@ -200,7 +200,9 @@ jobs:
   reader-smoke:
     name: Reader Smoke
     needs: changes
-    if: github.event_name == 'pull_request' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
+    if: >-
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -498,6 +500,7 @@ jobs:
       - changes
       - backend
       - frontend
+      - reader-smoke
       - release-backend-extended
       - release-frontend-extended
       - release-e2e-and-perf
@@ -512,6 +515,7 @@ jobs:
         && needs.frontend.result == 'success'
         && needs.release-docker.result == 'success'
         && ((github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && needs.reader-smoke.result == 'success'
           && needs.release-backend-extended.result == 'skipped'
           && needs.release-frontend-extended.result == 'skipped'
           && needs.release-e2e-and-perf.result == 'skipped'

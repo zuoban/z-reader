@@ -527,6 +527,26 @@ func testKF8FragmentBook(t *testing.T, ids [4]int) *mobiBook {
 	return book
 }
 
+func TestKF8CSSFlowWithoutEmbeddedImages(t *testing.T) {
+	const chapter = `<link rel="stylesheet" href="kindle:flow:1?mime=text/CSS"/><p>正文😀</p>`
+	const css = `p { text-indent: 2em; }`
+	book := mobiSections{
+		isKF8: true, encoding: 65001, rawText: []byte(chapter + css),
+		kf8Secs: []kf8Section{{length: len(chapter)}},
+		kf8FDST: [][2]int{{0, len(chapter)}, {len(chapter), len(chapter) + len(css)}},
+	}
+	rendered, err := book.renderSection("flow", "v1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rendered.Section.CSS, "text-indent: 2em") {
+		t.Fatalf("missing flow stylesheet: %q", rendered.Section.CSS)
+	}
+	if len(rendered.Blocks) != 1 || rendered.Blocks[0].Text != "正文😀" || rendered.Section.CharCount != 4 {
+		t.Fatalf("wrong chapter text or UTF-16 length: %+v", rendered)
+	}
+}
+
 func TestKF8ChapterAssembly(t *testing.T) {
 	type piece struct{ at, offset, length int }
 	for _, tc := range []struct {

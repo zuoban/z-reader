@@ -834,44 +834,40 @@ func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 	return frag.section, ""
 }
 
+func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (string, []string) {
+	// ReplaceAllStringFunc copies its input even when there is nothing to rewrite.
+	if !kindleResourceRe.MatchString(raw) {
+		return raw, nil
+	}
+	var extraCSS []string
+	raw = kindleResourceRe.ReplaceAllStringFunc(raw, func(match string) string {
+		sub := kindleResourceRe.FindStringSubmatch(match)
+		id, err := strconv.ParseInt(sub[2], 32, 64)
+		if err != nil {
+			return ""
+		}
+		if sub[1] == "flow" {
+			if strings.Contains(strings.ToLower(sub[3]), "css") {
+				if css := b.loadKF8Flow(int(id)); len(css) > 0 {
+					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
+				}
+			}
+			return ""
+		}
+		if id == 0 {
+			return ""
+		}
+		return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", id-1), versionTag)
+	})
+	return raw, extraCSS
+}
+
 func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
 	if b.isKF8 {
 		if sectionIndex < 0 || sectionIndex >= len(b.kf8Secs) {
 			return nil, ErrSectionNotFound
 		}
-		rawHTML := b.kf8SectionHTML(sectionIndex)
-		var extraCSS []string
-
-		// Rewrite kindle:flow / kindle:embed URIs before HTML parsing.
-		rawHTML = kindleResourceRe.ReplaceAllStringFunc(rawHTML, func(match string) string {
-			sub := kindleResourceRe.FindStringSubmatch(match)
-			if len(sub) < 3 {
-				return match
-			}
-			resType := strings.ToLower(sub[1])
-			idVal, err := strconv.ParseInt(sub[2], 32, 64)
-			if err != nil {
-				return ""
-			}
-			mimeType := ""
-			if len(sub) >= 4 {
-				mimeType = strings.ToLower(sub[3])
-			}
-			if resType == "flow" {
-				if strings.Contains(mimeType, "css") {
-					if cssBytes := b.loadKF8Flow(int(idVal)); len(cssBytes) > 0 {
-						extraCSS = append(extraCSS, mobiparse.DecodeText(cssBytes, b.encoding))
-					}
-					return ""
-				}
-				return ""
-			}
-			// embed: 1-based resource index
-			if idVal <= 0 {
-				return ""
-			}
-			return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idVal-1), versionTag)
-		})
+		rawHTML, extraCSS := b.rewriteKF8Resources(b.kf8SectionHTML(sectionIndex), bookID, versionTag)
 
 		bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 		opts := SanitizeOptions{

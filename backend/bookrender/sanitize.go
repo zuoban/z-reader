@@ -148,7 +148,9 @@ var (
 )
 
 func normalizeXHTMLSelfClosingTags(raw string) string {
-	raw = xmlDeclRe.ReplaceAllString(raw, "")
+	if decl := xmlDeclRe.FindString(raw); decl != "" {
+		raw = raw[len(decl):]
+	}
 	var out strings.Builder
 	written := 0
 	for start := 0; start < len(raw); {
@@ -218,17 +220,20 @@ func SanitizeAndIndexChapter(
 		}
 	}
 
-	// Ensure even an image-only or empty section still produces clean HTML.
+	// Reserve for text and block markers that survived sanitization, not for
+	// discarded source markup (which can be much larger than the result).
+	outputBytes := len(blocks) * len(` data-zr-block="0"`)
+	charCount := 0
+	for _, blk := range blocks {
+		outputBytes += len(blk.Text)
+		charCount += UTF16Len(blk.Text)
+	}
 	var out strings.Builder
+	out.Grow(outputBytes)
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
 		if err := html.Render(&out, child); err != nil {
 			return nil, err
 		}
-	}
-
-	charCount := 0
-	for _, blk := range blocks {
-		charCount += UTF16Len(blk.Text)
 	}
 
 	return &SectionCachePayload{

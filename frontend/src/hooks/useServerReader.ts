@@ -437,37 +437,50 @@ export function useServerReader({
             let index = startSection;
             let sentences: IterableIterator<TTSSentence> | undefined;
             let closed = false;
-            return {
-              nextInSection(): IteratorResult<TTSSentence> {
-                return sentences?.next() ?? { done: true, value: undefined };
-              },
-              async next(): Promise<IteratorResult<TTSSentence>> {
-                while (!closed && index < manifest.sections.length) {
-                  if (!manifest.sections[index].linear) {
-                    index += 1;
-                    continue;
-                  }
-                  if (!sentences) {
-                    const stage = reflowStageRef.current;
-                    // Read a detached snapshot so navigation can replace the live DOM.
-                    // Leave the cursor on this section if loading it fails.
-                    const root = stage?.sectionIndex === index
-                      ? stage.chapterBody.cloneNode(true) as HTMLElement
-                      : parseDetachedSection((await fetchSection(index)).html);
-                    if (closed) break;
-                    sentences = iterateSectionTTSSentences(index, root, parsed?.kind === 'reflow' ? parsed : null);
-                  }
-                  const sentence = sentences.next();
-                  if (!sentence.done) return sentence;
-                  sentences = undefined;
+            const end = { done: true as const, value: undefined };
+            const openSection = (root: ParentNode) =>
+              iterateSectionTTSSentences(index, root, parsed?.kind === 'reflow' ? parsed : null);
+            const nextAvailable = (): IteratorResult<TTSSentence> | undefined => {
+              while (!closed && index < manifest.sections.length) {
+                if (!manifest.sections[index].linear) {
                   index += 1;
+                  continue;
                 }
-                return { done: true, value: undefined };
+                if (!sentences) {
+                  const stage = reflowStageRef.current;
+                  const cached = sectionCacheRef.current.get(index);
+                  // Keep a detached snapshot for playback while the visible reader moves.
+                  if (stage?.sectionIndex === index) {
+                    sentences = openSection(stage.chapterBody.cloneNode(true) as HTMLElement);
+                  } else if (cached) {
+                    sentences = openSection(parseDetachedSection(cached.html));
+                  } else {
+                    return undefined;
+                  }
+                }
+                const sentence = sentences.next();
+                if (!sentence.done) return sentence;
+                sentences = undefined;
+                index += 1;
+              }
+              return end;
+            };
+            return {
+              nextAvailable,
+              async next(): Promise<IteratorResult<TTSSentence>> {
+                while (!closed) {
+                  const sentence = nextAvailable();
+                  if (sentence) return sentence;
+                  // Keep the cursor on this section if loading it fails.
+                  const section = await fetchSection(index);
+                  if (!closed) sentences = openSection(parseDetachedSection(section.html));
+                }
+                return end;
               },
               async return(): Promise<IteratorResult<TTSSentence>> {
                 closed = true;
                 sentences = undefined;
-                return { done: true, value: undefined };
+                return end;
               },
             };
           },

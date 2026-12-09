@@ -79,8 +79,8 @@ export interface TTSSentence {
 }
 
 export interface TTSSentenceIterator extends AsyncIterator<TTSSentence> {
-  /** Reads from the open section without loading another one. */
-  nextInSection?: () => IteratorResult<TTSSentence>;
+  /** Returns undefined when reading the next sentence requires loading a section. */
+  nextAvailable?: () => IteratorResult<TTSSentence> | undefined;
 }
 
 export interface TTSSentenceSource extends AsyncIterable<TTSSentence> {

@@ -329,29 +329,28 @@ export class TTSSpeechBuffer {
   }
 
   private async ensure(
-    index: number, targetSeconds: number, settings: TTSSettings,
-    lookahead?: 'current-section' | 'any-section',
+    index: number, targetSeconds: number, settings: TTSSettings, allowPartial = false,
   ): Promise<boolean> {
     while (!this.disposed && !this.done && this.baseIndex + this.sentences.length <= index) {
       if (this.pending) {
         this.appendNext(targetSeconds, settings);
         continue;
       }
-      let next: IteratorResult<TTSSentence>;
-      if (lookahead === 'current-section' && this.iterator.nextInSection) {
-        next = this.iterator.nextInSection();
-        if (next.done) break;
+      let next: IteratorResult<TTSSentence> | undefined;
+      if (allowPartial && this.iterator.nextAvailable) {
+        next = this.iterator.nextAvailable();
+        if (!next) break;
       } else {
         try {
           next = await this.iterator.next();
         } catch (error) {
-          // Play the text already collected. The next chunk can retry the failed read.
-          if (lookahead) return false;
+          // A generic asynchronous source can fail while extending a playable chunk.
+          if (allowPartial) return false;
           throw error;
         }
         if (this.disposed) return false;
-        if (next.done) { this.done = true; break; }
       }
+      if (next.done) { this.done = true; break; }
       if (isSkippableTTSText(next.value.text)) continue;
       this.beginSentence(next.value, targetSeconds, settings);
     }
@@ -361,10 +360,8 @@ export class TTSSpeechBuffer {
 
   async chunk(
     startIndex: number, targetSeconds: number, settings: TTSSettings,
-    options?: { stopAtSectionEnd?: boolean },
   ): Promise<TTSAudioChunk | null> {
-    const result = this.reading.then(() => this.readChunk(startIndex, targetSeconds, settings,
-      options?.stopAtSectionEnd ?? false));
+    const result = this.reading.then(() => this.readChunk(startIndex, targetSeconds, settings));
     this.reading = result.catch(() => {});
     return result;
   }
@@ -406,7 +403,7 @@ export class TTSSpeechBuffer {
   }
 
   private async readChunk(
-    startIndex: number, targetSeconds: number, settings: TTSSettings, stopAtSectionEnd: boolean,
+    startIndex: number, targetSeconds: number, settings: TTSSettings,
   ): Promise<TTSAudioChunk | null> {
     if (!Number.isFinite(targetSeconds) || targetSeconds <= 0) return null;
     if (!await this.ensure(startIndex, targetSeconds, settings)) return null;
@@ -419,9 +416,8 @@ export class TTSSpeechBuffer {
     const batch: BufferedSentence[] = [];
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
-    const lookahead = stopAtSectionEnd ? 'current-section' : 'any-section';
     for (let index = startIndex; ; index += 1) {
-      if (!await this.ensure(index, targetSeconds, settings, batch.length ? lookahead : undefined)) break;
+      if (!await this.ensure(index, targetSeconds, settings, batch.length > 0)) break;
       const entry = this.sentences[index - this.baseIndex];
       const addPause = batch.length > 0 && batch.at(-1)!.sourceIndex !== entry.sourceIndex;
       const seconds = entry.durationAtBaseRate / speechSpeed(settings.rate) +

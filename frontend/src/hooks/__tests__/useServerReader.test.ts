@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useServerReader } from '@/hooks/useServerReader';
 import { DEFAULT_READER_THEME, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { api } from '@/lib/api';
+import { TTS_CHUNK_SECONDS, TTSSpeechBuffer } from '@/lib/tts-batch';
 import { deferred } from '@/test/deferred';
 import type {
   BookManifest,
@@ -215,6 +216,50 @@ describe('useServerReader', () => {
     expect(await speech.next()).toMatchObject({ done: false, value: { sectionIndex: 1 } });
     expect(chapterRequests).toBe(2);
     expect(viewRef.current?.renderer?.getContents?.()[0]?.index).toBe(0);
+  });
+
+  it('combines cached chapters in a speech chunk without waiting for an uncached chapter', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue({ ...REFLOW_MANIFEST,
+      sections: [...REFLOW_MANIFEST.sections, {
+        index: 2, id: 'ch3', label: '第三章', weight: 100, linear: true, start_frac: 2 / 3, end_frac: 1,
+      }],
+    });
+    const thirdChapter = deferred<RenderedSection>();
+    const sectionRequests = vi.spyOn(api, 'getBookSection').mockImplementation(async (_id, index) =>
+      index === 2 ? thirdChapter.promise : REFLOW_SECTIONS[index]);
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const { result } = renderHook(() => useServerReader({
+      bookId: 'epub-1', containerRef: { current: container }, viewRef, isAuthenticated: true,
+      progressLoading: false, progress: null, theme: DEFAULT_READER_THEME,
+      getStylesheet: () => '', updateProgress: vi.fn(), bindReaderDocument: () => () => {},
+      onInternalJump: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const getSentences = viewRef.current!.getTTSSentences!;
+    const adjacent = getSentences('zr:v1:sec=1')[Symbol.asyncIterator]();
+    await adjacent.next();
+    await adjacent.return?.();
+    const buffer = new TTSSpeechBuffer(getSentences('zr:v1:sec=0'));
+    const settings = { voiceName: 'zh-CN-XiaoxiaoNeural', rate: 0 };
+    const section = { index: 2, html: '<p data-zr-block="0">第三章正文。</p>',
+      css: '', block_count: 1, char_count: 6 };
+    try {
+      const first = buffer.chunk(0, TTS_CHUNK_SECONDS, settings);
+      let ssml: string | undefined;
+      void first.then(chunk => { ssml = chunk?.ssml; });
+      await waitFor(() => expect(ssml).toContain('第二章第一句'));
+      expect(ssml).toContain('Hello Server Reader');
+      expect(sectionRequests.mock.calls.some(([, index]) => index === 2)).toBe(false);
+
+      const next = buffer.chunk((await first)!.endIndex + 1, TTS_CHUNK_SECONDS, settings);
+      await waitFor(() => expect(sectionRequests.mock.calls.some(([, index]) => index === 2)).toBe(true));
+      thirdChapter.resolve(section);
+      expect((await next)?.ssml).toContain('第三章正文。');
+      expect(viewRef.current?.renderer?.getContents?.()[0]?.index).toBe(0);
+    } finally {
+      thirdChapter.resolve(section);
+      buffer.dispose();
+    }
   });
 
   it('restores legacy epubcfi progress to the mapped spine section', async () => {

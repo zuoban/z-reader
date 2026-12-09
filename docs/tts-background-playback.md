@@ -18,9 +18,10 @@ dropping their text.
 The text queue reads detached book sections and stores text plus EPUB CFIs.
 Consumed text history is bounded; moving backward beyond that history reloads
 the previous sentence by CFI instead of retaining the entire book in memory.
-Each chunk starts audio prefetch as soon as its text is ready. A failed chapter
-read leaves the speech cursor at that chapter. Playback can finish the text it
-already has and continue after the chapter is available again.
+Each chunk starts audio prefetch as soon as its text is ready. Chunks can combine
+cached chapters and finish with the text already available when the next chapter
+requires a request. A failed chapter read leaves the speech cursor at that chapter.
+Playback can finish the available audio and resume after the chapter returns.
 Next/previous controls navigate original sentences rather than internal slices;
 skipping never waits for unrelated audio prefetch. Numeric body text and ruby
 base text are read. Semantic page markers, footnotes and their paragraphs, hidden

@@ -350,8 +350,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     chunkTransitionRef.current = operation;
     setPreparing(true);
     try {
-      const chunk = await source.chunk(0, calibratedTarget(TTS_FIRST_CHUNK_SECONDS),
-        settingsRef.current, { stopAtSectionEnd: true });
+      const chunk = await source.chunk(0, calibratedTarget(TTS_FIRST_CHUNK_SECONDS), settingsRef.current);
       if (operation !== operationRef.current || !shouldResumeOnForegroundRef.current) return;
       if (!chunk) { stopRef.current(); return; }
       if (await playChunkRef.current(chunk, operation)) void requestWakeLock();

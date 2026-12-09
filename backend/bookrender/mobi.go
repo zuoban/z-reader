@@ -546,109 +546,85 @@ func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fal
 	}
 }
 
+func (b *mobiSections) ncxItem(row indxRow, labels map[int]string) (ManifestTOCItem, bool) {
+	label := strings.TrimSpace(html.UnescapeString(labels[firstInt(row.tags[3])]))
+	if label == "" {
+		return ManifestTOCItem{}, false
+	}
+	var section int
+	var anchor string
+	if b.isKF8 {
+		pos := row.tags[6]
+		if len(pos) < 2 {
+			return ManifestTOCItem{}, false
+		}
+		section, anchor = b.resolveKF8Pos(pos[0], pos[1])
+		if section < 0 {
+			return ManifestTOCItem{}, false
+		}
+	} else {
+		offset := firstInt(row.tags[1])
+		section = b.sectionForFilepos(offset)
+		anchor = "filepos" + strconv.Itoa(offset)
+	}
+	return ManifestTOCItem{
+		Label: label, Section: section, Anchor: anchor, Href: formatSectionTarget(section, anchor),
+	}, true
+}
+
+func (b *mobiSections) indexedTOC(index *indxData) []ManifestTOCItem {
+	// Slot 0 is the root; row i lives at i+1. Prepend in reverse so siblings keep file order.
+	type links struct{ firstChild, nextSibling int }
+	tree := make([]links, len(index.entries)+1)
+	for id := len(index.entries); id > 0; id-- {
+		parent := 0
+		if p := index.entries[id-1].tags[21]; len(p) > 0 && p[0] >= 0 && p[0] != id-1 {
+			if p[0] >= len(index.entries) {
+				continue
+			}
+			parent = p[0] + 1
+		}
+		tree[id].nextSibling = tree[parent].firstChild
+		tree[parent].firstChild = id
+	}
+
+	// Each row has only one parent. Self-parents are roots; other cycles cannot be
+	// reached from a root. Unlabelled or unresolvable nodes promote their children.
+	var appendChildren func([]ManifestTOCItem, int, int) []ManifestTOCItem
+	appendChildren = func(out []ManifestTOCItem, parent, depth int) []ManifestTOCItem {
+		if depth > mobiMaxTOCDepth {
+			return out
+		}
+		for id := tree[parent].firstChild; id != 0; id = tree[id].nextSibling {
+			item, ok := b.ncxItem(index.entries[id-1], index.cncx)
+			if !ok {
+				out = appendChildren(out, id, depth+1)
+				continue
+			}
+			item.Subitems = appendChildren(nil, id, depth+1)
+			out = append(out, item)
+		}
+		return out
+	}
+	if toc := appendChildren(nil, 0, 0); len(toc) != 0 {
+		return toc
+	}
+	// If there is no usable rooted tree, preserve the original flat directory.
+	var flat []ManifestTOCItem
+	for _, row := range index.entries {
+		if item, ok := b.ncxItem(row, index.cncx); ok {
+			flat = append(flat, item)
+		}
+	}
+	return flat
+}
+
 func (b *mobiBook) extractTOC() []ManifestTOCItem {
 	// 1. Try INDX/NCX table.
 	if b.headers.indx != mobiNoIndex {
-		if idxData, err := b.parseINDX(int(b.headers.indx)); err == nil && len(idxData.entries) > 0 {
-			type rawNCX struct {
-				index        int
-				offset       int
-				label        string
-				headingLevel int
-				pos          []int
-				parent       int
-				hasParent    bool
-			}
-			items := make([]rawNCX, 0, len(idxData.entries))
-			for i, row := range idxData.entries {
-				label := strings.TrimSpace(html.UnescapeString(idxData.cncx[firstInt(row.tags[3])]))
-				parent, hasParent := -1, false
-				if vals := row.tags[21]; len(vals) > 0 {
-					parent = vals[0]
-					hasParent = true
-				}
-				items = append(items, rawNCX{
-					index:        i,
-					offset:       firstInt(row.tags[1]),
-					label:        label,
-					headingLevel: firstInt(row.tags[4]),
-					pos:          row.tags[6],
-					parent:       parent,
-					hasParent:    hasParent,
-				})
-			}
-
-			toTOC := func(r rawNCX) (ManifestTOCItem, bool) {
-				if r.label == "" {
-					return ManifestTOCItem{}, false
-				}
-				if b.isKF8 && len(r.pos) >= 2 {
-					secIdx, anchor := b.resolveKF8Pos(r.pos[0], r.pos[1])
-					if secIdx >= 0 {
-						return ManifestTOCItem{
-							Label:   r.label,
-							Href:    formatSectionTarget(secIdx, anchor),
-							Section: secIdx,
-							Anchor:  anchor,
-						}, true
-					}
-				}
-				if !b.isKF8 {
-					secIdx := b.sectionForFilepos(r.offset)
-					anchor := fmt.Sprintf("filepos%d", r.offset)
-					return ManifestTOCItem{
-						Label:   r.label,
-						Href:    formatSectionTarget(secIdx, anchor),
-						Section: secIdx,
-						Anchor:  anchor,
-					}, true
-				}
-				return ManifestTOCItem{}, false
-			}
-
-			visited := make(map[int]bool, len(items))
-			var buildTree func(parentIdx, depth int) []ManifestTOCItem
-			buildTree = func(parentIdx, depth int) []ManifestTOCItem {
-				if depth > mobiMaxTOCDepth {
-					return nil
-				}
-				var out []ManifestTOCItem
-				for _, item := range items {
-					if visited[item.index] {
-						continue
-					}
-					if parentIdx == -1 {
-						if item.hasParent && item.parent >= 0 && item.parent != item.index {
-							continue
-						}
-					} else if !item.hasParent || item.parent != parentIdx {
-						continue
-					}
-					visited[item.index] = true
-					node, ok := toTOC(item)
-					sub := buildTree(item.index, depth+1)
-					if ok {
-						node.Subitems = sub
-						out = append(out, node)
-					} else if len(sub) > 0 {
-						out = append(out, sub...)
-					}
-				}
-				return out
-			}
-
-			if tree := buildTree(-1, 0); len(tree) > 0 {
-				return tree
-			}
-			// Fallback flat list if heading levels were non-standard.
-			var flat []ManifestTOCItem
-			for _, item := range items {
-				if node, ok := toTOC(item); ok {
-					flat = append(flat, node)
-				}
-			}
-			if len(flat) > 0 {
-				return flat
+		if index, err := b.parseINDX(int(b.headers.indx)); err == nil && len(index.entries) > 0 {
+			if toc := b.indexedTOC(index); len(toc) > 0 {
+				return toc
 			}
 		}
 	}
@@ -721,15 +697,9 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 }
 
 func (b *mobiSections) sectionForFilepos(fp int) int {
-	for i, sec := range b.mobi6Sections {
-		if fp < sec.end {
-			return i
-		}
-	}
-	if len(b.mobi6Sections) == 0 {
-		return 0
-	}
-	return len(b.mobi6Sections) - 1
+	// Ends are ordered; the last section also handles positions past EOF.
+	last := max(0, len(b.mobi6Sections)-1)
+	return sort.Search(last, func(i int) bool { return fp < b.mobi6Sections[i].end })
 }
 
 func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {

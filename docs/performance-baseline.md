@@ -212,6 +212,27 @@ go test ./bookrender -run '^$' -bench '^BenchmarkReaderKindleColdThreeSections$'
 这些数字不是进程峰值内存或 HTTP 延迟。AZW3 优化前的三次计时跨度为 5.48–14.13 ms，
 不能据此推断其他书的固定加速比。
 
+#### MOBI/AZW3：大目录生成
+
+在 Apple M1、Go 1.27.4 上，每 16 个目录项组成一组（一项带 15 个子项），每项指向不同章节。
+两版都从已解码正文和内存中的 PalmDB 开始，计时包含读取 NCX 索引、构建目录树、解析跳转目标
+和生成 manifest，不包含正文解压、磁盘缓存或 HTTP。以下是相对 `e32d82c` 的五次运行中位数。
+
+```bash
+cd backend
+go test ./bookrender -run '^$' -bench '^BenchmarkReaderKindleIndexedManifest$' -benchmem -benchtime=100ms -count=5 -cpu=1
+```
+
+| 格式 / 目录项数 | 耗时（优化前 → 优化后） | 累计堆分配（优化前 → 优化后） |
+| --- | ---: | ---: |
+| MOBI6 / 128 | 0.247 → 0.150 ms | 164,576 → 150,151 B/op |
+| MOBI6 / 1,024 | 12.35 → 1.48 ms | 1,318,621 → 1,216,204 B/op |
+| AZW3 / 128 | 0.361 → 0.242 ms | 182,045 → 168,563 B/op |
+| AZW3 / 1,024 | 13.75 → 3.37 ms | 1,462,018 → 1,358,411 B/op |
+
+父子关系只索引一次，不再为每个节点扫描整个目录；临时索引不进入阅读缓存。
+MOBI6 通过二分查找把字节偏移定位到章节。KF8 仍按原规则解析片段和锚点。
+
 ## 2026-10-20 TTS 实际服务样本
 
 v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号和独立后端上，

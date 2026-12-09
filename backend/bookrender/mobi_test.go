@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,7 +54,7 @@ type testINDXRow struct {
 	varlens   []int
 }
 
-func buildTestKF8INDX(tagDefs [][4]byte, numCtrl int, entries []testINDXRow, cncxStrings []string) [][]byte {
+func buildTestINDX(tagDefs [][4]byte, numCtrl int, entries []testINDXRow, cncxStrings []string) [][]byte {
 	// Header record (INDX + TAGX)
 	hdr := make([]byte, 192)
 	copy(hdr[0:4], "INDX")
@@ -144,13 +146,13 @@ func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
 	}
 
 	// SKEL INDX: tag 1 (numFrag, 1 value, mask 0x01), tag 6 (offset+len, 2 values, mask 0x02)
-	skelRecs := buildTestKF8INDX(
+	skelRecs := buildTestINDX(
 		[][4]byte{{1, 1, 0x01, 0}, {6, 2, 0x02, 0}, {0, 0, 0, 1}},
 		1, skels, nil,
 	)
 
 	// FRAG INDX: tag 2 (cncx selector, mask 0x01), tag 4 (index/fid, mask 0x02), tag 6 (offset+len, 2 values, mask 0x04)
-	fragRecs := buildTestKF8INDX(
+	fragRecs := buildTestINDX(
 		[][4]byte{{2, 1, 0x01, 0}, {4, 1, 0x02, 0}, {6, 2, 0x04, 0}, {0, 0, 0, 1}},
 		1, frags, []string{""},
 	)
@@ -420,65 +422,137 @@ func TestParseINDXClampsOversizedRecordCounts(t *testing.T) {
 	}
 }
 
-func TestMOBIExtractTOCHandlesCyclicParentReferences(t *testing.T) {
-	// Build a minimal INDX NCX with two rows referencing each other (0 -> 1 -> 0).
-	tagx := make([]byte, 12+4*4)
-	copy(tagx[0:4], "TAGX")
-	binary.BigEndian.PutUint32(tagx[4:8], uint32(len(tagx)))
-	binary.BigEndian.PutUint32(tagx[8:12], 1)
-	// Tag 1 (offset), tag 3 (label cncx), tag 4 (headingLevel), tag 21 (parent)
-	tagx[12], tagx[13], tagx[14], tagx[15] = 1, 1, 0x01, 0
-	tagx[16], tagx[17], tagx[18], tagx[19] = 3, 1, 0x02, 0
-	tagx[20], tagx[21], tagx[22], tagx[23] = 4, 1, 0x04, 0
-	tagx[24], tagx[25], tagx[26], tagx[27] = 21, 1, 0x08, 0
+type testNCXEntry struct {
+	label  string
+	parent int // -1 omits the parent tag.
+}
 
-	headerRec := make([]byte, 64+len(tagx))
-	copy(headerRec[0:4], "INDX")
-	binary.BigEndian.PutUint32(headerRec[4:8], 64)
-	binary.BigEndian.PutUint32(headerRec[24:28], 1) // 1 index record
-	binary.BigEndian.PutUint32(headerRec[28:32], 65001)
-	binary.BigEndian.PutUint32(headerRec[52:56], 1) // 1 CNCX record
-	copy(headerRec[64:], tagx)
+const testNCXChapter = "<mbp:pagebreak/><p>chapter</p>"
 
-	var entryBuf bytes.Buffer
-	writeRow := func(name string, offset, labelIdx, level, parent int) int {
-		pos := entryBuf.Len()
-		entryBuf.WriteByte(byte(len(name)))
-		entryBuf.WriteString(name)
-		entryBuf.WriteByte(0x0F) // all 4 tags present
-		for _, v := range []int{offset, labelIdx, level, parent} {
-			entryBuf.WriteByte(byte(v) | 0x80)
+func testIndexedKindle(t testing.TB, format string, entries []testNCXEntry) *mobiBook {
+	t.Helper()
+	var records [][]byte
+	positionTag := [4]byte{1, 1, 2, 0} // MOBI6: byte offset in text.
+	if format == "azw3" {
+		positionTag = [4]byte{6, 2, 2, 0} // KF8: fragment ID and offset within it.
+		chapters := make([]string, len(entries))
+		for i := range entries {
+			chapters[i] = `<p id="a` + formatDec10(i) + `">chapter</p>`
 		}
-		return pos
+		records = testKF8Chapters(chapters, nil)
+	} else {
+		header := testMOBI6Header(len(entries))
+		binary.BigEndian.PutUint32(header[4:8], uint32(len(entries)*len(testNCXChapter)))
+		binary.BigEndian.PutUint32(header[108:112], mobiNoIndex)
+		records = [][]byte{header}
+		chapter := []byte(testNCXChapter)
+		for range entries {
+			records = append(records, chapter)
+		}
 	}
-	baseOff := 32
-	e0 := baseOff + writeRow("n0", 0, 0, 0, 1)
-	e1 := baseOff + writeRow("n1", 10, 0, 0, 0)
 
-	idxtOff := baseOff + entryBuf.Len()
-	irec := make([]byte, idxtOff+4+4)
-	copy(irec[0:4], "INDX")
-	binary.BigEndian.PutUint32(irec[20:24], uint32(idxtOff))
-	binary.BigEndian.PutUint32(irec[24:28], 2)
-	copy(irec[baseOff:], entryBuf.Bytes())
-	copy(irec[idxtOff:idxtOff+4], "IDXT")
-	binary.BigEndian.PutUint16(irec[idxtOff+4:idxtOff+6], uint16(e0))
-	binary.BigEndian.PutUint16(irec[idxtOff+6:idxtOff+8], uint16(e1))
-
-	cncx := append([]byte{byte(len("Loop") | 0x80)}, []byte("Loop")...)
-	pdbBytes := assembleTestPDB("CycleNCX", [][]byte{headerRec, irec, cncx})
-	pdb, err := openPDB(bytes.NewReader(pdbBytes), int64(len(pdbBytes)))
+	rows := make([]testINDXRow, len(entries))
+	labels := make([]string, len(entries))
+	labelOffset := 0
+	for i, entry := range entries {
+		control := byte(3)
+		values := []int{labelOffset, i * len(testNCXChapter)}
+		if format == "azw3" {
+			values = []int{labelOffset, i, 0}
+		}
+		if entry.parent >= 0 {
+			control |= 4
+			values = append(values, entry.parent)
+		}
+		rows[i] = testINDXRow{formatDec10(i), []byte{control}, values}
+		labels[i] = entry.label
+		labelOffset += len(encodeTestVarLen(len(entry.label))) + len(entry.label)
+	}
+	binary.BigEndian.PutUint32(records[0][244:248], uint32(len(records)))
+	ncx := buildTestINDX([][4]byte{{3, 1, 1, 0}, positionTag, {21, 1, 4, 0}, {0, 0, 0, 1}}, 1, rows, labels)
+	data := assembleTestPDB("Contents", append(records, ncx...))
+	book, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		t.Fatalf("openPDB: %v", err)
+		t.Fatal(err)
 	}
-	book := &mobiBook{
-		pdb:          pdb,
-		headers:      &mobiHeaders{indx: 0, guide: mobiNoIndex},
-		mobiSections: &mobiSections{mobi6Sections: []mobi6Section{{start: 0, end: 100}}},
+	if _, err := book.decodeSections(); err != nil {
+		t.Fatal(err)
 	}
-	// Must terminate without stack overflow!
-	toc := book.extractTOC()
-	if len(toc) == 0 {
-		t.Fatalf("expected non-empty fallback or acyclic TOC, got empty")
+	return book
+}
+
+func TestKindleIndexedManifestNavigation(t *testing.T) {
+	entries := []testNCXEntry{
+		{"Before", 3}, {" ", 3}, {"A &amp; B", 1}, {" Root ", 3}, {"Other", -1},
+		{"Orphan", 99}, {"Cycle A", 7}, {"Cycle B", 6}, {"After", 3},
+	}
+	for _, format := range []string{"mobi", "azw3"} {
+		t.Run(format, func(t *testing.T) {
+			book := testIndexedKindle(t, format, entries)
+			manifest := book.buildManifest("nav", "", format, "", "")
+			node := func(label string, section int, children ...ManifestTOCItem) ManifestTOCItem {
+				anchor := "filepos" + strconv.Itoa(section*len(testNCXChapter))
+				if format == "azw3" {
+					anchor = "a" + formatDec10(section)
+				}
+				return ManifestTOCItem{
+					Label: label, Section: section, Anchor: anchor, Subitems: children,
+					Href: "zr:v1:sec=" + strconv.Itoa(section) + "#" + anchor,
+				}
+			}
+			want := []ManifestTOCItem{
+				node("Root", 3, node("Before", 0), node("A & B", 2), node("After", 8)),
+				node("Other", 4),
+			}
+			if !reflect.DeepEqual(manifest.TOC, want) {
+				t.Fatalf("TOC: got %+v, want %+v", manifest.TOC, want)
+			}
+			if got := manifest.Sections[2].Label; got != "A & B" {
+				t.Fatalf("promoted chapter label = %q", got)
+			}
+		})
+	}
+}
+
+func TestMOBIExtractTOCHandlesCyclicParentReferences(t *testing.T) {
+	entries := []testNCXEntry{{"First", 1}, {"Second", 0}, {"Orphan", 20}}
+	toc := testIndexedKindle(t, "mobi", entries).extractTOC()
+	if len(toc) != len(entries) {
+		t.Fatalf("flat fallback lost entries: %+v", toc)
+	}
+	for i, entry := range entries {
+		if toc[i].Label != entry.label || toc[i].Section != i || len(toc[i].Subitems) != 0 {
+			t.Fatalf("unexpected fallback entry %d: %+v", i, toc[i])
+		}
+	}
+}
+
+func TestMOBIIndexedTOCDepthLimit(t *testing.T) {
+	entries := make([]testNCXEntry, mobiMaxTOCDepth+3)
+	for i := range entries {
+		entries[i] = testNCXEntry{"Level", i - 1}
+	}
+	nodes := testIndexedKindle(t, "mobi", entries).extractTOC()
+	for depth := 0; depth <= mobiMaxTOCDepth; depth++ {
+		if len(nodes) != 1 || nodes[0].Section != depth {
+			t.Fatalf("depth %d: %+v", depth, nodes)
+		}
+		nodes = nodes[0].Subitems
+	}
+	if len(nodes) != 0 {
+		t.Fatalf("depth limit exceeded: %+v", nodes)
+	}
+}
+
+func TestMOBISectionForFileposBoundaries(t *testing.T) {
+	b := &mobiSections{mobi6Sections: []mobi6Section{{0, 3}, {3, 5}, {5, 9}}}
+	cases := []struct{ pos, section int }{{-1, 0}, {2, 0}, {3, 1}, {4, 1}, {5, 2}, {9, 2}, {50, 2}}
+	for _, tc := range cases {
+		if got := b.sectionForFilepos(tc.pos); got != tc.section {
+			t.Errorf("filepos %d: got section %d, want %d", tc.pos, got, tc.section)
+		}
+	}
+	if got := (&mobiSections{}).sectionForFilepos(0); got != 0 {
+		t.Errorf("empty sections: got %d, want 0", got)
 	}
 }

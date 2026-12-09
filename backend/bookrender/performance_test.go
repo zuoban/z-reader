@@ -59,6 +59,36 @@ func BenchmarkReaderRenderChapter(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderKindleIndexedManifest(b *testing.B) {
+	const groupSize = 16
+	for _, format := range []string{"mobi", "azw3"} {
+		for _, size := range []int{128, 1024} {
+			b.Run(fmt.Sprintf("%s/%d", format, size), func(b *testing.B) {
+				entries := make([]testNCXEntry, size)
+				for i := range entries {
+					parent := -1
+					if i%groupSize != 0 {
+						parent = i - i%groupSize
+					}
+					entries[i] = testNCXEntry{fmt.Sprintf("Chapter %d", i), parent}
+				}
+				book := testIndexedKindle(b, format, entries)
+				b.ReportAllocs()
+				for b.Loop() {
+					m := book.buildManifest("indexed", "", format, "", "")
+					if len(m.TOC) != size/groupSize {
+						b.Fatalf("expected %d top-level entries, got %d", size/groupSize, len(m.TOC))
+					}
+					last := m.TOC[len(m.TOC)-1].Subitems
+					if len(last) != groupSize-1 || last[len(last)-1].Section != size-1 {
+						b.Fatal("last chapter missing or incorrectly located")
+					}
+				}
+			})
+		}
+	}
+}
+
 // Each iteration starts with no rendered artifacts or decoded book in memory.
 func BenchmarkReaderKindleColdThreeSections(b *testing.B) {
 	const sectionCount = 128

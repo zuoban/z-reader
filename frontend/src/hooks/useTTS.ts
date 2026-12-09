@@ -56,7 +56,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   const durationRatioRef = useRef(new Map<string, number>());
   const measuredChunkRef = useRef<TTSAudioChunk | null>(null);
   const lastHighlightCFIRef = useRef<string | null>(null);
-  const advancingRef = useRef<number | null>(null);
+  const chunkTransitionRef = useRef<number | null>(null);
   const resumingRef = useRef<number | null>(null);
   const shouldResumeOnForegroundRef = useRef(false);
   const startRef = useRef<() => Promise<void>>(async () => {});
@@ -145,7 +145,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     setPreparing(false);
     ++generationRef.current;
     ++operationRef.current;
-    advancingRef.current = null;
+    chunkTransitionRef.current = null;
     resumingRef.current = null;
     sourceRef.current?.dispose();
     sourceRef.current = null;
@@ -183,7 +183,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     setPreparing(false);
     shouldResumeOnForegroundRef.current = false;
     ++operationRef.current;
-    advancingRef.current = null;
+    chunkTransitionRef.current = null;
     resumingRef.current = null;
     backendTTS.pause();
     dismissResumePrompt();
@@ -293,10 +293,10 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   useEffect(() => { playChunkRef.current = playChunk; }, [playChunk]);
 
   const advance = useCallback(async () => {
-    if (advancingRef.current !== null || decodeRecoveryRef.current?.pending ||
+    if (chunkTransitionRef.current !== null || decodeRecoveryRef.current?.pending ||
         !shouldResumeOnForegroundRef.current || sleepExpired()) return;
     const operation = operationRef.current;
-    advancingRef.current = operation;
+    chunkTransitionRef.current = operation;
     try {
       // Wait only for an already running buffer fill, never for reader layout.
       if (!pendingRef.current.length) await fillingRef.current?.promise;
@@ -314,7 +314,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       backendTTS.pause();
       setResumePrompt({});
     } finally {
-      if (advancingRef.current === operation) advancingRef.current = null;
+      if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
     }
   }, [calibratedTarget, logTTS, sleepExpired]);
   useEffect(() => { advanceRef.current = advance; }, [advance]);
@@ -337,24 +337,27 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       view.lastLocation?.cfi,
     ));
     sourceRef.current = source;
+    chunkTransitionRef.current = operation;
     setPreparing(true);
     try {
       const chunk = await source.chunk(0, calibratedTarget(TTS_FIRST_CHUNK_SECONDS), settingsRef.current);
       if (operation !== operationRef.current || !shouldResumeOnForegroundRef.current) return;
       if (!chunk) { stopRef.current(); return; }
-      if (await playChunkRef.current(chunk, operation)) await requestWakeLock();
+      if (await playChunkRef.current(chunk, operation)) void requestWakeLock();
     } catch (error) {
       if (operation !== operationRef.current) return;
       logTTS('start-error', { message: error instanceof Error ? error.message : 'unknown' });
       backendTTS.pause();
       setResumePrompt({});
     } finally {
+      if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
       if (operation === operationRef.current) setPreparing(false);
     }
   }, [calibratedTarget, loadTTSSession, logTTS, requestWakeLock, resetBuffer, viewRef]);
 
   const resume = useCallback(async () => {
-    if (resumingRef.current !== null) return;
+    // Chapter reads can still be pending before a synthesis controller exists.
+    if (chunkTransitionRef.current !== null || resumingRef.current !== null) return;
     if (sleepExpired()) return;
     shouldResumeOnForegroundRef.current = true;
     if (stateRef.current === 'playing' && !backendTTS.needsResume() && !backendTTS.hasEnded()) return;
@@ -404,7 +407,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     retryControllerRef.current?.abort();
     retryControllerRef.current = null;
     fillingRef.current = null;
-    advancingRef.current = null;
+    chunkTransitionRef.current = operation;
     resumingRef.current = null;
     const source = sourceRef.current;
     shouldResumeOnForegroundRef.current = true;
@@ -440,6 +443,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       else stopRef.current();
     } catch {
       if (operation === operationRef.current) setResumePrompt({});
+    } finally {
+      if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
     }
   }, [begin, calibratedTarget, flushTTSSession, viewRef]);
   const next = useCallback(() => jump(1), [jump]);

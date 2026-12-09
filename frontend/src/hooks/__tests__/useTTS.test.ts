@@ -2,6 +2,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTTS } from '@/hooks/useTTS';
 import { backendTTS } from '@/lib/tts';
+import { deferred } from '@/test/deferred';
 import { audioResponse, flushMediaEvents, installTestAudio, TestAudio } from '@/test/tts-audio';
 import type { ReaderViewHandle, TTSSentence } from '@/lib/types';
 
@@ -198,6 +199,62 @@ describe('continuous TTS session', () => {
     expect(result.current.state).toBe('playing');
     expect(TestAudio.instances.at(-1)?.paused).toBe(false);
   });
+
+  it.each(['ended', 'nexttrack', 'stop'] as const)(
+    'keeps chapter preparation consistent during %s', async (action) => {
+      const chapterRequested = deferred<void>();
+      const chapter = deferred<void>();
+      const view = createView();
+      view.getTTSSentences = vi.fn(async function* () {
+        for (const [index, word] of ['春', '夏', '秋'].entries()) {
+          if (index === 2) {
+            chapterRequested.resolve();
+            await chapter.promise;
+          }
+          const text = word.repeat(24);
+          yield { text, ssml: `<speak>${text}</speak>`, cfi: `cfi-${index}`,
+            sectionIndex: index === 2 ? 1 : 0, words: [] };
+        }
+      });
+      const viewRef = { current: view };
+      const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
+      try {
+        await act(() => result.current.start());
+        await chapterRequested.promise;
+        const audio = TestAudio.instances.at(-1)!;
+        const plays = audio.playCalls;
+
+        await act(async () => {
+          if (action === 'nexttrack') actions.get('nexttrack')?.({ action: 'nexttrack' });
+          else audio.finish();
+          await flushMediaEvents();
+          if (action === 'stop') {
+            result.current.stop();
+            return;
+          }
+          window.dispatchEvent(new Event('focus'));
+          document.dispatchEvent(new Event('visibilitychange'));
+          actions.get('play')?.({ action: 'play' });
+          actions.get('play')?.({ action: 'play' });
+          await flushMediaEvents();
+        });
+        expect(audio.playCalls).toBe(plays);
+
+        await act(async () => { chapter.resolve(); await flushMediaEvents(); });
+        if (action === 'stop') {
+          expect(result.current.state).toBe('stopped');
+          expect(audio.playCalls).toBe(plays);
+          expect(audio.paused).toBe(true);
+        } else {
+          await waitFor(() => expect(result.current.currentMark?.cfi).toBe('cfi-1'));
+          expect(result.current.state).toBe('playing');
+          expect(audio.playCalls).toBe(plays + 1);
+        }
+      } finally {
+        chapter.resolve();
+      }
+    },
+  );
 
   it('preserves the session on a permission interruption without skipping to another sentence', async () => {
     const view = createView();

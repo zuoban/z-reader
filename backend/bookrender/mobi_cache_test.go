@@ -99,6 +99,7 @@ func TestMOBISectionMemoDoesNotRetainDetachedDecodes(t *testing.T) {
 	book := &models.Book{ID: "sample", Format: "mobi"}
 	for _, reason := range []string{
 		"purge during decode", "backing arrays exceed budget", "sparse KF8 index exceeds budget",
+		"nested MOBI directory exceeds budget",
 	} {
 		t.Run(reason, func(t *testing.T) {
 			var memo mobiSectionMemo
@@ -114,6 +115,10 @@ func TestMOBISectionMemoDoesNotRetainDetachedDecodes(t *testing.T) {
 					raw := make([]byte, len(stale.rawText), maxMemoizedMOBIBytes-int(other))
 					copy(raw, stale.rawText)
 					stale.rawText = raw
+				case "nested MOBI directory exceeds budget":
+					stale.mobi6TOC = []ManifestTOCItem{{Subitems: []ManifestTOCItem{
+						{Label: strings.Repeat("x", maxMemoizedMOBIBytes)},
+					}}}
 				default:
 					// Text length fits, but its backing array plus the index does not.
 					stale.rawText = make([]byte, maxMemoizedMOBIBytes/2+1, maxMemoizedMOBIBytes)

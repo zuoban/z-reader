@@ -73,7 +73,10 @@ func BenchmarkReaderMOBI6SectionAnchors(b *testing.B) {
 					fmt.Fprintf(&raw, `Note <a filepos="%010d">Back</a></p>`, last)
 				}
 			}
-			book := mobiSections{encoding: 65001, rawText: []byte(raw.String())}
+			book := mobiBook{
+				headers:      &mobiHeaders{indx: mobiNoIndex},
+				mobiSections: &mobiSections{encoding: 65001, rawText: []byte(raw.String())},
+			}
 			book.initMOBI6()
 			want := `id="filepos` + strconv.Itoa(last) + `"`
 			b.ReportAllocs()
@@ -100,16 +103,32 @@ func BenchmarkReaderKindleIndexedManifest(b *testing.B) {
 					entries[i] = testNCXEntry{fmt.Sprintf("Chapter %d", i), parent}
 				}
 				book := testIndexedKindle(b, format, entries)
-				b.ReportAllocs()
-				for b.Loop() {
-					m := book.buildManifest("indexed", "", format, "", "")
-					if len(m.TOC) != size/groupSize {
-						b.Fatalf("expected %d top-level entries, got %d", size/groupSize, len(m.TOC))
-					}
-					last := m.TOC[len(m.TOC)-1].Subitems
-					if len(last) != groupSize-1 || last[len(last)-1].Section != size-1 {
-						b.Fatal("last chapter missing or incorrectly located")
-					}
+				for _, stage := range []string{"Decoded", "Cold", "ColdSectionOnly"} {
+					b.Run(stage, func(b *testing.B) {
+						b.ReportAllocs()
+						for b.Loop() {
+							if stage != "Decoded" {
+								if _, err := book.decodeSections(); err != nil {
+									b.Fatal(err)
+								}
+							}
+							if stage == "ColdSectionOnly" {
+								part, err := book.renderSection("indexed", "v1", 0)
+								if err != nil || len(part.Blocks) != 1 || part.Blocks[0].Text != "chapter" {
+									b.Fatalf("first chapter: %v", err)
+								}
+								continue
+							}
+							m := book.buildManifest("indexed", "", format, "", "")
+							if len(m.TOC) != size/groupSize {
+								b.Fatalf("expected %d top-level entries, got %d", size/groupSize, len(m.TOC))
+							}
+							last := m.TOC[len(m.TOC)-1].Subitems
+							if len(last) != groupSize-1 || last[len(last)-1].Section != size-1 {
+								b.Fatal("last chapter missing or incorrectly located")
+							}
+						}
+					})
 				}
 			})
 		}

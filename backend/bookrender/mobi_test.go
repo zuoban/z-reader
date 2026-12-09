@@ -706,13 +706,15 @@ func TestKindleIndexedManifestNavigation(t *testing.T) {
 			book := testIndexedKindle(t, format, entries)
 			manifest := book.buildManifest("nav", "", format, "", "")
 			node := func(label string, section int, children ...ManifestTOCItem) ManifestTOCItem {
-				anchor := "filepos" + strconv.Itoa(section*len(testNCXChapter))
+				anchor := ""
+				href := "zr:v1:sec=" + strconv.Itoa(section)
 				if format == "azw3" {
 					anchor = "a" + formatDec10(section)
+					href += "#" + anchor
 				}
 				return ManifestTOCItem{
 					Label: label, Section: section, Anchor: anchor, Subitems: children,
-					Href: "zr:v1:sec=" + strconv.Itoa(section) + "#" + anchor,
+					Href: href,
 				}
 			}
 			want := []ManifestTOCItem{

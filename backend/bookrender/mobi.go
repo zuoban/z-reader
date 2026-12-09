@@ -228,8 +228,10 @@ type mobiSections struct {
 	rawText  []byte
 
 	// MOBI6 fields
-	mobi6Sections []mobi6Section
-	mobi6Filepos  []int
+	mobi6Sections   []mobi6Section
+	mobi6Filepos    []int
+	mobi6NCXTargets []int
+	mobi6TOC        []ManifestTOCItem
 
 	// KF8 fields
 	kf8FDST  [][2]int
@@ -379,41 +381,43 @@ func (b *mobiBook) loadAllTextRecords() error {
 	return nil
 }
 
-func (b *mobiSections) initMOBI6() {
+func (b *mobiBook) initMOBI6() {
 	matches := mobiPagebreakRe.FindAllIndex(b.rawText, -1)
-	starts := make([]int, 0, len(matches)+1)
-	starts = append(starts, 0)
+	b.mobi6Sections = make([]mobi6Section, 0, len(matches)+1)
+	start := 0
 	for _, m := range matches {
-		if m[0] > starts[len(starts)-1] {
-			starts = append(starts, m[0])
+		if m[0] > start {
+			b.mobi6Sections = append(b.mobi6Sections, mobi6Section{start, m[0]})
+			start = m[0]
 		}
 	}
-	b.mobi6Sections = make([]mobi6Section, 0, len(starts))
-	for i, s := range starts {
-		e := len(b.rawText)
-		if i+1 < len(starts) {
-			e = starts[i+1]
-		}
-		b.mobi6Sections = append(b.mobi6Sections, mobi6Section{start: s, end: e})
-	}
-	if len(b.mobi6Sections) == 0 {
-		b.mobi6Sections = []mobi6Section{{start: 0, end: len(b.rawText)}}
-	}
+	b.mobi6Sections = append(b.mobi6Sections, mobi6Section{start, len(b.rawText)})
 
-	seen := make(map[int]struct{})
+	// True for inline references; false for additional destinations from the NCX.
+	positions := make(map[int]bool)
 	for _, m := range mobiFileposAttrRe.FindAllSubmatch(b.rawText, -1) {
 		if len(m) < 2 {
 			continue
 		}
 		if fp, err := strconv.Atoi(string(m[1])); err == nil && fp >= 0 && fp < len(b.rawText) {
-			seen[fp] = struct{}{}
+			positions[fp] = true
 		}
 	}
-	b.mobi6Filepos = make([]int, 0, len(seen))
-	for fp := range seen {
-		b.mobi6Filepos = append(b.mobi6Filepos, fp)
+	inlineCount := len(positions)
+	if index := b.readNavigationIndex(); index != nil {
+		b.mobi6TOC = b.indexedTOC(index, positions)
+	}
+	b.mobi6Filepos = make([]int, 0, inlineCount)
+	b.mobi6NCXTargets = make([]int, 0, len(positions)-inlineCount)
+	for fp, inline := range positions {
+		if inline {
+			b.mobi6Filepos = append(b.mobi6Filepos, fp)
+		} else {
+			b.mobi6NCXTargets = append(b.mobi6NCXTargets, fp)
+		}
 	}
 	sort.Ints(b.mobi6Filepos)
+	sort.Ints(b.mobi6NCXTargets)
 }
 
 func (b *mobiBook) initKF8() error {
@@ -571,8 +575,14 @@ func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fal
 	}
 }
 
-func (b *mobiSections) ncxItem(row indxRow, labels map[int]string) (ManifestTOCItem, bool) {
-	label := strings.TrimSpace(html.UnescapeString(labels[firstInt(row.tags[3])]))
+func (b *mobiSections) ncxItem(
+	row indxRow, labels map[int]string, positions map[int]bool,
+) (ManifestTOCItem, bool) {
+	labelPos := row.tags[3]
+	if len(labelPos) == 0 {
+		return ManifestTOCItem{}, false
+	}
+	label := labels[labelPos[0]]
 	if label == "" {
 		return ManifestTOCItem{}, false
 	}
@@ -588,16 +598,25 @@ func (b *mobiSections) ncxItem(row indxRow, labels map[int]string) (ManifestTOCI
 			return ManifestTOCItem{}, false
 		}
 	} else {
-		offset := firstInt(row.tags[1])
-		section = b.sectionForFilepos(offset)
-		anchor = mobiFileposID(offset)
+		pos := row.tags[1]
+		if len(pos) == 0 || pos[0] < 0 || pos[0] >= len(b.rawText) {
+			return ManifestTOCItem{}, false
+		}
+		fp := pos[0]
+		section = b.sectionForFilepos(fp)
+		if positions[fp] {
+			anchor = mobiFileposID(fp)
+		} else if fp != b.mobi6Sections[section].start {
+			positions[fp] = false
+			anchor = mobiFileposID(fp)
+		}
 	}
 	return ManifestTOCItem{
 		Label: label, Section: section, Anchor: anchor, Href: formatSectionTarget(section, anchor),
 	}, true
 }
 
-func (b *mobiSections) indexedTOC(index *indxData) []ManifestTOCItem {
+func (b *mobiSections) indexedTOC(index *indxData, positions map[int]bool) []ManifestTOCItem {
 	// Slot 0 is the root; row i lives at i+1. Prepend in reverse so siblings keep file order.
 	type links struct{ firstChild, nextSibling int }
 	tree := make([]links, len(index.entries)+1)
@@ -621,7 +640,7 @@ func (b *mobiSections) indexedTOC(index *indxData) []ManifestTOCItem {
 			return out
 		}
 		for id := tree[parent].firstChild; id != 0; id = tree[id].nextSibling {
-			item, ok := b.ncxItem(index.entries[id-1], index.cncx)
+			item, ok := b.ncxItem(index.entries[id-1], index.cncx, positions)
 			if !ok {
 				out = appendChildren(out, id, depth+1)
 				continue
@@ -637,18 +656,47 @@ func (b *mobiSections) indexedTOC(index *indxData) []ManifestTOCItem {
 	// If there is no usable rooted tree, preserve the original flat directory.
 	var flat []ManifestTOCItem
 	for _, row := range index.entries {
-		if item, ok := b.ncxItem(row, index.cncx); ok {
+		if item, ok := b.ncxItem(row, index.cncx, positions); ok {
 			flat = append(flat, item)
 		}
 	}
 	return flat
 }
 
-func (b *mobiBook) extractTOC() []ManifestTOCItem {
-	// 1. Try INDX/NCX table.
+func (b *mobiBook) readNavigationIndex() *indxData {
 	if b.headers.indx != mobiNoIndex {
-		if index, err := b.parseINDX(int(b.headers.indx)); err == nil && len(index.entries) > 0 {
-			if toc := b.indexedTOC(index); len(toc) > 0 {
+		if index, err := b.parseINDX(int(b.headers.indx)); err == nil && len(index.entries) != 0 {
+			for key, raw := range index.cncx {
+				label := strings.TrimSpace(html.UnescapeString(raw))
+				if !b.isKF8 {
+					// Keep only visible bytes in the decoded edition. Rows sharing a
+					// CNCX label also share the same bounded string allocation.
+					label = strings.Clone(label)
+				}
+				index.cncx[key] = label
+			}
+			return index
+		}
+	}
+	return nil
+}
+
+func cloneMOBITOC(items []ManifestTOCItem) []ManifestTOCItem {
+	out := slices.Clone(items)
+	for i := range out {
+		out[i].Subitems = cloneMOBITOC(out[i].Subitems)
+	}
+	return out
+}
+
+func (b *mobiBook) extractTOC() []ManifestTOCItem {
+	if len(b.mobi6TOC) > 0 {
+		// Manifests can be mutated by their callers; the decoded edition cannot.
+		return cloneMOBITOC(b.mobi6TOC)
+	}
+	if b.isKF8 {
+		if index := b.readNavigationIndex(); index != nil {
+			if toc := b.indexedTOC(index, nil); len(toc) > 0 {
 				return toc
 			}
 		}
@@ -735,21 +783,33 @@ func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 	sec := b.mobi6Sections[sectionIndex]
 	raw := b.rawText[sec.start:sec.end]
 
-	// initMOBI6 sorted the unique targets; borrow just this section's [start, end) range.
-	first := sort.SearchInts(b.mobi6Filepos, sec.start)
-	local := b.mobi6Filepos[first:]
-	local = local[:sort.SearchInts(local, sec.end)]
-	if len(local) > 0 {
+	inSection := func(positions []int) []int {
+		tail := positions[sort.SearchInts(positions, sec.start):]
+		return tail[:sort.SearchInts(tail, sec.end)]
+	}
+	inline := inSection(b.mobi6Filepos)
+	indexed := inSection(b.mobi6NCXTargets)
+	if count := len(inline) + len(indexed); count > 0 {
 		var rebuilt bytes.Buffer
-		rebuilt.Grow(len(raw) + len(local)*len(`<a id="filepos0"></a>`))
+		rebuilt.Grow(len(raw) + count*len(`<a id="filepos0"></a>`))
 		prev := 0
-		for _, fp := range local {
-			off := fp - sec.start
-			rebuilt.Write(raw[prev:off])
-			rebuilt.WriteString(`<a id="` + mobiFileposID(fp) + `"></a>`)
-			prev = off
+		writeTo := func(end int) {
+			for len(inline) > 0 && inline[0]-sec.start <= end {
+				fp := inline[0]
+				off := fp - sec.start
+				rebuilt.Write(raw[prev:off])
+				rebuilt.WriteString(`<a id="` + mobiFileposID(fp) + `"></a>`)
+				prev = off
+				inline = inline[1:]
+			}
+			rebuilt.Write(raw[prev:end])
+			prev = end
 		}
-		rebuilt.Write(raw[prev:])
+		placeNCXAnchors(raw, sec.start, b.encoding, indexed, func(at, fp int) {
+			writeTo(at)
+			rebuilt.WriteString(`<span id="` + mobiFileposID(fp) + `"></span>`)
+		})
+		writeTo(len(raw))
 		raw = rebuilt.Bytes()
 	}
 
@@ -1302,6 +1362,13 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 		cncxOffset += 0x10000
 	}
 
+	type parsedTag struct {
+		tag        int
+		valueCount int
+		valueBytes int
+		numValues  int
+	}
+	var ptags []parsedTag // Scratch for one row; not retained by the index.
 	var entries []indxRow
 	for i := 0; i < numRecords; i++ {
 		irec, err := b.loadRelRecord(indxRecordIdx + 1 + i)
@@ -1334,13 +1401,7 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 				continue
 			}
 
-			type parsedTag struct {
-				tag        int
-				valueCount int
-				valueBytes int
-				numValues  int
-			}
-			var ptags []parsedTag
+			ptags = ptags[:0]
 			ctrlIdx := 0
 			for _, td := range tagTable {
 				if td.end&1 != 0 {

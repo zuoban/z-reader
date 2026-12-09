@@ -84,8 +84,17 @@ func mobiSliceBytes[T any](s []T) int64 {
 	return int64(cap(s)) * int64(unsafe.Sizeof(elem))
 }
 
+func mobiTOCBytes(items []ManifestTOCItem) int64 {
+	total := mobiSliceBytes(items)
+	for _, item := range items {
+		total += int64(len(item.Label)+len(item.Href)+len(item.Anchor)) + mobiTOCBytes(item.Subitems)
+	}
+	return total
+}
+
 func (s *mobiSections) backingBytes() int64 {
 	return int64(cap(s.rawText)) + mobiSliceBytes(s.mobi6Sections) + mobiSliceBytes(s.mobi6Filepos) +
+		mobiSliceBytes(s.mobi6NCXTargets) + mobiTOCBytes(s.mobi6TOC) +
 		mobiSliceBytes(s.kf8FDST) + mobiSliceBytes(s.kf8Frags) + mobiSliceBytes(s.kf8Secs) +
 		mobiSliceBytes(s.kf8FIDs)
 }

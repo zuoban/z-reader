@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
-	cacheSchemaVersion               = "v4"
+	cacheSchemaVersion               = "v5"
 	staleTempFileAge                 = 10 * time.Minute
 	cacheRescanInterval              = time.Minute
 )

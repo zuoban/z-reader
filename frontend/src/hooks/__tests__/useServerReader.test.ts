@@ -240,7 +240,7 @@ describe('useServerReader', () => {
     await adjacent.next();
     await adjacent.return?.();
     const buffer = new TTSSpeechBuffer(getSentences('zr:v1:sec=0'));
-    const settings = { voiceName: 'zh-CN-XiaoxiaoNeural', rate: 0 };
+    const settings = { voiceName: 'zh-CN-XiaoxiaoNeural', rate: 0, highlightMode: 'word' } as const;
     const section = { index: 2, html: '<p data-zr-block="0">第三章正文。</p>',
       css: '', block_count: 1, char_count: 6 };
     try {

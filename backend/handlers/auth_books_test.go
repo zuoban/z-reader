@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.etcd.io/bbolt"
 
 	"z-reader/backend/config"
 	"z-reader/backend/models"
@@ -79,20 +80,20 @@ func TestBooksListIncludesLastReadAt(t *testing.T) {
 		Size:      256,
 		CreatedAt: time.Now().UTC().Add(-1 * time.Hour),
 	}
-	if err := db.SaveBook(bookA); err != nil {
+	if err := db.CreateBook(bookA); err != nil {
 		t.Fatalf("failed to save book A: %v", err)
 	}
-	if err := db.SaveBook(bookB); err != nil {
+	if err := db.CreateBook(bookB); err != nil {
 		t.Fatalf("failed to save book B: %v", err)
 	}
 
 	lastReadAt := time.Now().UTC().Truncate(time.Second)
-	if err := db.SaveProgress(&models.Progress{
+	if err := db.SaveProgressIfCurrent(&models.Progress{
 		BookID:     bookA.ID,
 		CFI:        "epubcfi(/6/2[chapter]!/4/2/6)",
 		Percentage: 30,
 		UpdatedAt:  lastReadAt,
-	}, userID); err != nil {
+	}, userID, nil); err != nil {
 		t.Fatalf("failed to save progress: %v", err)
 	}
 
@@ -138,7 +139,7 @@ func TestBooksListReturnsCursorPageWhenRequested(t *testing.T) {
 	db := openHandlerTestDB(t)
 	userID := storage.PersonalLibrary
 	for _, id := range []string{"book-a", "book-b"} {
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID:        id,
 			UserID:    userID,
 			Title:     id,
@@ -233,14 +234,14 @@ func TestBooksUpdateAfterConcurrentChange(t *testing.T) {
 			category := "Updated category"
 			lastReadAt := time.Now().UTC()
 			if deleted {
-				if err := db.DeleteBookData(book.ID, userID); err != nil {
+				if _, err := db.DeleteBook(book.ID, userID); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				if _, err := db.UpdateBooksCategory([]string{book.ID}, userID, &category); err != nil {
 					t.Fatal(err)
 				}
-				if err := db.SaveProgress(&models.Progress{BookID: book.ID, CFI: "epubcfi(/6/4)", UpdatedAt: lastReadAt}, userID); err != nil {
+				if err := db.SaveProgressIfCurrent(&models.Progress{BookID: book.ID, CFI: "epubcfi(/6/4)", UpdatedAt: lastReadAt}, userID, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -292,15 +293,15 @@ func TestBooksDeleteRemovesCoverAndProgress(t *testing.T) {
 		CoverPath: "book-delete.cover.png",
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
-	if err := db.SaveProgress(&models.Progress{
+	if err := db.SaveProgressIfCurrent(&models.Progress{
 		BookID:     book.ID,
 		CFI:        "epubcfi(/6/2[chapter]!/4/2/6)",
 		Percentage: 44,
 		UpdatedAt:  time.Now().UTC(),
-	}, userID); err != nil {
+	}, userID, nil); err != nil {
 		t.Fatalf("failed to save progress: %v", err)
 	}
 
@@ -334,13 +335,7 @@ func TestBooksDeleteRemovesCoverAndProgress(t *testing.T) {
 		t.Fatalf("expected cover file to be removed, stat err=%v", err)
 	}
 
-	gotBook, err := db.GetBook(book.ID)
-	if err != nil {
-		t.Fatalf("GetBook returned error: %v", err)
-	}
-	if gotBook != nil {
-		t.Fatalf("expected book to be deleted, got %+v", gotBook)
-	}
+	assertBookRecordDeleted(t, db, book.ID)
 
 	gotProgress, err := db.GetProgress(book.ID, userID)
 	if err != nil {
@@ -348,6 +343,18 @@ func TestBooksDeleteRemovesCoverAndProgress(t *testing.T) {
 	}
 	if gotProgress != nil {
 		t.Fatalf("expected progress to be deleted, got %+v", gotProgress)
+	}
+}
+
+func assertBookRecordDeleted(t *testing.T, db *storage.DB, id string) {
+	t.Helper()
+	// An ownership-scoped lookup could miss an orphaned record after index deletion.
+	var exists bool
+	if err := db.View(func(tx *bbolt.Tx) error {
+		exists = tx.Bucket(storage.BooksBucket).Get([]byte(id)) != nil
+		return nil
+	}); err != nil || exists {
+		t.Fatalf("expected book %q to be deleted, exists = %v, err = %v", id, exists, err)
 	}
 }
 
@@ -367,7 +374,7 @@ func TestBooksGetFileReturnsNotModifiedForMatchingETag(t *testing.T) {
 		ContentHash: "abc123",
 		CreatedAt:   time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(uploadDir, book.Filename), []byte("book"), 0600); err != nil {
@@ -418,7 +425,7 @@ func TestBooksGetFileServesRequestedByteRange(t *testing.T) {
 		Size:      10,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(uploadDir, book.Filename), []byte("0123456789"), 0600); err != nil {
@@ -485,7 +492,7 @@ func TestBooksGetFileSetsExplicitContentTypeAndSecurityHeaders(t *testing.T) {
 				Size:      int64(len(htmlPayload)),
 				CreatedAt: time.Now().UTC(),
 			}
-			if err := db.SaveBook(book); err != nil {
+			if err := db.CreateBook(book); err != nil {
 				t.Fatalf("failed to save book: %v", err)
 			}
 
@@ -679,9 +686,9 @@ func TestBooksUploadRejectsDuplicateContent(t *testing.T) {
 		t.Fatal("expected duplicate response message")
 	}
 
-	books, err := db.ListBooks(userID)
+	books, err := db.ListBooksPaginated(userID, 0, 0)
 	if err != nil {
-		t.Fatalf("ListBooks returned error: %v", err)
+		t.Fatalf("ListBooksPaginated returned error: %v", err)
 	}
 	if len(books) != 1 {
 		t.Fatalf("expected 1 book after duplicate upload, got %d", len(books))
@@ -708,7 +715,7 @@ func TestBooksUploadRejectsLegacyDuplicateContent(t *testing.T) {
 		Size:      int64(len(content)),
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(legacyBook); err != nil {
+	if err := db.CreateBook(legacyBook); err != nil {
 		t.Fatalf("failed to save legacy book: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(uploadDir, legacyBook.Filename), content, 0600); err != nil {
@@ -726,9 +733,9 @@ func TestBooksUploadRejectsLegacyDuplicateContent(t *testing.T) {
 		t.Fatalf("expected duplicate upload status 409, got %d body=%s", recorder.Code, recorder.Body.String())
 	}
 
-	got, err := db.GetBook(legacyBook.ID)
+	got, err := db.GetBookForUser(legacyBook.ID, userID)
 	if err != nil {
-		t.Fatalf("GetBook returned error: %v", err)
+		t.Fatalf("GetBookForUser returned error: %v", err)
 	}
 	if got == nil || got.ContentHash == "" {
 		t.Fatalf("expected legacy book hash to be backfilled, got %+v", got)
@@ -754,9 +761,9 @@ func TestBooksUploadNormalizesMacOSPackagedEPUB(t *testing.T) {
 		t.Fatalf("expected upload status 200, got %d body=%s", recorder.Code, recorder.Body.String())
 	}
 
-	books, err := db.ListBooks(userID)
+	books, err := db.ListBooksPaginated(userID, 0, 0)
 	if err != nil {
-		t.Fatalf("ListBooks returned error: %v", err)
+		t.Fatalf("ListBooksPaginated returned error: %v", err)
 	}
 	if len(books) != 1 {
 		t.Fatalf("expected 1 uploaded book, got %d", len(books))

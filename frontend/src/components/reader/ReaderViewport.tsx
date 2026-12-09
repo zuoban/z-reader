@@ -1,5 +1,3 @@
-"use client";
-
 import type { CSSProperties, RefObject } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -90,7 +88,7 @@ export function ReaderViewport({
       )}
 
       <div
-        className="absolute left-[env(safe-area-inset-left,0px)] right-[env(safe-area-inset-right,0px)] transition-[top] duration-300 ease-out"
+        className="absolute left-[env(safe-area-inset-left,0px)] right-[env(safe-area-inset-right,0px)]"
         style={{
           top: readerContentInsetTop,
           bottom: statusBarReservedSpace,
@@ -103,9 +101,6 @@ export function ReaderViewport({
           <div
             ref={containerRef}
             className="reader-page-surface h-full w-full overflow-hidden"
-            style={{
-              background: uiScheme.bg,
-            }}
           />
         </div>
         {showDesktopEdgeNav && (

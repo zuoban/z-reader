@@ -12,9 +12,10 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode"
 
 	"golang.org/x/net/html"
+
+	"z-reader/backend/internal/epubzip"
 )
 
 const (
@@ -23,12 +24,6 @@ const (
 	maxEPUBTextEntryBytes int64 = 16 * 1024 * 1024
 	maxResourceBytes      int64 = 32 * 1024 * 1024
 )
-
-type epubContainerXML struct {
-	Rootfiles []struct {
-		FullPath string `xml:"full-path,attr"`
-	} `xml:"rootfiles>rootfile"`
-}
 
 type epubOPF struct {
 	Metadata struct {
@@ -74,8 +69,13 @@ type epubNavPoint struct {
 	Children []epubNavPoint `xml:"navPoint"`
 }
 
+type epubArchive struct {
+	lookup  func(string) *zip.File
+	opfPath string
+	opf     []byte
+}
+
 type epubBook struct {
-	reader         *zip.Reader
 	lookup         func(string) *zip.File
 	opfDir         string
 	pkg            *epubOPF
@@ -87,34 +87,42 @@ type epubBook struct {
 }
 
 func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
-	zr, err := zip.NewReader(r, size)
+	archive, err := openEPUBArchive(r, size)
 	if err != nil {
-		return nil, fmt.Errorf("invalid epub zip: %w", err)
-	}
-	if err := validateEPUBZip(zr); err != nil {
 		return nil, err
 	}
+	return archive.parsePackage()
+}
 
-	lookup := indexZipEntries(zr)
-	opfFile := findOPFEntry(zr, lookup)
+func openEPUBArchive(r io.ReaderAt, size int64) (epubArchive, error) {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return epubArchive{}, fmt.Errorf("invalid epub zip: %w", err)
+	}
+	if err := validateEPUBZip(zr); err != nil {
+		return epubArchive{}, err
+	}
+
+	archive := epubzip.New(zr)
+	opfFile := archive.FindPackage(maxEPUBTextEntryBytes, readZipLimited)
 	if opfFile == nil {
-		return nil, fmt.Errorf("epub missing package opf document")
+		return epubArchive{}, fmt.Errorf("epub missing package opf document")
 	}
 
 	opfBytes, err := readZipLimited(opfFile, maxEPUBTextEntryBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read epub opf: %w", err)
+		return epubArchive{}, fmt.Errorf("read epub opf: %w", err)
 	}
+	return epubArchive{lookup: archive.Lookup, opfPath: epubzip.CleanPath(opfFile.Name), opf: opfBytes}, nil
+}
+
+func (a epubArchive) parsePackage() (*epubBook, error) {
 	var pkg epubOPF
-	if err := xml.Unmarshal(opfBytes, &pkg); err != nil {
+	if err := xml.Unmarshal(a.opf, &pkg); err != nil {
 		return nil, fmt.Errorf("parse epub opf: %w", err)
 	}
 
-	cleanOPF := cleanZipPath(opfFile.Name)
-	opfDir := path.Dir(cleanOPF)
-	if opfDir == "." {
-		opfDir = ""
-	}
+	opfDir := epubzip.Dir(a.opfPath)
 
 	itemsByID := make(map[string]epubManifestItem, len(pkg.Manifest.Items))
 	for _, item := range pkg.Manifest.Items {
@@ -122,8 +130,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 	}
 
 	book := &epubBook{
-		reader:         zr,
-		lookup:         lookup,
+		lookup:         a.lookup,
 		opfDir:         opfDir,
 		pkg:            &pkg,
 		itemsByID:      itemsByID,
@@ -136,7 +143,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 		if !ok {
 			continue
 		}
-		resolved, ok := resolveRelativeZipPath(opfDir, item.Href)
+		resolved, ok := epubzip.ResolvePath(opfDir, item.Href)
 		if !ok {
 			continue
 		}
@@ -144,7 +151,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 		book.spinePaths = append(book.spinePaths, resolved)
 		book.spineLinear = append(book.spineLinear, !strings.EqualFold(strings.TrimSpace(ref.Linear), "no"))
 		book.spineByPath[resolved] = idx
-		book.spineByPathLow[foldCaseName(resolved)] = idx
+		book.spineByPathLow[epubzip.FoldName(resolved)] = idx
 	}
 
 	if len(book.spinePaths) == 0 {
@@ -154,7 +161,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 			if mt != "application/xhtml+xml" && mt != "text/html" {
 				continue
 			}
-			resolved, ok := resolveRelativeZipPath(opfDir, item.Href)
+			resolved, ok := epubzip.ResolvePath(opfDir, item.Href)
 			if !ok {
 				continue
 			}
@@ -162,7 +169,7 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 			book.spinePaths = append(book.spinePaths, resolved)
 			book.spineLinear = append(book.spineLinear, true)
 			book.spineByPath[resolved] = idx
-			book.spineByPathLow[foldCaseName(resolved)] = idx
+			book.spineByPathLow[epubzip.FoldName(resolved)] = idx
 		}
 	}
 
@@ -187,60 +194,6 @@ func validateEPUBZip(reader *zip.Reader) error {
 			return fmt.Errorf("epub expanded size exceeds limit")
 		}
 		total += entry.UncompressedSize64
-	}
-	return nil
-}
-
-func indexZipEntries(reader *zip.Reader) func(string) *zip.File {
-	exact := make(map[string]*zip.File, len(reader.File))
-	folded := make(map[string]*zip.File, len(reader.File))
-	for _, file := range reader.File {
-		if strings.HasSuffix(file.Name, "/") {
-			continue
-		}
-		name := cleanZipPath(file.Name)
-		if exact[name] == nil {
-			exact[name] = file
-		}
-		key := foldCaseName(name)
-		if folded[key] == nil {
-			folded[key] = file
-		}
-	}
-	return func(name string) *zip.File {
-		cleaned := cleanZipPath(name)
-		if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-			return nil
-		}
-		if f := exact[cleaned]; f != nil {
-			return f
-		}
-		return folded[foldCaseName(cleaned)]
-	}
-}
-
-func findOPFEntry(reader *zip.Reader, lookup func(string) *zip.File) *zip.File {
-	if containerFile := lookup("META-INF/container.xml"); containerFile != nil {
-		if data, err := readZipLimited(containerFile, maxEPUBTextEntryBytes); err == nil {
-			var c epubContainerXML
-			if xml.Unmarshal(data, &c) == nil {
-				for _, rf := range c.Rootfiles {
-					if full := strings.TrimSpace(rf.FullPath); full != "" {
-						if f := lookup(full); f != nil {
-							return f
-						}
-					}
-				}
-			}
-		}
-	}
-	if f := lookup("OEBPS/content.opf"); f != nil {
-		return f
-	}
-	for _, f := range reader.File {
-		if strings.HasSuffix(strings.ToLower(f.Name), ".opf") {
-			return f
-		}
 	}
 	return nil
 }
@@ -310,7 +263,7 @@ func (b *epubBook) extractTOC() []ManifestTOCItem {
 		if !slices.Contains(strings.Fields(item.Properties), "nav") {
 			continue
 		}
-		navPath, ok := resolveRelativeZipPath(b.opfDir, item.Href)
+		navPath, ok := epubzip.ResolvePath(b.opfDir, item.Href)
 		if !ok {
 			continue
 		}
@@ -331,14 +284,14 @@ func (b *epubBook) extractTOC() []ManifestTOCItem {
 	var ncxPath string
 	if b.pkg.Spine.TOC != "" {
 		if item, ok := b.itemsByID[b.pkg.Spine.TOC]; ok {
-			ncxPath, _ = resolveRelativeZipPath(b.opfDir, item.Href)
+			ncxPath, _ = epubzip.ResolvePath(b.opfDir, item.Href)
 		}
 	}
 	if ncxPath == "" {
 		for _, item := range b.pkg.Manifest.Items {
 			if strings.EqualFold(strings.TrimSpace(item.MediaType), "application/x-dtbncx+xml") ||
 				strings.HasSuffix(strings.ToLower(item.Href), ".ncx") {
-				if p, ok := resolveRelativeZipPath(b.opfDir, item.Href); ok {
+				if p, ok := epubzip.ResolvePath(b.opfDir, item.Href); ok {
 					ncxPath = p
 					break
 				}
@@ -363,7 +316,7 @@ func (b *epubBook) parseEPUB3Nav(navPath string, data []byte) []ManifestTOCItem 
 	if err != nil {
 		return nil
 	}
-	navDir := pathDir(navPath)
+	navDir := epubzip.Dir(navPath)
 
 	var tocNav *html.Node
 	var firstNav *html.Node
@@ -471,7 +424,7 @@ func (b *epubBook) parseEPUB2NCX(ncxPath string, data []byte) []ManifestTOCItem 
 	if err := xml.Unmarshal(data, &ncx); err != nil {
 		return nil
 	}
-	ncxDir := pathDir(ncxPath)
+	ncxDir := epubzip.Dir(ncxPath)
 	var convert func([]epubNavPoint) []ManifestTOCItem
 	convert = func(points []epubNavPoint) []ManifestTOCItem {
 		var out []ManifestTOCItem
@@ -523,37 +476,45 @@ func (b *epubBook) resolveInternalTarget(baseDir, rawHref string) (int, string, 
 	if pathPart == "" {
 		return 0, anchor, false
 	}
-	resolved, ok := resolveRelativeZipPath(baseDir, pathPart)
+	resolved, ok := epubzip.ResolvePath(baseDir, pathPart)
 	if !ok {
 		return 0, "", false
 	}
 	if idx, exists := b.spineByPath[resolved]; exists {
 		return idx, anchor, true
 	}
-	if idx, exists := b.spineByPathLow[foldCaseName(resolved)]; exists {
+	if idx, exists := b.spineByPathLow[epubzip.FoldName(resolved)]; exists {
 		return idx, anchor, true
 	}
 	return 0, "", false
 }
 
-func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
+func (b *epubBook) readSectionHTML(sectionIndex int) (string, error) {
 	if sectionIndex < 0 || sectionIndex >= len(b.spinePaths) {
-		return nil, ErrSectionNotFound
+		return "", ErrSectionNotFound
+	}
+	entry := b.lookup(b.spinePaths[sectionIndex])
+	if entry == nil {
+		return "", ErrSectionNotFound
+	}
+	raw, err := readZipLimited(entry, maxEPUBTextEntryBytes)
+	if err != nil {
+		return "", fmt.Errorf("read epub section %d: %w", sectionIndex, err)
+	}
+	return string(raw), nil
+}
+
+func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, styles *stylesheetMemo) (*SectionCachePayload, error) {
+	rawHTML, err := b.readSectionHTML(sectionIndex)
+	if err != nil {
+		return nil, err
 	}
 	sectionPath := b.spinePaths[sectionIndex]
-	entry := b.lookup(sectionPath)
-	if entry == nil {
-		return nil, ErrSectionNotFound
-	}
-	rawBytes, err := readZipLimited(entry, maxEPUBTextEntryBytes)
-	if err != nil {
-		return nil, fmt.Errorf("read epub section %d: %w", sectionIndex, err)
-	}
-
 	opts := SanitizeOptions{
-		DocumentPath: sectionPath,
+		DocumentPath:   sectionPath,
+		stylesheetMemo: styles,
 		ResolveResource: func(basePath, rawRef string) string {
-			resolved, ok := resolveRelativeZipPath(pathDir(basePath), rawRef)
+			resolved, ok := epubzip.ResolvePath(epubzip.Dir(basePath), rawRef)
 			if !ok {
 				return ""
 			}
@@ -571,14 +532,14 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 				}
 				return formatSectionTarget(sectionIndex, anchor)
 			}
-			secIdx, anchor, ok := b.resolveInternalTarget(pathDir(basePath), trimmed)
+			secIdx, anchor, ok := b.resolveInternalTarget(epubzip.Dir(basePath), trimmed)
 			if !ok {
 				return ""
 			}
 			return formatSectionTarget(secIdx, anchor)
 		},
 		LoadStylesheet: func(basePath, rawHref string) (string, string, bool) {
-			resolved, ok := resolveRelativeZipPath(pathDir(basePath), rawHref)
+			resolved, ok := epubzip.ResolvePath(epubzip.Dir(basePath), rawHref)
 			if !ok {
 				return "", "", false
 			}
@@ -594,15 +555,15 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int) (*
 		},
 	}
 
-	return SanitizeAndIndexChapter(sectionIndex, string(rawBytes), opts)
+	return SanitizeAndIndexChapter(sectionIndex, rawHTML, opts)
 }
 
-func (b *epubBook) readResource(relPath string) (*ResourceData, error) {
+func (a epubArchive) readResource(relPath string) (*ResourceData, error) {
 	cleaned := cleanZipPath(relPath)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, ErrResourceNotFound
 	}
-	entry := b.lookup(cleaned)
+	entry := a.lookup(cleaned)
 	if entry == nil {
 		return nil, ErrResourceNotFound
 	}
@@ -677,55 +638,8 @@ func applyTOCLabelsToSections(sections []ManifestSection, toc []ManifestTOCItem)
 	walk(toc)
 }
 
-func resolveRelativeZipPath(baseDir, href string) (string, bool) {
-	trimmed := strings.TrimSpace(href)
-	if trimmed == "" {
-		return "", false
-	}
-	if idx := strings.IndexAny(trimmed, "#?"); idx >= 0 {
-		trimmed = trimmed[:idx]
-	}
-	if unescaped, err := url.PathUnescape(trimmed); err == nil {
-		trimmed = unescaped
-	}
-	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
-	joined := trimmed
-	if baseDir != "" && !strings.HasPrefix(trimmed, "/") {
-		joined = baseDir + "/" + trimmed
-	}
-	cleaned := path.Clean(strings.TrimLeft(joined, "/"))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", false
-	}
-	return cleaned, true
-}
-
 func cleanZipPath(name string) string {
-	return path.Clean(strings.TrimLeft(strings.ReplaceAll(name, "\\", "/"), "/"))
-}
-
-func pathDir(p string) string {
-	d := path.Dir(cleanZipPath(p))
-	if d == "." {
-		return ""
-	}
-	return d
-}
-
-func foldCaseName(name string) string {
-	return strings.Map(func(char rune) rune {
-		if char <= unicode.MaxASCII {
-			if 'a' <= char && char <= 'z' {
-				return char - ('a' - 'A')
-			}
-			return char
-		}
-		canonical := char
-		for next := unicode.SimpleFold(char); next != char; next = unicode.SimpleFold(next) {
-			canonical = min(canonical, next)
-		}
-		return canonical
-	}, name)
+	return epubzip.CleanPath(name)
 }
 
 func readZipLimited(file *zip.File, maxBytes int64) ([]byte, error) {

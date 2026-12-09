@@ -1,12 +1,9 @@
-import {
-  PRESET_STYLES,
-  type ReaderThemePreset,
-} from '@/lib/reader-theme-presets';
+import { PRESET_STYLES } from '@/lib/reader-theme-presets';
 
 /** Browser chrome / PWA status bar colors aligned with paper themes */
 export const APP_THEME_COLORS = {
-  light: '#f7f5f0',
-  dark: '#141312',
+  light: PRESET_STYLES.light.bg,
+  dark: PRESET_STYLES.dark.bg,
 } as const;
 
 const META_NAME = 'theme-color';
@@ -28,14 +25,11 @@ export function applyThemeColor(color: string) {
     meta = document.createElement('meta');
     meta.setAttribute('name', META_NAME);
     meta.setAttribute(DYNAMIC_ATTR, 'true');
-    document.head.appendChild(meta);
+    const firstThemeColor = document.head.querySelector(`meta[name="${META_NAME}"]`);
+    document.head.insertBefore(meta, firstThemeColor);
   }
 
   meta.setAttribute('content', color);
-}
-
-export function themeColorForPreset(preset: ReaderThemePreset): string {
-  return PRESET_STYLES[preset]?.bg ?? APP_THEME_COLORS.light;
 }
 
 export function themeColorForAppMode(isDark: boolean): string {

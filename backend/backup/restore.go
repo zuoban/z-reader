@@ -158,9 +158,10 @@ func canonicalRestoreParent(path string) (string, error) {
 	if !errors.Is(err, os.ErrNotExist) || filepath.Dir(path) == path {
 		return resolved, err
 	}
-	// A broken link must not be interpreted as a missing directory.
+	// Another restore may have created the directory since EvalSymlinks ran.
+	// Resolve it again if it exists. A broken link still returns an error.
 	if _, statErr := os.Lstat(path); statErr == nil {
-		return "", err
+		return filepath.EvalSymlinks(path)
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return "", statErr
 	}

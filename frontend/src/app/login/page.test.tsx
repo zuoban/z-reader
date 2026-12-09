@@ -61,7 +61,7 @@ describe('LoginPage', () => {
 
     expect(mockLogin).toHaveBeenCalledWith('wrong-pass');
     expect(input).toBeDisabled();
-    expect(screen.getByRole('button', { name: '正在进入...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '正在进入…' })).toBeDisabled();
 
     rejectLogin(new Error('密码错误'));
 

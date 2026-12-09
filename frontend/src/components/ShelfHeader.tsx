@@ -1,84 +1,44 @@
-'use client';
-
-import type { ChangeEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
-import { LogOut, Moon, MoreHorizontal, Sun, WifiOff } from 'lucide-react';
+import { LogOut, Moon, Settings, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
-import { FileUploadAction } from '@/components/FileUploadAction';
+import { AppLink } from '@/lib/navigation';
 
 interface ShelfHeaderProps {
-  uploadAccept: string;
   isOffline: boolean;
-  isUploading: boolean;
-  uploadStatusLabel?: string;
-  isQuietUpload?: boolean;
   isDark: boolean;
-  onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
   onToggleTheme: () => void;
   onLogout?: () => void;
 }
 
 export function ShelfHeader({
-  uploadAccept,
   isOffline,
-  isUploading,
-  uploadStatusLabel,
-  isQuietUpload = false,
   isDark,
-  onUpload,
   onToggleTheme,
   onLogout,
 }: ShelfHeaderProps) {
   const ThemeIcon = isDark ? Sun : Moon;
 
-  function handleScrollToTop() {
-    if (typeof window === 'undefined') return;
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({
-      top: 0,
-      behavior: reducedMotion ? 'auto' : 'smooth',
-    });
-  }
-
   return (
     <header className="shelf-header sticky top-0 z-50 w-full border-b border-border pt-[env(safe-area-inset-top,0px)]">
       <div className="app-container flex h-14 items-center justify-between gap-2 sm:gap-3">
-        <button
-          type="button"
-          onClick={handleScrollToTop}
-          aria-label="Z Reader，回到顶部"
-          title="回到顶部"
+        <AppLink
+          href="/"
+          aria-label="Z Reader，返回首页"
+          title="返回首页"
           className="shrink-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-ring"
         >
           <BrandLogo compact className="whitespace-nowrap" />
-        </button>
+        </AppLink>
 
         <div className="flex min-w-0 items-center gap-2">
-          {isOffline ? (
+          {isOffline && (
             <span
               role="status"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-secondary px-3 text-xs font-medium text-muted-foreground"
+              className="inline-flex h-9 shrink-0 items-center gap-2 px-2 text-xs text-muted-foreground"
             >
-              <WifiOff aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.6} />
+              <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.5} />
               <span>离线模式</span>
             </span>
-          ) : (
-            <>
-              <FileUploadAction
-                accept={uploadAccept}
-                onChange={onUpload}
-                disabled={isUploading}
-                title="上传书籍"
-                label="上传"
-                statusLabel={uploadStatusLabel}
-                density="header"
-                emphasis={isQuietUpload ? 'secondary' : 'primary'}
-                multiple
-              />
-              <span className="sr-only" role="status" aria-atomic="true">{uploadStatusLabel}</span>
-            </>
           )}
 
           <Menu
@@ -104,13 +64,10 @@ export function ShelfHeader({
                 aria-label="书架设置"
                 title="书架设置"
               >
-                <MoreHorizontal aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
+                <Settings aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-1.5">
-              <Menu.Label className="px-2.5 pb-1.5 pt-1 text-xs font-normal text-muted-foreground">
-                书架设置
-              </Menu.Label>
               <Menu.Item
                 leftSection={<ThemeIcon aria-hidden="true" strokeWidth={1.5} />}
                 onClick={onToggleTheme}
@@ -119,7 +76,7 @@ export function ShelfHeader({
               </Menu.Item>
               {onLogout && (
                 <>
-                  <Menu.Divider role="separator" className="mx-1.5 my-1 border-border/70" />
+                  <Menu.Divider role="separator" className="mx-1 my-1 border-border" />
                   <Menu.Item
                     className="shelf-settings-item-danger"
                     leftSection={<LogOut aria-hidden="true" strokeWidth={1.5} />}

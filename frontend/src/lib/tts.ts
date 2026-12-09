@@ -1,5 +1,3 @@
-'use client';
-
 import { recordTTSDiagnostic } from '@/lib/tts-diagnostics';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { TTSAudioPlayer } from './tts/audio-player';

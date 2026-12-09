@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { ActionIcon, Drawer } from '@mantine/core';
@@ -117,11 +115,11 @@ export function ReaderSheet({
       returnFocus={false}
       closeOnEscape={false}
       portalProps={{ target: overlayContainer ?? undefined }}
+      transitionProps={{ transition: 'fade', duration: 160, exitDuration: 0 }}
       classNames={{
-        inner:
-          'items-end justify-center pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]',
+        inner: 'reader-sheet-inset',
         content: cn(
-          'reader-panel flex max-h-[min(42rem,calc(100svh-1.5rem))] w-full flex-col overflow-hidden rounded-[22px] border p-0 sm:max-h-[min(78svh,42rem)] sm:max-w-[calc(100vw-2rem)]',
+          'reader-panel flex max-h-[min(42rem,calc(100svh-1.5rem))] w-full flex-col overflow-hidden rounded-2xl border p-0 sm:max-h-[min(78svh,42rem)] sm:max-w-[calc(100vw-2rem)]',
           widthClassName,
         ),
       }}
@@ -130,25 +128,22 @@ export function ReaderSheet({
           ...panelThemeVars,
           flex: '0 1 auto',
           height: 'auto',
-          background: uiScheme.cardBg,
+          background: 'var(--reader-panel-bg)',
           borderColor: surface.border,
           color: surface.fg,
-          boxShadow: 'var(--paper-shadow-floating), inset 0 1px 0 var(--paper-highlight-top)',
+          boxShadow: 'none',
         },
       }}
     >
-      <Drawer.Overlay backgroundOpacity={0.36} blur={3} />
+      <Drawer.Overlay className="reader-sheet-overlay" blur={0} />
       <Drawer.Content ref={contentRef} data-reader-interactive="true" {...contentDataAttributes}>
-        <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
-          <div aria-hidden="true" className="flex shrink-0 justify-center pt-2.5 pb-0.5">
-            <span className="reader-sheet-handle" />
-          </div>
-          <div className={cn('shrink-0 bg-transparent px-4 pt-2 pb-3.5 sm:px-6', headerClassName)}>
+        <div className="reader-sheet-layout min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
+          <div className={cn('dialog-inset shrink-0 py-3', headerClassName)}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <Drawer.Title
-                    className="font-heading text-lg font-medium leading-tight"
+                    className="dialog-title"
                     style={{ color: surface.fg }}
                   >
                     {title}
@@ -211,20 +206,18 @@ export function ReaderEmptyState({
   return (
     <div className={cn('flex flex-col items-center justify-center px-6 text-center', paddingClassName)}>
       <div
-        className="mb-3 flex size-10 items-center justify-center rounded-xl border"
+        className="mb-3 flex size-8 items-center justify-center"
         style={{
-          borderColor: surface.hairline,
-          background: 'color-mix(in srgb, var(--reader-panel-hover) 62%, transparent)',
           color: iconTone === 'muted' ? surface.muted : surface.fg,
         }}
       >
         {icon}
       </div>
-      <p className="text-sm font-medium tracking-tight" style={{ color: surface.fg }}>
+      <p className="text-sm font-medium" style={{ color: surface.fg }}>
         {title}
       </p>
       <p
-        className={cn('mt-1.5 text-xs leading-5', descriptionWidthClassName)}
+        className={cn('mt-2 text-sm leading-5', descriptionWidthClassName)}
         style={{ color: surface.muted }}
       >
         {description}

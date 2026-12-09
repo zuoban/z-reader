@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@/test/render';
+import { act, fireEvent, render, screen, waitFor } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { BookCard } from '@/components/BookCard';
@@ -64,10 +64,10 @@ describe('BookCard', () => {
     useCoverUrlMock.mockImplementation(() => ({ coverUrl: null, ref: { current: null } }));
   });
 
-  it('opens a book from the visible footer action', () => {
+  it('opens a book from the card', () => {
     const { container, onRead } = renderCard();
     expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
-    fireEvent.click(screen.getByRole('button', { name: '继续阅读：红楼梦' }));
+    fireEvent.click(screen.getByRole('button', { name: '阅读《红楼梦》' }));
     expect(onRead).toHaveBeenCalledWith('book-1');
   });
 
@@ -78,9 +78,9 @@ describe('BookCard', () => {
     expect(screen.getAllByRole('heading', { name: '红楼梦' })).toHaveLength(1);
   });
 
-  it('selects a book from the footer without opening it in selection mode', () => {
+  it('selects a book from the card without opening it in selection mode', () => {
     const { onRead, onSelectionToggle } = renderCard({ selectionMode: true });
-    fireEvent.click(screen.getByRole('button', { name: '选择图书' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择《红楼梦》' }));
     expect(onSelectionToggle).toHaveBeenCalledWith('book-1');
     expect(onRead).not.toHaveBeenCalled();
   });
@@ -100,6 +100,7 @@ describe('BookCard', () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '编辑信息' }));
+    await act(() => vi.dynamicImportSettled());
 
     const dialog = await screen.findByRole('dialog', { name: '编辑书籍信息' });
     expect(dialog).toBeInTheDocument();
@@ -118,6 +119,7 @@ describe('BookCard', () => {
     const { rerender, onRead } = renderCard({ onDelete });
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '删除图书' }));
+    await act(() => vi.dynamicImportSettled());
 
     const confirmButton = await screen.findByRole('button', { name: '确认删除' });
     expect(screen.getByText('确定删除《红楼梦》吗？删除后将无法恢复。')).toBeInTheDocument();
@@ -142,9 +144,9 @@ describe('BookCard', () => {
 
     expect(screen.getByRole('article')).toHaveAttribute('data-deleting', 'true');
     expect(screen.getByRole('button', { name: '阅读《红楼梦》' })).toBeDisabled();
-    const deletingAction = screen.getByRole('button', { name: '正在删除：红楼梦' });
-    expect(deletingAction).toBeDisabled();
-    expect(deletingAction.querySelector('svg')).toHaveClass('animate-spin');
+    const deletingStatus = screen.getByRole('status', { name: '正在删除：红楼梦' });
+    expect(deletingStatus).toHaveTextContent('删除中…');
+    expect(deletingStatus.querySelector('svg')).toHaveClass('animate-spin');
     expect(screen.getByRole('button', { name: '更多操作：《红楼梦》' })).toBeDisabled();
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 

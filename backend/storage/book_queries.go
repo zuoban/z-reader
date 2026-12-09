@@ -137,10 +137,6 @@ func (db *DB) ListBooksBySortedCursor(
 	return bookCursorPage(books, limit)
 }
 
-func (db *DB) ListBooks(userID string) ([]models.Book, error) {
-	return db.ListBooksPaginated(userID, 0, 0)
-}
-
 // ListBooksByCursor reads only one page of a user's books. The cursor is the
 // last returned book ID and follows the stable order of UserBooksIndex keys.
 func (db *DB) ListBooksByCursor(userID, cursor string, limit int) ([]models.Book, string, error) {

@@ -163,17 +163,9 @@ func sanitizeTTSRetryAfter(value string) string {
 	return strconv.Itoa(seconds)
 }
 
-func GenerateAudioFromText(text, voiceName, rate, pitch, style, outputFormat string) ([]byte, error) {
-	return GenerateAudioFromTextContext(context.Background(), text, voiceName, rate, pitch, style, outputFormat)
-}
-
 func GenerateAudioFromTextContext(ctx context.Context, text, voiceName, rate, pitch, style, outputFormat string) ([]byte, error) {
 	ssml := utils.BuildSsml(text, voiceName, rate, pitch, style)
 	return callTTSAPIWithCacheContext(ctx, ssml, outputFormat)
-}
-
-func GenerateAudioFromSsml(ssml, outputFormat string) ([]byte, error) {
-	return GenerateAudioFromSsmlContext(context.Background(), ssml, outputFormat)
 }
 
 func GenerateAudioFromSsmlContext(ctx context.Context, ssml, outputFormat string) ([]byte, error) {
@@ -189,10 +181,6 @@ func clearEndpointCache() {
 	endpointCache.mutex.Lock()
 	endpointCache.data = nil
 	endpointCache.mutex.Unlock()
-}
-
-func callTTSAPI(ctx context.Context, ssml, outputFormat string) ([]byte, error) {
-	return ActiveTTSProvider().Synthesize(ctx, ssml, outputFormat)
 }
 
 func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {

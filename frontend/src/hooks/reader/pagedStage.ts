@@ -5,6 +5,7 @@ import { FONT_FAMILY_OPTIONS, PRESET_STYLES, type ReaderTheme } from '@/hooks/us
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { createPretextScrollLayout } from './pretextScrollLayout';
+import { scrollReaderViewport } from './scrollPaging';
 
 export interface PagedRelocateDetail {
   pageIndex: number;
@@ -80,7 +81,7 @@ export class PagedPDFStage {
     this.zoomBarEl = document.createElement('div');
     this.zoomBarEl.dataset.readerInteractive = 'true';
     this.zoomBarEl.className =
-      'fixed bottom-12 right-4 z-30 flex items-center gap-1 rounded-full border border-black/15 bg-white/90 px-2 py-1 text-xs text-neutral-800 shadow-sm backdrop-blur-sm dark:border-white/15 dark:bg-neutral-900/90 dark:text-neutral-100';
+      'fixed bottom-12 right-4 z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
 
     const zoomOutBtn = document.createElement('button');
     zoomOutBtn.type = 'button';
@@ -368,11 +369,11 @@ export class PagedPDFStage {
 
   private updateReflowHighlight(slot: HTMLElement, pageIdx: number, scroll: boolean): void {
     const old = slot.querySelector<HTMLElement>('.zr-pdf-reflow-highlight');
-    old?.classList.remove('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    old?.classList.remove('zr-pdf-reflow-highlight');
     const block = this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
     if (block === undefined) return;
     const target = slot.querySelector(`.zr-pdf-reflow-text span[data-zr-block="${block}"]`);
-    target?.classList.add('zr-pdf-reflow-highlight', 'bg-yellow-300/50');
+    target?.classList.add('zr-pdf-reflow-highlight');
     if (scroll) target?.scrollIntoView?.({ block: 'center' });
   }
 
@@ -487,8 +488,7 @@ export class PagedPDFStage {
       el.style.lineHeight = '1';
       el.style.userSelect = 'text';
       if (highlightedBlock !== undefined && span.index === highlightedBlock) {
-        el.style.background = 'rgba(250, 204, 21, 0.42)';
-        el.style.borderRadius = '2px';
+        el.classList.add('zr-pdf-image-highlight');
       }
       container.append(el);
     }
@@ -625,14 +625,23 @@ export class PagedPDFStage {
   }
 
   next(): boolean {
+    if (this.theme.flow === 'scrolled') return this.scrollViewport(1);
     if (this.currentPageIndex + 1 >= this.manifest.sections.length) return false;
     this.goToPage(this.currentPageIndex + 1);
     return true;
   }
 
   prev(): boolean {
+    if (this.theme.flow === 'scrolled') return this.scrollViewport(-1);
     if (this.currentPageIndex <= 0) return false;
     this.goToPage(this.currentPageIndex - 1);
+    return true;
+  }
+
+  private scrollViewport(direction: -1 | 1): boolean {
+    const lineHeight = this.textMode ? this.theme.fontSize * this.theme.lineHeight : 0;
+    if (!scrollReaderViewport(this.scrollEl, direction, lineHeight)) return false;
+    this.pageJump?.abort();
     return true;
   }
 
@@ -644,15 +653,22 @@ export class PagedPDFStage {
       if (this.destroyed) return;
       const scrollRect = this.scrollEl.getBoundingClientRect();
       const midY = scrollRect.top + scrollRect.height * 0.35;
-      let bestIdx = this.currentPageIndex;
-      let bestDist = Infinity;
-      for (const [idx, slot] of this.pageSlots) {
-        const r = slot.getBoundingClientRect();
-        const dist = Math.abs(r.top + r.height / 2 - midY);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestIdx = idx;
-        }
+      // Scroll mode lays out one slot per page in order, even before its content loads.
+      const pageCenter = (index: number) => {
+        const rect = this.pageSlots.get(index)!.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      let low = 0;
+      let high = this.pageSlots.size - 1;
+      if (high < 0) return;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (pageCenter(mid) < midY) low = mid + 1;
+        else high = mid;
+      }
+      let bestIdx = low;
+      if (low > 0 && midY - pageCenter(low - 1) <= pageCenter(low) - midY) {
+        bestIdx = low - 1;
       }
       if (bestIdx !== this.currentPageIndex) {
         this.pageJump?.abort();

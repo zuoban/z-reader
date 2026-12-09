@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/klippa-app/go-pdfium"
 	"github.com/klippa-app/go-pdfium/responses"
@@ -17,13 +18,20 @@ import (
 
 const MaxSearchResults = 500
 
+type epubPackageKey struct {
+	path string
+	hash [sha256.Size]byte
+}
+
 type Engine struct {
-	cache      *diskCache
-	pdf        *pdfRuntime
-	manifestSF singleflight.Group[*BookManifest]
-	sectionSF  singleflight.Group[*SectionCachePayload]
-	pdfImgSF   singleflight.Group[[]byte]
-	pdfTextSF  singleflight.Group[*RenderedPDFPageText]
+	resourcePackages [16]atomic.Pointer[epubPackageKey]
+	epubStyles       stylesheetMemo
+	cache            *diskCache
+	pdf              *pdfRuntime
+	manifestSF       singleflight.Group[*BookManifest]
+	sectionSF        singleflight.Group[*RenderedSection]
+	pdfImgSF         singleflight.Group[[]byte]
+	pdfTextSF        singleflight.Group[*RenderedPDFPageText]
 }
 
 func NewEngine(cacheDir string, maxCacheBytes int64) *Engine {
@@ -148,7 +156,7 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 	})
 }
 
-func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionIndex int) (*SectionCachePayload, error) {
+func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) (*RenderedSection, error) {
 	if sectionIndex < 0 {
 		return nil, ErrSectionNotFound
 	}
@@ -157,16 +165,23 @@ func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionInde
 		return nil, err
 	}
 	cacheFile := fmt.Sprintf("sec-%d.json", sectionIndex)
-	var cached SectionCachePayload
-	if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-		return &cached, nil
+	readSection := func() *RenderedSection {
+		var cached struct {
+			Section *RenderedSection `json:"section"`
+		}
+		if !e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+			return nil
+		}
+		return cached.Section
+	}
+	if section := readSection(); section != nil {
+		return section, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:%d", cacheKey, sectionIndex)
-	return e.sectionSF.Do(sfKey, func() (*SectionCachePayload, error) {
-		var rechecked SectionCachePayload
-		if e.cache.ReadJSON(cacheKey, cacheFile, &rechecked) {
-			return &rechecked, nil
+	section, err := e.sectionSF.Do(sfKey, func() (*RenderedSection, error) {
+		if section := readSection(); section != nil {
+			return section, nil
 		}
 
 		format := strings.ToLower(strings.TrimSpace(book.Format))
@@ -178,7 +193,7 @@ func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionInde
 			if err != nil {
 				return nil, err
 			}
-			payload, err = eb.renderSection(book.ID, versionTag, sectionIndex)
+			payload, err = eb.renderSection(book.ID, versionTag, sectionIndex, &e.epubStyles)
 			if err != nil {
 				return nil, err
 			}
@@ -196,17 +211,13 @@ func (e *Engine) getSectionPayload(book *models.Book, file *os.File, sectionInde
 		}
 
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
-		return payload, nil
+		return &payload.Section, nil
 	})
-}
-
-func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) (*RenderedSection, error) {
-	payload, err := e.getSectionPayload(book, file, sectionIndex)
 	if err != nil {
 		return nil, err
 	}
-	sec := payload.Section
-	return &sec, nil
+	result := *section
+	return &result, nil
 }
 
 func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (*ResourceData, error) {
@@ -218,11 +229,14 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	var res *ResourceData
 	switch format {
 	case "epub":
-		eb, err := openEPUBBook(file, size)
+		archive, err := openEPUBArchive(file, size)
 		if err != nil {
 			return nil, err
 		}
-		res, err = eb.readResource(relPath)
+		if err := e.validateResourcePackage(archive); err != nil {
+			return nil, err
+		}
+		res, err = archive.readResource(relPath)
 		if err != nil {
 			return nil, err
 		}
@@ -238,75 +252,157 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	return res, nil
 }
 
-func (e *Engine) GetPDFPageImage(book *models.Book, file *os.File, pageIndex, requestedWidth int) ([]byte, string, error) {
+// Cache successful OPF validation by path and contents. ZIP validation and
+// resource reads always use the current request's file.
+func (e *Engine) validateResourcePackage(archive epubArchive) error {
+	key := epubPackageKey{path: archive.opfPath, hash: sha256.Sum256(archive.opf)}
+	slot := &e.resourcePackages[int(key.hash[0])%len(e.resourcePackages)]
+	if cached := slot.Load(); cached != nil && *cached == key {
+		return nil
+	}
+	if _, err := archive.parsePackage(); err != nil {
+		return err
+	}
+	slot.Store(&key)
+	return nil
+}
+
+// PDFPageSource identifies the PDF version observed by a request. Open must be
+// safe to call after that request returns and must give the shared work its own file.
+type PDFPageSource struct {
+	Info os.FileInfo
+	Open func() (*os.File, error)
+}
+
+func (s PDFPageSource) openVerified(ctx context.Context) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := s.Open()
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && (!os.SameFile(s.Info, info) || s.Info.Size() != info.Size() ||
+		!s.Info.ModTime().Equal(info.ModTime())) {
+		err = fmt.Errorf("PDF source changed before rendering")
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func (e *Engine) GetPDFPageImage(
+	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex, requestedWidth int,
+) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if strings.ToLower(strings.TrimSpace(book.Format)) != "pdf" {
 		return nil, "", ErrUnsupportedFormat
 	}
 	if pageIndex < 0 {
 		return nil, "", ErrPageNotFound
 	}
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
-	if err != nil {
-		return nil, "", err
-	}
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	w := quantizePDFWidth(requestedWidth)
 	cacheFile := fmt.Sprintf("pdf-p%d-w%d.png", pageIndex, w)
 	etag := pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, w)
 
-	if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
-		return data, etag, nil
+	cached, ok := e.cache.ReadBytes(cacheKey, cacheFile)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if ok {
+		return cached, etag, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:img:%d:%d", cacheKey, pageIndex, w)
-	data, err := e.pdfImgSF.Do(sfKey, func() ([]byte, error) {
+	data, _, _, err := e.pdfImgSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) ([]byte, error) {
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
 			return data, nil
 		}
-		imgBytes, err := e.pdf.renderPageImage(file, size, pageIndex, w)
+		file, err := source.openVerified(workCtx)
 		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		imgBytes, err := e.pdf.renderPageImage(workCtx, file, source.Info.Size(), pageIndex, w)
+		if err != nil {
+			return nil, err
+		}
+		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, imgBytes)
 		return imgBytes, nil
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	return data, etag, nil
 }
 
-func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int) (*RenderedPDFPageText, string, error) {
+func (e *Engine) GetPDFPageText(
+	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex int,
+) (*RenderedPDFPageText, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if strings.ToLower(strings.TrimSpace(book.Format)) != "pdf" {
 		return nil, "", ErrUnsupportedFormat
 	}
 	if pageIndex < 0 {
 		return nil, "", ErrPageNotFound
 	}
-	cacheKey, size, err := e.cacheKeyForBook(book, file)
-	if err != nil {
-		return nil, "", err
-	}
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
 	etag := pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
 
 	var cached RenderedPDFPageText
-	if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+	ok := e.cache.ReadJSON(cacheKey, cacheFile, &cached)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if ok {
 		return &cached, etag, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:text:%d", cacheKey, pageIndex)
-	textLayer, err := e.pdfTextSF.Do(sfKey, func() (*RenderedPDFPageText, error) {
+	textLayer, _, _, err := e.pdfTextSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) (*RenderedPDFPageText, error) {
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		var rechecked RenderedPDFPageText
 		if e.cache.ReadJSON(cacheKey, cacheFile, &rechecked) {
 			return &rechecked, nil
 		}
-		extracted, err := e.pdf.extractPageText(file, size, pageIndex)
+		file, err := source.openVerified(workCtx)
 		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		extracted, err := e.pdf.extractPageText(workCtx, file, source.Info.Size(), pageIndex)
+		if err != nil {
+			return nil, err
+		}
+		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
 		return extracted, nil
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -314,9 +410,26 @@ func (e *Engine) GetPDFPageText(book *models.Book, file *os.File, pageIndex int)
 }
 
 type pdfSearchPage struct {
-	text      *RenderedPDFPageText
-	cacheMiss bool
-	skipped   bool
+	cachedSpans []PlainBlock
+	extracted   *RenderedPDFPageText
+	cacheMiss   bool
+	skipped     bool
+}
+
+func (p pdfSearchPage) visitSpans(yield func(PlainBlock) bool) {
+	if p.extracted != nil {
+		for _, span := range p.extracted.Spans {
+			if !yield(PlainBlock{Index: span.Index, Text: span.Text}) {
+				return
+			}
+		}
+		return
+	}
+	for _, span := range p.cachedSpans {
+		if !yield(span) {
+			return
+		}
+	}
 }
 
 func (e *Engine) loadPDFSearchBatch(
@@ -332,9 +445,11 @@ func (e *Engine) loadPDFSearchBatch(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var cached RenderedPDFPageText
-		if e.cache.ReadJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
-			pages[offset] = pdfSearchPage{text: &cached}
+		var cached struct {
+			Spans []PlainBlock `json:"spans"`
+		}
+		if e.cache.ReadSearchJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
+			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
 		} else {
 			pages[offset] = pdfSearchPage{cacheMiss: true}
 			needsExtraction = true
@@ -350,8 +465,11 @@ func (e *Engine) loadPDFSearchBatch(
 				return err
 			}
 			if page.cacheMiss {
-				text, err := extractPageTextFromDoc(instance, doc, start+offset)
-				pages[offset].text = text
+				text, err := extractPageTextFromDoc(ctx, instance, doc, start+offset)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				pages[offset].extracted = text
 				pages[offset].skipped = err != nil
 			}
 		}
@@ -428,23 +546,21 @@ func (e *Engine) SearchContent(
 	}
 
 	if manifest.Mode == ModePaged {
-		searchPDFPage := func(i int, secMeta ManifestSection, textLayer *RenderedPDFPageText) error {
+		searchPDFPage := func(i int, secMeta ManifestSection, page pdfSearchPage) error {
 			var items []SearchMatchItem
-			if textLayer != nil {
-				for _, span := range textLayer.Spans {
-					for m := range matcher.matches(span.Text) {
-						items = append(items, SearchMatchItem{
-							CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
-							Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
-						})
-						if totalMatches+len(items) >= MaxSearchResults {
-							truncated = true
-							break
-						}
-					}
-					if truncated {
+			for span := range page.visitSpans {
+				for m := range matcher.matches(span.Text) {
+					items = append(items, SearchMatchItem{
+						CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
+						Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
+					})
+					if totalMatches+len(items) >= MaxSearchResults {
+						truncated = true
 						break
 					}
+				}
+				if truncated {
+					break
 				}
 			}
 			return emitSection(i, secMeta, items)
@@ -463,10 +579,10 @@ func (e *Engine) SearchContent(
 				i := start + offset
 				if page.skipped {
 					skipped++
-				} else if page.cacheMiss && page.text != nil {
-					_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.text)
+				} else if page.extracted != nil {
+					_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.extracted)
 				}
-				if err := searchPDFPage(i, manifest.Sections[i], page.text); err != nil {
+				if err := searchPDFPage(i, manifest.Sections[i], page); err != nil {
 					return err
 				}
 				if truncated {
@@ -495,21 +611,35 @@ func (e *Engine) SearchContent(
 		}
 
 		cacheFile := fmt.Sprintf("sec-%d.json", i)
-		var payload *SectionCachePayload
-		var cached SectionCachePayload
-		if e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
-			payload = &cached
+		var cached struct {
+			Blocks []PlainBlock `json:"blocks"`
+		}
+		var blocks []PlainBlock
+		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) {
+			blocks = cached.Blocks
 		} else {
 			var secErr error
 			switch format {
 			case "epub":
+				textCacheFile := fmt.Sprintf("sec-%d-search.json", i)
+				if e.cache.ReadSearchJSON(cacheKey, textCacheFile, &blocks) {
+					break
+				}
 				if openedEPUB == nil {
 					openedEPUB, secErr = openEPUBBook(file, size)
 					if secErr != nil {
 						return secErr
 					}
 				}
-				payload, secErr = openedEPUB.renderSection(book.ID, versionTag, i)
+				raw, err := openedEPUB.readSectionHTML(i)
+				if err != nil {
+					secErr = err
+					break
+				}
+				blocks, secErr = indexChapterText(raw)
+				if secErr == nil {
+					_ = e.cache.WriteJSON(cacheKey, textCacheFile, blocks)
+				}
 			case "mobi", "azw3":
 				if openedMOBI == nil {
 					openedMOBI, secErr = openMOBIBook(file, size)
@@ -517,34 +647,35 @@ func (e *Engine) SearchContent(
 						return secErr
 					}
 				}
+				var payload *SectionCachePayload
 				payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
+				if secErr == nil && payload != nil {
+					blocks = payload.Blocks
+					_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+				}
 			default:
 				return ErrUnsupportedFormat
 			}
 			if secErr != nil {
 				skipped++
-				payload = nil
-			} else if payload != nil {
-				_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+				blocks = nil
 			}
 		}
 
 		var items []SearchMatchItem
-		if payload != nil {
-			for _, blk := range payload.Blocks {
-				for m := range matcher.matches(blk.Text) {
-					items = append(items, SearchMatchItem{
-						CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
-						Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
-					})
-					if totalMatches+len(items) >= MaxSearchResults {
-						truncated = true
-						break
-					}
-				}
-				if truncated {
+		for _, blk := range blocks {
+			for m := range matcher.matches(blk.Text) {
+				items = append(items, SearchMatchItem{
+					CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+					Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+				})
+				if totalMatches+len(items) >= MaxSearchResults {
+					truncated = true
 					break
 				}
+			}
+			if truncated {
+				break
 			}
 		}
 

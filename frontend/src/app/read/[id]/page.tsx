@@ -1,14 +1,12 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { useParams } from "react-router";
 import { useAppNavigation } from "@/lib/navigation";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
-import { useReaderThemeColorSync } from "@/hooks/useReaderThemeColorSync";
 import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
 import { useReaderBookmarks } from "@/hooks/useReaderBookmarks";
@@ -32,7 +30,7 @@ import "../../styles/mantine-buttons.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
 import { isAbortLikeError } from "@/lib/config";
-import type { ReaderThemePreset } from "@/lib/reader-theme-presets";
+import { PRESET_STYLES, type ReaderThemePreset } from "@/lib/reader-theme-presets";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
 import type { ReaderViewHandle } from "@/lib/types";
 
@@ -76,17 +74,15 @@ function Reader({ bookId }: { bookId: string }) {
     isOffline,
     checkAuth,
   } = useAuth();
+  const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
   const {
     progress,
     isLoading: progressLoading,
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
-  const { theme, setTheme, getStylesheet, getUIScheme } = useReaderTheme();
-  const uiScheme = getUIScheme();
-  useReaderThemeColorSync(theme.preset);
+  const { theme, setTheme, getStylesheet, uiScheme } = useReaderTheme();
 
-  const [isRetryingAuth, setIsRetryingAuth] = useState(false);
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(
     null,
   );
@@ -119,19 +115,6 @@ function Reader({ bookId }: { bookId: string }) {
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
   }, [checkAuth, isOffline, isRetryingAuth]);
-
-  const handleRetryConnection = useCallback(async () => {
-    if (isRetryingAuth) return;
-    setIsRetryingAuth(true);
-    try {
-      const status = await checkAuth();
-      if (status === "offline") {
-        toast.error("仍无法连接服务器，请检查网络后再试");
-      }
-    } finally {
-      setIsRetryingAuth(false);
-    }
-  }, [checkAuth, isRetryingAuth]);
 
   useEffect(() => {
     void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
@@ -408,7 +391,7 @@ function Reader({ bookId }: { bookId: string }) {
       tabIndex={-1}
       className="fixed inset-0 overflow-hidden overscroll-none"
       style={{
-        background: uiScheme.bg,
+        background: PRESET_STYLES[theme.preset].bg,
       }}
     >
       <div className="relative flex h-full min-h-0 flex-col">
@@ -546,7 +529,7 @@ function Reader({ bookId }: { bookId: string }) {
             <div
               role="status"
               aria-live="polite"
-              className="reader-jump-back-pill paper-reveal-soft rounded-full px-3.5 py-1.5 text-xs font-medium tracking-wide"
+              className="reader-jump-back-pill paper-reveal-soft rounded-lg px-3 py-2 text-xs font-medium"
               style={getReaderPanelThemeVars(uiScheme)}
             >
               {hudMessage}

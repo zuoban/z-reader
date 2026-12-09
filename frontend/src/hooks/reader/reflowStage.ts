@@ -12,6 +12,7 @@ import { bindImageZoomRoot } from './imageZoom';
 import { createPretextPagination } from './pretextPagination';
 import { createNativeScrollTables } from './nativeScrollTables';
 import { createPretextScrollLayout } from './pretextScrollLayout';
+import { scrollReaderViewport } from './scrollPaging';
 import { computeLocatorFromDomRange, resolveDomRangeFromLocator } from './ttsSentences';
 import type { ReaderZoomImage } from './types';
 
@@ -68,6 +69,8 @@ export class ReflowReaderStage {
 
   private theme: ReaderTheme;
   private currentSection: RenderedSection | null = null;
+  private chapterBlocks: NodeListOf<Element> | undefined;
+  private blocksByID: Map<string, Element> | undefined;
   private pageIndex = 0;
   private totalPages = 1;
   private contentWidthPx = 1;
@@ -601,6 +604,8 @@ export class ReflowReaderStage {
     if (this.bookStyleEl.textContent !== bookStylesheet) {
       this.bookStyleEl.textContent = bookStylesheet;
     }
+    this.chapterBlocks = undefined;
+    this.blocksByID = undefined;
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
     enhanceCodeBlocks(this.chapterBody);
@@ -678,10 +683,8 @@ export class ReflowReaderStage {
       return false;
     }
 
-    const viewportH = Math.max(120, this.stageEl.clientHeight - 64);
-    const maxScroll = Math.max(0, this.stageEl.scrollHeight - this.stageEl.clientHeight);
-    if (this.stageEl.scrollTop + 8 < maxScroll) {
-      this.stageEl.scrollTop = Math.min(maxScroll, this.stageEl.scrollTop + viewportH);
+    if (this.stageEl.clientHeight === 0) return false;
+    if (scrollReaderViewport(this.stageEl, 1, this.theme.fontSize * this.theme.lineHeight)) {
       this.emitRelocate();
       return true;
     }
@@ -708,9 +711,8 @@ export class ReflowReaderStage {
       return false;
     }
 
-    const viewportH = Math.max(120, this.stageEl.clientHeight - 64);
-    if (this.stageEl.scrollTop > 8) {
-      this.stageEl.scrollTop = Math.max(0, this.stageEl.scrollTop - viewportH);
+    if (this.stageEl.clientHeight === 0) return false;
+    if (scrollReaderViewport(this.stageEl, -1, this.theme.fontSize * this.theme.lineHeight)) {
       this.emitRelocate();
       return true;
     }
@@ -828,8 +830,24 @@ export class ReflowReaderStage {
     );
   }
 
+  private getChapterBlocks(): NodeListOf<Element> {
+    return this.chapterBlocks ??= this.chapterBody.querySelectorAll('[data-zr-block]');
+  }
+
+  resolveLocator(locator: ParsedReflowLocator): Range | null {
+    if (locator.anchor) return resolveDomRangeFromLocator(this.chapterBody, locator);
+    if (!this.blocksByID) {
+      this.blocksByID = new Map();
+      for (const element of this.getChapterBlocks()) {
+        const id = element.getAttribute('data-zr-block')!;
+        if (!this.blocksByID.has(id)) this.blocksByID.set(id, element);
+      }
+    }
+    return resolveDomRangeFromLocator(this.chapterBody, locator, this.blocksByID);
+  }
+
   private detectFirstVisibleBlock(): { blockIndex: number; text: string; element: Element | null } {
-    const blocks = Array.from(this.chapterBody.querySelectorAll('[data-zr-block]'));
+    const blocks = this.getChapterBlocks();
     if (blocks.length === 0) {
       return {
         blockIndex: 0,

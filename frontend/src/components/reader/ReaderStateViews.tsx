@@ -1,5 +1,3 @@
-"use client";
-
 import { AlertCircle, ArrowLeft, RotateCw } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import {
@@ -101,23 +99,15 @@ export function ReaderErrorState({
     >
       <div
         role="alert"
-        className="reader-state-card paper-reveal-soft flex w-full max-w-sm flex-col items-center rounded-2xl px-6 py-7 text-center sm:px-7"
+        className="reader-state-card flex w-full max-w-sm flex-col items-center rounded-2xl px-6 py-6 text-center sm:px-8"
         style={panelThemeVars}
       >
-        <div
-          className="flex h-12 w-12 items-center justify-center rounded-xl border"
-          style={{
-            borderColor: "color-mix(in srgb, var(--reader-panel-danger) 28%, transparent)",
-            background: "color-mix(in srgb, var(--reader-panel-danger) 10%, transparent)",
-            color: "var(--reader-panel-danger)",
-          }}
-        >
+        <div className="text-[var(--reader-panel-danger)]">
           <AlertCircle className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
         </div>
         <div className="mt-4 w-full max-w-xs">
           <p
-            className="font-heading text-lg font-medium leading-snug"
-            style={{ color: "var(--reader-panel-danger)" }}
+            className="font-serif text-2xl leading-snug"
           >
             无法打开本书
           </p>
@@ -129,13 +119,13 @@ export function ReaderErrorState({
           </p>
         </div>
         {onRetry ? (
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={onRetry}
               disabled={isRetrying}
               aria-busy={isRetrying || undefined}
-              className="reader-panel-action h-10 px-4 lg:h-10"
+              className="reader-panel-action px-4"
             >
               <RotateCw
                 className={
@@ -151,7 +141,7 @@ export function ReaderErrorState({
             <button
               type="button"
               onClick={onBack}
-              className="reader-panel-secondary h-10 px-4 lg:h-10"
+              className="reader-panel-secondary px-4"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
               <span>返回书库</span>
@@ -161,7 +151,7 @@ export function ReaderErrorState({
           <button
             type="button"
             onClick={onBack}
-            className="reader-panel-secondary mt-6 h-10 px-4 lg:h-10"
+            className="reader-panel-secondary mt-6 px-4"
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             <span>返回书库</span>
@@ -208,13 +198,13 @@ export function ReaderLoadingOverlay({
         aria-hidden="true"
       >
         <div
-          className="skeleton-shimmer mb-6 h-3 w-1/3 rounded-full"
+          className="mb-6 h-3 w-1/3 rounded-xs"
           style={{ background: withOpacity(uiScheme.fg, 0.08) }}
         />
         {Array.from({ length: 8 }).map((_, i) => (
           <div
             key={i}
-            className="skeleton-shimmer mb-3 h-2.5 rounded-full"
+            className="mb-3 h-2 rounded-xs"
             style={{
               width: `${72 + ((i * 13) % 28)}%`,
               background: withOpacity(uiScheme.fg, 0.06 + (i % 3) * 0.015),

@@ -7,23 +7,16 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net/url"
 	"os"
-	"path"
 	"slices"
 	"strings"
-	"unicode"
+
+	"z-reader/backend/internal/epubzip"
 )
 
 type epubMetadata struct {
 	Title  string `xml:"title"`
 	Author string `xml:"creator"`
-}
-
-type epubContainer struct {
-	Rootfiles []struct {
-		FullPath string `xml:"full-path,attr"`
-	} `xml:"rootfiles>rootfile"`
 }
 
 type epubPackage struct {
@@ -278,97 +271,15 @@ func extractEPUBPreview(file *os.File) (*epubMetadata, []byte, string, error) {
 	if err != nil {
 		return nil, nil, "", err
 	}
-	lookup := indexEPUBEntries(r)
-	pkg, opfDir := readEPUBPackage(r, lookup)
+	archive := epubzip.New(r)
+	pkg, opfDir := readEPUBPackage(archive)
 	meta := metadataFromEPUBPackage(pkg)
-	coverData, contentType, coverErr := extractEPUBCoverCandidate(r, lookup, pkg, opfDir)
+	coverData, contentType, coverErr := extractEPUBCoverCandidate(archive, pkg, opfDir)
 	if coverErr != nil {
 		// A cover is optional and should not make an otherwise valid upload fail.
 		return meta, nil, "", nil
 	}
 	return meta, coverData, contentType, nil
-}
-
-func indexEPUBEntries(reader *zip.Reader) func(string) *zip.File {
-	exact := make(map[string]*zip.File, len(reader.File))
-	folded := make(map[string]*zip.File, len(reader.File))
-	for _, file := range reader.File {
-		if strings.HasSuffix(file.Name, "/") {
-			continue
-		}
-		name := cleanEPUBEntryName(file.Name)
-		if exact[name] == nil {
-			exact[name] = file
-		}
-		key := foldEPUBName(name)
-		if folded[key] == nil {
-			folded[key] = file
-		}
-	}
-	return func(name string) *zip.File {
-		name = cleanEPUBEntryName(name)
-		if name == "." || name == ".." || strings.HasPrefix(name, "../") {
-			return nil
-		}
-		if file := exact[name]; file != nil {
-			return file
-		}
-		return folded[foldEPUBName(name)]
-	}
-}
-
-// Canonicalize the same Unicode case-fold groups as strings.EqualFold.
-func foldEPUBName(name string) string {
-	return strings.Map(func(char rune) rune {
-		// ASCII letters have the uppercase ASCII rune as their group minimum,
-		// including K and S, whose fold groups also contain non-ASCII runes.
-		if char <= unicode.MaxASCII {
-			if 'a' <= char && char <= 'z' {
-				return char - ('a' - 'A')
-			}
-			return char
-		}
-		canonical := char
-		for next := unicode.SimpleFold(char); next != char; next = unicode.SimpleFold(next) {
-			canonical = min(canonical, next)
-		}
-		return canonical
-	}, name)
-}
-
-func cleanEPUBEntryName(name string) string {
-	return path.Clean(strings.TrimLeft(strings.ReplaceAll(name, "\\", "/"), "/"))
-}
-
-func findEPUBOPFFile(reader *zip.Reader, lookup func(string) *zip.File) *zip.File {
-	if containerFile := lookup("META-INF/container.xml"); containerFile != nil {
-		if data, err := readZipFileWithLimit(containerFile, maxEPUBMetadataBytes); err == nil {
-			var container epubContainer
-			if err := xml.Unmarshal(data, &container); err == nil {
-				for _, rf := range container.Rootfiles {
-					fullPath := strings.TrimSpace(rf.FullPath)
-					if fullPath == "" {
-						continue
-					}
-					if f := lookup(fullPath); f != nil {
-						return f
-					}
-				}
-			}
-		}
-	}
-
-	if f := lookup("OEBPS/content.opf"); f != nil {
-		return f
-	}
-	const extension = ".opf"
-	for _, f := range reader.File {
-		name := f.Name
-		if len(name) >= len(extension) && strings.EqualFold(name[len(name)-len(extension):], extension) {
-			return f
-		}
-	}
-	return nil
 }
 
 func parseEPUBPackage(opfFile *zip.File) (*epubPackage, string, error) {
@@ -380,35 +291,7 @@ func parseEPUBPackage(opfFile *zip.File) (*epubPackage, string, error) {
 	if err := xml.Unmarshal(data, &pkg); err != nil {
 		return nil, "", err
 	}
-	cleanOPF := cleanEPUBEntryName(opfFile.Name)
-	opfDir := path.Dir(cleanOPF)
-	if opfDir == "." {
-		opfDir = ""
-	}
-	return &pkg, opfDir, nil
-}
-
-func resolveEPUBRelativePath(baseDir, href string) (string, bool) {
-	trimmed := strings.TrimSpace(href)
-	if trimmed == "" {
-		return "", false
-	}
-	if idx := strings.IndexAny(trimmed, "#?"); idx >= 0 {
-		trimmed = trimmed[:idx]
-	}
-	if unescaped, err := url.PathUnescape(trimmed); err == nil {
-		trimmed = unescaped
-	}
-	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
-	joined := trimmed
-	if baseDir != "" && !strings.HasPrefix(trimmed, "/") {
-		joined = baseDir + "/" + trimmed
-	}
-	cleaned := path.Clean(strings.TrimLeft(joined, "/"))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", false
-	}
-	return cleaned, true
+	return &pkg, epubzip.Dir(opfFile.Name), nil
 }
 
 func readEPUBImageEntry(f *zip.File) ([]byte, string, bool) {
@@ -457,8 +340,8 @@ func metadataFromEPUBPackage(pkg *epubPackage) *epubMetadata {
 	}
 }
 
-func readEPUBPackage(reader *zip.Reader, lookup func(string) *zip.File) (*epubPackage, string) {
-	if file := findEPUBOPFFile(reader, lookup); file != nil {
+func readEPUBPackage(archive *epubzip.Archive) (*epubPackage, string) {
+	if file := archive.FindPackage(maxEPUBMetadataBytes, readZipFileWithLimit); file != nil {
 		pkg, dir, err := parseEPUBPackage(file)
 		if err == nil {
 			return pkg, dir
@@ -476,13 +359,13 @@ func extractEPUBCover(file *os.File) ([]byte, string, error) {
 }
 
 func extractEPUBCoverFromReader(reader *zip.Reader) ([]byte, string, error) {
-	lookup := indexEPUBEntries(reader)
-	pkg, opfDir := readEPUBPackage(reader, lookup)
-	return extractEPUBCoverCandidate(reader, lookup, pkg, opfDir)
+	archive := epubzip.New(reader)
+	pkg, opfDir := readEPUBPackage(archive)
+	return extractEPUBCoverCandidate(archive, pkg, opfDir)
 }
 
 func extractEPUBCoverCandidate(
-	reader *zip.Reader, lookup func(string) *zip.File, pkg *epubPackage, opfDir string,
+	archive *epubzip.Archive, pkg *epubPackage, opfDir string,
 ) ([]byte, string, error) {
 	checked := make(map[*zip.File]bool)
 	readCandidate := func(file *zip.File) ([]byte, string, bool) {
@@ -496,7 +379,7 @@ func extractEPUBCoverCandidate(
 		var candidateHrefs []string
 		seen := make(map[string]struct{})
 		addHref := func(href string) {
-			resolved, ok := resolveEPUBRelativePath(opfDir, href)
+			resolved, ok := epubzip.ResolvePath(opfDir, href)
 			if !ok {
 				return
 			}
@@ -528,11 +411,11 @@ func extractEPUBCoverCandidate(
 			if hrefsByID == nil {
 				hrefsByID = make(map[string][]string)
 				for _, item := range pkg.Manifest.Items {
-					id := foldEPUBName(item.ID)
+					id := epubzip.FoldName(item.ID)
 					hrefsByID[id] = append(hrefsByID[id], item.Href)
 				}
 			}
-			id := foldEPUBName(coverID)
+			id := epubzip.FoldName(coverID)
 			hrefs := hrefsByID[id]
 			if len(hrefs) == 0 {
 				// Some malformed EPUBs put an image path directly in meta content.
@@ -557,7 +440,7 @@ func extractEPUBCoverCandidate(
 		}
 
 		for _, target := range candidateHrefs {
-			if data, contentType, ok := readCandidate(lookup(target)); ok {
+			if data, contentType, ok := readCandidate(archive.Lookup(target)); ok {
 				return data, contentType, nil
 			}
 		}
@@ -570,12 +453,12 @@ func extractEPUBCoverCandidate(
 		"OEBPS/Images/cover.jpg", "OEBPS/Images/cover.jpeg", "OEBPS/Images/cover.png",
 	}
 	for _, coverName := range coverNames {
-		if data, contentType, ok := readCandidate(lookup(coverName)); ok {
+		if data, contentType, ok := readCandidate(archive.Lookup(coverName)); ok {
 			return data, contentType, nil
 		}
 	}
 
-	for _, f := range reader.File {
+	for _, f := range archive.Entries() {
 		if strings.HasSuffix(f.Name, "/") {
 			continue
 		}

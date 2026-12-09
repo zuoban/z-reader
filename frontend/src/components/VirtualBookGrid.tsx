@@ -1,5 +1,3 @@
-'use client';
-
 import {
   useCallback,
   useEffect,
@@ -9,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useWindowVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useWindowVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   estimateShelfRowHeight,
   getShelfColumnCount,
@@ -19,6 +17,7 @@ import {
 import { cn } from '@/lib/utils';
 
 const LOAD_MORE_THROTTLE_MS = 400;
+const LIST_ROW_HEIGHT = 89;
 
 export interface VirtualBookGridProps<T> {
   items: T[];
@@ -39,6 +38,7 @@ export interface VirtualBookGridProps<T> {
   className?: string;
   listClassName?: string;
   overscan?: number;
+  layout?: 'grid' | 'list';
 }
 
 export function VirtualBookGrid<T>({
@@ -53,12 +53,15 @@ export function VirtualBookGrid<T>({
   className,
   listClassName,
   overscan = 5,
+  layout = 'grid',
 }: VirtualBookGridProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   // Start at 0 so SSR and hydration match; layout effect fills real width.
   const [width, setWidth] = useState(0);
   const [scrollMargin, setScrollMargin] = useState(0);
+  const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
+  const isList = layout === 'list';
 
   // Stable refs for observer callbacks (avoid re-subscribe thrash).
   const onEndReachedRef = useRef(onEndReached);
@@ -101,15 +104,15 @@ export function VirtualBookGrid<T>({
 
   useEffect(() => clearTrailingRetryTimer, [clearTrailingRetryTimer]);
 
-  const columnCount = useMemo(() => getShelfColumnCount(width || 360), [width]);
-  const gap = useMemo(() => getShelfGapPx(width || 360), [width]);
+  const columnCount = isList ? 1 : getShelfColumnCount(width || 360);
+  const gap = isList ? 0 : getShelfGapPx(width || 360);
   const rowCount = useMemo(
     () => getShelfRowCount(items.length, columnCount),
     [items.length, columnCount]
   );
   const estimatedRowHeight = useMemo(
-    () => estimateShelfRowHeight(width || 360, columnCount),
-    [width, columnCount]
+    () => isList ? LIST_ROW_HEIGHT : estimateShelfRowHeight(width || 360, columnCount),
+    [width, columnCount, isList]
   );
 
   const applyChromeMeasure = useCallback(() => {
@@ -157,17 +160,32 @@ export function VirtualBookGrid<T>({
 
   const estimateSize = useCallback(() => estimatedRowHeight, [estimatedRowHeight]);
   // The virtualizer uses the key function's identity to cache row measurements.
-  const getRowKey = useCallback(
+  const getGridRowKey = useCallback(
     (rowIndex: number) => `${columnCount}:${gap}:${rowIndex}`,
     [columnCount, gap]
   );
+  const getListRowKey = useCallback(
+    (rowIndex: number) => getItemKey(items[rowIndex], rowIndex),
+    [getItemKey, items]
+  );
+
+  const focusedRow = useMemo(() => focusedRowKey === null
+    ? -1
+    : items.findIndex((item, index) => getItemKey(item, index) === focusedRowKey),
+  [focusedRowKey, getItemKey, items]);
+  const rangeExtractor = useCallback((range: Range) => {
+    const visible = defaultRangeExtractor(range);
+    if (focusedRow < 0 || visible.includes(focusedRow)) return visible;
+    return [...visible, focusedRow].sort((a, b) => a - b);
+  }, [focusedRow]);
 
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
     estimateSize,
     overscan,
     scrollMargin,
-    getItemKey: getRowKey,
+    getItemKey: isList ? getListRowKey : getGridRowKey,
+    rangeExtractor,
   });
 
   // Remeasure cached sizes when layout breakpoints change.
@@ -267,7 +285,7 @@ export function VirtualBookGrid<T>({
   // Sentinel at the bottom of the virtual list — more reliable than row-index checks.
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !onEndReached) {
+    if (!sentinel || !onEndReached || typeof IntersectionObserver === 'undefined') {
       isSentinelIntersectingRef.current = false;
       return;
     }
@@ -318,13 +336,14 @@ export function VirtualBookGrid<T>({
   return (
     <div
       ref={listRef}
-      data-shelf-grid="virtual"
+      data-shelf-grid={isList ? 'virtual-list' : 'virtual'}
       data-row-count={rowCount}
       data-column-count={columnCount}
       className={cn('relative w-full', className)}
     >
       <div
         className={cn('relative w-full', listClassName)}
+        onBlur={isList ? () => setFocusedRowKey(null) : undefined}
         style={{
           height: Math.max(virtualizer.getTotalSize(), 0),
           // Hint the browser about the reserved list box for fewer layout thrash frames.
@@ -339,6 +358,8 @@ export function VirtualBookGrid<T>({
             <div
               key={virtualRow.key}
               data-index={virtualRow.index}
+              data-shelf-ledger-divider={(isList && virtualRow.index < rowCount - 1) || undefined}
+              onFocus={isList ? () => setFocusedRowKey(getListRowKey(virtualRow.index)) : undefined}
               ref={virtualizer.measureElement}
               className="absolute left-0 top-0 w-full will-change-transform"
               style={{

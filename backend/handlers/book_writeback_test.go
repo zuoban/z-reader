@@ -100,12 +100,12 @@ func TestPreviewWritebackPreservesConcurrentChanges(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("UploadCover = %d %s", recorder.Code, recorder.Body)
 	}
-	manual, err := h.db.GetBook(book.ID)
+	manual, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || manual == nil || manual.CoverPath == "" || manual.CoverThumbPath == "" {
 		t.Fatalf("missing manual cover: %+v, %v", manual, err)
 	}
 	lastRead := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := h.db.SaveProgress(&models.Progress{BookID: book.ID, UpdatedAt: lastRead}, book.UserID); err != nil {
+	if err := h.db.SaveProgressIfCurrent(&models.Progress{BookID: book.ID, UpdatedAt: lastRead}, book.UserID, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -145,6 +145,37 @@ func TestPreviewWritebackUpdatesSearchAndKeepsContentIndex(t *testing.T) {
 	if err != nil || got == nil || got.ID != book.ID || got.ProcessingState != models.BookProcessingReady ||
 		got.CoverPath != candidate.path || got.CoverThumbPath != candidate.thumb {
 		t.Fatalf("content index book = %+v, %v", got, err)
+	}
+	assertWritebackFiles(t, h, book.Filename, candidate.path, candidate.thumb)
+}
+
+func TestPreviewWritebackRetainsReplacedThumbnailDuringSnapshot(t *testing.T) {
+	h, book, job := newWritebackTestBook(t)
+	const oldThumb = "legacy.thumb.jpg"
+	data := writebackCoverJPEG(t)
+	if err := os.WriteFile(filepath.Join(h.cfg.UploadDir, oldThumb), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.UpdateBook(book.ID, book.UserID, func(current *models.Book) bool {
+		current.CoverThumbPath = oldThumb
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	candidate := prepareWritebackCover(t, h, book.ID, data)
+	if err := h.db.WithUploadFilesRetained(func() error {
+		h.completeBookPreview(job, book.Filename, epubMetadata{}, candidate)
+		got, err := h.db.GetBookForUser(book.ID, book.UserID)
+		if err != nil || got == nil || got.CoverPath != candidate.path || got.CoverThumbPath != candidate.thumb {
+			t.Fatalf("preview cover = %+v, %v", got, err)
+		}
+		// A second preview loses to the ready record while the snapshot is still active.
+		stale := prepareWritebackCover(t, h, book.ID, data)
+		h.completeBookPreview(job, book.Filename, epubMetadata{}, stale)
+		assertWritebackFiles(t, h, book.Filename, candidate.path, candidate.thumb, oldThumb)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	assertWritebackFiles(t, h, book.Filename, candidate.path, candidate.thumb)
 }
@@ -191,10 +222,7 @@ func TestBookDeletionDiscardsInFlightCoverWrites(t *testing.T) {
 			if _, err := h.commitCover(book, upload, true); err != storage.ErrNotFound {
 				t.Fatalf("late upload error = %v, want ErrNotFound", err)
 			}
-			got, err := h.db.GetBook(book.ID)
-			if err != nil || got != nil {
-				t.Fatalf("deleted book = %+v, %v", got, err)
-			}
+			assertBookRecordDeleted(t, h.db, book.ID)
 			assertWritebackFiles(t, h)
 		})
 	}
@@ -220,7 +248,7 @@ func TestCoverReplacementDiscardsStaleThumbnailAndExtractedCover(t *testing.T) {
 		t.Fatalf("late thumbnail republished old cover: %+v, %v", got, err)
 	}
 	h.cacheExtractedCover(book, data, "image/jpeg")
-	got, err = h.db.GetBook(book.ID)
+	got, err = h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || got == nil || got.CoverPath != replacement.path || got.CoverThumbPath != replacement.thumb {
 		t.Fatalf("late extraction replaced manual cover: %+v, %v", got, err)
 	}

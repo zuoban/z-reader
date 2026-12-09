@@ -1,5 +1,3 @@
-"use client";
-
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -208,7 +206,6 @@ export function ReaderToolbar({
     busy,
     dataBookmarked,
     className,
-    labelClassName = "flex items-center justify-center",
     onClick,
     children,
   }: {
@@ -222,7 +219,6 @@ export function ReaderToolbar({
     busy?: boolean;
     dataBookmarked?: boolean;
     className?: string;
-    labelClassName?: string;
     onClick: () => void;
     children: ReactNode;
   }) {
@@ -240,7 +236,7 @@ export function ReaderToolbar({
         aria-busy={busy || undefined}
         data-bookmarked={dataBookmarked ? "true" : undefined}
         className={cn(chromeBtnClass, className)}
-        classNames={{ label: labelClassName }}
+        classNames={{ label: "flex items-center justify-center" }}
         onClick={(event) => {
           if (hasPopup) event.currentTarget.focus({ preventScroll: true });
           onClick();
@@ -254,10 +250,11 @@ export function ReaderToolbar({
 
   return (
     <header
+      id="reader-toolbar"
       data-reader-interactive="true"
       aria-hidden={!visible || undefined}
       inert={!visible || undefined}
-      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-200 ease-out ${
+      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-200 ease-[var(--paper-ease-soft)] ${
         visible
           ? "translate-y-0 opacity-100"
           : "-translate-y-[calc(100%+env(safe-area-inset-top,0px))] opacity-0"
@@ -293,7 +290,7 @@ export function ReaderToolbar({
           </ActionIcon>
           <div className="flex min-w-0 items-baseline gap-2">
             <h1
-              className="reader-toolbar-title font-heading min-w-0 truncate text-[14px] leading-5 font-medium sm:text-[15px]"
+              className="reader-toolbar-title min-w-0 truncate text-sm leading-5 font-medium"
               title={bookTitle || undefined}
             >
               {bookTitle || "阅读中"}
@@ -328,7 +325,7 @@ export function ReaderToolbar({
           )}
           {renderToolbarButton({
             title: "目录",
-            srLabel: "目录",
+            ariaLabel: "目录",
             expanded: tocOpen,
             hasPopup: "dialog",
             className: "reader-toolbar-toc",
@@ -355,11 +352,7 @@ export function ReaderToolbar({
                         <span
                           aria-hidden="true"
                           data-bookmark-count={bookmarkCount}
-                          className="pointer-events-none absolute -right-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono text-[9px] font-semibold leading-none tabular-nums"
-                          style={{
-                            background: "var(--reader-chrome-accent)",
-                            color: "var(--reader-chrome-bg)",
-                          }}
+                          className="reader-bookmark-count pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-sm px-1 text-[10px] leading-none tabular-nums"
                         >
                           {bookmarkCount > 99 ? "99+" : bookmarkCount}
                         </span>
@@ -392,7 +385,7 @@ export function ReaderToolbar({
 
             {renderToolbarButton({
               title: "阅读设置",
-              srLabel: "设置",
+              ariaLabel: "设置",
               expanded: themeSettingsOpen,
               hasPopup: "dialog",
               onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
@@ -423,7 +416,7 @@ export function ReaderToolbar({
               inert={!actionsOpen || undefined}
               aria-label="阅读操作"
               className={cn(
-                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] origin-top-right overflow-y-auto overscroll-contain p-1.5 text-sm transition-[opacity,transform] duration-150 ease-out scrollbar-none",
+                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-150 ease-[var(--paper-ease-soft)] scrollbar-none",
                 actionsOpen
                   ? "visible translate-y-0 opacity-100"
                   : "pointer-events-none invisible -translate-y-1 opacity-0"
@@ -443,7 +436,7 @@ export function ReaderToolbar({
                     <>
                       {renderMenuItem({
                         label: "书签",
-                        icon: <BookmarkIcon className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                        icon: <BookmarkIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                         onAction: () => onBookmarksOpenChange(true),
                       })}
                       {renderMenuItem({
@@ -451,9 +444,9 @@ export function ReaderToolbar({
                         disabled: !canCreateBookmark || isSavingBookmark,
                         busy: isSavingBookmark,
                         icon: isSavingBookmark ? (
-                          <Loader2 className="h-4 w-4 animate-spin opacity-80 motion-reduce:animate-none" aria-hidden="true" />
+                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
                         ) : (
-                          <BookmarkPlus className="h-4 w-4 opacity-80" aria-hidden="true" />
+                          <BookmarkPlus className="size-4" strokeWidth={1.5} aria-hidden="true" />
                         ),
                         onAction: onCreateBookmark,
                       })}
@@ -462,7 +455,7 @@ export function ReaderToolbar({
                   {mobileTtsControls}
                   {renderMenuItem({
                     label: "设置",
-                    icon: <Settings className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                    icon: <Settings className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                     onAction: () => onThemeSettingsOpenChange(true),
                   })}
                   {(isFullscreenSupported || onOpenShortcuts) && (
@@ -474,15 +467,15 @@ export function ReaderToolbar({
                 label: isFullscreen ? "退出全屏" : "全屏",
                 pressed: isFullscreen,
                 icon: isFullscreen ? (
-                  <Minimize className="h-4 w-4 opacity-80" aria-hidden="true" />
+                  <Minimize className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 ) : (
-                  <Maximize className="h-4 w-4 opacity-80" aria-hidden="true" />
+                  <Maximize className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 ),
                 onAction: onToggleFullscreen,
               })}
               {onOpenShortcuts && renderMenuItem({
                 label: "快捷键",
-                icon: <KeyboardIcon className="h-4 w-4 opacity-80" aria-hidden="true" />,
+                icon: <KeyboardIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                 onAction: onOpenShortcuts,
               })}
             </div>

@@ -685,7 +685,7 @@ describe('continuous TTS session', () => {
     const viewRef = { current: createView() };
     const { result } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
 
-    let startPromise!: Promise<void>;
+    let startPromise!: Promise<boolean>;
     await act(async () => {
       startPromise = result.current.start();
       await Promise.resolve();
@@ -696,7 +696,7 @@ describe('continuous TTS session', () => {
     await act(() => result.current.start());
     deliverFetch(audioResponse());
     await act(async () => {
-      await startPromise;
+      expect(await startPromise).toBe(false);
     });
     expect(result.current.preparing).toBe(false);
     expect(result.current.state).toBe('paused');

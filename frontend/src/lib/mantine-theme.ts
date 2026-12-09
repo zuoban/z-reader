@@ -4,42 +4,42 @@ import {
   type MantineColorsTuple,
 } from '@mantine/core';
 
-const terracotta: MantineColorsTuple = [
-  '#fcf2ed',
-  '#f6e0d5',
-  '#edb69f',
-  '#e4a186',
-  '#d4886c',
-  '#be6d50',
-  '#a5563e',
-  '#8e4934',
-  '#743925',
-  '#592b1e',
+const ink: MantineColorsTuple = [
+  '#fafafa',
+  '#f2f2f2',
+  '#ebebeb',
+  '#e4e4e4',
+  '#b3b3b3',
+  '#858585',
+  '#606060',
+  '#202020',
+  '#171717',
+  '#101010',
 ];
 
 // Use plain component extension objects instead of `Component.extend(...)`
 // so root layout does not eagerly bundle Modal/Drawer/Select/Menu on every route.
 export const mantineTheme = createTheme({
-  primaryColor: 'terracotta',
+  primaryColor: 'ink',
   primaryShade: { light: 7, dark: 3 },
   autoContrast: true,
   luminanceThreshold: 0.35,
   respectReducedMotion: true,
   colors: {
-    terracotta,
+    ink,
   },
   fontFamily: 'var(--font-sans)',
   fontFamilyMonospace: 'var(--font-mono)',
   headings: {
     fontFamily: 'var(--font-heading)',
-    fontWeight: '500',
+    fontWeight: '600',
   },
   defaultRadius: 'md',
   components: {
     ModalRoot: {
       defaultProps: {
         centered: true,
-        radius: 'lg',
+        radius: 'xl',
         padding: 0,
         zIndex: 80,
         transitionProps: {
@@ -52,7 +52,7 @@ export const mantineTheme = createTheme({
     ModalOverlay: {
       defaultProps: {
         backgroundOpacity: 0.42,
-        blur: 3,
+        blur: 0,
       },
     },
     DrawerRoot: {
@@ -68,7 +68,7 @@ export const mantineTheme = createTheme({
     DrawerOverlay: {
       defaultProps: {
         backgroundOpacity: 0.42,
-        blur: 3,
+        blur: 0,
       },
     },
     Button: {

@@ -1,5 +1,3 @@
-"use client";
-
 import { ActionIcon, UnstyledButton } from "@mantine/core";
 import { Loader2, Volume2 } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -79,7 +77,7 @@ export function ReaderTTSControlTrigger({
       {...sharedProps}
       className={
         isMobileMenu
-          ? "reader-mobile-menu-item h-auto justify-start gap-3 border-0 px-3 py-2.5 text-sm font-medium"
+          ? "reader-mobile-menu-item h-auto justify-start border-0"
           : "reader-chrome-btn relative"
       }
     >
@@ -91,7 +89,7 @@ export function ReaderTTSControlTrigger({
                 ? "h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
                 : "size-4 animate-spin motion-reduce:animate-none"
             }
-            strokeWidth={isMobileMenu ? undefined : 1.6}
+            strokeWidth={1.5}
             aria-hidden="true"
           />
           <span className={isMobileMenu ? undefined : "sr-only"}>
@@ -102,7 +100,7 @@ export function ReaderTTSControlTrigger({
         <>
           <Volume2
             className={isMobileMenu ? "size-4 opacity-80" : "size-4"}
-            strokeWidth={isMobileMenu ? undefined : 1.6}
+            strokeWidth={1.5}
             style={isActive ? { color: uiScheme.link } : undefined}
             aria-hidden="true"
           />

@@ -674,7 +674,7 @@ func assertRestoreResult(t *testing.T, config RestoreConfig) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if books, err := db.ListBooks(storage.PersonalLibrary); err != nil || len(books) != 1 || books[0].ID != "book" {
+	if books, err := db.ListBooksPaginated(storage.PersonalLibrary, 0, 0); err != nil || len(books) != 1 || books[0].ID != "book" {
 		t.Fatalf("restored books = %v, error %v", books, err)
 	}
 	if session, err := db.GetSession(restoreTestSession); err != nil || session != nil {

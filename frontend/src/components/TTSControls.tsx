@@ -1,5 +1,3 @@
-'use client';
-
 import {
   useCallback,
   useEffect,
@@ -27,7 +25,7 @@ export interface TTSControlsProps {
   voicesLoading?: boolean;
   voicesError?: string | null;
   onReloadVoices?: () => void | Promise<void>;
-  onStart: () => void | Promise<void>;
+  onStart: () => Promise<boolean>;
   onStop: () => void;
   onNext: () => void | Promise<void>;
   onPrev: () => void | Promise<void>;
@@ -118,11 +116,10 @@ export function TTSControls({
     if (pendingRef.current || preparing) return;
     const operation = ++operationRef.current;
     pendingRef.current = true;
-    const shouldCloseAfterStart = !isPlaying;
     setIsPending(true);
     try {
-      await onStart();
-      if (operation === operationRef.current && shouldCloseAfterStart) {
+      const playing = await onStart();
+      if (operation === operationRef.current && playing) {
         closePanel();
       }
     } finally {
@@ -154,13 +151,11 @@ export function TTSControls({
     }
   };
 
-  const headerStatusLabel = isPlaying
-    ? '播放中'
-    : state === 'paused'
-      ? '已暂停'
-      : sleepTimerActive
-        ? '定时中'
-        : null;
+  const playbackStatus = isBusy && (!ttsStatus || ttsStatus.tone === 'idle')
+    ? { headline: '正在准备朗读', tone: 'active' as const }
+    : ttsStatus ?? {
+        headline: isPlaying ? '正在朗读' : state === 'paused' ? '朗读已暂停' : '准备朗读',
+      };
   const formattedRate = `${Number((1 + settings.rate / 100).toFixed(2))}×`;
 
   return (
@@ -169,49 +164,43 @@ export function TTSControls({
       onClose={closePanel}
       closeOnEscape={!isVoiceDropdownOpen}
       title="朗读控制"
-      titleAddon={
-        headerStatusLabel ? (
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: isPlaying
-                ? 'color-mix(in srgb, var(--reader-panel-accent) 14%, transparent)'
-                : 'color-mix(in srgb, var(--reader-panel-hover) 85%, transparent)',
-              color: isPlaying ? 'var(--reader-panel-accent)' : 'var(--reader-panel-muted)',
-            }}
-          >
-            {isPlaying && (
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ background: 'var(--reader-panel-accent)' }}
-              />
-            )}
-            <span>{headerStatusLabel}</span>
-          </span>
-        ) : undefined
-      }
+      headerClassName="[@media(max-height:30rem)]:py-1"
+      widthClassName="sm:w-[480px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
       srDescription="播放、调整倍速与设置睡眠定时"
       closeLabel="关闭朗读控制"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       contentDataAttributes={{ 'data-reader-tts-popup': 'true' }}
     >
-      <div className="reader-panel-body custom-scrollbar space-y-4 px-4 py-4 sm:px-6">
-        {resumePromptVisible && (
+      <div className="dialog-inset shrink-0 space-y-2 border-b border-[var(--reader-panel-rule)] pb-3">
+        <TTSPlaybackButtons
+          isActive={isActive}
+          isPlaying={isPlaying}
+          isPaused={state === 'paused'}
+          isBusy={isBusy}
+          onPrev={onPrev}
+          onStartClick={handleStartClick}
+          onNext={onNext}
+          onStopClick={handleStopClick}
+        />
+        {resumePromptVisible && (!isBusy || isResuming) ? (
           <TTSResumePrompt
+            title={ttsStatus?.tone === 'warning' || ttsStatus?.tone === 'error'
+              ? ttsStatus.headline
+              : undefined}
             message={resumePromptMessage}
             isResuming={isResuming}
             onResume={handleResumeClick}
             uiScheme={uiScheme}
           />
+        ) : (
+          <TTSStatusBanner ttsStatus={playbackStatus} isActive={isActive} />
         )}
+      </div>
 
-        {ttsStatus ? <TTSStatusBanner ttsStatus={ttsStatus} isActive={isActive} /> : null}
-
+      <div className="reader-panel-body dialog-inset custom-scrollbar space-y-4 py-4">
         <TTSSection
-          title="播放控制"
-          description="从当前位置开始、暂停或切换到相邻句子。"
+          title="朗读倍速"
           badge={
             settings.rate !== 0 ? (
               <button
@@ -220,47 +209,24 @@ export function TTSControls({
                 onClick={() => onUpdateSettings({ rate: 0 })}
                 title="点击恢复 1× 常速"
                 aria-label={`当前语速 ${formattedRate}，点击恢复 1×`}
-                className="cursor-pointer rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
-                style={{
-                  borderColor: 'color-mix(in srgb, var(--reader-panel-accent) 32%, transparent)',
-                  background: 'color-mix(in srgb, var(--reader-panel-accent) 12%, transparent)',
-                  color: 'var(--reader-panel-accent)',
-                  outlineColor: 'var(--reader-panel-accent)',
-                }}
+                className="reader-panel-secondary min-h-11 px-3 text-xs tabular-nums lg:min-h-9"
               >
                 {formattedRate}
               </button>
             ) : (
               <span
                 data-tts-rate-badge="true"
-                className="rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums"
-                style={{
-                  borderColor: 'var(--reader-panel-rule)',
-                  background: 'color-mix(in srgb, var(--reader-panel-hover) 65%, transparent)',
-                  color: 'var(--reader-panel-fg)',
-                }}
+                className="text-xs tabular-nums text-[var(--reader-panel-muted)]"
               >
                 {formattedRate}
               </span>
             )
           }
         >
-          <div className="space-y-3">
-            <TTSPlaybackButtons
-              isActive={isActive}
-              isPlaying={isPlaying}
-              isPaused={state === 'paused'}
-              isBusy={isBusy}
-              onPrev={onPrev}
-              onStartClick={handleStartClick}
-              onNext={onNext}
-              onStopClick={handleStopClick}
-            />
-            <TTSRateButtons
-              value={settings.rate}
-              onChange={(rate) => onUpdateSettings({ rate })}
-            />
-          </div>
+          <TTSRateButtons
+            value={settings.rate}
+            onChange={(rate) => onUpdateSettings({ rate })}
+          />
         </TTSSection>
 
         <TTSSection title="高亮方式" description="选择朗读时跟随词语或整句。">
@@ -277,11 +243,7 @@ export function TTSControls({
             sleepTimerActive ? (
               <span
                 data-tts-timer-badge="true"
-                className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-                style={{
-                  background: 'color-mix(in srgb, var(--reader-panel-accent) 14%, transparent)',
-                  color: 'var(--reader-panel-accent)',
-                }}
+                className="text-xs text-[var(--reader-panel-muted)]"
               >
                 已开启
               </span>

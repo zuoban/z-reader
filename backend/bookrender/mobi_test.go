@@ -239,6 +239,36 @@ func assembleTestPDB(name string, records [][]byte) []byte {
 	return out.Bytes()
 }
 
+func TestOpenPDBPreservesRecordOffsets(t *testing.T) {
+	data := assembleTestPDB("Palm Name", [][]byte{[]byte("first"), nil, []byte("last")})
+	copy(data[60:68], "TEXtREAd")
+	binary.BigEndian.PutUint32(data[78:82], 80) // inside the table, allowed by the renderer
+	pdb, err := openPDB(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pdb.loadRecord(0); err != nil || !bytes.Equal(got, data[80:pdb.offsets[1]]) {
+		t.Fatalf("record starting in the table: data=%x, err=%v", got, err)
+	}
+	if got, err := pdb.loadRecord(1); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty record: data=%#v, err=%v", got, err)
+	}
+
+	binary.BigEndian.PutUint32(data[78:82], uint32(len(data)))
+	pdb, err = openPDB(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pdb.loadRecord(0); err == nil || err.Error() != "PalmDB record 0 invalid range" {
+		t.Fatalf("backwards record: err=%v", err)
+	}
+
+	copy(data[60:68], "UNKNOWN!")
+	if _, err := openPDB(bytes.NewReader(data), 78); err == nil || err.Error() != `unsupported PalmDB magic "UNKNOWN!"` {
+		t.Fatalf("bad magic with truncated table: err=%v", err)
+	}
+}
+
 func TestMOBI6AndAZW3Engines(t *testing.T) {
 	imgBytes := buildTestPNG(t)
 	engine := NewEngine(t.TempDir(), 64*1024*1024)

@@ -108,7 +108,7 @@ func TestCreateVerifyRestoreAndReady(t *testing.T) {
 	if err := restoredDB.Check(); err != nil {
 		t.Fatalf("restored database failed readiness check: %v", err)
 	}
-	books, err := restoredDB.ListBooks(storage.PersonalLibrary)
+	books, err := restoredDB.ListBooksPaginated(storage.PersonalLibrary, 0, 0)
 	if err != nil || len(books) != 1 || books[0].Title != "Restored book" {
 		t.Fatalf("restored books = %+v, err = %v", books, err)
 	}

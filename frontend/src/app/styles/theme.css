@@ -6,9 +6,9 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: var(--font-crimson), var(--font-noto-serif-sc), "Songti SC", "STSong", "Noto Serif CJK SC", ui-serif, Georgia, serif;
+  --font-serif: "Songti SC", STSong, "Noto Serif CJK SC", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-heading: var(--font-playfair), var(--font-noto-serif-sc), "Songti SC", "STSong", "Noto Serif CJK SC", ui-serif, Georgia, serif;
+  --font-heading: var(--font-sans);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -37,105 +37,82 @@
 }
 
 :root {
-  --font-crimson: "Crimson Text";
-  --font-playfair: "Playfair Display";
-  --font-noto-serif-sc: "Noto Serif SC";
   --status-bar-reserved: calc(env(safe-area-inset-bottom, 0px) + 2.75rem);
   --reader-toolbar-height: 3rem;
   --z-reader-overlay: 90;
   --z-skip-link: 100;
-  /* Calm paper surfaces with terracotta accent. */
-  --background: #f7f5f0;
-  --foreground: #1c1a17;
-  --card: #fcfbf8;
-  --popover: #fcfbf8;
+  /* White paper and graphite, with reversed ink for primary actions. */
+  --background: #fafafa;
+  --foreground: #171717;
+  --card: #ffffff;
+  --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #8e4934;
-  --primary-hover: #763a27;
-  --primary-foreground: #fcfbf8;
-  --secondary: #efece4;
-  --secondary-foreground: #2c2925;
-  --muted: #f2efe8;
-  --muted-foreground: #6b675e;
-  --subtle-foreground: #504d46;
-  --accent: #f3e4dc;
-  --accent-foreground: #7a3c29;
-  --destructive: #bd3830;
-  --destructive-foreground: #fcfbf8;
-  --border: #e5e1d8;
-  --input: #d6d1c6;
+  --primary: #202020;
+  --primary-hover: #383838;
+  --primary-foreground: #ffffff;
+  --secondary: #eaeaea;
+  --secondary-foreground: var(--foreground);
+  --muted: #f2f2f2;
+  --muted-foreground: #606060;
+  --subtle-foreground: #474747;
+  --accent: #e8e8e8;
+  --accent-foreground: #202020;
+  --destructive: #262626;
+  --destructive-foreground: #ffffff;
+  --border: #dadada;
+  --input: #858585;
   --ring: var(--primary);
   --control-touch-size: 2.75rem;
+  --library-width: 72rem;
   --paper-duration-base: 200ms;
   --paper-duration-fast: 150ms;
   --paper-ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --paper-highlight-top: rgb(255 255 255 / 72%);
-  --paper-surface-glass: rgb(247 245 240 / 82%);
-  --paper-shadow: rgb(28 26 23 / 8%);
-  --paper-shadow-soft: rgb(28 26 23 / 4%);
-  --paper-shadow-panel: 0 1px 2px rgb(28 26 23 / 4%), 0 4px 12px -6px rgb(28 26 23 / 6%);
-  --paper-shadow-control: 0 1px 2px var(--paper-shadow-soft), inset 0 1px 0 var(--paper-highlight-top);
-  --paper-shadow-primary: 0 6px 16px -6px rgb(142 73 52 / 38%), inset 0 1px 0 rgb(255 255 255 / 22%);
-  --paper-shadow-card-hover: 0 14px 30px -12px rgb(28 26 23 / 14%), 0 4px 10px -4px rgb(28 26 23 / 6%);
-  --paper-shadow-floating: 0 20px 44px -16px rgb(28 26 23 / 18%), 0 6px 16px -6px rgb(28 26 23 / 8%), 0 0 0 1px rgb(28 26 23 / 4%);
-  --paper-radius-control: 0.625rem;
-  --shelf-surface-raised: var(--card);
-  --surface-subtle: #f2efe8;
-  --shelf-surface-selected: #f1e0d7;
+  --paper-shadow-floating: 0 8px 24px rgb(0 0 0 / 9%);
+  --paper-radius-control: var(--radius-lg);
+  --surface-subtle: var(--muted);
+  --shelf-surface-selected: var(--accent);
   --shelf-app-bg: var(--background);
-  --shelf-card-media: #edeae2;
+  --shelf-card-media: var(--secondary);
 }
 
 .dark {
-  --background: #141312;
-  --foreground: #edeae3;
-  --card: #1b1a18;
-  --popover: #21201d;
+  --background: #171717;
+  --foreground: #eeeeee;
+  --card: #222222;
+  --popover: #292929;
   --popover-foreground: var(--foreground);
-  --primary: #e4a186;
-  --primary-hover: #edb69f;
-  --primary-foreground: #26140c;
-  --secondary: #242320;
-  --secondary-foreground: #e5e1d8;
-  --muted: #1f1e1c;
-  --muted-foreground: #9b978d;
-  --subtle-foreground: #b7b3a8;
-  --accent: #36251e;
-  --accent-foreground: #f2beaa;
-  --destructive: #f08078;
-  --destructive-foreground: #2a0e0c;
-  --border: #2a2926;
-  --input: #383631;
+  --primary: #e4e4e4;
+  --primary-hover: #f5f5f5;
+  --primary-foreground: #171717;
+  --secondary: #323232;
+  --secondary-foreground: var(--foreground);
+  --muted: #282828;
+  --muted-foreground: #b3b3b3;
+  --subtle-foreground: #d4d4d4;
+  --accent: #343434;
+  --accent-foreground: #eeeeee;
+  --destructive: #e4e4e4;
+  --destructive-foreground: #171717;
+  --border: #404040;
+  --input: #828282;
   --ring: var(--primary);
-  --paper-highlight-top: rgb(255 255 255 / 6%);
-  --paper-surface-glass: rgb(20 19 18 / 82%);
-  --paper-shadow: rgb(0 0 0 / 32%);
-  --paper-shadow-soft: rgb(0 0 0 / 16%);
-  --paper-shadow-panel: 0 1px 2px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 4%);
-  --paper-shadow-control: inset 0 1px 0 var(--paper-highlight-top);
-  --paper-shadow-primary: 0 6px 18px -6px rgb(228 161 134 / 28%), inset 0 1px 0 rgb(255 255 255 / 24%);
-  --paper-shadow-card-hover: 0 18px 36px -14px rgb(0 0 0 / 62%), 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 7%);
-  --paper-shadow-floating: 0 24px 48px -16px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 6%);
-  --shelf-surface-raised: var(--card);
-  --surface-subtle: #181715;
-  --shelf-surface-selected: #36251e;
-  --shelf-card-media: #1f1e1b;
+  --paper-shadow-floating: none;
 }
 
 @media (prefers-contrast: more) {
   :root {
-    --border: #9a968c;
+    --border: #707070;
     --input: var(--border);
-    --muted-foreground: #46443e;
-    --subtle-foreground: #32302b;
-    --ring: #000000;
+    --muted-foreground: #414141;
+    --subtle-foreground: #303030;
+    --ring: #171717;
   }
 
   .dark {
-    --border: #787670;
+    --border: #999999;
     --input: var(--border);
-    --muted-foreground: #d2d0c8;
-    --subtle-foreground: #e8e6df;
-    --ring: #f3bfa8;
+    --muted-foreground: #d4d4d4;
+    --subtle-foreground: #eeeeee;
+    --ring: #f4f4f4;
   }
 }

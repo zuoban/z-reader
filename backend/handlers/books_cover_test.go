@@ -88,7 +88,7 @@ func TestGetCoverPersistsCoverMissingAndAvoidsReopeningEPUB(t *testing.T) {
 		t.Fatalf("first GetCover = %d, want 404", rec.Code)
 	}
 
-	stored, err := h.db.GetBook(book.ID)
+	stored, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || stored == nil || !stored.CoverMissing {
 		t.Fatalf("expected CoverMissing=true persisted, got %+v, err=%v", stored, err)
 	}
@@ -115,7 +115,7 @@ func TestGetCoverPersistsCoverMissingAndAvoidsReopeningEPUB(t *testing.T) {
 	if recUpload.Code != http.StatusOK {
 		t.Fatalf("UploadCover = %d %s", recUpload.Code, recUpload.Body.String())
 	}
-	afterUpload, err := h.db.GetBook(book.ID)
+	afterUpload, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || afterUpload == nil || afterUpload.CoverMissing || afterUpload.CoverPath == "" || !afterUpload.CoverThumbChecked {
 		t.Fatalf("expected CoverMissing=false and CoverThumbChecked=true after upload, got %+v, err=%v", afterUpload, err)
 	}
@@ -151,7 +151,7 @@ func TestGetCoverMarksNonThumbnailableCoverChecked(t *testing.T) {
 		t.Fatalf("GetCover(webp thumb) = %d, want 200", rec.Code)
 	}
 
-	stored, err := h.db.GetBook(book.ID)
+	stored, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || stored == nil || !stored.CoverThumbChecked || stored.CoverThumbPath != "" {
 		t.Fatalf("expected CoverThumbChecked=true and empty CoverThumbPath, got %+v, err=%v", stored, err)
 	}
@@ -418,7 +418,7 @@ func TestEnqueueCoverCacheBoundsConcurrencyAndDrainsExtractedCover(t *testing.T)
 		t.Fatalf("Close returned error: %v", err)
 	}
 
-	stored, err := h.db.GetBook(book.ID)
+	stored, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || stored == nil || stored.CoverPath == "" {
 		t.Fatalf("expected extracted cover to be persisted before Close() returned, got %+v, err=%v", stored, err)
 	}
@@ -485,9 +485,9 @@ func TestCoverThumbnailRespectsCoverCacheSemAndFallsBackWhenBusyOrCanceled(t *te
 			t.Fatalf("semaphore occupancy = %d, want %d (no leak)", got, coverCacheMaxConcurrency)
 		}
 
-		stored, err := h.db.GetBook(book.ID)
+		stored, err := h.db.GetBookForUser(book.ID, book.UserID)
 		if err != nil || stored == nil {
-			t.Fatalf("GetBook = %+v, err = %v", stored, err)
+			t.Fatalf("GetBookForUser = %+v, err = %v", stored, err)
 		}
 		if stored.CoverThumbPath != "" || stored.CoverThumbChecked {
 			t.Fatalf("expected CoverThumbChecked=false and empty thumb after timeout fallback, got %+v", stored)
@@ -763,7 +763,7 @@ func TestCoverDeletePreventsBackgroundCacheResurrection(t *testing.T) {
 
 	// Also verify cacheExtractedCover respects CoverMissing and leaves no files behind.
 	h.cacheExtractedCover(book, jpegData, "image/jpeg")
-	stored, err := h.db.GetBook(book.ID)
+	stored, err := h.db.GetBookForUser(book.ID, book.UserID)
 	if err != nil || stored == nil || stored.CoverPath != "" || !stored.CoverMissing {
 		t.Fatalf("deleted cover was resurrected by cacheExtractedCover: %+v, err=%v", stored, err)
 	}

@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -35,7 +33,7 @@ export function BrandLogo({
   compact?: boolean;
 }) {
   return (
-    <div className={cn('inline-flex items-center gap-2.5 text-foreground', className)}>
+    <div className={cn('inline-flex items-center gap-2 text-foreground', className)}>
       <svg
         aria-hidden="true"
         viewBox="0 0 24 24"
@@ -73,8 +71,8 @@ export function BrandLogo({
       </svg>
       <span
         className={cn(
-          'font-heading font-semibold leading-none tracking-normal text-foreground',
-          compact ? 'text-base' : 'text-lg'
+          'font-serif font-semibold leading-none text-foreground',
+          compact ? 'text-xl' : 'text-2xl'
         )}
       >
         Z Reader

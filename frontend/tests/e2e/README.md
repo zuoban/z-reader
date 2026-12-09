@@ -12,7 +12,6 @@ npm run test:e2e
 npm run test:e2e:ci
 
 # Shelf search only
-npm run test:e2e:search
 
 # Shelf batch selection only
 npm run test:e2e:batch
@@ -89,18 +88,6 @@ Gate policy: fail on **serious/critical** only; moderate/minor are logged.
 | Batch category | Select book → set 科幻 → API + exit selection |
 | Batch delete | Select all → confirm → empty shelf |
 | Cancel delete | Dialog dismiss leaves catalog intact |
-
-## Shelf search e2e
-
-- Spec: `shelf-search.spec.ts`
-- Fixture: `mockPopulatedShelfApis` filters `/api/books/search?q=`
-
-| Case | Assertion |
-| --- | --- |
-| Title search | Server search request + only matching cards |
-| Author search | e.g. 刘慈欣 → 三体 |
-| Clear search | Restore full shelf |
-| Empty + reset | Empty state then 重置所有筛选 |
 
 ## Shelf → reader navigation e2e
 

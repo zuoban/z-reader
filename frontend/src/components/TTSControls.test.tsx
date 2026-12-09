@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { TTSControls } from '@/components/TTSControls';
 import { PRESET_STYLES } from '@/hooks/useReaderTheme';
+import { deferred } from '@/test/deferred';
 import { FALLBACK_ZH_VOICES, type TTSSettings } from '@/lib/tts';
 import type { TTSControlsProps } from '@/components/TTSControls';
 
@@ -37,8 +38,7 @@ describe('TTSControls', () => {
   }
 
   it('allows Stop while the first start request is pending', async () => {
-    let finishStart!: () => void;
-    const start = new Promise<void>(resolve => { finishStart = resolve; });
+    const { promise: start, resolve: finishStart } = deferred<boolean>();
     const { props } = renderControls({ onStart: vi.fn(() => start) });
     fireEvent.click(screen.getByTitle('开始'));
     expect(screen.getByTitle('开始')).toHaveAttribute('aria-busy', 'true');
@@ -48,34 +48,47 @@ describe('TTSControls', () => {
     expect(screen.getByTitle('开始')).toBeEnabled();
     expect(screen.getByTitle('开始')).not.toHaveAttribute('aria-busy');
 
-    await act(async () => { finishStart(); await start; });
+    await act(async () => { finishStart(true); await start; });
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(screen.getByTitle('开始')).toBeEnabled();
   });
 
   it('keeps a newer start pending after an older cancelled request resolves', async () => {
-    let finishOld!: () => void;
-    let finishNew!: () => void;
-    const oldStart = new Promise<void>(resolve => { finishOld = resolve; });
-    const newStart = new Promise<void>(resolve => { finishNew = resolve; });
+    const { promise: oldStart, resolve: finishOld } = deferred<boolean>();
+    const { promise: newStart, resolve: finishNew } = deferred<boolean>();
     const { props } = renderControls({ onStart: vi.fn()
       .mockReturnValueOnce(oldStart).mockReturnValueOnce(newStart) });
     fireEvent.click(screen.getByTitle('开始'));
     fireEvent.click(screen.getByTitle('停止'));
     fireEvent.click(screen.getByTitle('开始'));
     expect(props.onStart).toHaveBeenCalledTimes(2);
-    await act(async () => { finishOld(); await oldStart; });
+    await act(async () => { finishOld(true); await oldStart; });
     expect(screen.getByTitle('开始')).toBeDisabled();
     expect(screen.getByRole('dialog')).toBeVisible();
     fireEvent.click(screen.getByTitle('停止'));
-    await act(async () => { finishNew(); await newStart; });
+    await act(async () => { finishNew(true); await newStart; });
     expect(screen.getByRole('dialog')).toBeVisible();
+  });
+
+  it('keeps recovery visible after a failed start and closes after a successful retry', async () => {
+    const onExpandedChange = vi.fn();
+    const onStart = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderControls({ onExpandedChange, onStart });
+
+    const start = screen.getByRole('button', { name: '开始朗读' });
+    await act(async () => fireEvent.click(start));
+    expect(onExpandedChange).not.toHaveBeenCalledWith(false);
+    expect(start).toBeEnabled();
+
+    await act(async () => fireEvent.click(start));
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
   });
 
   it('allows cancelling a retry wait represented by preparing while stopped', () => {
     renderControls({ ...{ preparing: true } });
     expect(screen.getByTitle('开始')).toBeDisabled();
     expect(screen.getByTitle('开始')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('正在准备朗读');
     expect(screen.getByTitle('停止')).toBeEnabled();
     fireEvent.click(screen.getByTitle('停止'));
   });
@@ -244,16 +257,16 @@ describe('TTSControls', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('displays live playback state badge in the sheet header', () => {
+  it('displays the current playback state alongside the controls', () => {
     const { rerender, props } = renderControls({
       expanded: true,
       state: 'playing',
     });
 
-    expect(screen.getByText('播放中')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('正在朗读');
 
     rerender(<TTSControls {...props} expanded state="paused" />);
-    expect(screen.getByText('已暂停')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('朗读已暂停');
   });
 
   it('shows live speed multiplier with one-click reset and active sleep timer badge', () => {

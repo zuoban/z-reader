@@ -1,5 +1,3 @@
-'use client';
-
 import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';

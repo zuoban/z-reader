@@ -43,7 +43,7 @@ func TestSaveProgressUpdatesBookLastReadAt(t *testing.T) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 
@@ -53,13 +53,13 @@ func TestSaveProgressUpdatesBookLastReadAt(t *testing.T) {
 		Percentage: 12.5,
 		UpdatedAt:  time.Now().UTC().Truncate(time.Second),
 	}
-	if err := db.SaveProgress(progress, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(progress, userID, nil); err != nil {
 		t.Fatalf("failed to save progress: %v", err)
 	}
 
-	gotBook, err := db.GetBook(book.ID)
+	gotBook, err := db.GetBookForUser(book.ID, book.UserID)
 	if err != nil {
-		t.Fatalf("GetBook returned error: %v", err)
+		t.Fatalf("GetBookForUser returned error: %v", err)
 	}
 	if gotBook == nil || gotBook.LastReadAt == nil || !gotBook.LastReadAt.Equal(progress.UpdatedAt) {
 		t.Fatalf("expected last_read_at %s, got %+v", progress.UpdatedAt, gotBook)
@@ -82,7 +82,7 @@ func TestMostSelectiveBookSearchGramPrefersSmallestPostingList(t *testing.T) {
 		"公共词 普通标题一",
 		"公共词 普通标题二",
 	} {
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID:        "search-book-" + string(rune('a'+index)),
 			UserID:    userID,
 			Title:     title,
@@ -144,7 +144,7 @@ func TestListProgressFiltersByUser(t *testing.T) {
 		},
 	}
 	for _, book := range books {
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatalf("failed to save book: %v", err)
 		}
 	}
@@ -182,7 +182,7 @@ func TestListProgressFiltersByUser(t *testing.T) {
 		},
 	}
 	for _, item := range progressItems {
-		if err := db.SaveProgress(item.progress, item.userID); err != nil {
+		if err := db.SaveProgressIfCurrent(item.progress, item.userID, nil); err != nil {
 			t.Fatalf("failed to save progress: %v", err)
 		}
 	}
@@ -234,7 +234,7 @@ func TestListProgressForBooksAndSince(t *testing.T) {
 	userID := "user-a"
 	longID := "book-a:the-expanded-illustrated-edition"
 	for _, id := range []string{"book-a", "book-b", longID} {
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID: id, UserID: userID, Title: id, Filename: id + ".epub", Format: "epub", CreatedAt: time.Now().UTC(),
 		}); err != nil {
 			t.Fatal(err)
@@ -242,14 +242,14 @@ func TestListProgressForBooksAndSince(t *testing.T) {
 	}
 	firstUpdatedAt := time.Now().UTC().Add(-time.Minute)
 	secondUpdatedAt := time.Now().UTC()
-	if err := db.SaveProgress(&models.Progress{BookID: "book-a", CFI: "a", Percentage: 10, UpdatedAt: firstUpdatedAt}, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: "book-a", CFI: "a", Percentage: 10, UpdatedAt: firstUpdatedAt}, userID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveProgress(&models.Progress{BookID: "book-b", CFI: "b", Percentage: 20, UpdatedAt: secondUpdatedAt}, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: "book-b", CFI: "b", Percentage: 20, UpdatedAt: secondUpdatedAt}, userID, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := db.SaveProgress(&models.Progress{BookID: longID, CFI: "long", Percentage: 30, UpdatedAt: secondUpdatedAt}, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: longID, CFI: "long", Percentage: 30, UpdatedAt: secondUpdatedAt}, userID, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,7 +279,7 @@ func TestSearchBooksUsesFullUserLibrary(t *testing.T) {
 		{ID: "book-c", UserID: "user-b", Title: "Dune Messiah", Filename: "dune-messiah.epub", Format: "epub", CreatedAt: time.Now().UTC()},
 	}
 	for _, book := range books {
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -335,7 +335,7 @@ func TestSearchBooksUsesGramIndexForCJKQueries(t *testing.T) {
 		ID: "book-cjk", UserID: userID, Title: "三体　ÄBC", Author: "刘慈欣",
 		Filename: "three-body.epub", Format: "epub", CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatal(err)
 	}
 
@@ -441,12 +441,12 @@ func TestGetSessionReturnsNilForExpiredSession(t *testing.T) {
 func TestSaveProgressReturnsNotFoundForMissingBook(t *testing.T) {
 	db := openTestDB(t)
 
-	err := db.SaveProgress(&models.Progress{
+	err := db.SaveProgressIfCurrent(&models.Progress{
 		BookID:     "missing-book",
 		CFI:        "epubcfi(/6/2[chapter1]!/4/2/6)",
 		Percentage: 12.5,
 		UpdatedAt:  time.Now().UTC().Truncate(time.Second),
-	}, "user-a")
+	}, "user-a", nil)
 	if err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
@@ -472,10 +472,10 @@ func TestDeleteBookDataRemovesBookProgressAndBookmarks(t *testing.T) {
 		UpdatedAt:  time.Now().UTC().Truncate(time.Second),
 	}
 
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
-	if err := db.SaveProgress(progress, userID); err != nil {
+	if err := db.SaveProgressIfCurrent(progress, userID, nil); err != nil {
 		t.Fatalf("failed to save progress: %v", err)
 	}
 	bookmarkIDs := []string{"bookmark-a", "bookmark-b", "bookmark-c", "bookmark-d"}
@@ -491,16 +491,8 @@ func TestDeleteBookDataRemovesBookProgressAndBookmarks(t *testing.T) {
 		}
 	}
 
-	if err := db.DeleteBookData(book.ID, userID); err != nil {
-		t.Fatalf("DeleteBookData returned error: %v", err)
-	}
-
-	gotBook, err := db.GetBook(book.ID)
-	if err != nil {
-		t.Fatalf("GetBook returned error: %v", err)
-	}
-	if gotBook != nil {
-		t.Fatalf("expected book to be deleted, got %+v", gotBook)
+	if _, err := db.DeleteBook(book.ID, userID); err != nil {
+		t.Fatalf("DeleteBook returned error: %v", err)
 	}
 
 	gotProgress, err := db.GetProgress(book.ID, userID)
@@ -517,6 +509,9 @@ func TestDeleteBookDataRemovesBookProgressAndBookmarks(t *testing.T) {
 	}
 
 	if err := db.View(func(tx *bbolt.Tx) error {
+		if tx.Bucket(BooksBucket).Get([]byte(book.ID)) != nil {
+			t.Errorf("book %q remained after deletion", book.ID)
+		}
 		for _, id := range bookmarkIDs {
 			if data := tx.Bucket(BookmarksBucket).Get(bookmarkKey(userID, book.ID, id)); data != nil {
 				t.Errorf("bookmark %q remained after deleting the book", id)
@@ -600,14 +595,14 @@ func TestListBooksFiltersByUser(t *testing.T) {
 		},
 	}
 	for _, book := range books {
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatalf("failed to save book: %v", err)
 		}
 	}
 
-	got, err := db.ListBooks("user-a")
+	got, err := db.ListBooksPaginated("user-a", 0, 0)
 	if err != nil {
-		t.Fatalf("ListBooks returned error: %v", err)
+		t.Fatalf("ListBooksPaginated returned error: %v", err)
 	}
 	if len(got) != 1 || got[0].ID != "book-a" {
 		t.Fatalf("expected only user-a book, got %+v", got)
@@ -676,7 +671,7 @@ func TestListBooksPaginatedStopsAfterRequestedPage(t *testing.T) {
 	if _, err := db.ListBooksPaginated(userID, math.MaxInt, 2); err == nil {
 		t.Fatal("expected an error when scanning for an overflowing page offset")
 	}
-	if _, err := db.ListBooks(userID); err == nil {
+	if _, err := db.ListBooksPaginated(userID, 0, 0); err == nil {
 		t.Fatal("expected an error when reading the full list")
 	}
 }
@@ -685,7 +680,7 @@ func TestListBooksByCursorReturnsOnlyRequestedPage(t *testing.T) {
 	db := openTestDB(t)
 	userID := "user-a"
 	for _, id := range []string{"book-a", "book-b", "book-c"} {
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID:        id,
 			UserID:    userID,
 			Title:     id,
@@ -697,7 +692,7 @@ func TestListBooksByCursorReturnsOnlyRequestedPage(t *testing.T) {
 			t.Fatalf("failed to save %s: %v", id, err)
 		}
 	}
-	if err := db.SaveBook(&models.Book{
+	if err := db.CreateBook(&models.Book{
 		ID:        "book-d",
 		UserID:    "user-b",
 		Title:     "book-d",
@@ -772,7 +767,7 @@ func TestListBooksBySortedCursorUsesPersistentTitleIndex(t *testing.T) {
 		{ID: "book-b", UserID: userID, Title: "Beta", Filename: "book-b.epub", Format: "epub", Size: 128, CreatedAt: time.Now().UTC()},
 		{ID: "book-a", UserID: userID, Title: "Alpha", Filename: "book-a.epub", Format: "epub", Size: 128, CreatedAt: time.Now().UTC()},
 	} {
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatalf("failed to save %s: %v", book.ID, err)
 		}
 	}
@@ -803,7 +798,7 @@ func TestGetBookLibrarySummaryReturnsOnlyRequestedUsersCounts(t *testing.T) {
 		{ID: "book-b", UserID: userID, Title: "Beta", Filename: "book-b.epub", Format: "epub", Size: 128, CreatedAt: time.Now().UTC()},
 		{ID: "book-c", UserID: "user-b", Title: "Gamma", Filename: "book-c.epub", Format: "epub", Size: 128, Category: &category, CreatedAt: time.Now().UTC()},
 	} {
-		if err := db.SaveBook(book); err != nil {
+		if err := db.CreateBook(book); err != nil {
 			t.Fatalf("failed to save %s: %v", book.ID, err)
 		}
 	}
@@ -892,9 +887,11 @@ func TestBookContentAndLibrarySummaryIndexesStayCurrent(t *testing.T) {
 	}
 
 	updatedCategory := "历史"
-	book.Category = &updatedCategory
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook returned error: %v", err)
+	if _, err := db.UpdateBook(book.ID, userID, func(book *models.Book) bool {
+		book.Category = &updatedCategory
+		return true
+	}); err != nil {
+		t.Fatalf("UpdateBook returned error: %v", err)
 	}
 	summary, err := db.GetBookLibrarySummary(userID)
 	if err != nil {
@@ -904,8 +901,8 @@ func TestBookContentAndLibrarySummaryIndexesStayCurrent(t *testing.T) {
 		t.Fatalf("unexpected updated summary: %+v", summary)
 	}
 
-	if err := db.DeleteBookData(book.ID, userID); err != nil {
-		t.Fatalf("DeleteBookData returned error: %v", err)
+	if _, err := db.DeleteBook(book.ID, userID); err != nil {
+		t.Fatalf("DeleteBook returned error: %v", err)
 	}
 	if found, err := db.FindBookByContentHash(userID, "hash-a"); err != nil || found != nil {
 		t.Fatalf("deleted book still found through content index: book=%+v err=%v", found, err)
@@ -967,16 +964,16 @@ func TestSaveProgressRejectsOtherUsersBook(t *testing.T) {
 		Size:      128,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := db.SaveBook(book); err != nil {
+	if err := db.CreateBook(book); err != nil {
 		t.Fatalf("failed to save book: %v", err)
 	}
 
-	err := db.SaveProgress(&models.Progress{
+	err := db.SaveProgressIfCurrent(&models.Progress{
 		BookID:     book.ID,
 		CFI:        "epubcfi(/6/2[chapter1]!/4/2/6)",
 		Percentage: 42,
 		UpdatedAt:  time.Now().UTC(),
-	}, "user-b")
+	}, "user-b", nil)
 	if err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound for other user's book, got %v", err)
 	}

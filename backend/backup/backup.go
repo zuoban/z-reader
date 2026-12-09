@@ -67,12 +67,6 @@ func CreateContext(ctx context.Context, db *storage.DB, config Config) (string, 
 	})
 }
 
-// LatestVerifiedTime returns the creation timestamp of the newest verified
-// backup in dir, or false if none exists.
-func LatestVerifiedTime(dir string) (time.Time, bool) {
-	return LatestVerifiedTimeContext(context.Background(), dir)
-}
-
 // LatestVerifiedTimeContext returns the creation timestamp of the newest
 // verified backup in dir, stopping early if ctx is canceled.
 func LatestVerifiedTimeContext(ctx context.Context, dir string) (time.Time, bool) {
@@ -463,15 +457,6 @@ func writeCopiedFile(ctx context.Context, input io.Reader, destination string, p
 		return "", nil
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-func copyToFile(input io.Reader, destination string, readBuffer []byte) error {
-	_, err := writeCopiedFile(nil, input, destination, 0600, readBuffer, false)
-	return err
-}
-
-func fileSHA256(ctx context.Context, path string) (string, error) {
-	return fileSHA256WithBuffer(ctx, path, make([]byte, hashBufferSize))
 }
 
 func fileSHA256WithBuffer(ctx context.Context, path string, buf []byte) (string, error) {

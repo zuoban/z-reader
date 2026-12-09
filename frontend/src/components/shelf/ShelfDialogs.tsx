@@ -1,5 +1,3 @@
-'use client';
-
 import { lazyComponent } from '@/lib/lazy-component';
 
 const CategoryPickerModal = lazyComponent(

@@ -1,6 +1,10 @@
-"use client";
-
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  getDefaultThemeSettings,
+  getThemeSettings,
+  subscribeThemeSettings,
+  updateThemeSettings,
+} from "@/lib/theme-settings";
 
 import {
   ensureReaderFontPack,
@@ -94,24 +98,24 @@ interface CodeBlockPalette {
 
 const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
   light: {
-    bg: "#f2f0ea",
-    headerBg: "#eae7df",
-    border: "#dfdcd3",
-    inlineBg: "#eeece6",
-    inlineBorder: "#e1ded6",
-    langColor: "#6b665d",
-    copyColor: "#635e56",
-    copyHoverBg: "rgba(28, 27, 25, 0.065)",
-    copyHoverColor: "#1c1b19",
-    copiedColor: "#1f6f43",
-    tokKw: "#b53830",
-    tokStr: "#1e663b",
-    tokCmt: "#767066",
-    tokNum: "#0c569c",
-    tokFn: "#683ea8",
-    tokType: "#9a4d12",
-    tokProp: "#0f5c78",
-    tokMeta: "#8e4934",
+    bg: "#f2f2f2",
+    headerBg: "#eaeaea",
+    border: "#dbdbdb",
+    inlineBg: "#ededed",
+    inlineBorder: "#dedede",
+    langColor: "#5c5c5c",
+    copyColor: "#525252",
+    copyHoverBg: "rgba(0, 0, 0, 0.065)",
+    copyHoverColor: PRESET_STYLES.light.fg,
+    copiedColor: PRESET_STYLES.light.link,
+    tokKw: "#202020",
+    tokStr: "#4a4a4a",
+    tokCmt: "#676767",
+    tokNum: "#464646",
+    tokFn: "#303030",
+    tokType: "#393939",
+    tokProp: "#4d4d4d",
+    tokMeta: PRESET_STYLES.light.link,
   },
   sepia: {
     bg: "#ebe0c9",
@@ -154,24 +158,24 @@ const CODE_PALETTES: Record<ReaderThemePreset, CodeBlockPalette> = {
     tokMeta: "#3d6349",
   },
   dark: {
-    bg: "#1c1c1a",
-    headerBg: "#232320",
-    border: "#2f2f2b",
-    inlineBg: "#232320",
-    inlineBorder: "#343430",
-    langColor: "#9a9891",
-    copyColor: "#a8a69e",
-    copyHoverBg: "rgba(237, 237, 235, 0.08)",
-    copyHoverColor: "#ededeb",
-    copiedColor: "#7fd49b",
-    tokKw: "#f48a7a",
-    tokStr: "#8fd19e",
-    tokCmt: "#8b8980",
-    tokNum: "#7ec0f8",
-    tokFn: "#cfa6f8",
-    tokType: "#f0b975",
-    tokProp: "#7ed0db",
-    tokMeta: "#e4a186",
+    bg: "#202020",
+    headerBg: "#272727",
+    border: "#383838",
+    inlineBg: "#282828",
+    inlineBorder: "#383838",
+    langColor: "#b3b3b3",
+    copyColor: "#bdbdbd",
+    copyHoverBg: "rgba(255, 255, 255, 0.08)",
+    copyHoverColor: PRESET_STYLES.dark.fg,
+    copiedColor: PRESET_STYLES.dark.link,
+    tokKw: "#f5f5f5",
+    tokStr: "#c2c2c2",
+    tokCmt: "#a3a3a3",
+    tokNum: "#c8c8c8",
+    tokFn: "#dedede",
+    tokType: "#d8d8d8",
+    tokProp: "#c4c4c4",
+    tokMeta: PRESET_STYLES.dark.link,
   },
 };
 
@@ -193,17 +197,6 @@ export const DEFAULT_READER_THEME: ReaderTheme = {
   chineseIndent: true,
   punctuationSqueeze: true,
 };
-
-const STORAGE_KEY = "z-reader-theme";
-
-let cachedTheme: ReaderTheme | null = null;
-let cachedThemeRaw: string | null = null;
-
-function normalizePreset(value: unknown): ReaderTheme["preset"] | null {
-  return value === "light" || value === "sepia" || value === "green" || value === "dark"
-    ? value
-    : null;
-}
 
 function clampNumeric(value: unknown, fallback: number, min: number, max: number) {
   const numeric =
@@ -241,73 +234,28 @@ function normalizeReaderTheme(theme: ReaderTheme): ReaderTheme {
   };
 }
 
-function subscribe(callback: () => void) {
-  const handler = () => {
-    cachedTheme = null;
-    cachedThemeRaw = null;
-    callback();
-  };
-  window.addEventListener("storage", handler);
-  window.addEventListener("z-reader-theme-change", handler);
-  return () => {
-    window.removeEventListener("storage", handler);
-    window.removeEventListener("z-reader-theme-change", handler);
+function withReaderDefaults(saved: Partial<ReaderTheme>): ReaderTheme {
+  return {
+    ...DEFAULT_READER_THEME,
+    ...saved,
+    fontFamily: saved.fontFamily || DEFAULT_READER_THEME.fontFamily,
+    flow: saved.flow || DEFAULT_READER_THEME.flow,
   };
 }
 
-function getSnapshot(): ReaderTheme {
-  if (typeof window === "undefined") return SERVER_SNAPSHOT;
-
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (cachedTheme && cachedThemeRaw === saved) return cachedTheme;
-
-    const baseTheme = { ...DEFAULT_READER_THEME };
-
-    // Merge stored preset and reader-specific overrides in a single parse.
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const preset = normalizePreset(parsed?.preset);
-        if (preset) baseTheme.preset = preset;
-        if (parsed?.fontFamily) baseTheme.fontFamily = parsed.fontFamily;
-        if (parsed?.fontSize !== undefined) baseTheme.fontSize = parsed.fontSize;
-        if (parsed?.lineHeight !== undefined) baseTheme.lineHeight = parsed.lineHeight;
-        if (parsed?.pagePaddingX !== undefined) baseTheme.pagePaddingX = parsed.pagePaddingX;
-        if (parsed?.pagePaddingY !== undefined) baseTheme.pagePaddingY = parsed.pagePaddingY;
-        if (parsed?.paragraphSpacing !== undefined) baseTheme.paragraphSpacing = parsed.paragraphSpacing;
-        if (parsed?.flow) baseTheme.flow = parsed.flow;
-        if (parsed?.maxInlineSize !== undefined) baseTheme.maxInlineSize = parsed.maxInlineSize;
-        if (parsed?.gap !== undefined) baseTheme.gap = parsed.gap;
-        if (parsed?.animated !== undefined) baseTheme.animated = parsed.animated;
-        if (parsed?.chineseIndent !== undefined) baseTheme.chineseIndent = parsed.chineseIndent;
-        if (parsed?.punctuationSqueeze !== undefined) baseTheme.punctuationSqueeze = parsed.punctuationSqueeze;
-      } catch {
-        // ignore
-      }
-    }
-
-    const normalized = normalizeReaderTheme(baseTheme);
-    cachedTheme = normalized;
-    cachedThemeRaw = saved;
-    return normalized;
-  } catch (err) {
-    console.error("Failed to load theme from localStorage:", err);
-  }
-  cachedTheme = normalizeReaderTheme(DEFAULT_READER_THEME);
-  cachedThemeRaw = null;
-  return cachedTheme;
-}
-
-
-const SERVER_SNAPSHOT = normalizeReaderTheme(DEFAULT_READER_THEME);
-
-function getServerSnapshot(): ReaderTheme {
-  return SERVER_SNAPSHOT;
+function setTheme(patch: Partial<ReaderTheme>) {
+  updateThemeSettings((settings) => ({
+    ...normalizeReaderTheme({ ...withReaderDefaults(settings), ...patch }),
+  }));
 }
 
 export function useReaderTheme() {
-  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const settings = useSyncExternalStore(
+    subscribeThemeSettings,
+    getThemeSettings,
+    getDefaultThemeSettings,
+  );
+  const theme = useMemo(() => normalizeReaderTheme(withReaderDefaults(settings)), [settings]);
   const fontPackVersion = useSyncExternalStore(
     subscribeReaderFontPacks,
     getReaderFontPacksVersion,
@@ -317,18 +265,6 @@ export function useReaderTheme() {
   useEffect(() => {
     void ensureReaderFontPack(theme.fontFamily);
   }, [theme.fontFamily]);
-
-  const setTheme = useCallback(
-    (newTheme: Partial<ReaderTheme>) => {
-      const updated = normalizeReaderTheme({ ...theme, ...newTheme });
-      const raw = JSON.stringify(updated);
-      localStorage.setItem(STORAGE_KEY, raw);
-      cachedTheme = updated;
-      cachedThemeRaw = raw;
-      window.dispatchEvent(new Event("z-reader-theme-change"));
-    },
-    [theme],
-  );
 
   const getStylesheet = useCallback(() => {
     const preset = PRESET_STYLES[theme.preset];
@@ -731,14 +667,10 @@ export function useReaderTheme() {
     `;
   }, [theme, fontPackVersion]);
 
-  const getUIScheme = useCallback(() => {
-    return PRESET_STYLES[theme.preset];
-  }, [theme]);
-
   return {
     theme,
     setTheme,
     getStylesheet,
-    getUIScheme,
+    uiScheme: theme.preset === "dark" ? PRESET_STYLES.dark : PRESET_STYLES.light,
   };
 }

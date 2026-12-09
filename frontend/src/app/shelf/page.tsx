@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppNavigation } from '@/lib/navigation';
 import { ArrowRight, BookOpen } from 'lucide-react';
@@ -7,10 +5,12 @@ import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
+import { useAuthRetry } from '@/hooks/useAuthRetry';
 import { useShelfData } from '@/hooks/useShelfData';
 import { useShelfTheme } from '@/hooks/useShelfTheme';
 import { AppScreen } from '@/components/AppShell';
 import { BookCard } from '@/components/BookCard';
+import { FileUploadAction } from '@/components/FileUploadAction';
 import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
 import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
@@ -23,12 +23,12 @@ import {
   ShelfEmptyLibraryState,
   ShelfLoadErrorState,
   ShelfOfflineState,
+  ShelfUploadFeedback,
 } from '@/components/shelf/ShelfStateViews';
 import { ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
   SUPPORTED_FORMATS_ACCEPT,
   UNCATEGORIZED_FILTER_ID,
-  type ShelfReadingStatus,
 } from '@/components/shelf/constants';
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
@@ -80,18 +80,20 @@ function persistShelfViewMode(mode: ShelfViewMode) {
 function findResumeBook(
   books: Book[],
   progressByBookId: Record<string, number>
-): { id: string; title: string; progress: number } | null {
+): { id: string; title: string; author: string; progress: number } | null {
+  let latest: { book: Book; progress: number; readAt: number } | undefined;
   for (const book of books) {
-    const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-    if (pct > 0 && pct < 100) {
-      return {
-        id: book.id,
-        title: book.title || book.filename,
-        progress: pct,
-      };
+    const progress = Math.round(progressByBookId[book.id] ?? 0);
+    if (!(progress > 0 && progress < 100)) continue;
+
+    const readAt = book.last_read_at ? Date.parse(book.last_read_at) || 0 : 0;
+    if (!latest || readAt > latest.readAt) {
+      latest = { book, progress, readAt };
     }
   }
-  return null;
+  if (!latest) return null;
+  const { book, progress } = latest;
+  return { id: book.id, title: book.title || book.filename, author: book.author, progress };
 }
 
 export default function ShelfPage() {
@@ -110,27 +112,27 @@ export default function ShelfPage() {
     getShelfViewModeSnapshot,
     getServerShelfViewModeSnapshot
   );
-  const [readingStatus, setReadingStatus] = useState<ShelfReadingStatus>('all');
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
-  const [isRetryingAuth, setIsRetryingAuth] = useState(false);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
+  const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
   const { toggleTheme, isDark } = useShelfTheme();
   const {
     books,
     progressByBookId,
     categories,
     isLoadingBooks,
-    isSearching,
     isLoadingMoreBooks,
     hasMoreBooks,
+    canAutoLoadMore,
     loadError,
-    searchError,
-    retrySearch,
     selectedCategoryId,
     setSelectedCategoryId,
     isUploading,
     uploadProgress,
+    uploadResult,
+    retryFailedUploads,
+    dismissUploadResult,
     deletingId,
     isDeletingMany,
     isUpdatingManyCategories,
@@ -145,74 +147,21 @@ export default function ShelfPage() {
     handleUpdateCategoryMany,
     handleRenameCategory,
     handleReparseMany,
-    searchQuery,
-    setSearchQuery,
     uploadFiles,
     formatFileSize,
-    sortBy,
-    setSortBy,
   } = useShelfData(isAuthenticated);
 
-  const hasSearchQuery = searchQuery.trim().length > 0;
-  const isLibraryEmpty =
-    books.length === 0 &&
-    bookCounts.all === 0 &&
-    selectedCategoryId === null &&
-    !hasSearchQuery;
-  const readingCounts = useMemo(() => {
-    let reading = 0;
-    let unread = 0;
-    let finished = 0;
-    for (const book of filteredBooks) {
-      const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-      if (pct >= 100) {
-        finished += 1;
-      } else if (pct > 0) {
-        reading += 1;
-      } else {
-        unread += 1;
-      }
-    }
-    return { reading, unread, finished };
-  }, [filteredBooks, progressByBookId]);
-
-  const visibleBooks = useMemo(() => {
-    if (readingStatus === 'all') return filteredBooks;
-    return filteredBooks.filter((book) => {
-      const pct = Math.min(Math.max(Math.round(progressByBookId[book.id] ?? 0), 0), 100);
-      if (readingStatus === 'finished') return pct >= 100;
-      if (readingStatus === 'reading') return pct > 0 && pct < 100;
-      return pct <= 0;
-    });
-  }, [filteredBooks, progressByBookId, readingStatus]);
-
-  const trimmedSearchQuery = searchQuery.trim();
-  const categoryResultsLabel =
-    selectedCategoryId === UNCATEGORIZED_FILTER_ID
-      ? hasSearchQuery
-        ? '未分类'
-        : '未分类书籍'
-      : selectedCategoryId;
-  const statusResultsLabel =
-    readingStatus === 'reading'
-      ? '在读'
-      : readingStatus === 'unread'
-        ? '未读'
-        : readingStatus === 'finished'
-          ? '已读完'
-          : null;
-  const resultParts = [
-    hasSearchQuery ? `搜索「${trimmedSearchQuery}」` : null,
-    categoryResultsLabel,
-    statusResultsLabel,
-  ].filter((part): part is string => Boolean(part));
-  const resultsLabel = resultParts.length > 0 ? resultParts.join(' · ') : '全部书籍';
-  const isFiltered = Boolean(hasSearchQuery || selectedCategoryId !== null || readingStatus !== 'all');
+  const isLibraryEmpty = books.length === 0 && bookCounts.all === 0 && selectedCategoryId === null;
+  const resultsLabel = selectedCategoryId === UNCATEGORIZED_FILTER_ID
+    ? '未分类书籍'
+    : selectedCategoryId ?? '全部书籍';
+  const isFiltered = selectedCategoryId !== null;
   const uploadStatusLabel = uploadProgress
     ? `上传 ${uploadProgress.current}/${uploadProgress.total}`
     : isUploading
       ? '上传中'
       : undefined;
+  const showEmptyLibrary = !isLoadingBooks && !loadError && isLibraryEmpty;
   const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
   const showShelfControlsSkeleton = !isOffline && !loadError && isLoadingBooks;
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
@@ -224,7 +173,7 @@ export default function ShelfPage() {
     }
   }, [isLoading, isAuthenticated, isOffline, router]);
 
-  const filteredBookIds = useMemo(() => visibleBooks.map((book) => book.id), [visibleBooks]);
+  const filteredBookIds = useMemo(() => filteredBooks.map((book) => book.id), [filteredBooks]);
 
   const {
     selectionMode,
@@ -248,6 +197,8 @@ export default function ShelfPage() {
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
+  const showBatchBar =
+    showCategoryFilters && selectionMode && filteredBooks.length > 0;
 
   const canDropBookFiles =
     !isOffline &&
@@ -268,10 +219,6 @@ export default function ShelfPage() {
     isUploading,
     onUploadFiles: uploadFiles,
   });
-
-  const handleEndReached = useCallback(() => {
-    void loadMoreBooks();
-  }, [loadMoreBooks]);
 
   const getBookItemKey = useCallback(
     (book: (typeof filteredBooks)[number]) => book.id,
@@ -315,7 +262,6 @@ export default function ShelfPage() {
         isDeleting={deletingId === book.id}
         formatSize={formatFileSize}
         progressPercentage={progressByBookId[book.id] ?? null}
-        searchQuery={searchQuery}
         selectionMode={selectionMode}
         selected={selectedBookIds.has(book.id)}
         onSelectionToggle={toggleBookSelection}
@@ -332,7 +278,6 @@ export default function ShelfPage() {
       deletingId,
       formatFileSize,
       progressByBookId,
-      searchQuery,
       selectionMode,
       selectedBookIds,
       toggleBookSelection,
@@ -340,38 +285,9 @@ export default function ShelfPage() {
     ]
   );
 
-  async function handleRetryConnection() {
-    if (isRetryingAuth) return;
-    setIsRetryingAuth(true);
-    try {
-      const status = await checkAuth();
-      if (status === 'offline') {
-        toast.error('仍无法连接服务器，请检查网络后再试');
-      }
-    } finally {
-      setIsRetryingAuth(false);
-    }
-  }
-
-  function changeSearchQuery(value: string) {
-    setSearchQuery(value);
-    clearSelectionWhenFiltering();
-  }
-
   function changeSelectedCategory(categoryId: string | null) {
     setSelectedCategoryId(categoryId);
     clearSelectionWhenFiltering();
-  }
-
-  function changeReadingStatus(nextStatus: ShelfReadingStatus) {
-    setReadingStatus(nextStatus);
-    clearSelectionWhenFiltering();
-  }
-
-  function clearShelfFilters() {
-    changeSearchQuery('');
-    changeSelectedCategory(null);
-    setReadingStatus('all');
   }
 
   async function saveManagedCategory(category: string, nextCategory: string | null) {
@@ -407,13 +323,8 @@ export default function ShelfPage() {
       contentClassName="flex min-h-dvh w-full flex-col"
     >
       <ShelfHeader
-        uploadAccept={SUPPORTED_FORMATS_ACCEPT}
         isOffline={isOffline}
-        isUploading={isUploading}
-        uploadStatusLabel={uploadStatusLabel}
-        isQuietUpload={!isLoadingBooks && !loadError && isLibraryEmpty}
         isDark={isDark}
-        onUpload={handleUpload}
         onToggleTheme={toggleTheme}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
       />
@@ -421,7 +332,8 @@ export default function ShelfPage() {
       <main
         id="shelf-main"
         aria-label="书库"
-        className="app-container relative z-10 flex-1 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pt-5 sm:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]"
+        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-6"
+        data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
         onDragLeave={handleShelfDragLeave}
@@ -432,35 +344,62 @@ export default function ShelfPage() {
           isLoadingBooks={isLoadingBooks}
           loadError={loadError}
           totalBookCount={bookCounts.all}
-          showCategoryFilters={showCategoryFilters}
-          showShelfControlsSkeleton={showShelfControlsSkeleton}
-          searchQuery={searchQuery}
-          isSearching={isSearching}
-          onSearchQueryChange={changeSearchQuery}
-          sortBy={sortBy}
-          onSortChange={setSortBy}
+          uploadAction={!isOffline && !showEmptyLibrary && (
+            <FileUploadAction
+              accept={SUPPORTED_FORMATS_ACCEPT}
+              onChange={handleUpload}
+              disabled={isUploading}
+              label="上传书籍"
+              statusLabel={uploadStatusLabel}
+              density="compact"
+              emphasis="secondary"
+              multiple
+              wrapperClassName="shrink-0"
+            />
+          )}
+          resumeAction={!isOffline && resumeBook && (
+            <button
+              type="button"
+              onClick={() => handleReadBook(resumeBook.id)}
+              onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
+              onFocus={() => handlePrefetchBook(resumeBook.id)}
+              aria-label={`继续阅读：${resumeBook.title}（${resumeBook.progress}%）`}
+              title={resumeBook.title}
+              className="shelf-resume flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left sm:max-w-md sm:px-4"
+            >
+              <BookOpen className="size-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-xs leading-4 text-subtle-foreground">继续阅读</span>
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-sm font-semibold leading-5">{resumeBook.title}</span>
+                  {resumeBook.author && (
+                    <span className="hidden max-w-[35%] shrink-0 truncate text-xs text-subtle-foreground lg:block">
+                      {resumeBook.author}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <span className="flex w-12 shrink-0 flex-col gap-1 text-right" aria-hidden="true">
+                <span className="text-xs leading-4 tabular-nums">{resumeBook.progress}%</span>
+                <span className="shelf-resume-track h-0.5 overflow-hidden rounded-full">
+                  <span
+                    className="block h-full rounded-full bg-primary"
+                    style={{ width: `${resumeBook.progress}%` }}
+                  />
+                </span>
+              </span>
+              <ArrowRight className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
         />
 
-        {!isOffline && resumeBook && (
-          <button
-            type="button"
-            onClick={() => handleReadBook(resumeBook.id)}
-            onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
-            onFocus={() => handlePrefetchBook(resumeBook.id)}
-            aria-label={`续读：${resumeBook.title}（${resumeBook.progress}%）`}
-            title={resumeBook.title}
-            className="shelf-resume mb-4 flex min-h-11 w-fit min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left sm:max-w-md sm:gap-3"
-          >
-            <BookOpen className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
-            <span className="shrink-0 text-sm font-medium text-primary">续读</span>
-            <span className="min-w-0 flex-1 truncate font-heading text-base text-foreground">
-              {resumeBook.title}
-            </span>
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {resumeBook.progress}%
-            </span>
-            <ArrowRight className="size-4 shrink-0 text-primary" strokeWidth={1.6} aria-hidden="true" />
-          </button>
+        {!isOffline && (uploadProgress || uploadResult) && (
+          <ShelfUploadFeedback
+            progress={uploadProgress}
+            result={uploadResult}
+            onRetry={retryFailedUploads}
+            onDismiss={dismissUploadResult}
+          />
         )}
 
         {isOffline ? (
@@ -470,14 +409,14 @@ export default function ShelfPage() {
           />
         ) : !isLoadingBooks && loadError ? (
           <ShelfLoadErrorState loadError={loadError} onRetry={refreshBooks} />
-        ) : !isLoadingBooks && isLibraryEmpty ? (
+        ) : showEmptyLibrary ? (
           <ShelfEmptyLibraryState
             isUploading={isUploading}
             uploadStatusLabel={uploadStatusLabel}
             onUpload={handleUpload}
           />
         ) : (
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <ShelfCategoryBar
               showCategoryFilters={showCategoryFilters}
               showShelfControlsSkeleton={showShelfControlsSkeleton}
@@ -485,9 +424,6 @@ export default function ShelfPage() {
               bookCounts={bookCounts}
               selectedCategoryId={selectedCategoryId}
               onSelectCategory={changeSelectedCategory}
-              readingStatus={readingStatus}
-              onSelectReadingStatus={changeReadingStatus}
-              readingCounts={readingCounts}
               selectionMode={selectionMode}
               isBatchBusy={isBatchBusy}
               viewMode={viewMode}
@@ -498,33 +434,26 @@ export default function ShelfPage() {
 
             <ShelfBookGrid
               books={books}
-              filteredBooks={visibleBooks}
+              filteredBooks={filteredBooks}
               totalBookCount={bookCounts.all}
               selectedCategoryId={selectedCategoryId}
-              searchQuery={searchQuery}
-              sortBy={sortBy}
               resultsLabel={resultsLabel}
               isFiltered={isFiltered}
-              hasSearchQuery={hasSearchQuery}
               isLoadingBooks={isLoadingBooks}
-              isSearching={isSearching}
-              searchError={searchError}
               hasMoreBooks={hasMoreBooks}
+              canAutoLoadMore={canAutoLoadMore}
               isLoadingMoreBooks={isLoadingMoreBooks}
-              selectionMode={selectionMode}
               viewMode={viewMode}
-              onRetrySearch={retrySearch}
-              onClearFilters={clearShelfFilters}
+              onClearFilters={() => changeSelectedCategory(null)}
               onLoadMore={loadMoreBooks}
-              onEndReached={handleEndReached}
               getBookItemKey={getBookItemKey}
               renderBookCard={renderBookCard}
             />
 
-            {selectionMode && !isLoadingBooks && !isSearching && visibleBooks.length > 0 && (
+            {showBatchBar && (
               <ShelfBatchBar
                 selectedCount={selectedCount}
-                totalVisibleCount={visibleBooks.length}
+                totalVisibleCount={filteredBooks.length}
                 allVisibleSelected={allVisibleSelected}
                 hasMoreBooks={hasMoreBooks}
                 isBatchBusy={isBatchBusy}
@@ -564,9 +493,7 @@ export default function ShelfPage() {
           onRenameCategory={saveManagedCategory}
         />
 
-        <ShelfScrollToTop
-          hasBatchBar={selectionMode && !isLoadingBooks && !isSearching && filteredBooks.length > 0}
-        />
+        <ShelfScrollToTop />
       </main>
     </AppScreen>
   );

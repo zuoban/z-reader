@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -47,12 +48,12 @@ func TestBookmarksLifecycleAndCascade(t *testing.T) {
 	other := "user-b"
 
 	book := makeCoverageBook("book-1", owner, "Bookmark Book")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 	otherBook := makeCoverageBook("book-2", other, "Other User Book")
-	if err := db.SaveBook(otherBook); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(otherBook); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 
 	t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -156,8 +157,8 @@ func TestBookmarksLifecycleAndCascade(t *testing.T) {
 
 	// Add a bookmark with colon-containing IDs to exercise ambiguous prefix branch on cascade delete
 	colonBook := makeCoverageBook("book-1:sub", owner, "Sub Book")
-	if err := db.SaveBook(colonBook); err != nil {
-		t.Fatalf("SaveBook colonBook failed: %v", err)
+	if err := db.CreateBook(colonBook); err != nil {
+		t.Fatalf("CreateBook colonBook failed: %v", err)
 	}
 	if err := db.SaveBookmark(&models.Bookmark{
 		ID:        "bm-sub",
@@ -198,8 +199,8 @@ func TestGetBookForUserAndListBooksForIDs(t *testing.T) {
 	bOther := makeCoverageBook("b-other", other, "Other")
 
 	for _, b := range []*models.Book{b1, b2, b3, bOther} {
-		if err := db.SaveBook(b); err != nil {
-			t.Fatalf("SaveBook %s failed: %v", b.ID, err)
+		if err := db.CreateBook(b); err != nil {
+			t.Fatalf("CreateBook %s failed: %v", b.ID, err)
 		}
 	}
 
@@ -243,13 +244,60 @@ func TestGetBookForUserAndListBooksForIDs(t *testing.T) {
 	}
 }
 
+func TestIndexedBookReadsWithInconsistentData(t *testing.T) {
+	db := openCoverageDB(t)
+	const owner = "user-a"
+	unindexed := makeCoverageBook("unindexed", owner, "Unindexed")
+	other := makeCoverageBook("other", "user-b", "Other")
+	for _, book := range []*models.Book{unindexed, other} {
+		if err := db.CreateBook(book); err != nil {
+			t.Fatalf("CreateBook(%q): %v", book.ID, err)
+		}
+	}
+	if err := db.Update(func(tx *bbolt.Tx) error {
+		index := tx.Bucket(UserBooksIndex)
+		if err := removeBookFromUserIndex(index, unindexed.ID, owner); err != nil {
+			return err
+		}
+		if err := addBookToUserIndex(index, other.ID, owner); err != nil {
+			return err
+		}
+		if err := addBookToUserIndex(index, "corrupt", owner); err != nil {
+			return err
+		}
+		return tx.Bucket(BooksBucket).Put([]byte("corrupt"), []byte("{"))
+	}); err != nil {
+		t.Fatalf("set up inconsistent data: %v", err)
+	}
+
+	for _, id := range []string{unindexed.ID, other.ID} {
+		if book, err := db.GetBookForUser(id, owner); err != nil || book != nil {
+			t.Errorf("GetBookForUser(%q) = %+v, %v; want nil, nil", id, book, err)
+		}
+	}
+	if books, err := db.ListBooksForIDs(owner, []string{unindexed.ID, other.ID}); err != nil || len(books) != 0 {
+		t.Errorf("ListBooksForIDs = %+v, %v; want empty result", books, err)
+	}
+	if book, err := db.GetBookForUser(other.ID, other.UserID); err != nil || book == nil || book.ID != other.ID {
+		t.Errorf("GetBookForUser for actual owner = %+v, %v; want %q", book, err, other.ID)
+	}
+
+	var syntaxErr *json.SyntaxError
+	if book, err := db.GetBookForUser("corrupt", owner); book != nil || !errors.As(err, &syntaxErr) {
+		t.Errorf("GetBookForUser for corrupt row = %+v, %v; want a JSON syntax error", book, err)
+	}
+	if _, err := db.ListBooksForIDs(owner, []string{"corrupt"}); !errors.As(err, &syntaxErr) {
+		t.Errorf("ListBooksForIDs for corrupt row: %v; want a JSON syntax error", err)
+	}
+}
+
 func TestDBCheckAndBackups(t *testing.T) {
 	db := openCoverageDB(t)
 	owner := "user-a"
 
 	book := makeCoverageBook("backup-book", owner, "Backed Up")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 	session := &models.Session{
 		Token:     "backup-session-token",
@@ -347,8 +395,8 @@ func TestCreateProgressAndGetProgressForBook(t *testing.T) {
 	other := "user-b"
 
 	book := makeCoverageBook("prog-book", owner, "Progress Book")
-	if err := db.SaveBook(book); err != nil {
-		t.Fatalf("SaveBook failed: %v", err)
+	if err := db.CreateBook(book); err != nil {
+		t.Fatalf("CreateBook failed: %v", err)
 	}
 
 	// GetProgressForBook error & empty states

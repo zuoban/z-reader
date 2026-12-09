@@ -330,7 +330,7 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 	title := sanitizeExtractedMetadataValue(metadata.Title, maxBookTitleRunes)
 	author := sanitizeExtractedMetadataValue(metadata.Author, maxBookAuthorRunes)
 
-	var previousThumb string
+	var previous bookCover
 	book, err := h.db.UpdateBook(job.bookID, job.userID, func(book *models.Book) bool {
 		if book.ProcessingState != models.BookProcessingPending || book.Filename != filename {
 			return false
@@ -342,7 +342,7 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 			book.Author = author
 		}
 		if cover.path != "" && book.CoverPath == "" && !book.CoverMissing {
-			previousThumb = book.CoverThumbPath
+			previous.thumb = book.CoverThumbPath
 			cover.apply(book)
 		} else if cover.missing && book.CoverPath == "" {
 			book.CoverMissing = true
@@ -353,13 +353,7 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
 	})
-	if cover.path != "" {
-		if err != nil || book == nil || book.CoverPath != cover.path {
-			h.removeUploadFiles(cover.path, cover.thumb)
-		} else if previousThumb != "" {
-			h.removePublishedUploadFiles(previousThumb)
-		}
-	}
+	h.cleanupCoverCommit(cover, previous, book, err)
 	if err != nil && err != storage.ErrNotFound {
 		logger.Error("Failed to save processed book preview",
 			slog.String("book_id", job.bookID),

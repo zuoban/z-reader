@@ -1,5 +1,3 @@
-"use client";
-
 import {
   useEffect,
   useMemo,
@@ -181,6 +179,7 @@ export function ReaderTOCSheet({
     jumpBackPercentage !== null &&
     jumpBackPercentage !== undefined &&
     Number.isFinite(jumpBackPercentage);
+  const hasNavigation = Boolean(prevChapter || nextChapter || onGoToFraction);
 
   function handleClose() {
     if (pendingLocateFrameRef.current !== null) {
@@ -258,7 +257,9 @@ export function ReaderTOCSheet({
       onClose={handleClose}
       closeOnEscape={!searchQuery}
       guardComposingEscape
-      widthClassName="sm:w-[560px]"
+      widthClassName="sm:w-[560px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
+      contentDataAttributes={{ "data-toc-navigation": hasNavigation ? "true" : undefined }}
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       closeLabel="关闭目录"
@@ -285,7 +286,7 @@ export function ReaderTOCSheet({
           </p>
           {bookAuthor ? (
             <p
-              className="truncate text-[11px]"
+              className="truncate text-xs"
               style={{ color: surface.muted }}
               title={bookAuthor}
             >
@@ -310,7 +311,7 @@ export function ReaderTOCSheet({
       }
       headerExtra={
         showFilter ? (
-          <div className="reader-panel-search mt-3">
+          <div className="reader-panel-search mt-2 has-[button]:pr-0">
             <Search
               className="h-3.5 w-3.5 shrink-0"
               style={{ color: surface.muted }}
@@ -351,7 +352,7 @@ export function ReaderTOCSheet({
                 onClick={handleClearSearch}
                 aria-label="清空章节搜索"
                 title="清空"
-                className="reader-panel-icon !size-7"
+                className="reader-panel-icon"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
               </button>
@@ -367,7 +368,7 @@ export function ReaderTOCSheet({
         }
       }}
     >
-      <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
+      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
         <div
           ref={tocListRef}
           onKeyDown={handleTOCListKeyDown}
@@ -417,17 +418,11 @@ export function ReaderTOCSheet({
         </div>
       </div>
 
-      {(prevChapter || nextChapter || onGoToFraction) ? (
-        <div
-          className="shrink-0 border-t px-4 py-3 sm:px-6"
-          style={{
-            borderColor: surface.hairline,
-            background: uiScheme.cardBg,
-          }}
-        >
+      {hasNavigation ? (
+        <div className="reader-toc-navigation custom-scrollbar shrink-0 border-t py-2">
           {(prevChapter || nextChapter) ? (
             <div
-              className={onGoToFraction ? "mb-3 grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2"}
+              className={onGoToFraction ? "mb-2 grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2"}
             >
               <button
                 type="button"
@@ -439,7 +434,7 @@ export function ReaderTOCSheet({
                 }}
                 aria-label={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
                 title={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
-                className="reader-panel-secondary !h-9 min-w-0 justify-start gap-1.5 px-2.5 text-xs"
+                className="reader-panel-secondary min-w-0 justify-start px-2 text-xs"
               >
                 <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                 <span className="min-w-0 truncate">
@@ -456,7 +451,7 @@ export function ReaderTOCSheet({
                 }}
                 aria-label={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
                 title={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
-                className="reader-panel-secondary !h-9 min-w-0 justify-end gap-1.5 px-2.5 text-xs"
+                className="reader-panel-secondary min-w-0 justify-end px-2 text-xs"
               >
                 <span className="min-w-0 truncate">
                   {nextChapter ? nextChapter.label : "已是最后一章"}
@@ -468,8 +463,8 @@ export function ReaderTOCSheet({
 
           {onGoToFraction ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span
                     className="text-xs font-medium"
                     style={{ color: surface.muted }}
@@ -485,7 +480,7 @@ export function ReaderTOCSheet({
                   {currentChapterIndex >= 0 && flatTOC.length > 0 ? (
                     <span
                       data-toc-chapter-position={`${currentChapterIndex + 1}/${flatTOC.length}`}
-                      className="font-mono text-[11px] tabular-nums"
+                      className="font-mono text-xs tabular-nums"
                       style={{ color: surface.muted }}
                     >
                       第 {currentChapterIndex + 1} / {flatTOC.length} 章
@@ -507,7 +502,7 @@ export function ReaderTOCSheet({
                         ? `返回原位（跳转前 ${jumpBackPercentage.toFixed(1)}%）`
                         : "返回原位"
                     }
-                    className="reader-panel-action !h-7 !px-2.5 !text-xs"
+                    className="reader-panel-action px-2 text-xs"
                   >
                     <Undo2
                       className="h-3.5 w-3.5 shrink-0"
@@ -529,7 +524,7 @@ export function ReaderTOCSheet({
                 ) : null}
               </div>
 
-              <div className="mt-1.5 flex min-h-8 items-center">
+              <div className="flex min-h-8 items-center">
                 <input
                   type="range"
                   min={0}
@@ -559,7 +554,7 @@ export function ReaderTOCSheet({
               <div
                 role="group"
                 aria-label="快捷进度跳转"
-                className="mt-1 flex items-center justify-between gap-1"
+                className="grid grid-cols-5 gap-1"
               >
                 {PROGRESS_MILESTONES.map((mark) => {
                   const isNear = Math.abs(displayPercentage - mark) < 1.5;
@@ -572,7 +567,7 @@ export function ReaderTOCSheet({
                         onGoToFraction(mark / 100);
                       }}
                       aria-label={`跳转到 ${mark}%`}
-                      className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="reader-toc-milestone"
                       style={{
                         color: isNear ? uiScheme.link : surface.muted,
                         fontWeight: isNear ? 600 : 400,

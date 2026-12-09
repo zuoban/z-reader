@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
 import { test as libraryTest, uploadBook } from './library';
+import type { ReaderViewHandle } from '../../src/lib/types';
 
 const budgets = JSON.parse(readFileSync('performance-budget.json', 'utf8')).production;
 const sessions = new Map<Page, CDPSession>();
@@ -75,12 +76,13 @@ function crc32(data: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 // Stored padding makes transfer size reproducible; compressed chapters exercise ZIP workers.
-function largeEpub(paddingBytes = 4 * 1024 * 1024) {
+function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
+  '<h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p>') {
   const files: Array<[string, string | Buffer, boolean?]> = [
     ['mimetype', 'application/epub+zip'],
     ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
     ['book.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-reader</dc:identifier><dc:title>Performance Reader</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>', true],
-    ['chapter.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body><h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p></body></html>', true],
+    ['chapter.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body>${body}</body></html>`, true],
     ['padding.bin', Buffer.alloc(paddingBytes, 97)],
   ];
   const locals: Buffer[] = [];
@@ -143,7 +145,7 @@ test('production mobile login has bounded font transfers and long tasks', async 
   expect(measured.lcp).toBeLessThan(budgets.mobileLoginLcpMs);
   expect(measured.cls).toBeLessThanOrEqual(0.1);
   expect(measured.longestTask).toBeLessThan(budgets.mobileLongestTaskMs);
-  expect(fontBytes).toBeGreaterThan(0);
+  // Login currently uses system fonts, so zero font transfers is valid.
   expect(fontBytes).toBeLessThan(budgets.loginFontBytes);
 });
 
@@ -180,6 +182,99 @@ libraryTest('real backend persists reading progress across reload without duplic
   }
 });
 
+libraryTest('resolves repeated text anchors near the end of a 4,000-paragraph EPUB chapter', async ({
+  page, context,
+}) => {
+  const body = Array.from({ length: 4_000 }, (_, i) =>
+    `<p>第 ${i + 1} 段。<em>定位文本</em>。</p>`).join('');
+  const bookID = await uploadBook(context.request, 'long-locators.epub', 'application/epub+zip',
+    largeEpub(0, body));
+  await page.goto(`/read/${bookID}`);
+  await page.waitForFunction(() => {
+    const host = document.querySelector<HTMLElement & { __zrHandle?: ReaderViewHandle }>(
+      '[data-zr-reader="reflow"]',
+    );
+    return Boolean(host?.__zrHandle?.resolveCFI);
+  });
+
+  const readings = await page.locator('[data-zr-reader="reflow"]').evaluate((host) => {
+    const handle = (host as HTMLElement & { __zrHandle: ReaderViewHandle }).__zrHandle;
+    const times = [];
+    let last = '';
+    let resolved = 0;
+    for (let run = 0; run < 6; run += 1) {
+      const started = performance.now();
+      resolved = 0;
+      for (let index = 3_600; index < 4_000; index += 1) {
+        const cfi = `zr:v1:sec=0&blk=${index}&off=9&eblk=${index}&eoff=13`;
+        const range = handle.resolveCFI!(cfi).anchor(document);
+        if (range) {
+          resolved += 1;
+          last = range.toString();
+        }
+      }
+      if (run > 0) times.push(performance.now() - started);
+    }
+    return { times, resolved, last };
+  });
+  console.log('[chapter anchors]', readings);
+  expect(readings.resolved).toBe(400);
+  expect(readings.last).toBe('定位文本');
+});
+
+libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapter', async ({
+  page, context,
+}) => {
+  const body = Array.from({ length: 1_000 }, (_, i) =>
+    `<p>这是朗读段落 ${i + 1}。这一句也会朗读。</p>`).join('');
+  const bookID = await uploadBook(context.request, 'long-speech.epub', 'application/epub+zip',
+    largeEpub(0, body));
+  await page.goto(`/read/${bookID}`);
+  await page.waitForFunction(() => {
+    const host = document.querySelector<HTMLElement & { __zrHandle?: ReaderViewHandle }>(
+      '[data-zr-reader="reflow"]',
+    );
+    return Boolean(host?.__zrHandle?.getTTSSentences);
+  });
+
+  const readings = await page.locator('[data-zr-reader="reflow"]').evaluate(async (host) => {
+    const handle = (host as HTMLElement & { __zrHandle: ReaderViewHandle }).__zrHandle;
+    const results: Array<{ ms: number; prepared: number; text: string[] }> = [];
+    const original = XMLSerializer.prototype.serializeToString;
+    let prepared = 0;
+    XMLSerializer.prototype.serializeToString = function (node) {
+      if (node instanceof Document && node.documentElement.localName === 'speak') prepared += 1;
+      return original.call(this, node);
+    };
+    try {
+      for (let run = 0; run < 6; run += 1) {
+        prepared = 0;
+        const started = performance.now();
+        const iterator = handle.getTTSSentences!('zr:v1:sec=0&blk=0&off=0')[Symbol.asyncIterator]();
+        const text: string[] = [];
+        try {
+          for (let i = 0; i < 3; i += 1) {
+            const next = await iterator.next();
+            if (next.done) throw new Error('Speech source ended early');
+            text.push(next.value.text);
+          }
+          if (run > 0) results.push({ ms: performance.now() - started, prepared, text });
+        } finally {
+          await iterator.return?.();
+        }
+      }
+    } finally {
+      XMLSerializer.prototype.serializeToString = original;
+    }
+    return results;
+  });
+  console.log('[speech preparation]', readings.map(({ ms, prepared }) => ({ ms, prepared })));
+  for (const reading of readings) {
+    expect(reading.text).toEqual(['这是朗读段落 1。', '这一句也会朗读。', '这是朗读段落 2。']);
+    expect(reading.prepared).toBe(3);
+  }
+});
+
 libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
   const bookID = await uploadPerformanceBook(context, largeEpub());
   await observe(page);
@@ -190,7 +285,7 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
   expect(shelfMs).toBeLessThan(budgets.shelfContentMs);
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(async () => (await metrics(page)).lcp).toBeGreaterThan(0);
-  await page.getByRole('button', { name: '书籍排序方式' }).click();
+  await page.getByRole('button', { name: '更多书库操作' }).click();
   await page.keyboard.press('Escape');
   const shelf = await metrics(page);
   expect(shelf.lcp).toBeLessThan(budgets.shelfContentMs);

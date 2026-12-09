@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "0.4.0",
+  "version": "0.5.1",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -13,8 +13,7 @@
     "test:coverage:baseline": "npm run test:coverage && node scripts/check-coverage-baseline.mjs coverage/coverage-summary.json coverage-baseline.json --write",
     "test:unit:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:e2e:ci": "playwright test tests/e2e/auth-shelf.spec.ts tests/e2e/shelf-virtual-grid.spec.ts tests/e2e/reader-happy-path.spec.ts tests/e2e/multi-format.spec.ts tests/e2e/tts-background.spec.ts tests/e2e/shelf-to-reader.spec.ts tests/e2e/shelf-search.spec.ts tests/e2e/shelf-batch.spec.ts tests/e2e/a11y.spec.ts tests/e2e/responsive-layout.spec.ts tests/e2e/performance-budget.spec.ts",
-    "test:e2e:search": "playwright test tests/e2e/shelf-search.spec.ts",
+    "test:e2e:ci": "playwright test tests/e2e/auth-shelf.spec.ts tests/e2e/shelf-virtual-grid.spec.ts tests/e2e/reader-happy-path.spec.ts tests/e2e/multi-format.spec.ts tests/e2e/tts-background.spec.ts tests/e2e/shelf-to-reader.spec.ts tests/e2e/shelf-batch.spec.ts tests/e2e/a11y.spec.ts tests/e2e/responsive-layout.spec.ts tests/e2e/performance-budget.spec.ts",
     "test:e2e:batch": "playwright test tests/e2e/shelf-batch.spec.ts",
     "test:e2e:virtual": "playwright test tests/e2e/shelf-virtual-grid.spec.ts",
     "test:e2e:reader": "playwright test tests/e2e/reader-happy-path.spec.ts tests/e2e/multi-format.spec.ts tests/e2e/tts-background.spec.ts tests/e2e/shelf-to-reader.spec.ts",
@@ -36,7 +35,6 @@
     "@fontsource/crimson-text": "^5.3.0",
     "@fontsource/lxgw-wenkai-tc": "^5.3.1",
     "@fontsource/noto-serif-sc": "^5.2.8",
-    "@fontsource/playfair-display": "^5.3.0",
     "@mantine/core": "^9.8.2",
     "@mantine/hooks": "^9.8.2",
     "@tanstack/react-virtual": "^3.14.8",

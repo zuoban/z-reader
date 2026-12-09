@@ -1,12 +1,9 @@
-'use client';
-
 import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
 import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
-import { HighlightedText } from '@/components/HighlightedText';
 import { cn } from '@/lib/utils';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
@@ -29,7 +26,6 @@ interface BookCardProps {
   isDeleting: boolean;
   formatSize: (bytes: number) => string;
   progressPercentage?: number | null;
-  searchQuery?: string;
   selectionMode?: boolean;
   selected?: boolean;
   onSelectionToggle?: (bookId: string) => void;
@@ -86,8 +82,8 @@ interface BookCoverFaceProps {
 
 // Pair each cloth color with the same warm paper lettering in both themes.
 const fallbackCoverColors = [
-  '#2e5249', '#3e5368', '#775035', '#713e49',
-  '#505837', '#365c61', '#66513f', '#524665',
+  '#292929', '#474747', '#363636', '#585858',
+  '#434343', '#505050', '#393939', '#606060',
 ];
 
 function BookCoverFace({
@@ -130,7 +126,7 @@ function BookCoverFace({
         className="book-cover-fallback relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
         style={{ '--cover-color': coverColor } as CSSProperties}
       >
-        <p className="line-clamp-3 [overflow-wrap:anywhere] font-heading text-[10px] font-medium leading-tight">
+        <p className="line-clamp-3 [overflow-wrap:anywhere] font-serif text-[10px] leading-tight">
           {titleLabel}
         </p>
       </div>
@@ -140,14 +136,13 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] items-center gap-1.5 py-4 pl-[calc(11%+6px)] pr-[11%] text-center"
+      className="book-cover-fallback relative flex size-full flex-col justify-between gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-7 sm:pr-5"
       style={{ '--cover-color': coverColor } as CSSProperties}
     >
-      <span className="mx-auto h-px w-5 bg-current/35" />
-      <p className="line-clamp-4 min-h-0 max-h-full [overflow-wrap:anywhere] text-balance font-heading text-base font-normal leading-[1.38] sm:text-lg">
+      <p className="line-clamp-4 min-h-0 wrap-anywhere text-pretty font-serif text-xl leading-snug sm:text-2xl">
         {titleLabel}
       </p>
-      <span className="mx-auto max-w-full truncate border-t border-current/20 px-2 pt-1 text-[11px] leading-4 opacity-80">
+      <span className="shrink-0 truncate border-t border-current/30 pt-2 text-xs leading-4 text-current/85">
         {formatLabel}
       </span>
     </div>
@@ -166,7 +161,6 @@ export const BookCard = memo(function BookCard({
   isDeleting,
   formatSize,
   progressPercentage = null,
-  searchQuery,
   selectionMode = false,
   selected = false,
   onSelectionToggle,
@@ -207,8 +201,6 @@ export const BookCard = memo(function BookCard({
     .filter(Boolean).join(' · ');
   const uploadedAtLabel = formatDateTime(book.created_at);
   const categoryLabel = book.category?.trim() || '未分类';
-  const readActionLabel = progressValue > 0 ? '继续阅读' : '开始阅读';
-
   function activateCard() {
     if (isDeleting) return;
     if (selectionMode) {
@@ -219,19 +211,9 @@ export const BookCard = memo(function BookCard({
     onRead(book.id);
   }
 
-  function handleRead() {
-    if (isDeleting) return;
-    onRead(book.id);
-  }
-
   function handlePrefetch() {
     if (isDeleting || selectionMode) return;
     onPrefetch?.(book.id);
-  }
-
-  function handleSelectionToggle() {
-    if (isDeleting) return;
-    onSelectionToggle?.(book.id);
   }
 
   async function handleConfirmDelete() {
@@ -263,60 +245,6 @@ export const BookCard = memo(function BookCard({
     ? `${selected ? '取消选择' : '选择'}《${titleLabel}》`
     : `阅读《${titleLabel}》`;
 
-  const highlightedTitle = (
-    <HighlightedText
-      text={titleLabel}
-      query={searchQuery}
-      markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
-    />
-  );
-
-  const highlightedAuthor = (
-    <HighlightedText
-      text={authorLabel}
-      query={searchQuery}
-      markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
-    />
-  );
-
-  const actionButton = selectionMode ? (
-    <button
-      type="button"
-      disabled={isDeleting}
-      onClick={handleSelectionToggle}
-      aria-pressed={selected}
-      className="shelf-book-action"
-    >
-      <Check
-        aria-hidden="true"
-        strokeWidth={1.5}
-        className={cn(
-          'size-4 shrink-0',
-          selected ? 'text-primary' : 'opacity-50'
-        )}
-      />
-      <span className="truncate">{selected ? '已选择' : '选择图书'}</span>
-    </button>
-  ) : (
-    <button
-      type="button"
-      disabled={isDeleting}
-      aria-busy={isDeleting || undefined}
-      onClick={handleRead}
-      aria-label={isDeleting ? `正在删除：${titleLabel}` : `${readActionLabel}：${titleLabel}`}
-      className="shelf-book-action"
-    >
-      {isDeleting && (
-        <Loader2
-          className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
-          strokeWidth={1.5}
-          aria-hidden="true"
-        />
-      )}
-      <span className="truncate">{isDeleting ? '删除中…' : readActionLabel}</span>
-    </button>
-  );
-
   const dropdownMenu = !selectionMode && (
     <BookCardDropdown
       bookTitle={titleLabel}
@@ -332,7 +260,7 @@ export const BookCard = memo(function BookCard({
         void handleReparse();
       }}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
-      triggerClassName={isListLayout ? 'size-10 sm:size-8' : 'size-11 sm:size-9'}
+      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-11'}
     />
   );
 
@@ -343,7 +271,7 @@ export const BookCard = memo(function BookCard({
     <div className="flex h-full w-full items-stretch" ref={coverRef}>
       {isListLayout ? (
         <article
-          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4"
+          className="shelf-book-row group/article flex min-w-0 flex-1 items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4"
           data-selected={selected}
           data-deleting={isDeleting || undefined}
           aria-busy={isDeleting || isReparsing || undefined}
@@ -389,9 +317,9 @@ export const BookCard = memo(function BookCard({
                   <span
                     aria-hidden="true"
                     data-finished-badge="true"
-                    className="absolute left-1 top-1 z-10 inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                    className="absolute left-1 top-1 z-10 inline-flex size-4 items-center justify-center rounded-sm bg-card text-foreground"
                   >
-                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                    <Check className="size-3" strokeWidth={1.5} />
                   </span>
                 )}
               </div>
@@ -403,7 +331,7 @@ export const BookCard = memo(function BookCard({
                   className="truncate font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
                   title={titleLabel}
                 >
-                  {highlightedTitle}
+                  {titleLabel}
                 </h2>
                 {book.processing_state === 'pending' && (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
@@ -423,7 +351,7 @@ export const BookCard = memo(function BookCard({
                 )}
                 title={authorLabel}
               >
-                {highlightedAuthor}
+                {authorLabel}
               </p>
             </div>
 
@@ -431,10 +359,8 @@ export const BookCard = memo(function BookCard({
               <span
                 data-categorized={hasCategory ? 'true' : 'false'}
                 className={cn(
-                  'inline-flex max-w-full truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-4',
-                  hasCategory
-                    ? 'border-primary/20 bg-accent/70 text-accent-foreground'
-                    : 'border-border/80 bg-surface-subtle/80 text-muted-foreground'
+                  'truncate text-xs leading-4',
+                  hasCategory ? 'text-subtle-foreground' : 'text-muted-foreground'
                 )}
                 title={categoryLabel}
               >
@@ -443,11 +369,11 @@ export const BookCard = memo(function BookCard({
             </div>
 
             <div
-              className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground"
+              className="flex min-w-0 items-center gap-2 text-xs leading-4 text-muted-foreground"
               style={{ gridArea: 'format' }}
             >
               {book.processing_state !== 'pending' && (
-                <span className="shrink-0 rounded border border-border/80 bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase leading-none tracking-wide text-subtle-foreground">
+                <span className="shrink-0 font-mono text-xs text-subtle-foreground">
                   {formatLabel}
                 </span>
               )}
@@ -466,14 +392,14 @@ export const BookCard = memo(function BookCard({
               <div className="flex items-center gap-2">
                 <div
                   className={cn(
-                    'h-1 flex-1 overflow-hidden rounded-full',
+                    'h-0.5 flex-1 overflow-hidden rounded-full',
                     progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
                   )}
                   aria-hidden="true"
                   data-book-progress=""
                 >
                   <div
-                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary to-primary/80 transition-transform duration-300 motion-reduce:transition-none"
+                    className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-150 ease-[var(--paper-ease-soft)] motion-reduce:transition-none"
                     style={{
                       transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})`,
                     }}
@@ -549,35 +475,34 @@ export const BookCard = memo(function BookCard({
                 <span
                   aria-hidden="true"
                   data-finished-badge="true"
-                  className="absolute left-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                  className="absolute left-2 top-2 z-10 inline-flex size-5 items-center justify-center rounded-sm bg-card text-foreground"
                 >
-                  <Check className="h-3 w-3" strokeWidth={2.5} />
+                  <Check className="size-4" strokeWidth={1.5} />
                 </span>
               )}
-              {!selectionMode && book.processing_state !== 'pending' && (
-                <span aria-hidden="true" className="shelf-book-format-badge">
-                  {formatLabel}
-                </span>
-              )}
-              {book.processing_state === 'pending' && (
-                <span className="absolute left-2 top-2 z-10 inline-flex max-w-[calc(100%-3rem)] items-center gap-1 rounded-md border border-border/80 bg-card/92 px-2 py-1 text-[11px] font-medium text-foreground shadow-xs backdrop-blur-xs">
+              {(isDeleting || book.processing_state === 'pending') && (
+                <span
+                  role={isDeleting ? 'status' : undefined}
+                  aria-label={isDeleting ? `正在删除：${titleLabel}` : undefined}
+                  className="absolute left-2 top-2 z-10 inline-flex max-w-[calc(100%-3rem)] items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
+                >
                   <Loader2
                     className="h-3 w-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
                     strokeWidth={1.5}
                     aria-hidden="true"
                   />
-                  <span className="truncate">正在生成封面</span>
+                  <span className="truncate">{isDeleting ? '删除中…' : '正在生成封面'}</span>
                 </span>
               )}
             </div>
 
             <div className="shelf-book-details">
-              <div className="min-w-0">
+              <div className={cn('min-w-0', !selectionMode && 'pr-10')}>
                 <h2
-                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-medium leading-snug text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
+                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-base"
                   title={titleLabel}
                 >
-                  {highlightedTitle}
+                  {titleLabel}
                 </h2>
                 <p
                   className={cn(
@@ -586,67 +511,37 @@ export const BookCard = memo(function BookCard({
                   )}
                   title={authorLabel}
                 >
-                  {highlightedAuthor}
+                  {authorLabel}
                 </p>
               </div>
 
-              <div className="min-w-0 space-y-1" title={progressMetaLabel}>
-                <div className="flex h-5 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
-                  <span className="min-w-0 flex-1 truncate">
-                    <span
-                      className="text-[11px] leading-4 text-subtle-foreground"
-                      title={categoryLabel}
-                    >
-                      {categoryLabel}
-                    </span>
+              <div className="min-w-0" title={progressMetaLabel}>
+                <div className="grid h-5 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                  <span className="truncate" title={book.category}>{book.category?.trim()}</span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    {progressValue > 0 ? progressDisplay : progressStatus || '未读'}
                   </span>
-                  {progressValue > 0 && progressStatus && (
-                    <span className="flex max-w-[65%] shrink-0 items-center gap-1 text-[11px]">
-                      {progressValue === 100 && (
-                        <Check
-                          aria-hidden="true"
-                          className="size-3 shrink-0 text-primary"
-                          strokeWidth={2.2}
-                        />
-                      )}
-                      <span className="truncate">{progressStatus}</span>
-                    </span>
-                  )}
-                </div>
-                <div className="flex h-3 items-center gap-2">
                   <div
                     className={cn(
-                      'h-1 flex-1 overflow-hidden rounded-full',
-                      progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
+                      'col-span-2 h-0.5 overflow-hidden rounded-full',
+                      progressValue > 0 && progressValue < 100 ? 'bg-border' : 'invisible'
                     )}
                     aria-hidden="true"
                     data-book-progress=""
                   >
                     <div
-                      className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary to-primary/80 transition-transform duration-300 motion-reduce:transition-none"
+                      className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-150 ease-[var(--paper-ease-soft)] motion-reduce:transition-none"
                       style={{
-                        transform: `scaleX(${progressValue > 0 ? Math.max(progressValue, 3) / 100 : 0})`,
+                        transform: `scaleX(${progressValue / 100})`,
                       }}
                     />
                   </div>
-                  {progressValue > 0 ? (
-                    <span className="shrink-0 font-mono text-[11px] font-medium leading-none tabular-nums text-primary">
-                      {progressDisplay}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-[11px] leading-none text-muted-foreground">
-                      {progressStatus || '未读'}
-                    </span>
-                  )}
                 </div>
               </div>
             </div>
           </button>
 
-          <div className="shelf-book-actions">
-            {actionButton}
-            {dropdownMenu}
-          </div>
+          {dropdownMenu && <div className="shelf-book-menu">{dropdownMenu}</div>}
         </article>
       )}
       {editDialogOpen && <BookMetadataDialog

@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef, useState } from 'react';
 import { AppLink as Link, useAppNavigation } from '@/lib/navigation';
 import { Button, PasswordInput } from '@mantine/core';
@@ -70,11 +68,9 @@ export default function LoginPage() {
 
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
-      <header className="border-b border-border/80">
-        <div className="app-container flex h-16 items-center justify-between gap-4">
-          <Link href="/" aria-label="Z Reader 首页" className="entry-nav-link inline-flex">
-            <BrandLogo compact />
-          </Link>
+      <header className="entry-sticky-header">
+        <div className="app-container entry-header-row">
+          <BrandLogo compact />
           <div className="flex items-center gap-2 sm:gap-3">
             <LandingThemeToggle />
             <Link href="/" className="entry-nav-link inline-flex">
@@ -85,10 +81,8 @@ export default function LoginPage() {
         </div>
       </header>
       <main className="app-container auth-main">
-        <form onSubmit={handleSubmit} className="auth-form-panel paper-panel space-y-5">
-          <h1 className="entry-title mb-7 text-3xl sm:text-4xl">
-            解锁书库
-          </h1>
+        <form onSubmit={handleSubmit} className="auth-form-panel">
+          <h1 className="font-heading text-3xl font-semibold leading-tight">解锁书库</h1>
           <PasswordInput
             id="password"
             ref={passwordRef}
@@ -119,14 +113,14 @@ export default function LoginPage() {
             visible={showPassword}
             onVisibilityChange={setShowPassword}
             visibilityToggleFocusable
-            placeholder="请输入访问密码"
             autoComplete="current-password"
             aria-invalid={Boolean(passwordError || error)}
             description={
               capsLockOn ? (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-2">
                   <CircleAlert
-                    size={14}
+                    size={16}
+                    strokeWidth={1.5}
                     className="shrink-0 text-primary"
                     aria-hidden="true"
                   />
@@ -169,9 +163,9 @@ export default function LoginPage() {
             <div
               id="login-error"
               role="alert"
-              className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              className="flex items-center gap-2 text-sm text-destructive"
             >
-              <CircleAlert size={16} className="shrink-0" aria-hidden="true" />
+              <CircleAlert size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
@@ -190,12 +184,12 @@ export default function LoginPage() {
             {isSubmitting ? (
               <>
                 <LoadingSpinner className="h-4 w-4 border-current/25 border-t-current" />
-                正在进入...
+                正在进入…
               </>
             ) : (
               <>
                 进入书架
-                <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
+                <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
               </>
             )}
           </Button>

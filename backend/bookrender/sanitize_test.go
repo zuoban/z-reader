@@ -95,10 +95,113 @@ func TestSanitizeAndIndexChapterStripsScriptsColorsAndStampsBlocks(t *testing.T)
 	}
 }
 
-func TestFindCaseInsensitiveMatchesUTF16Offsets(t *testing.T) {
+func TestSanitizePreservesBlockOrderAcrossUnwrappedMarkup(t *testing.T) {
+	raw := `<?xml version="1.0"?><body><custom><p id="start">甲<nested>` +
+		`<em id="inline" onclick="bad()">乙</em><!-- comment --><script>drop</script></nested>` +
+		"<a id=\"inside\" / \n\t>丙<br/>丁</p></custom><p>戊</p></body>"
+	payload, err := SanitizeAndIndexChapter(0, raw, SanitizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantHTML = `<p id="start" data-zr-block="0">甲<em id="inline">乙</em>` +
+		`<a id="inside"></a>丙<br/>丁</p><p data-zr-block="1">戊</p>`
+	if payload.Section.HTML != wantHTML {
+		t.Fatalf("rendered chapter = %q, want %q", payload.Section.HTML, wantHTML)
+	}
+	wantBlocks := []PlainBlock{{Index: 0, Text: "甲乙丙\n丁"}, {Index: 1, Text: "戊"}}
+	if !slices.Equal(payload.Blocks, wantBlocks) || payload.Section.CharCount != 6 {
+		t.Fatalf("unexpected search text or character count: %+v", payload)
+	}
+	for _, id := range []string{"start", "inline", "inside"} {
+		if index, ok := payload.Section.Anchors[id]; !ok || index != 0 {
+			t.Fatalf("unexpected anchor %q: %v", id, payload.Section.Anchors)
+		}
+	}
+}
+
+func TestChapterTextIndexMatchesRenderedBlocks(t *testing.T) {
+	raw := `<body>开头<custom>😀<em style="color: red">行内</em></custom>` +
+		`<p><img src="image.png"/>混排<br/>换行<a href="#end">链接</a></p>` +
+		"<pre>\n\tfirst\n\tsecond\n</pre>" +
+		`<aside><p hidden>隐藏文本</p></aside><p id="end">结束</p><script>drop</script></body>`
+	full, err := SanitizeAndIndexChapter(0, raw, SanitizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := indexChapterText(raw)
+	if err != nil || !slices.Equal(blocks, full.Blocks) {
+		t.Fatalf("text-only blocks = %+v, want %+v (%v)", blocks, full.Blocks, err)
+	}
+
+	const malformed = `<svg><wbr>unexpected children</wbr></svg>`
+	_, renderErr := SanitizeAndIndexChapter(0, malformed, SanitizeOptions{})
+	_, searchErr := indexChapterText(malformed)
+	if renderErr == nil || searchErr == nil || renderErr.Error() != searchErr.Error() {
+		t.Fatalf("expected the same error for malformed markup: render=%v, search=%v", renderErr, searchErr)
+	}
+}
+
+func TestNormalizeXHTMLPreservesOtherClosingSuffixes(t *testing.T) {
+	const raw = `<span title="a>b"/><br /><svg><path d="M0 0"/></svg><span id="next"/>end`
+	const want = `<span title="a>b"/><br /><svg><path d="M0 0"/></svg><span id="next"></span>end`
+	if got := normalizeXHTMLSelfClosingTags(raw); got != want {
+		t.Fatalf("normalized XHTML = %q, want %q", got, want)
+	}
+}
+
+func TestLinkedStylesheetMemoPreservesBookContextAndImportDepth(t *testing.T) {
+	const linked = `<link rel="stylesheet" href="style.css"/><p>Chapter</p>`
+	var memo stylesheetMemo
+	for _, fixture := range []struct {
+		name, css, wrappedHTML string
+	}{
+		{"resource", `.book { list-style: ur/**/l("icon.png"); }`, linked},
+		{"import", `@im/**/port "theme.css"; .book { margin: 1em; }`,
+			`<link rel="stylesheet" href="theme.css"/>` + linked},
+		{"depth", `@media screen { .book { margin: 1em; } }`,
+			`<link rel="stylesheet" href="wrapper.css"/><p>Chapter</p>`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			for index, chapter := range []string{linked, fixture.wrappedHTML} {
+				bookID := []string{"first", "second"}[index]
+				opts := SanitizeOptions{
+					LoadStylesheet: func(_, href string) (string, string, bool) {
+						switch href {
+						case "style.css":
+							return fixture.css, href, true
+						case "theme.css":
+							return "." + bookID + " { text-align: center; }", href, true
+						case "wrapper.css":
+							return `@import "style.css";`, href, true
+						default:
+							return "", "", false
+						}
+					},
+					ResolveResource: func(_, href string) string {
+						return "/api/books/" + bookID + "/resources/" + href
+					},
+				}
+				want, err := SanitizeAndIndexChapter(index, chapter, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				opts.stylesheetMemo = &memo
+				got, err := SanitizeAndIndexChapter(index, chapter, opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Section.CSS != want.Section.CSS {
+					t.Fatalf("cached CSS for %s = %q, want %q", bookID, got.Section.CSS, want.Section.CSS)
+				}
+			}
+		})
+	}
+}
+
+func TestTextSearchMatcherUTF16Offsets(t *testing.T) {
 	// Include surrogate pair emoji (2 UTF-16 units) before target match.
 	text := "Hello 😀 世界 World world"
-	matches := FindCaseInsensitiveMatches(text, "WORLD")
+	matches := slices.Collect(newTextSearchMatcher("WORLD").matches(text))
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 matches, got %d: %#v", len(matches), matches)
 	}
@@ -150,7 +253,8 @@ func TestSearchTextMatchesUnicodeAndNonOverlapping(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := FindCaseInsensitiveMatches(test.text, test.query)
+			matcher := newTextSearchMatcher(strings.TrimSpace(test.query))
+			got := slices.Collect(matcher.matches(test.text))
 			if !slices.Equal(got, test.want) {
 				t.Fatalf("matches = %+v, want %+v", got, test.want)
 			}

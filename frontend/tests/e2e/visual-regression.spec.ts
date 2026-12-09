@@ -184,9 +184,11 @@ test.describe('visual regression', () => {
     await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeVisible({
       timeout: 15_000,
     });
-    await page.getByRole('button', { name: '古典', exact: true }).click();
+    const category = page.getByRole('button', { name: '古典', exact: true });
+    await category.click();
+    await expect(category).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: '阅读《红楼梦》' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '阅读《三体》' })).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: '共 1 本' })).toBeVisible();
     await expectStableScreenshot(page, 'shelf-filter-classical-light.png', {
       fullPage: true,
     });

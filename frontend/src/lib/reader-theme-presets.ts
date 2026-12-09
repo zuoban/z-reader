@@ -11,15 +11,15 @@ export interface ThemeColors {
 }
 
 export const PRESET_STYLES: Record<ReaderThemePreset, ThemeColors> = {
-  /* 净白 — warm neutral paper with terracotta accent (aligned with app shell) */
+  /* 净白 — white paper, aligned with the light app theme */
   light: {
-    bg: "#f8f7f4",
-    fg: "#1c1b19",
-    link: "#8e4934",
+    bg: "#fafafa",
+    fg: "#171717",
+    link: "#202020",
     cardBg: "#ffffff",
-    cardBorder: "#e6e4de",
-    buttonBg: "#f1efe9",
-    mutedText: "#6b6860",
+    cardBorder: "#dadada",
+    buttonBg: "#eaeaea",
+    mutedText: "#606060",
   },
   /* 旧书 — classic parchment */
   sepia: {
@@ -41,14 +41,14 @@ export const PRESET_STYLES: Record<ReaderThemePreset, ThemeColors> = {
     buttonBg: "#d8e3d3",
     mutedText: "#3d4f42",
   },
-  /* 夜读 — calm warm graphite night (aligned with app shell dark mode) */
+  /* 夜读 — graphite, aligned with the dark app theme */
   dark: {
-    bg: "#141413",
-    fg: "#ededeb",
-    link: "#e4a186",
-    cardBg: "#1b1b19",
-    cardBorder: "#2a2a27",
-    buttonBg: "#242422",
-    mutedText: "#9a9891",
+    bg: "#171717",
+    fg: "#eeeeee",
+    link: "#e4e4e4",
+    cardBg: "#222222",
+    cardBorder: "#404040",
+    buttonBg: "#323232",
+    mutedText: "#b3b3b3",
   },
 };

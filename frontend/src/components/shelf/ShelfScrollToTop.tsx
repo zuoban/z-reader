@@ -1,18 +1,11 @@
-'use client';
-
 import { useEffect, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
-import { cn } from '@/lib/utils';
 
 const SCROLL_SHOW_THRESHOLD_PX = 480;
 const RING_RADIUS = 20;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-export interface ShelfScrollToTopProps {
-  hasBatchBar?: boolean;
-}
-
-export function ShelfScrollToTop({ hasBatchBar = false }: ShelfScrollToTopProps) {
+export function ShelfScrollToTop() {
   const [visible, setVisible] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
 
@@ -60,12 +53,7 @@ export function ShelfScrollToTop({ hasBatchBar = false }: ShelfScrollToTopProps)
       aria-label="回到顶部"
       title="回到顶部"
       data-scroll-progress={progressPercent}
-      className={cn(
-        'paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-[var(--paper-surface-glass)] text-foreground shadow-[var(--paper-shadow-floating)] backdrop-blur-md transition-[background-color,border-color,color,transform,bottom] duration-200 hover:border-primary/35 hover:bg-card hover:text-primary focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100',
-        hasBatchBar
-          ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+8.75rem)] sm:bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)]'
-          : 'bottom-[calc(env(safe-area-inset-bottom,0px)+1.5rem)]'
-      )}
+      className="paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+var(--shelf-batch-clearance,1.5rem))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-foreground shadow-[var(--paper-shadow-floating)] transition-colors duration-150 hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
     >
       <svg
         aria-hidden="true"

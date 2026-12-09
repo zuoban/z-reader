@@ -3,13 +3,20 @@ package bookrender
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klippa-app/go-pdfium"
+	"github.com/klippa-app/go-pdfium/requests"
+	"github.com/klippa-app/go-pdfium/responses"
 
 	"z-reader/backend/models"
 )
@@ -50,6 +57,15 @@ func buildTestTwoPagePDF(t *testing.T) string {
 	return p
 }
 
+func testPDFPageSource(t *testing.T, path string) PDFPageSource {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return PDFPageSource{Info: info, Open: func() (*os.File, error) { return os.Open(path) }}
+}
+
 func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 	pdfPath := buildTestTwoPagePDF(t)
 	engine := NewEngine(t.TempDir(), 64*1024*1024)
@@ -80,7 +96,8 @@ func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 		t.Fatalf("unexpected PDF page dimensions: %+v", manifest.Sections[0])
 	}
 
-	imgBytes, etag, err := engine.GetPDFPageImage(book, f, 0, 1200)
+	source := testPDFPageSource(t, pdfPath)
+	imgBytes, etag, err := engine.GetPDFPageImage(t.Context(), book, source, 0, 1200)
 	if err != nil {
 		t.Fatalf("GetPDFPageImage(0): %v", err)
 	}
@@ -98,7 +115,7 @@ func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 	// Verify top-left coordinate normalization:
 	// Page 0 text is placed at PDF y=700 (near top of 792pt page -> top < 0.25).
 	// Page 1 text is placed at PDF y=100 (near bottom of 792pt page -> top > 0.75).
-	text0, _, err := engine.GetPDFPageText(book, f, 0)
+	text0, _, err := engine.GetPDFPageText(t.Context(), book, source, 0)
 	if err != nil {
 		t.Fatalf("GetPDFPageText(0): %v", err)
 	}
@@ -109,7 +126,7 @@ func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 		t.Fatalf("page 0 text expected near top (Top <= 0.3), got Top=%f", text0.Spans[0].Top)
 	}
 
-	text1, _, err := engine.GetPDFPageText(book, f, 1)
+	text1, _, err := engine.GetPDFPageText(t.Context(), book, source, 1)
 	if err != nil {
 		t.Fatalf("GetPDFPageText(1): %v", err)
 	}
@@ -146,21 +163,24 @@ func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
 	defer file.Close()
 
 	book := &models.Book{ID: "pdf-search", Format: "pdf"}
-	if _, _, err := engine.GetPDFPageText(book, file, 0); err != nil {
+	if _, _, err := engine.GetPDFPageText(t.Context(), book, testPDFPageSource(t, file.Name()), 0); err != nil {
 		t.Fatalf("warm first text layer: %v", err)
 	}
 
 	var events []string
+	var mixed []ContentSearchEvent
 	err = engine.SearchContent(context.Background(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		mixed = append(mixed, event)
 		events = append(events, event.Type)
 		if event.Type != "progress" || *event.Progress != 1 {
 			return nil
 		}
 
-		pool, err := engine.pdf.getPool()
+		pool, release, err := engine.pdf.borrowPool()
 		if err != nil {
 			return err
 		}
+		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		for range pdfPoolSize {
@@ -177,5 +197,253 @@ func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
 	}
 	if got := strings.Join(events, ","); got != "progress,progress,results,done" {
 		t.Fatalf("unexpected search events: %s", got)
+	}
+	var cached []ContentSearchEvent
+	err = engine.SearchContent(context.Background(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		cached = append(cached, event)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(cached, mixed) {
+		t.Fatalf("warm search differs from mixed search: %v, events=%+v", err, cached)
+	}
+}
+
+type pdfTestPool struct {
+	pdfium.Pool
+	acquire func(context.Context) (pdfium.Pdfium, error)
+}
+
+func (p pdfTestPool) GetInstanceWithContext(ctx context.Context) (pdfium.Pdfium, error) {
+	return p.acquire(ctx)
+}
+
+func (p pdfTestPool) Close() error {
+	if p.Pool == nil {
+		return nil
+	}
+	return p.Pool.Close()
+}
+
+type pdfTestOpenInstance struct {
+	pdfium.Pdfium
+	open      func(*requests.OpenDocument) (*responses.OpenDocument, error)
+	docClosed chan struct{}
+}
+
+func (i pdfTestOpenInstance) OpenDocument(req *requests.OpenDocument) (*responses.OpenDocument, error) {
+	return i.open(req)
+}
+
+func (i pdfTestOpenInstance) FPDF_CloseDocument(*requests.FPDF_CloseDocument) (*responses.FPDF_CloseDocument, error) {
+	close(i.docClosed)
+	return &responses.FPDF_CloseDocument{}, nil
+}
+
+func (i pdfTestOpenInstance) Close() error { return nil }
+
+func awaitPDFTest[T any](t *testing.T, ch <-chan T, stage string) T {
+	t.Helper()
+	select {
+	case result := <-ch:
+		return result
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", stage)
+		var zero T
+		return zero
+	}
+}
+
+func waitPDFTest(t *testing.T, condition func() bool, stage string) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for !condition() {
+		select {
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s", stage)
+		case <-ticker.C:
+		}
+	}
+}
+
+func observePDFTestOpen(source PDFPageSource) (PDFPageSource, <-chan *os.File) {
+	opened := make(chan *os.File, 1)
+	open := source.Open
+	source.Open = func() (*os.File, error) {
+		file, err := open()
+		if err == nil {
+			opened <- file
+		}
+		return file, err
+	}
+	return source, opened
+}
+
+func TestPDFPageImageSharedFlightKeepsSourceUntilDone(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	pool, release, err := engine.pdf.borrowPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	acquiring := make(chan struct{})
+	allowAcquire := make(chan struct{})
+	engine.pdf.pool = pdfTestPool{Pool: pool, acquire: func(ctx context.Context) (pdfium.Pdfium, error) {
+		close(acquiring)
+		select {
+		case <-allowAcquire:
+			return pool.GetInstanceWithContext(ctx)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	defer cancelLeader()
+	followerCtx, cancelFollower := context.WithCancel(t.Context())
+	defer cancelFollower()
+	survivorCtx, cancelSurvivor := context.WithCancel(t.Context())
+	defer cancelSurvivor()
+
+	book := &models.Book{ID: "shared-image", Format: "pdf"}
+	source, opened := observePDFTestOpen(testPDFPageSource(t, buildTestTwoPagePDF(t)))
+	getImage := func(ctx context.Context, source PDFPageSource) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			data, etag, err := engine.GetPDFPageImage(ctx, book, source, 0, 1200)
+			if err == nil && (len(data) == 0 || etag != PDFImageETag(book, source.Info, 0, 1200)) {
+				err = fmt.Errorf("invalid PDF image or ETag %q", etag)
+			}
+			done <- err
+		}()
+		return done
+	}
+	leader := getImage(leaderCtx, source)
+	awaitPDFTest(t, acquiring, "PDF worker acquisition")
+	workFile := awaitPDFTest(t, opened, "shared source open")
+
+	joinSource := PDFPageSource{Info: source.Info, Open: func() (*os.File, error) {
+		return nil, errors.New("unexpected reopen by another waiter")
+	}}
+	follower := getImage(followerCtx, joinSource)
+	survivor := getImage(survivorCtx, joinSource)
+	key := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
+	waiters := func() int64 { return engine.pdfImgSF.Waiters(key + ":img:0:1200") }
+	waitPDFTest(t, func() bool { return waiters() == 3 }, "two joined waiters")
+
+	cancelFollower()
+	if err := awaitPDFTest(t, follower, "canceled follower"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("follower error = %v, want canceled", err)
+	}
+	cancelLeader()
+	if err := awaitPDFTest(t, leader, "canceled leader"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("leader error = %v, want canceled", err)
+	}
+	if waiters() != 1 {
+		t.Fatalf("shared work should still have one waiter, got %d", waiters())
+	}
+	var signature [8]byte
+	if _, err := workFile.ReadAt(signature[:], 0); err != nil || string(signature[:]) != "%PDF-1.4" {
+		t.Fatalf("shared source no longer readable: %q, %v", signature, err)
+	}
+	close(allowAcquire)
+	if err := awaitPDFTest(t, survivor, "surviving waiter"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workFile.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("shared source not closed after rendering: %v", err)
+	}
+	if err := awaitPDFTest(t, getImage(t.Context(), joinSource), "cached image"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPDFPageTextLastWaiterCancelsWork(t *testing.T) {
+	for _, stage := range []string{"instance wait", "synchronous document open"} {
+		t.Run(stage, func(t *testing.T) {
+			engine := NewEngine(t.TempDir(), 64*1024*1024)
+			defer engine.Close()
+			book := &models.Book{ID: "canceled-text", Format: "pdf"}
+			source, opened := observePDFTestOpen(testPDFPageSource(t, buildTestTwoPagePDF(t)))
+			started := make(chan struct{})
+			allowFinish := make(chan struct{}, 1)
+			defer close(allowFinish)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			acquireCanceled := make(chan error, 1)
+			docClosed := make(chan struct{})
+			engine.pdf.pool = pdfTestPool{acquire: func(ctx context.Context) (pdfium.Pdfium, error) {
+				if stage == "instance wait" {
+					close(started)
+					select {
+					case <-ctx.Done():
+						acquireCanceled <- ctx.Err()
+						return nil, ctx.Err()
+					case <-allowFinish:
+						return nil, errors.New("test stopped waiting for cancel")
+					}
+				}
+				return pdfTestOpenInstance{docClosed: docClosed, open: func(req *requests.OpenDocument) (*responses.OpenDocument, error) {
+					close(started)
+					<-allowFinish
+					var signature [8]byte
+					if _, err := io.ReadFull(req.FileReader, signature[:]); err != nil || string(signature[:]) != "%PDF-1.4" {
+						t.Errorf("source closed during PDFium call: %q, %v", signature, err)
+						return nil, errors.New("unreadable PDF source")
+					}
+					return &responses.OpenDocument{}, nil
+				}}, nil
+			}}
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := engine.GetPDFPageText(ctx, book, source, 0)
+				done <- err
+			}()
+			awaitPDFTest(t, started, stage)
+			workFile := awaitPDFTest(t, opened, "shared source open")
+			cancel()
+			if err := awaitPDFTest(t, done, "canceled text request"); !errors.Is(err, context.Canceled) {
+				t.Fatalf("request error = %v, want canceled", err)
+			}
+			if stage == "instance wait" {
+				if err := awaitPDFTest(t, acquireCanceled, "canceled instance acquisition"); !errors.Is(err, context.Canceled) {
+					t.Fatalf("acquire error = %v, want canceled", err)
+				}
+			} else {
+				allowFinish <- struct{}{}
+				awaitPDFTest(t, docClosed, "PDF document cleanup")
+			}
+			waitPDFTest(t, func() bool {
+				_, err := workFile.Stat()
+				return errors.Is(err, os.ErrClosed)
+			}, "shared source close")
+			key := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
+			if _, ok := engine.cache.ReadBytes(key, "pdf-p0-text.json"); ok {
+				t.Fatal("canceled extraction populated the cache")
+			}
+		})
+	}
+}
+
+func TestPDFPageSourceRejectsReplacementAndClosesIt(t *testing.T) {
+	source := testPDFPageSource(t, buildTestTwoPagePDF(t))
+	replacement := buildTestTwoPagePDF(t)
+	if err := os.Chtimes(replacement, source.Info.ModTime(), source.Info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	source.Open = func() (*os.File, error) { return os.Open(replacement) }
+	source, opened := observePDFTestOpen(source)
+	file, err := source.openVerified(t.Context())
+	if err == nil {
+		_ = file.Close()
+		t.Fatal("accepted replacement source")
+	}
+	if _, err := awaitPDFTest(t, opened, "replacement open").Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("replacement file not closed: %v", err)
 	}
 }

@@ -8,19 +8,6 @@ import (
 	"z-reader/backend/models"
 )
 
-func (db *DB) SaveBook(book *models.Book) error {
-	return db.Update(func(tx *bbolt.Tx) error {
-		var oldBook *models.Book
-		if data := tx.Bucket(BooksBucket).Get([]byte(book.ID)); data != nil {
-			var previous models.Book
-			if err := previous.UnmarshalDB(data); err == nil {
-				oldBook = &previous
-			}
-		}
-		return saveBookInTx(tx, book, oldBook)
-	})
-}
-
 func getOwnedBookInTx(tx *bbolt.Tx, id, userID string) (*models.Book, error) {
 	data := tx.Bucket(BooksBucket).Get([]byte(id))
 	if data == nil {
@@ -197,52 +184,36 @@ func (db *DB) FindBookByContentHash(userID string, contentHash string) (*models.
 	return book, err
 }
 
-func (db *DB) GetBook(id string) (*models.Book, error) {
-	var book models.Book
-	err := db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(BooksBucket)
-		data := b.Get([]byte(id))
-		if data == nil {
-			return ErrNotFound
-		}
-		return book.UnmarshalDB(data)
-	})
-	if err != nil {
-		if err == ErrNotFound {
-			return nil, nil
-		}
-		return nil, err
+// readIndexedOwnedBook checks membership before decoding and verifying the row's owner.
+func readIndexedOwnedBook(books, index *bbolt.Bucket, id, userID string, book *models.Book) error {
+	if index.Get([]byte(userID+":"+id)) == nil {
+		return ErrNotFound
 	}
-	return &book, nil
+	data := books.Get([]byte(id))
+	if data == nil {
+		return ErrNotFound
+	}
+	if err := book.UnmarshalDB(data); err != nil {
+		return err
+	}
+	if book.UserID != userID {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (db *DB) GetBookForUser(id string, userID string) (*models.Book, error) {
-	var book *models.Book
+	var book models.Book
 	err := db.View(func(tx *bbolt.Tx) error {
-		// First check ownership via index (O(1) lookup)
-		idxB := tx.Bucket(UserBooksIndex)
-		indexKey := []byte(userID + ":" + id)
-		if idxB.Get(indexKey) == nil {
-			return nil // not owned by this user
-		}
-
-		// Then fetch the book
-		booksB := tx.Bucket(BooksBucket)
-		data := booksB.Get([]byte(id))
-		if data == nil {
-			return nil // book not found
-		}
-		var b models.Book
-		if err := b.UnmarshalDB(data); err != nil {
-			return err
-		}
-		book = &b
-		return nil
+		return readIndexedOwnedBook(tx.Bucket(BooksBucket), tx.Bucket(UserBooksIndex), id, userID, &book)
 	})
+	if err == ErrNotFound {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return book, nil
+	return &book, nil
 }
 
 func deleteBookDataInTx(tx *bbolt.Tx, id string, book *models.Book) error {
@@ -283,11 +254,6 @@ func deleteBookDataInTx(tx *bbolt.Tx, id string, book *models.Book) error {
 		return err
 	}
 	return removeBookFromSearchGramIndex(tx, book, bookSearchText(book))
-}
-
-func (db *DB) DeleteBookData(id string, userID string) error {
-	_, err := db.DeleteBook(id, userID)
-	return err
 }
 
 // DeleteBook returns the committed deletion's row for file cleanup.

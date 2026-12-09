@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import type { AuthStatus } from '@/hooks/useAuth';
 import type { Book } from '@/lib/api';
 import ShelfPage from '@/app/shelf/page';
 
@@ -35,12 +37,10 @@ const createShelfDataState = () => ({
   progressByBookId: {} as Record<string, number>,
   categories: ['文学'],
   isLoadingBooks: false,
-  isSearching: false,
   isLoadingMoreBooks: false,
   hasMoreBooks: false,
+  canAutoLoadMore: false,
   loadError: null as string | null,
-  searchError: null as string | null,
-  retrySearch: vi.fn(),
   selectedCategoryId: null as string | null,
   setSelectedCategoryId: vi.fn(),
   isUploading: false,
@@ -63,19 +63,20 @@ const createShelfDataState = () => ({
     failedCount: 0,
     updatedIds: ['book-1'],
   }),
-  searchQuery: '',
-  setSearchQuery: vi.fn(),
   uploadFiles: mockUploadFiles,
   formatFileSize: (size: number) => `${Math.round(size / 1024)} KB`,
-  sortBy: 'recent' as const,
-  setSortBy: vi.fn(),
 });
 
 let mockShelfData = createShelfDataState();
 
 vi.mock('@/lib/navigation', () => ({
+  AppLink: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
   useAppNavigation: () => mockRouter,
 }));
+
+vi.mock('sonner', { spy: true });
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => mockAuthState,
@@ -210,6 +211,25 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
   });
 
+  it('shows a busy retry button and reports when the server is still offline', async () => {
+    mockAuthState.isAuthenticated = false;
+    mockAuthState.isOffline = true;
+    const retry = Promise.withResolvers<AuthStatus>();
+    mockAuthState.checkAuth.mockReturnValueOnce(retry.promise);
+    render(<ShelfPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
+    const busyButton = screen.getByRole('button', { name: '连接中…' });
+    expect(busyButton).toBeDisabled();
+    expect(busyButton).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(busyButton);
+    expect(mockAuthState.checkAuth).toHaveBeenCalledTimes(1);
+
+    retry.resolve('offline');
+    expect(await screen.findByRole('button', { name: '重试连接' })).toBeEnabled();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('仍无法连接服务器，请检查网络后再试');
+  });
+
   it('guards file drag-and-drop when offline or uploading and resets stuck overlay on Escape/blur', () => {
     const file = new File(['epub'], 'demo.epub', { type: 'application/epub+zip' });
     const dataTransfer = {
@@ -223,8 +243,8 @@ describe('ShelfPage', () => {
     const { rerender } = render(<ShelfPage />);
     const main = screen.getByRole('main', { name: '书库' });
     expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: '阅读状态' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '更多书库操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
 
     fireEvent.dragEnter(main, { dataTransfer });
     expect(screen.queryByText('松开即可批量导入')).not.toBeInTheDocument();
@@ -251,25 +271,6 @@ describe('ShelfPage', () => {
     expect(mockUploadFiles).not.toHaveBeenCalled();
   });
 
-  it('ignores Escape during IME composition in shelf search and clears only when not composing', () => {
-    mockShelfData = { ...mockShelfData, searchQuery: '百年' };
-    render(<ShelfPage />);
-
-    const searchInput = screen.getByRole('searchbox', { name: '搜索书库' });
-
-    const composingEscape = new KeyboardEvent('keydown', {
-      key: 'Escape',
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(composingEscape, 'isComposing', { value: true });
-    fireEvent(searchInput, composingEscape);
-    expect(mockShelfData.setSearchQuery).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(searchInput, { key: 'Escape' });
-    expect(mockShelfData.setSearchQuery).toHaveBeenCalledWith('');
-  });
-
   it('keeps batch selection active when Escape dismisses an open shelf menu first', () => {
     render(<ShelfPage />);
 
@@ -278,8 +279,8 @@ describe('ShelfPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
 
-    // Open sort dropdown while in selection mode
-    fireEvent.click(screen.getByRole('button', { name: '书籍排序方式' }));
+    // Open the shelf actions menu while in selection mode
+    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     expect(screen.getByRole('menu')).toBeVisible();
 
     // First Escape closes the dropdown without exiting selection mode
@@ -288,13 +289,13 @@ describe('ShelfPage', () => {
 
     // Second Escape (when no menu is open) exits selection mode
     if (screen.queryByRole('menu')) {
-      fireEvent.click(screen.getByRole('button', { name: '书籍排序方式' }));
+      fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     }
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: '书籍批量操作' })).not.toBeInTheDocument();
   });
 
-  it('reserves search, sort, and category bar space while books are loading to avoid CLS', () => {
+  it('reserves category bar space while books are loading to avoid CLS', () => {
     mockShelfData = {
       ...mockShelfData,
       books: [],
@@ -303,15 +304,15 @@ describe('ShelfPage', () => {
     };
     const { rerender } = render(<ShelfPage />);
 
-    expect(screen.getByTestId('shelf-controls-skeleton')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByTestId('shelf-category-skeleton')).toHaveAttribute('aria-hidden', 'true');
 
     mockShelfData = createShelfDataState();
     rerender(<ShelfPage />);
 
-    expect(screen.queryByTestId('shelf-controls-skeleton')).not.toBeInTheDocument();
     expect(screen.queryByTestId('shelf-category-skeleton')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: '搜索书库' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '书籍分类筛选' })).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: '搜索书库' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '书籍排序方式' })).not.toBeInTheDocument();
   });
 
   it('passes referentially stable callbacks to BookCard across selection toggles', () => {
@@ -440,62 +441,24 @@ describe('ShelfPage', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
-  it('filters visible books by reading status and resets via clear filters', () => {
-    const unreadBook: Book = { ...sampleBook, id: 'book-2', title: '未读之书' };
-    const finishedBook: Book = { ...sampleBook, id: 'book-3', title: '已完结之书' };
+  it('resumes the most recently read unfinished book, independent of shelf order', () => {
+    const olderBook = {
+      ...sampleBook,
+      id: 'book-2',
+      title: 'Earlier read',
+      last_read_at: '2026-01-01T10:00:00Z',
+    };
+    const latestBook = { ...sampleBook, last_read_at: '2026-01-02T10:00:00Z' };
     mockShelfData = {
       ...mockShelfData,
-      books: [sampleBook, unreadBook, finishedBook],
-      filteredBooks: [sampleBook, unreadBook, finishedBook],
-      bookCounts: { all: 3, uncategorized: 0, 文学: 3 },
-      progressByBookId: {
-        'book-1': 42,
-        'book-2': 0,
-        'book-3': 100,
-      },
+      books: [olderBook, latestBook],
+      filteredBooks: [olderBook, latestBook],
+      progressByBookId: { 'book-1': 57, 'book-2': 64 },
     };
 
     render(<ShelfPage />);
 
-    const status = screen.getByRole('combobox', { name: '阅读状态' });
-    expect(status).toHaveDisplayValue('全部状态');
-    expect(within(status).getByRole('option', { name: '在读 1' })).toBeInTheDocument();
-    expect(within(status).getByRole('option', { name: '未读 1' })).toBeInTheDocument();
-    expect(within(status).getByRole('option', { name: '已读完 1' })).toBeInTheDocument();
-
-    fireEvent.change(status, { target: { value: 'reading' } });
-    expect(status).toHaveDisplayValue('在读 1');
-    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-3')).not.toBeInTheDocument();
-
-    const clearBtn = screen.getByRole('button', { name: '清除筛选' });
-    expect(clearBtn).toBeInTheDocument();
-
-    fireEvent.change(status, { target: { value: 'finished' } });
-    expect(status).toHaveDisplayValue('已读完 1');
-    expect(screen.queryByTestId('mock-book-card-book-1')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mock-book-card-book-2')).not.toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(status).toHaveDisplayValue('全部状态');
-    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-2')).toBeInTheDocument();
-    expect(screen.getByTestId('mock-book-card-book-3')).toBeInTheDocument();
-  });
-
-  it('offers one resume action in the main shelf and prefetches on keyboard focus', () => {
-    mockShelfData = {
-      ...mockShelfData,
-      books: [sampleBook],
-      filteredBooks: [sampleBook],
-      progressByBookId: { 'book-1': 57 },
-    };
-
-    render(<ShelfPage />);
-
-    const resumeBtn = screen.getByRole('button', { name: `续读：${sampleBook.title}（57%）` });
+    const resumeBtn = screen.getByRole('button', { name: `继续阅读：${sampleBook.title}（57%）` });
     expect(screen.getByRole('main')).toContainElement(resumeBtn);
     expect(resumeBtn).toHaveTextContent('57%');
 
@@ -543,20 +506,15 @@ describe('ShelfPage', () => {
     expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
   });
 
-  it('combines search query, category, and reading status in the filtered bar summary', () => {
+  it('shows the selected category in the filtered bar summary', () => {
     mockShelfData = {
       ...mockShelfData,
-      searchQuery: '百年',
       selectedCategoryId: '文学',
-      progressByBookId: { 'book-1': 35 },
     };
 
     render(<ShelfPage />);
 
-    fireEvent.change(screen.getByRole('combobox', { name: '阅读状态' }), {
-      target: { value: 'reading' },
-    });
-    expect(screen.getByText('搜索「百年」 · 文学 · 在读')).toBeInTheDocument();
+    expect(screen.getByText('文学', { selector: 'p' })).toBeInTheDocument();
   });
 
   it('switches view via the shelf actions menu and persists it across remounts', () => {

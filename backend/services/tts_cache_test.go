@@ -69,7 +69,7 @@ func TestTTSAudioCacheExpiresEntries(t *testing.T) {
 	}
 }
 
-func TestTTSQueueMetricsSnapshotAndPrometheusOutput(t *testing.T) {
+func TestTTSQueueMetricsAndPrometheusOutput(t *testing.T) {
 	runtime := newTTSRuntimeState(ttsCacheConfig{
 		MaxConcurrent: 2,
 		MaxQueued:     3,
@@ -82,10 +82,7 @@ func TestTTSQueueMetricsSnapshotAndPrometheusOutput(t *testing.T) {
 	ttsRuntime.state.Store(runtime)
 	t.Cleanup(func() { ttsRuntime.state.Store(previous) })
 
-	metrics, ok := TTSQueueMetricsSnapshot()
-	if !ok {
-		t.Fatal("expected initialized TTS queue metrics")
-	}
+	metrics := ttsQueueMetrics(runtime)
 	if metrics.Active != 1 || metrics.Queued != 1 ||
 		metrics.QueueCapacity != 3 || metrics.ConcurrencyLimit != 2 {
 		t.Fatalf("unexpected TTS queue metrics: %#v", metrics)

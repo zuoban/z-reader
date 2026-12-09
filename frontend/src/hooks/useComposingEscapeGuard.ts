@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 
 /** Prevents Escape during IME composition from bubbling out to close the active overlay. */

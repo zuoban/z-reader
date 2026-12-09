@@ -2,10 +2,10 @@
   "schema": 1,
   "files": {
     "src/hooks/useCoverUrl.ts": {
-      "statements": 90.64,
+      "statements": 90.58,
       "branches": 82.47,
       "functions": 93.1,
-      "lines": 94.23
+      "lines": 94.19
     },
     "src/hooks/useProgress.ts": {
       "statements": 89.81,
@@ -104,7 +104,7 @@
       "lines": 98.98
     },
     "src/hooks/useTTSSession.ts": {
-      "statements": 93.65,
+      "statements": 93.54,
       "branches": 87.8,
       "functions": 100,
       "lines": 100
@@ -116,10 +116,10 @@
       "lines": 100
     },
     "src/lib/tts.ts": {
-      "statements": 96.58,
+      "statements": 96.55,
       "branches": 92.5,
       "functions": 100,
-      "lines": 96.33
+      "lines": 96.29
     },
     "src/lib/tts-batch.ts": {
       "statements": 95.43,

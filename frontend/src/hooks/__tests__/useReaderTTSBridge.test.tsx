@@ -30,7 +30,7 @@ function createRuntime(
     ttsStatus: { headline: '准备朗读', detail: '选择开始', tone: 'idle' },
     sleepTimer: { mode: 'off', label: '关闭' },
     updateSettings: vi.fn(),
-    start: vi.fn(async () => {}),
+    start: vi.fn(async () => false),
     pause: vi.fn(),
     stop: vi.fn(),
     next: vi.fn(async () => {}),

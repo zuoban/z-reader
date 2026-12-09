@@ -1,5 +1,3 @@
-'use client';
-
 import { toast } from 'sonner';
 import { CategoryPickerModal } from '@/components/CategoryPickerModal';
 import { api } from '@/lib/api';

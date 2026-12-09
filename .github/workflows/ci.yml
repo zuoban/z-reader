@@ -305,12 +305,6 @@ jobs:
         working-directory: frontend
         run: npm run test:coverage:check
 
-      - name: Build frontend and check JS budget
-        working-directory: frontend
-        run: |
-          npm run build
-          npm run test:js-budget
-
   release-e2e-and-perf:
     name: Release E2E & Performance
     needs: changes

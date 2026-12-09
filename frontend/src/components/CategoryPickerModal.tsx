@@ -1,9 +1,7 @@
-'use client';
-
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';
-import { Check, Loader2, Plus, Tag, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';
 import { HighlightedText } from '@/components/HighlightedText';
 import { cn } from '@/lib/utils';
@@ -115,19 +113,18 @@ export function CategoryPickerModal({
       title={title}
       subtitle={subtitle}
       subtitleClassName={listVariant === 'chips' ? 'tabular-nums' : undefined}
-      icon={<Tag className="h-[18px] w-[18px]" strokeWidth={1.6} aria-hidden="true" />}
       zIndex={zIndex}
       returnFocus={returnFocus}
       closeDisabled={isBusy}
     >
       <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={handleSubmit}>
-        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-          <div className="app-surface-panel rounded-xl px-4 py-3.5">
+        <div className="dialog-inset custom-scrollbar min-h-0 flex-1 overflow-y-auto py-4">
+          <div className="app-surface-panel rounded-xl p-4">
             <div className="mb-2 flex items-center justify-between">
               <p className="text-xs font-medium text-muted-foreground">分类名称</p>
               <span
                 className={cn(
-                  'font-mono text-[11px] tabular-nums transition-colors',
+                  'font-mono text-xs tabular-nums transition-colors',
                   categoryName.length >= 45
                     ? 'font-medium text-primary'
                     : 'text-muted-foreground'
@@ -192,7 +189,7 @@ export function CategoryPickerModal({
             <div className="mt-4">
               <div className="mb-2.5 flex items-center justify-between px-0.5">
                 <p className="text-xs font-medium text-muted-foreground">已有分类</p>
-                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {isFilteringExisting
                     ? `匹配 ${displayedCategories.length} / ${normalizedCategories.length} 个`
                     : `${normalizedCategories.length} 个`}
@@ -220,11 +217,7 @@ export function CategoryPickerModal({
                         )}
                         title={cat}
                       >
-                        {isSelected ? (
-                          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Tag className="h-3.5 w-3.5 shrink-0 opacity-60" strokeWidth={1.5} aria-hidden="true" />
-                        )}
+                        {isSelected && <Check className="size-4 shrink-0" aria-hidden="true" />}
                         <span className="truncate">
                           <HighlightedText
                             text={cat}
@@ -232,7 +225,7 @@ export function CategoryPickerModal({
                             markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
                           />
                         </span>
-                        <span className="rounded bg-foreground/8 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums opacity-75">
+                        <span className="shrink-0 font-mono text-xs tabular-nums">
                           {bookCounts[cat] || 0}
                         </span>
                       </button>
@@ -252,14 +245,14 @@ export function CategoryPickerModal({
                           aria-pressed={isSelected}
                           title={cat}
                           className={cn(
-                            'flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
+                            'flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
                             isSelected ? 'bg-primary/[0.08] text-foreground' : 'hover:bg-secondary/65'
                           )}
                         >
                           <span
                             aria-hidden="true"
                             className={cn(
-                              'flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                              'flex size-4 shrink-0 items-center justify-center rounded border transition-colors',
                               isSelected
                                 ? 'border-primary bg-primary text-primary-foreground'
                                 : 'border-border bg-card'
@@ -279,7 +272,7 @@ export function CategoryPickerModal({
                               markClassName="rounded-[4px] bg-primary/14 px-0.5 text-inherit"
                             />
                           </span>
-                          <span className="shrink-0 rounded-full border border-border/75 bg-card px-2 py-0.5 font-mono text-[11px] font-medium leading-4 tabular-nums text-muted-foreground">
+                          <span className="shrink-0 font-mono text-xs leading-4 tabular-nums text-muted-foreground">
                             {bookCounts[cat] || 0} 本
                           </span>
                         </button>
@@ -292,13 +285,13 @@ export function CategoryPickerModal({
           )}
         </div>
 
-        <div className="app-dialog-footer flex shrink-0 items-center justify-between gap-3 px-5 py-3.5 sm:px-6">
+        <div className="app-dialog-footer dialog-inset flex shrink-0 flex-wrap items-center justify-between gap-3 py-3">
           <div>
             {showClearButton && (
               <Button
                 type="button"
                 variant="subtle"
-                color="red"
+                color="ink"
                 size="xs"
                 onClick={() => void runSave(null, 'clear')}
                 disabled={isBusy}
@@ -320,7 +313,7 @@ export function CategoryPickerModal({
               </Button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             <Button
               type="button"
               variant="subtle"

@@ -1,9 +1,7 @@
-"use client";
-
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Modal } from "@mantine/core";
 import "@/app/styles/mantine-modal.css";
-import { Keyboard, X } from "lucide-react";
+import { X } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, getReaderPanelThemeVars } from "@/lib/reader-ui";
 
@@ -153,36 +151,13 @@ export function ReaderShortcutsDialog({
       <Modal.Overlay
         role="presentation"
         backgroundOpacity={0.42}
-        blur={3}
+        blur={0}
       />
       <Modal.Content data-reader-interactive="true">
-        <div className="reader-panel-header flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
-              style={{
-                background: "color-mix(in srgb, var(--reader-panel-hover) 68%, transparent)",
-                borderColor: "var(--reader-panel-rule)",
-                color: "var(--reader-panel-fg)",
-              }}
-            >
-              <Keyboard className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <Modal.Title
-                className="font-heading text-base font-medium leading-tight"
-                style={{ color: surface.fg }}
-              >
-                键盘快捷键
-              </Modal.Title>
-              <p
-                className="mt-0.5 text-xs leading-5"
-                style={{ color: surface.muted }}
-              >
-                阅读器支持的快捷操作
-              </p>
-            </div>
-          </div>
+        <div className="reader-panel-header dialog-inset flex shrink-0 items-center justify-between gap-3 py-3">
+          <Modal.Title className="dialog-title min-w-0" style={{ color: surface.fg }}>
+            键盘快捷键
+          </Modal.Title>
           <button
             type="button"
             data-autofocus
@@ -195,30 +170,24 @@ export function ReaderShortcutsDialog({
           </button>
         </div>
 
-        <div className="reader-panel-body custom-scrollbar space-y-4 px-4 py-3.5 sm:px-5">
+        <div className="reader-panel-body dialog-inset custom-scrollbar space-y-4 py-4">
           {shortcutGroups.map((group) => (
             <section key={group.title} aria-label={group.title}>
               <h3
-                className="mb-1.5 text-[11px] font-medium tracking-[0.06em]"
+                className="mb-2 text-xs font-medium"
                 style={{ color: surface.muted }}
               >
                 {group.title}
               </h3>
-              <ul
-                className="divide-y rounded-xl border px-3.5"
-                style={{
-                  borderColor: surface.hairline,
-                  background: "color-mix(in srgb, var(--reader-panel-hover) 32%, transparent)",
-                }}
-              >
+              <ul className="divide-y border-y" style={{ borderColor: surface.hairline }}>
                 {group.items.map((item) => (
                   <li
                     key={item.label}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]"
+                    className="flex min-h-9 flex-wrap items-center justify-between gap-2 py-2 text-sm"
                     style={{ borderColor: surface.hairline }}
                   >
                     <span style={{ color: surface.fg }}>{item.label}</span>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
                       {item.keys.map((keyLabel) => (
                         <kbd key={keyLabel} className="reader-kbd">
                           {keyLabel}
@@ -233,14 +202,13 @@ export function ReaderShortcutsDialog({
         </div>
 
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2.5 text-xs sm:px-5"
+          className="dialog-inset shrink-0 border-t py-3 text-xs"
           style={{
             borderColor: surface.hairline,
             color: surface.muted,
           }}
         >
-          <span>阅读正文时随时可用</span>
-          <span>按 ? 或 Esc 随时关闭</span>
+          按 Esc 关闭
         </div>
       </Modal.Content>
     </Modal.Root>

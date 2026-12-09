@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -259,4 +261,60 @@ func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	if !foundMatch {
 		t.Fatalf("expected search result in section 1, got events=%+v", events)
 	}
+
+	cachedSection, err := engine.GetSection(book, file, 0)
+	if err != nil {
+		t.Fatalf("read cached section: %v", err)
+	}
+	renderedJSON, err := json.Marshal(sec0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedJSON, err := json.Marshal(cachedSection)
+	if err != nil || !bytes.Equal(cachedJSON, renderedJSON) {
+		t.Fatalf("cached section response differs from rendered section: %v", err)
+	}
+
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := engine.cache.ReadBytes(cacheKey, "sec-1.json"); ok {
+		t.Fatal("cold EPUB search generated a rendered section")
+	}
+	var searchBlocks []PlainBlock
+	if !engine.cache.ReadSearchJSON(cacheKey, "sec-1-search.json", &searchBlocks) {
+		t.Fatal("cold EPUB search did not persist its text index")
+	}
+	checkCachedSearch := func() {
+		t.Helper()
+		var cachedEvents []ContentSearchEvent
+		err := engine.SearchContent(context.Background(), book, file, "样例书第二章", func(ev ContentSearchEvent) error {
+			cachedEvents = append(cachedEvents, ev)
+			return nil
+		})
+		if err != nil || !reflect.DeepEqual(cachedEvents, events) {
+			t.Fatalf("cached search differs from initial search: %v, events=%+v", err, cachedEvents)
+		}
+	}
+	checkCachedSearch()
+
+	if _, err := engine.GetSection(book, file, 1); err != nil {
+		t.Fatalf("render section after cold search: %v", err)
+	}
+	var sectionPayload SectionCachePayload
+	if !engine.cache.ReadJSON(cacheKey, "sec-1.json", &sectionPayload) {
+		t.Fatal("read cached search section")
+	}
+	legacyJSON, err := json.Marshal(sectionPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.cache.WriteBytes(cacheKey, "sec-1.json", legacyJSON); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(searchBlocks, sectionPayload.Blocks) {
+		t.Fatalf("search text differs from rendered section: %+v", searchBlocks)
+	}
+	checkCachedSearch()
 }

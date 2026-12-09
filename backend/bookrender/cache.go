@@ -1,6 +1,7 @@
 package bookrender
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -102,6 +103,10 @@ func (c *diskCache) entryPath(bookKey, filename string) string {
 }
 
 func (c *diskCache) ReadBytes(bookKey, filename string) ([]byte, bool) {
+	return c.readBytes(bookKey, filename, true)
+}
+
+func (c *diskCache) readBytes(bookKey, filename string, touch bool) ([]byte, bool) {
 	if !c.enabled() {
 		return nil, false
 	}
@@ -110,8 +115,10 @@ func (c *diskCache) ReadBytes(bookKey, filename string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	now := time.Now()
-	_ = os.Chtimes(target, now, now)
+	if touch {
+		now := time.Now()
+		_ = os.Chtimes(target, now, now)
+	}
 	return data, true
 }
 
@@ -147,7 +154,16 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 }
 
 func (c *diskCache) ReadJSON(bookKey, filename string, dst any) bool {
-	data, ok := c.ReadBytes(bookKey, filename)
+	return c.readJSON(bookKey, filename, dst, true)
+}
+
+// ReadSearchJSON leaves the eviction order unchanged during a full-book scan.
+func (c *diskCache) ReadSearchJSON(bookKey, filename string, dst any) bool {
+	return c.readJSON(bookKey, filename, dst, false)
+}
+
+func (c *diskCache) readJSON(bookKey, filename string, dst any, touch bool) bool {
+	data, ok := c.readBytes(bookKey, filename, touch)
 	if !ok {
 		return false
 	}
@@ -158,11 +174,14 @@ func (c *diskCache) WriteJSON(bookKey, filename string, value any) error {
 	if !c.enabled() {
 		return nil
 	}
-	data, err := json.Marshal(value)
-	if err != nil {
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	// These files are decoded by the engine before any response is serialized.
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return err
 	}
-	return c.WriteBytes(bookKey, filename, data)
+	return c.WriteBytes(bookKey, filename, data.Bytes())
 }
 
 func (c *diskCache) PurgeBook(bookID string) error {

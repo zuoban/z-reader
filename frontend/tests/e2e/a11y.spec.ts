@@ -70,7 +70,9 @@ test.describe('accessibility', () => {
     });
 
     await page.getByRole('button', { name: '更多书库操作' }).click();
-    await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: '批量操作', exact: true }).click();
+    await expect(menu).toBeHidden();
     await expect(page.getByText('已选中')).toBeVisible();
     await page.getByRole('button', { name: '选择《红楼梦》' }).click();
     await expect(page.getByText(/已选中\s*1/)).toBeVisible();

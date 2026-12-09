@@ -1,12 +1,12 @@
-'use client';
-
+import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { Button } from '@mantine/core';
-import { AlertCircle, BookOpen, Loader2, WifiOff } from 'lucide-react';
+import { AlertCircle, BookOpen, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
 import { AppScreen, LoadingSpinner } from '@/components/AppShell';
 import { EmptyState } from '@/components/EmptyState';
 import { FileUploadAction } from '@/components/FileUploadAction';
-import { SUPPORTED_FORMATS_ACCEPT, SUPPORTED_FORMAT_LABELS } from './constants';
+import type { UploadProgress, UploadResult } from '@/hooks/useShelfData';
+import { SUPPORTED_FORMATS_ACCEPT } from './constants';
 
 export function ShelfAuthLoadingView() {
   return (
@@ -41,7 +41,7 @@ export function ShelfOfflineState({
       <EmptyState
         icon={WifiOff}
         title="当前处于离线状态"
-        description="暂时无法连接服务器，请检查网络连接后重试。"
+        description="检查网络连接后重试"
         action={
           <Button
             type="button"
@@ -80,7 +80,7 @@ export function ShelfLoadErrorState({ loadError, onRetry }: ShelfLoadErrorStateP
         icon={AlertCircle}
         tone="error"
         title="书架暂时无法加载"
-        description="请确认服务器可用后重新加载。"
+        description="确认服务器可用后重新加载"
         detail={`错误信息：${loadError}`}
         action={
           <Button
@@ -109,34 +109,21 @@ export function ShelfEmptyLibraryState({
   onUpload,
 }: ShelfEmptyLibraryStateProps) {
   return (
-    <div className="relative">
+    <div className="rounded-2xl border border-border bg-card">
       <EmptyState
         icon={BookOpen}
         title="书架还是空的"
-        description="上传 EPUB、MOBI、AZW3 或 PDF 开始阅读。"
+        description="上传 EPUB、MOBI、AZW3 或 PDF 开始阅读"
         detail={
-          <div className="flex flex-col items-center gap-2.5">
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {SUPPORTED_FORMAT_LABELS.map((format) => (
-                <span key={format} className="shelf-format-pill">
-                  {format}
-                </span>
-              ))}
-            </div>
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              也可以将文件拖放到书库批量导入。
-            </span>
-          </div>
+          <span className="hidden sm:inline">也可以将文件拖放到书库批量导入</span>
         }
         action={
           <FileUploadAction
             accept={SUPPORTED_FORMATS_ACCEPT}
             onChange={onUpload}
             disabled={isUploading}
-            title="上传书籍"
             label="添加第一本书"
             statusLabel={uploadStatusLabel}
-            density="prominent"
             multiple
             wrapperClassName="w-full sm:w-auto"
             buttonClassName="w-full sm:w-auto"
@@ -144,5 +131,87 @@ export function ShelfEmptyLibraryState({
         }
       />
     </div>
+  );
+}
+
+export function ShelfUploadFeedback({ progress, result, onRetry, onDismiss }: {
+  progress: UploadProgress | null;
+  result: UploadResult | null;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const panelRef = useRef<HTMLElement>(null);
+  const retryCount = result?.failures.reduce((count, item) => count + Number(Boolean(item.retryFile)), 0) ?? 0;
+  const summary = result ? [
+    result.added > 0 && `已添加 ${result.added} 本`,
+    result.duplicates > 0 && `已在书库 ${result.duplicates} 本`,
+    result.failures.length > 0 && `未导入 ${result.failures.length} 个文件`,
+  ].filter(Boolean).join(' · ') : '';
+
+  return (
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label="导入书籍"
+      className="mb-4 rounded-xl border border-border bg-card px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring sm:px-4"
+    >
+      {progress ? (
+        <div className="space-y-2 py-2">
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <h2 className="font-medium">正在导入书籍</h2>
+            <span className="tabular-nums text-muted-foreground">
+              已处理 {progress.current} / {progress.total}
+            </span>
+          </div>
+          <progress
+            aria-label="导入进度"
+            value={progress.current}
+            max={progress.total}
+            className="shelf-upload-progress block h-1 w-full"
+          />
+        </div>
+      ) : result && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 py-1.5">
+              <h2 className="text-sm font-semibold">导入结果</h2>
+              <p role="status" className="mt-0.5 text-sm tabular-nums text-subtle-foreground">{summary}</p>
+            </div>
+            <button
+              type="button"
+              className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+              aria-label="关闭导入结果"
+              onClick={onDismiss}
+            >
+              <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+          {result.failures.length > 0 && (
+            <ul className="custom-scrollbar mt-2 max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-surface-subtle">
+              {result.failures.map((item, index) => (
+                <li key={index} className="px-3 py-2">
+                  <p className="wrap-anywhere text-sm font-medium">{item.name}</p>
+                  <p className="mt-0.5 wrap-anywhere text-xs leading-5 text-muted-foreground">{item.reason}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {retryCount > 0 && (
+            <Button
+              type="button"
+              variant="default"
+              className="my-2 min-h-11 cursor-pointer"
+              leftSection={<RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />}
+              onClick={() => {
+                panelRef.current?.focus();
+                onRetry();
+              }}
+            >
+              重试 {retryCount} 个文件
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

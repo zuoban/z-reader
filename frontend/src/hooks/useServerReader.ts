@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
@@ -23,7 +21,7 @@ import { PagedPDFStage } from './reader/pagedStage';
 import { ReflowReaderStage, type ReflowSectionMountOptions } from './reader/reflowStage';
 import { MAX_BOOK_SEARCH_RESULTS, searchBookContent } from './reader/search';
 import {
-  extractSectionTTSSentences,
+  iterateSectionTTSSentences,
   resolveDomRangeFromLocator,
 } from './reader/ttsSentences';
 import type {
@@ -370,7 +368,7 @@ export function useServerReader({
           }
           const stage = reflowStageRef.current;
           if (stage && stage.sectionIndex === parsed.section) {
-            const range = resolveDomRangeFromLocator(stage.chapterBody, parsed);
+            const range = stage.resolveLocator(parsed);
             if (range) {
               navGenerationRef.current += 1;
               stage.scrollToAnchor(range, isRange, !signal);
@@ -440,19 +438,17 @@ export function useServerReader({
           const liveStage = reflowStageRef.current;
           let root: ParentNode;
           if (liveStage && liveStage.sectionIndex === idx) {
-            root = liveStage.chapterBody;
+            // Navigation can replace the live DOM while the speech buffer is paused.
+            root = liveStage.chapterBody.cloneNode(true) as HTMLElement;
           } else {
             const sec = await fetchSection(idx);
             root = parseDetachedSection(sec.html);
           }
-          const sentences = extractSectionTTSSentences(
+          yield* iterateSectionTTSSentences(
             idx,
             root,
             idx === startSection && parsed?.kind === 'reflow' ? parsed : null,
           );
-          for (const sentence of sentences) {
-            yield sentence;
-          }
         }
       };
 
@@ -469,21 +465,16 @@ export function useServerReader({
             liveStage && liveStage.sectionIndex === idx
               ? liveStage.chapterBody
               : parseDetachedSection((await fetchSection(idx)).html);
-          const sentences = extractSectionTTSSentences(idx, root, null);
-          if (idx < parsed.section) {
-            if (sentences.length > 0) return sentences[sentences.length - 1].cfi;
-            continue;
-          }
           const targetBlock = parsed.block ?? 0;
           const targetOffset = parsed.offset ?? 0;
           let previous: string | null = null;
-          for (const sentence of sentences) {
-            const sParsed = parseReaderLocator(sentence.cfi);
-            if (sParsed?.kind !== 'reflow') continue;
-            const sBlk = sParsed.block ?? 0;
-            const sOff = sParsed.offset ?? 0;
-            if (sBlk > targetBlock || (sBlk === targetBlock && sOff >= targetOffset)) {
-              break;
+          for (const sentence of iterateSectionTTSSentences(idx, root)) {
+            if (idx === parsed.section) {
+              const sParsed = parseReaderLocator(sentence.cfi);
+              if (sParsed?.kind !== 'reflow') continue;
+              const sBlk = sParsed.block ?? 0;
+              const sOff = sParsed.offset ?? 0;
+              if (sBlk > targetBlock || (sBlk === targetBlock && sOff >= targetOffset)) break;
             }
             previous = sentence.cfi;
           }
@@ -506,8 +497,9 @@ export function useServerReader({
           index,
           anchor: (doc: Document, root?: ParentNode): Range | null => {
             if (parsed?.kind !== 'reflow') return null;
-            const targetRoot = root ?? reflowStageRef.current?.chapterBody ?? doc;
-            return resolveDomRangeFromLocator(targetRoot, parsed);
+            const stage = reflowStageRef.current;
+            if (stage && (!root || root === stage.chapterBody)) return stage.resolveLocator(parsed);
+            return resolveDomRangeFromLocator(root ?? doc, parsed);
           },
         };
       };

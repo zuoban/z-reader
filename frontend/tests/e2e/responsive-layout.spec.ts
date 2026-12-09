@@ -19,37 +19,32 @@ test.describe('responsive reading and shelf controls', () => {
       await mockPopulatedShelfApis(page);
       await gotoStable(page, '/shelf');
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-      const search = page.getByRole('searchbox', { name: '搜索书库' });
-      const sort = page.getByRole('button', { name: '书籍排序方式' });
-      const resume = page.getByRole('button', { name: '续读：红楼梦（43%）', exact: true });
+      const upload = page.getByRole('button', { name: '上传书籍', exact: true });
+      await expect(upload).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(0);
+      const uploadBox = (await upload.boundingBox())!;
+      expect(uploadBox.height).toBeGreaterThanOrEqual(44);
+      const resume = page.getByRole('button', { name: '继续阅读：红楼梦（43%）', exact: true });
       await expect(resume).toBeInViewport({ ratio: 1 });
+      expect(uploadBox.y + uploadBox.height).toBeLessThan((await resume.boundingBox())!.y);
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await expect(search).toHaveCSS('font-size', '16px');
-      const searchBox = await search.boundingBox();
-      const sortBox = await sort.boundingBox();
-      expect(searchBox!.y).toBe(sortBox!.y);
-      expect(searchBox!.x + searchBox!.width).toBeLessThan(sortBox!.x);
+      const firstCover = page.locator('.shelf-book-cover').first();
+      await expect(firstCover).toBeInViewport({ ratio: 1 });
+      expect((await firstCover.boundingBox())!.y).toBeLessThan(305);
       const category = page.getByRole('group', { name: '书籍分类筛选' });
-      const status = page.getByRole('combobox', { name: '阅读状态' });
+      await expect(page.getByRole('combobox', { name: '阅读状态' })).toHaveCount(0);
       const organize = page.getByRole('button', { name: '更多书库操作' });
-      await expect(status).toBeInViewport({ ratio: 1 });
       await expect(organize).toBeInViewport({ ratio: 1 });
+      await expect(organize).toContainText('操作');
       const categoryBox = (await category.boundingBox())!;
-      const statusBox = (await status.boundingBox())!;
       const organizeBox = (await organize.boundingBox())!;
-      expect(categoryBox.y + categoryBox.height).toBeLessThan(statusBox.y);
-      expect(statusBox.y).toBe(organizeBox.y);
-      expect(statusBox.x + statusBox.width).toBeLessThan(organizeBox.x);
-      expect(statusBox.height).toBeGreaterThanOrEqual(44);
+      expect(categoryBox.y).toBe(organizeBox.y);
+      expect(categoryBox.x + categoryBox.width).toBeLessThan(organizeBox.x);
       expect(organizeBox.height).toBeGreaterThanOrEqual(44);
-      await status.focus();
-      await status.selectOption('finished');
-      await expect(status).toHaveValue('finished');
-      await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toBeHidden();
-      await status.selectOption('all');
-      await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toBeVisible();
-      const readLabel = page.getByRole('button', { name: '继续阅读：红楼梦' }).getByText('继续阅读');
-      expect(await readLabel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const lastCategory = category.getByRole('button', { name: '随笔', exact: true });
+      await lastCategory.focus();
+      await expect(lastCategory).toBeFocused();
+      await expect(lastCategory).toBeInViewport({ ratio: 0.98 });
       await page.keyboard.press('Tab');
       await expect(organize).toBeFocused();
       await page.keyboard.press('Enter');
@@ -62,7 +57,11 @@ test.describe('responsive reading and shelf controls', () => {
       expect(labelBox!.height).toBeLessThanOrEqual(20);
       await expect(label.locator('..')).toContainText('1');
 
-      for (const name of ['全选', '批量分类', '批量删除']) {
+      const batchBar = page.getByRole('region', { name: '书籍批量操作' });
+      await expect(batchBar).toBeInViewport({ ratio: 1 });
+      expect((await batchBar.boundingBox())!.height).toBeLessThanOrEqual(120);
+
+      for (const name of ['全选', '批量分类', '重刷元数据', '批量删除', '退出选择']) {
         const action = page.getByRole('button', { name, exact: true });
         await expect(action).toBeVisible();
         const box = await action.boundingBox();
@@ -73,10 +72,71 @@ test.describe('responsive reading and shelf controls', () => {
         expect(fits).toBe(true);
       }
 
+      await page.setViewportSize({ width, height: 500 });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const scrollToTop = page.getByRole('button', { name: '回到顶部', exact: true });
+      await expect(scrollToTop).toBeInViewport({ ratio: 1 });
+      const lastBook = page.getByRole('button', { name: '选择《夜航西飞》', exact: true });
+      const batchBarTop = (await batchBar.boundingBox())!.y;
+      const scrollToTopBox = (await scrollToTop.boundingBox())!;
+      const lastBookBox = (await lastBook.boundingBox())!;
+      expect(scrollToTopBox.y + scrollToTopBox.height).toBeLessThan(batchBarTop);
+      expect(lastBookBox.y + lastBookBox.height).toBeLessThan(batchBarTop);
+
       await page.getByRole('button', { name: '退出选择', exact: true }).click();
       await expect(label).toHaveCount(0);
     });
   }
+
+  test('reader image and zoom controls fit at 320px with a long caption', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await installBrowserStubs(page, { authenticated: true });
+    await mockReaderHappyPath(page);
+    const caption = '第一章插图，说明文字过长时也应为图片和缩放控件留出独立空间。'.repeat(3);
+    await page.route('**/api/books/book-1/sections/0', (route) =>
+      route.fulfill({
+        json: {
+          index: 0,
+          html: `<p data-zr-block="0"><img src="/icons/icon-512.png" alt="${caption}"></p>`,
+          css: '',
+          block_count: 1,
+          char_count: 0,
+        },
+      }),
+    );
+    await gotoStable(page, '/read/book-1');
+    await page.getByRole('img', { name: caption }).click();
+
+    const dialog = page.getByRole('dialog', { name: '图片预览' });
+    const image = dialog.getByRole('img', { name: caption });
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    const close = dialog.getByRole('button', { name: '关闭图片预览' });
+    const controls = dialog.getByRole('group', { name: '图片缩放控制' });
+    const captionText = dialog.getByText(caption, { exact: true });
+    await expect(controls).toBeInViewport({ ratio: 1 });
+    await expect(captionText).toBeInViewport({ ratio: 1 });
+
+    const closeBox = (await close.boundingBox())!;
+    const imageBox = (await image.boundingBox())!;
+    const captionBox = (await captionText.boundingBox())!;
+    expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(imageBox.y);
+    expect(imageBox.y + imageBox.height).toBeLessThan(captionBox.y);
+    expect(captionBox.height).toBe(40);
+
+    for (const control of await controls.getByRole('button').all()) {
+      const { width, height } = (await control.boundingBox())!;
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+
+    await controls.getByRole('button', { name: '放大图片' }).click();
+    await controls.getByRole('button', { name: '重置缩放（当前 150%）' }).click();
+    await expect(controls.getByRole('button', { name: '当前 100%' })).toBeDisabled();
+    await close.click();
+    await expect(dialog).toBeHidden();
+  });
 
   for (const width of [320, 390, 640, 768, 1023]) {
     test(`reader keeps the back and menu controls with a long title at ${width}px`, async ({
@@ -116,6 +176,20 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
       await actions.getByRole('button', { name: '设置', exact: true }).click();
       await expect(page.getByRole('heading', { name: '阅读偏好' })).toBeVisible();
+      await page.keyboard.press('Escape');
+
+      const collapse = page.getByRole('button', { name: '收起顶部操作栏' });
+      await collapse.focus();
+      await page.keyboard.press('Enter');
+      const expand = page.getByRole('button', { name: '展开操作栏' });
+      await expect(expand).toBeFocused();
+      await expect(expand).toBeInViewport({ ratio: 1 });
+      const expandBox = (await expand.boundingBox())!;
+      expect(expandBox.height).toBeGreaterThanOrEqual(44);
+      expect(expandBox.width).toBeGreaterThanOrEqual(44);
+      await page.keyboard.press('Enter');
+      await expect(collapse).toBeFocused();
+      await expect(back).toBeVisible();
     });
   }
 
@@ -166,20 +240,53 @@ test.describe('responsive reading and shelf controls', () => {
     });
   }
 
-  test('book card footer opens the book', async ({ page }) => {
+  test('read-aloud controls stay visible while preferences scroll on compact screens', async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+    await mockReaderHappyPath(page);
+    await gotoStable(page, '/read/book-1');
+
+    await page.getByRole('button', { name: '更多阅读操作' }).click();
+    await page.getByRole('dialog', { name: '阅读操作' })
+      .getByRole('button', { name: '朗读控制', exact: true }).click();
+    const panel = page.getByRole('dialog', { name: '朗读控制' });
+    const controls = panel.getByRole('group', { name: '播放控制' });
+    const body = panel.locator('.reader-panel-body');
+
+    for (const viewport of [{ width: 812, height: 375 }, { width: 320, height: 640 }]) {
+      await page.setViewportSize(viewport);
+      const before = (await controls.boundingBox())!.y;
+      await body.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      expect((await controls.boundingBox())!.y).toBeCloseTo(before, 1);
+      for (const name of ['上一句', '开始朗读', '下一句', '停止']) {
+        const button = controls.getByRole('button', { name, exact: true });
+        await expect(button).toBeInViewport({ ratio: 1 });
+        const { width, height } = (await button.boundingBox())!;
+        expect(width).toBeGreaterThanOrEqual(44);
+        expect(height).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+
+  test('book card opens the book', async ({ page }) => {
     await installBrowserStubs(page, { authenticated: true });
     await mockAuthVerified(page);
     await mockPopulatedShelfApis(page);
     await gotoStable(page, '/shelf');
+    const heading = (await page.getByRole('heading', { name: '我的书库' }).boundingBox())!;
+    const resume = (await page.getByRole('button', { name: /^继续阅读：/ }).boundingBox())!;
+    expect(heading.y + heading.height).toBeLessThan(resume.y);
+    const upload = (await page.getByRole('button', { name: '上传书籍', exact: true }).boundingBox())!;
+    expect(heading.x + heading.width).toBeLessThan(upload.x);
+    expect(upload.y + upload.height).toBeLessThan(resume.y);
     await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toHaveCount(1);
-    await expect(page.getByText('曹雪芹', { exact: true })).toHaveCount(1);
+    const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });
+    await expect(read.getByText('曹雪芹', { exact: true })).toBeVisible();
     const category = (await page.getByRole('group', { name: '书籍分类筛选' }).boundingBox())!;
-    const status = (await page.getByRole('combobox', { name: '阅读状态' }).boundingBox())!;
     const organize = (await page.getByRole('button', { name: '更多书库操作' }).boundingBox())!;
-    expect(category.y).toBe(status.y);
-    expect(status.y).toBe(organize.y);
-    expect(category.x + category.width).toBeLessThan(status.x);
-    const read = page.getByRole('button', { name: '继续阅读：红楼梦', exact: true });
+    expect(category.y).toBe(organize.y);
+    expect(category.x + category.width).toBeLessThan(organize.x);
     await expect(read).toBeVisible();
     await mockReaderHappyPath(page);
     await read.click();
@@ -202,7 +309,7 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(cards).toHaveCount(2);
       const geometry = await cards.evaluateAll((elements) => elements.map((card) => {
         const bounds = card.getBoundingClientRect();
-        const footer = card.querySelector(':scope > div')!.getBoundingClientRect();
+        const menu = card.querySelector('.shelf-book-menu')!.getBoundingClientRect();
         const progress = card.querySelector('[data-book-progress]')!.getBoundingClientRect();
         const title = card.querySelector('.shelf-book-details h2')!.getBoundingClientRect();
         const author = card.querySelector('.shelf-book-details p')!.getBoundingClientRect();
@@ -213,7 +320,7 @@ test.describe('responsive reading and shelf controls', () => {
         return {
           top: bounds.top,
           height: bounds.height,
-          footerTop: footer.top,
+          menuTop: menu.top,
           progressTop: progress.top,
           titleHeight: title.height,
           authorTop: author.top,
@@ -230,7 +337,7 @@ test.describe('responsive reading and shelf controls', () => {
       expect(geometry[0].metaTop - geometry[0].authorBottom).toBeGreaterThanOrEqual(6);
       expect(geometry[0].top).toBeCloseTo(geometry[1].top, 1);
       expect(geometry[0].height).toBeCloseTo(geometry[1].height, 1);
-      expect(geometry[0].footerTop).toBeCloseTo(geometry[1].footerTop, 1);
+      expect(geometry[0].menuTop).toBeCloseTo(geometry[1].menuTop, 1);
       expect(geometry[0].progressTop).toBeCloseTo(geometry[1].progressTop, 1);
       for (const card of geometry) {
         expect(card.coverHeight).toBeCloseTo(card.coverWidth * 7 / 5, 1);
@@ -270,7 +377,30 @@ test.describe('responsive reading and shelf controls', () => {
     }
   });
 
-  test('long fallback titles stay between cover labels on narrow phones', async ({ page }) => {
+  test('book actions stay reachable in a short landscape viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 260 });
+    await installBrowserStubs(page, { authenticated: true });
+    await mockAuthVerified(page);
+    await mockPopulatedShelfApis(page);
+    await gotoStable(page, '/shelf');
+
+    const trigger = page.getByRole('button', { name: '更多操作：《红楼梦》' });
+    await trigger.press('ArrowDown');
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
+      (await menu.boundingBox())!.height,
+    );
+
+    const remove = menu.getByRole('menuitem', { name: '删除图书' });
+    await remove.focus();
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test('long fallback titles keep the format visible on narrow phones', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await installBrowserStubs(page, { authenticated: true });
     await mockAuthVerified(page);
@@ -280,11 +410,11 @@ test.describe('responsive reading and shelf controls', () => {
     await gotoStable(page, '/shelf');
     const card = page.getByRole('button', { name: `阅读《${title}》`, exact: true });
     const cover = card.locator('.book-cover-fallback');
-    const collection = await cover.locator(':scope > span').first().boundingBox();
-    const category = await cover.locator(':scope > span').last().boundingBox();
-    const coverTitle = await cover.locator('p').boundingBox();
-    expect(coverTitle!.y).toBeGreaterThanOrEqual(collection!.y + collection!.height);
-    expect(coverTitle!.y + coverTitle!.height).toBeLessThanOrEqual(category!.y);
+    const coverBounds = (await cover.boundingBox())!;
+    const format = (await cover.getByText('EPUB', { exact: true }).boundingBox())!;
+    const coverTitle = (await cover.locator('p').boundingBox())!;
+    expect(coverTitle.y).toBeGreaterThan(coverBounds.y);
+    expect(coverTitle.y + coverTitle.height).toBeLessThan(format.y);
   });
 
   test('reader and preview load the same bundled Chinese font at the selected size', async ({
@@ -330,6 +460,111 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(passage).toBeVisible();
   });
 
+  test('reader location controls fit in compact portrait and landscape viewports', async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+    await mockReaderHappyPath(page);
+    await gotoStable(page, '/read/book-1');
+
+    const tocTrigger = page.getByRole('button', { name: '目录', exact: true });
+    await tocTrigger.click();
+    const toc = page.getByRole('dialog', { name: '目录', exact: true });
+    const chapter = toc.getByRole('button', { name: /^第二章 续篇/ });
+    const jump = toc.getByRole('button', { name: '跳转到 75%' });
+    await expect(chapter).toBeInViewport({ ratio: 1 });
+    await expect(jump).toBeInViewport({ ratio: 1 });
+    expect((await chapter.boundingBox())!.x).toBeLessThan((await jump.boundingBox())!.x);
+    expect((await jump.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    expect((await jump.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+    await jump.click();
+    const inSheetReturn = toc.getByRole('button', { name: /^返回原位/ });
+    await expect(inSheetReturn).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    const returnGroup = page.getByRole('group', { name: '返回原位' });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(returnGroup.getByRole('button')).toHaveCount(2);
+    for (const control of await returnGroup.getByRole('button').all()) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const bounds = (await control.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
+    await returnGroup.getByRole('button', { name: /^返回原位/ }).click();
+    await expect(returnGroup).toBeHidden();
+
+    await page.getByRole('button', { name: '书内搜索', exact: true }).click();
+    const search = page.getByRole('dialog', { name: '书内搜索' });
+    const input = search.getByRole('searchbox');
+    await input.fill('样例书第二章');
+    await input.press('Enter');
+    await expect(search.getByRole('button', { name: /跳转到.*样例书第二章/ }).first()).toBeVisible();
+    const clear = search.getByRole('button', { name: '清空搜索词' });
+    await expect(clear).toBeInViewport({ ratio: 1 });
+    expect((await clear.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await clear.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('');
+    await expect(search.getByRole('button', { name: /跳转到.*样例书第二章/ })).toHaveCount(0);
+    await expect(search.getByText('最近搜索')).toBeVisible();
+  });
+
+  test('bookmarks keep search and note actions within reach in a short viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
+    const mock = await mockReaderHappyPath(page);
+    mock.bookmarks.push({
+      id: 'target-bookmark', book_id: 'book-1', user_id: 'reader',
+      cfi: 'zr:v1:sec=1', percentage: 50, chapter: '第二章 续篇',
+      note: '待续读的段落', created_at: '2026-01-20T08:00:00Z',
+    });
+    await gotoStable(page, '/read/book-1');
+    await page.getByRole('button', { name: '更多阅读操作' }).click();
+    await page.getByRole('dialog', { name: '阅读操作' })
+      .getByRole('button', { name: '书签', exact: true }).click();
+
+    const sheet = page.getByRole('dialog', { name: '书签' });
+    const search = sheet.getByRole('searchbox', { name: '搜索书签' });
+    await search.fill('待续读');
+    const exportButton = sheet.getByRole('button', { name: '书签导出' });
+    await exportButton.press('Enter');
+    const menu = sheet.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: '复制 Markdown' })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(exportButton).toBeFocused();
+    await expect(search).toHaveValue('待续读');
+
+    const edit = sheet.getByRole('button', { name: '编辑书签备注：第二章 续篇' });
+    await edit.click();
+    const note = sheet.getByRole('textbox', { name: '书签备注' });
+    const save = sheet.getByRole('button', { name: '保存', exact: true });
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(note).toHaveCSS('font-size', '16px');
+
+    await note.fill('保留的草稿');
+    await sheet.getByRole('button', { name: '关闭书签' }).click();
+    const keep = sheet.getByRole('button', { name: '继续编辑' });
+    await expect(keep).toBeFocused();
+    await keep.click();
+    await expect(note).toHaveValue('保留的草稿');
+    await expect(note).toBeFocused();
+
+    await note.press('Escape');
+    await sheet.getByRole('button', { name: '放弃修改' }).click();
+    await expect(edit).toBeFocused();
+    await expect(search).toHaveValue('待续读');
+
+    await edit.click();
+    await note.fill('这条草稿不保存');
+    await sheet.getByRole('button', { name: '关闭书签' }).click();
+    await sheet.getByRole('button', { name: '放弃修改' }).click();
+    await expect(sheet).toBeHidden();
+    expect(mock.bookmarkUpdates).toEqual([]);
+  });
+
   test('reader overflow supports keyboard focus in landscape with reduced motion', async ({
     page,
   }) => {
@@ -364,6 +599,25 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(sheet.getByRole('button', { name: '展开预览' })).toHaveAttribute(
       'aria-expanded', 'false',
     );
+    const body = sheet.locator('.reader-panel-body');
+    const preview = sheet.getByRole('region', { name: '阅读效果预览' });
+    const previewInitialBox = (await preview.boundingBox())!;
+    const tabsInitialBox = (await sheet.getByRole('tablist').boundingBox())!;
+    await sheet.getByRole('tab', { name: '排版' }).press('Enter');
+    const scrolled = await body.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+    await sheet.getByRole('tab', { name: '高级' }).press('Enter');
+    await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBe(0);
+    await expect(sheet.getByRole('heading', { name: '版心宽度' })).toBeInViewport();
+    await expect(preview).toBeInViewport({ ratio: 1 });
+    expect((await preview.boundingBox())!.y).toBeCloseTo(previewInitialBox.y, 1);
+    expect((await sheet.getByRole('tablist').boundingBox())!.y).toBeCloseTo(tabsInitialBox.y, 1);
+    await preview.getByRole('button', { name: '展开预览' }).press('Enter');
+    await expect(preview.getByText('文字应该安静地留在页面里。')).toBeInViewport();
+    await expect(sheet.getByRole('heading', { name: '版心宽度' })).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
     await expect(more).toBeFocused();

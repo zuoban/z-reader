@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, type ReactNode } from 'react';
 import { useShelfTheme } from '@/hooks/useShelfTheme';
 import {
@@ -12,16 +10,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
+    const scheme = isDark ? 'dark' : 'light';
     root.classList.toggle('dark', isDark);
     root.dataset.readerPreset = preset;
-    root.setAttribute('data-mantine-color-scheme', isDark ? 'dark' : 'light');
-    root.style.colorScheme = isDark ? 'dark' : 'light';
-
-    // Shelf / login: follow app chrome (not full reader sepia/green surfaces).
-    // Reader page overrides this while active.
-    if (!root.dataset.readerActivePreset) {
-      applyThemeColor(themeColorForAppMode(isDark));
-    }
+    root.dataset.mantineColorScheme = scheme;
+    root.style.colorScheme = scheme;
+    applyThemeColor(themeColorForAppMode(isDark));
   }, [isDark, preset]);
 
   return <>{children}</>;

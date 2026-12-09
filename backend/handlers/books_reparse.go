@@ -233,22 +233,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 		return true
 	})
 
-	if cover.path != "" {
-		if updateErr != nil || updated == nil || updated.CoverPath != cover.path {
-			h.removeUploadFiles(cover.path, cover.thumb)
-		} else {
-			var obsolete []string
-			if previous.path != "" && previous.path != cover.path {
-				obsolete = append(obsolete, previous.path)
-			}
-			if previous.thumb != "" && previous.thumb != cover.thumb {
-				obsolete = append(obsolete, previous.thumb)
-			}
-			if len(obsolete) > 0 {
-				h.removePublishedUploadFiles(obsolete...)
-			}
-		}
-	}
+	h.cleanupCoverCommit(cover, previous, updated, updateErr)
 
 	if updateErr == storage.ErrNotFound {
 		return nil, &reparseBookError{status: http.StatusNotFound, message: "书籍不存在"}

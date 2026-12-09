@@ -1,5 +1,3 @@
-'use client';
-
 import type { DragEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 

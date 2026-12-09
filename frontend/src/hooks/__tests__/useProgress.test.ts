@@ -861,6 +861,52 @@ describe('useProgress', () => {
     expect(localStorage.getItem(progressKey)).toBeNull();
   });
 
+  it('preserves the latest position when returning to the shelf during a save', async () => {
+    const baseVersion = '2026-05-01T00:00:00Z';
+    const nextVersion = '2026-05-01T00:10:00Z';
+    const progressKey = 'z-reader-offline-progress:book-1';
+    const firstSave = deferredProgress();
+    const replay = deferredProgress();
+    const newerPosition = MOCK_PROGRESS({
+      cfi: 'epubcfi(/6/8)', percentage: 40, updated_at: '2026-05-01T00:20:00Z',
+    });
+    vi.mocked(api.getProgress).mockResolvedValue(
+      MOCK_PROGRESS({ cfi: 'epubcfi(/6/2)', updated_at: baseVersion }),
+    );
+    vi.mocked(api.saveProgress)
+      .mockReturnValueOnce(firstSave.promise)
+      .mockReturnValueOnce(replay.promise);
+
+    const reader = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await waitFor(() => expect(reader.result.current.isLoading).toBe(false));
+    act(() => {
+      reader.result.current.updateProgress('epubcfi(/6/6)', 30);
+      reader.result.current.saveNow();
+      reader.result.current.updateProgress(newerPosition.cfi, newerPosition.percentage);
+      reader.result.current.saveNow();
+    });
+    reader.unmount();
+
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(progressKey) ?? 'null')).toMatchObject({
+      cfi: newerPosition.cfi,
+      expected_updated_at: baseVersion,
+    });
+    await act(async () => firstSave.resolve(MOCK_PROGRESS({
+      cfi: 'epubcfi(/6/6)', percentage: 30, updated_at: nextVersion,
+    })));
+
+    expect(api.saveProgress).toHaveBeenLastCalledWith('book-1', newerPosition.cfi, 40, {
+      expectedUpdatedAt: nextVersion,
+      deviceId: expect.any(String),
+    });
+    const reopened = renderHook(() => useProgress({ bookId: 'book-1' }));
+    expect(reopened.result.current.progress?.cfi).toBe(newerPosition.cfi);
+    await act(async () => replay.resolve(newerPosition));
+    expect(localStorage.getItem(progressKey)).toBeNull();
+    expect(api.saveProgress).toHaveBeenCalledTimes(2);
+  });
+
   it('refreshes remote progress on focus/visible when updated by another device', async () => {
     localStorage.setItem('z-reader-device-id', 'this-device');
     vi.mocked(api.getProgress)

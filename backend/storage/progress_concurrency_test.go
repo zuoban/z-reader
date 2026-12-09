@@ -16,7 +16,7 @@ func TestSaveProgressIfCurrentAllowsOnlyOneConcurrentWriter(t *testing.T) {
 	const bookID = "concurrent-book"
 	initialUpdatedAt := time.Now().UTC().Truncate(time.Second)
 
-	if err := db.SaveBook(&models.Book{
+	if err := db.CreateBook(&models.Book{
 		ID:        bookID,
 		UserID:    userID,
 		Title:     "Concurrent book",
@@ -26,12 +26,12 @@ func TestSaveProgressIfCurrentAllowsOnlyOneConcurrentWriter(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveProgress(&models.Progress{
+	if err := db.SaveProgressIfCurrent(&models.Progress{
 		BookID:     bookID,
 		CFI:        "epubcfi(/6/2)",
 		Percentage: 1,
 		UpdatedAt:  initialUpdatedAt,
-	}, userID); err != nil {
+	}, userID, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,7 +78,7 @@ func TestSaveProgressIfCurrentAllowsOnlyOneConcurrentWriter(t *testing.T) {
 	if !progress.UpdatedAt.After(initialUpdatedAt) {
 		t.Fatalf("progress was not updated: %+v", progress)
 	}
-	book, err := db.GetBook(bookID)
+	book, err := db.GetBookForUser(bookID, userID)
 	if err != nil || book == nil || book.LastReadAt == nil || !book.LastReadAt.Equal(progress.UpdatedAt) {
 		t.Fatalf("book last_read_at = %+v, progress = %+v, err = %v", book, progress, err)
 	}
@@ -90,7 +90,7 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 		const userID = "monotonic-user"
 		const bookID = "monotonic-book"
 
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID:        bookID,
 			UserID:    userID,
 			Title:     "Monotonic book",
@@ -103,12 +103,12 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 
 		// Seed a timestamp ahead of wall clock to simulate clock skew or same-tick writes.
 		future := time.Now().UTC().Add(time.Hour)
-		if err := db.SaveProgress(&models.Progress{
+		if err := db.SaveProgressIfCurrent(&models.Progress{
 			BookID:     bookID,
 			CFI:        "epubcfi(/6/2)",
 			Percentage: 10,
 			UpdatedAt:  future,
-		}, userID); err != nil {
+		}, userID, nil); err != nil {
 			t.Fatal(err)
 		}
 
@@ -119,13 +119,13 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 				CFI:        fmt.Sprintf("epubcfi(/6/%d)", i+4),
 				Percentage: float64(11 + i),
 			}
-			if err := db.SaveProgress(p, userID); err != nil {
+			if err := db.SaveProgressIfCurrent(p, userID, nil); err != nil {
 				t.Fatalf("save %d failed: %v", i, err)
 			}
 			if !p.UpdatedAt.After(prev) {
 				t.Fatalf("save %d UpdatedAt=%v is not strictly after prev=%v", i, p.UpdatedAt, prev)
 			}
-			book, err := db.GetBook(bookID)
+			book, err := db.GetBookForUser(bookID, userID)
 			if err != nil || book == nil || book.LastReadAt == nil || !book.LastReadAt.Equal(p.UpdatedAt) {
 				t.Fatalf("save %d book.LastReadAt=%v, want %v (err=%v)", i, book.LastReadAt, p.UpdatedAt, err)
 			}
@@ -142,7 +142,7 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 		const userID = "monotonic-concurrent-user"
 		const bookID = "monotonic-concurrent-book"
 
-		if err := db.SaveBook(&models.Book{
+		if err := db.CreateBook(&models.Book{
 			ID:        bookID,
 			UserID:    userID,
 			Title:     "Concurrent monotonic book",
@@ -169,7 +169,7 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 					CFI:        fmt.Sprintf("epubcfi(/6/%d)", index+2),
 					Percentage: float64(index + 1),
 				}
-				if err := db.SaveProgress(p, userID); err != nil {
+				if err := db.SaveProgressIfCurrent(p, userID, nil); err != nil {
 					errs <- err
 					return
 				}
@@ -184,7 +184,7 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 		for range writers {
 			select {
 			case err := <-errs:
-				t.Fatalf("unexpected SaveProgress error: %v", err)
+				t.Fatalf("unexpected SaveProgressIfCurrent error: %v", err)
 			case ts := <-timestamps:
 				if ts.IsZero() {
 					t.Fatal("expected non-zero UpdatedAt")
@@ -206,7 +206,7 @@ func TestSaveProgressAssignsStrictlyMonotonicTimestamps(t *testing.T) {
 		if !stored.UpdatedAt.Equal(maxTS) {
 			t.Fatalf("final stored UpdatedAt=%v, want max %v", stored.UpdatedAt, maxTS)
 		}
-		book, err := db.GetBook(bookID)
+		book, err := db.GetBookForUser(bookID, userID)
 		if err != nil || book == nil || book.LastReadAt == nil || !book.LastReadAt.Equal(maxTS) {
 			t.Fatalf("final book LastReadAt=%v, want %v (err=%v)", book, maxTS, err)
 		}

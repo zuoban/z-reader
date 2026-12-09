@@ -45,6 +45,38 @@ test.describe('shelf virtual grid', () => {
     await expect(page.getByText(/已载入 \d+ \/ 36 本/)).toBeVisible({ timeout: 15_000 });
   });
 
+  test('waits for manual retry after automatic pagination fails', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockAuthVerified(page);
+    await mockPaginatedShelfApis(page, { total: 8, chunkSize: 6 });
+    let nextPageRequests = 0;
+    let canSucceed = false;
+    await page.route('**/api/books?*', async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      if (cursor === '6') {
+        nextPageRequests += 1;
+        if (!canSucceed) {
+          await route.fulfill({ status: 500, json: { error: '下一页加载失败' } });
+          return;
+        }
+      }
+      await route.fallback();
+    });
+
+    await gotoStable(page, '/shelf');
+    await expect(page.getByText('下一页加载失败')).toBeVisible();
+    const loadMore = page.getByRole('button', { name: '加载更多图书' });
+    await expect(loadMore).toBeVisible();
+    // Observe the idle shelf for longer than the 400 ms prefetch throttle.
+    await page.waitForTimeout(1_000);
+    expect(nextPageRequests).toBe(1);
+
+    canSucceed = true;
+    await loadMore.click();
+    await expect(page.getByRole('button', { name: '阅读《测试图书 8》' })).toBeVisible();
+    expect(nextPageRequests).toBe(2);
+  });
+
   test('scroll near the end requests the next cursor page', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockAuthVerified(page);
@@ -181,7 +213,7 @@ test.describe('shelf virtual grid', () => {
     await expect(page.getByRole('button', { name: '阅读《测试图书 80》' })).toBeVisible();
   });
 
-  test('manual load-more control fetches the next page', async ({ page }) => {
+  test('keyboard activation of the load-more control fetches the next page', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockAuthVerified(page);
     // Leave a third page so the footer stays after the first manual load.
@@ -195,14 +227,14 @@ test.describe('shelf virtual grid', () => {
     const loadMore = page.getByRole('button', { name: '加载更多图书' });
     await expect(loadMore).toBeVisible({ timeout: 10_000 });
 
-    const before = mock.listCursors.length;
-    await loadMore.click();
+    expect(mock.listCursors).toEqual([null]);
+    await loadMore.evaluate((button) => button.focus({ preventScroll: true }));
+    await expect(loadMore).toBeFocused();
+    await page.keyboard.press('Enter');
 
     await expect
-      .poll(() => mock.listCursors.length, { timeout: 10_000 })
-      .toBeGreaterThan(before);
-
-    expect(mock.listCursors.some((cursor) => cursor === '50')).toBe(true);
+      .poll(() => mock.listCursors[1], { timeout: 10_000 })
+      .toBe('50');
 
     await expect
       .poll(

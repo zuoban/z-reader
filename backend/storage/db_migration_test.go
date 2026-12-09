@@ -120,10 +120,10 @@ func TestDBMigrationsAndHashedSessions(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	}
 
-	if err := db.SaveBook(book1); err != nil {
+	if err := db.CreateBook(book1); err != nil {
 		t.Fatalf("failed to save book 1: %v", err)
 	}
-	if err := db.SaveBook(book2); err != nil {
+	if err := db.CreateBook(book2); err != nil {
 		t.Fatalf("failed to save book 2: %v", err)
 	}
 
@@ -157,8 +157,8 @@ func TestDBMigrationsAndHashedSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify ListBooks still returns correct records
-	books, err := db.ListBooks(userID)
+	// Verify ListBooksPaginated still returns correct records
+	books, err := db.ListBooksPaginated(userID, 0, 0)
 	if err != nil {
 		t.Fatalf("failed to list books: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestDBMigrationsAndHashedSessions(t *testing.T) {
 	}
 
 	// 5. Delete a book and check flat key is removed
-	if err := db.DeleteBookData("book-1", userID); err != nil {
+	if _, err := db.DeleteBook("book-1", userID); err != nil {
 		t.Fatalf("failed to delete book: %v", err)
 	}
 
@@ -203,7 +203,7 @@ func TestMergeLegacyLibraries(t *testing.T) {
 	for index, owner := range owners {
 		id := strconv.Itoa(index)
 		book := models.Book{ID: id, UserID: owner, Title: id, Filename: id + ".epub", ContentHash: "shared"}
-		if err := db.SaveBook(&book); err != nil {
+		if err := db.CreateBook(&book); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,7 +234,7 @@ func TestMergeLegacyLibraries(t *testing.T) {
 		if err := db.runMigrations(); err != nil {
 			t.Fatal(err)
 		}
-		books, err := db.ListBooks(PersonalLibrary)
+		books, err := db.ListBooksPaginated(PersonalLibrary, 0, 0)
 		if err != nil || len(books) != len(owners) {
 			t.Fatalf("merged books = %+v, err = %v", books, err)
 		}
@@ -333,7 +333,7 @@ func TestOpenMigratesLegacyV4Indexes(t *testing.T) {
 
 	book.UserID = PersonalLibrary
 	progress.UserID = PersonalLibrary
-	books, err := db.ListBooks(PersonalLibrary)
+	books, err := db.ListBooksPaginated(PersonalLibrary, 0, 0)
 	if err != nil || len(books) != 1 || books[0].ID != book.ID {
 		t.Fatalf("migrated books = %+v, err = %v", books, err)
 	}

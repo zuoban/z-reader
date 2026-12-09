@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { ActionIcon, Modal } from '@mantine/core';
 import '@/app/styles/mantine-modal.css';
@@ -13,7 +11,6 @@ export interface AppModalProps {
   title: ReactNode;
   subtitle?: ReactNode;
   subtitleClassName?: string;
-  icon: ReactNode;
   size?: number;
   zIndex?: number;
   returnFocus?: boolean;
@@ -30,7 +27,6 @@ export function AppModal({
   title,
   subtitle,
   subtitleClassName,
-  icon,
   size = 440,
   zIndex,
   returnFocus,
@@ -60,37 +56,27 @@ export function AppModal({
         ),
       }}
     >
-      <Modal.Overlay backgroundOpacity={0.38} blur={3} />
+      <Modal.Overlay backgroundOpacity={0.38} blur={0} />
       <Modal.Content>
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-surface-subtle/60 px-5 py-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="app-sheet-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/15">
-              {icon}
-            </div>
-            <div className="min-w-0">
-              <Modal.Title className="font-heading text-[17px] font-medium leading-tight text-foreground">
-                {title}
-              </Modal.Title>
-              {subtitle ? (
-                <p
-                  className={cn(
-                    'mt-0.5 truncate text-xs leading-5 text-muted-foreground',
-                    subtitleClassName,
-                  )}
-                >
-                  {subtitle}
-                </p>
-              ) : null}
-            </div>
+        <div className="dialog-inset flex shrink-0 items-center justify-between gap-3 border-b border-border py-3">
+          <div className="min-w-0">
+            <Modal.Title className="dialog-title text-foreground">{title}</Modal.Title>
+            {subtitle ? (
+              <p
+                className={cn('mt-1 break-words text-xs leading-5 text-muted-foreground', subtitleClassName)}
+              >
+                {subtitle}
+              </p>
+            ) : null}
           </div>
           <ActionIcon
             variant="subtle"
             color="gray"
-            size={36}
+            size={44}
             radius="md"
             disabled={closeDisabled}
             onClick={onClose}
-            className="dialog-close-btn -mr-1 h-9 w-9 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            className="dialog-close-btn"
             aria-label={closeLabel}
             title="关闭 (Esc)"
           >

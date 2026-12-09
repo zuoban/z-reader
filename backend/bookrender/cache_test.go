@@ -8,6 +8,35 @@ import (
 	"time"
 )
 
+func TestDiskCacheSearchReadKeepsEvictionOrder(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), 1024*1024)
+	defer cache.Close()
+	const bookKey, filename, content = "book", "text.json", "cached text"
+	if err := cache.WriteJSON(bookKey, filename, content); err != nil {
+		t.Fatal(err)
+	}
+	path := cache.entryPath(bookKey, filename)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	var result string
+	if !cache.ReadSearchJSON(bookKey, filename, &result) || result != content {
+		t.Fatalf("search read returned %q", result)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.ModTime().Equal(old) {
+		t.Fatalf("search read changed eviction time: %v, %v", info, err)
+	}
+	if !cache.ReadJSON(bookKey, filename, &result) || result != content {
+		t.Fatalf("interactive read returned %q", result)
+	}
+	info, err = os.Stat(path)
+	if err != nil || !info.ModTime().After(old) {
+		t.Fatalf("interactive read did not refresh eviction time: %v, %v", info, err)
+	}
+}
+
 func TestDiskCacheReadWritePurgeAndEviction(t *testing.T) {
 	dir := t.TempDir()
 	cache := newDiskCache(dir, 300)

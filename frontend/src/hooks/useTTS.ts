@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { backendTTS, buildAzureSSML, getTextFromSSML, loadTTSSettings } from '@/lib/tts';
@@ -393,9 +391,13 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   }, [begin, dismissResumePrompt, logTTS, requestWakeLock, sleepExpired]);
   useEffect(() => { startRef.current = resume; }, [resume]);
   const start = useCallback(async () => {
-    if (preparing || (stateRef.current === 'playing' && !backendTTS.needsResume())) pause();
-    else if (stateRef.current === 'paused' || currentChunkRef.current) await resume();
+    if (preparing || (stateRef.current === 'playing' && !backendTTS.needsResume())) {
+      pause();
+      return false;
+    }
+    if (stateRef.current === 'paused' || currentChunkRef.current) await resume();
     else await begin();
+    return backendTTS.getState() === 'playing' && !backendTTS.needsResume();
   }, [begin, pause, preparing, resume]);
 
   const jump = useCallback(async (direction: number) => {

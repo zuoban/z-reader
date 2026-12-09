@@ -191,13 +191,15 @@ describe('reader font stylesheets', () => {
 
     expect(darkCss).toContain('color-scheme: dark;');
     expect(darkCss).toContain('a:focus-visible');
-    expect(darkCss).toContain('outline: 2px solid #e4a186;');
+    expect(darkCss).toContain('outline: 2px solid #e4e4e4;');
     unmount();
 
     localStorage.setItem('z-reader-theme', JSON.stringify({ preset: 'sepia' }));
     const sepiaHook = renderHook(() => useReaderTheme());
     const sepiaCss = sepiaHook.result.current.getStylesheet();
 
+    expect(sepiaHook.result.current.uiScheme.bg).toBe('#fafafa');
+    expect(sepiaCss).toContain('background: #f3ead7 !important;');
     expect(sepiaCss).toContain('color-scheme: light;');
     expect(sepiaCss).toContain('outline: 2px solid #7a4e2a;');
   });
@@ -261,8 +263,8 @@ describe('reader font stylesheets', () => {
     const scrolledHook = renderHook(() => useReaderTheme());
     const scrolledCss = scrolledHook.result.current.getStylesheet();
 
-    expect(scrolledCss).toContain('background: #1c1c1a;');
-    expect(scrolledCss).toContain('.zr-tok-kw { color: #f48a7a; }');
+    expect(scrolledCss).toContain('background: #202020;');
+    expect(scrolledCss).toContain('.zr-tok-kw { color: #f5f5f5; }');
     expect(scrolledCss).toContain('white-space: pre !important;');
     expect(scrolledCss).toContain('overflow-x: auto !important;');
     scrolledHook.unmount();

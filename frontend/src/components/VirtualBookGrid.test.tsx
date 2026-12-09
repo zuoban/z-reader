@@ -165,6 +165,30 @@ describe('VirtualBookGrid', () => {
     }
   });
 
+  it('keeps a focused list row mounted outside the viewport with 1,000 loaded books', async () => {
+    installLayoutMocks(800, 89);
+    const items = Array.from({ length: 1_000 }, (_, index) => ({
+      id: `book-${index}`, title: `List book ${index}`,
+    }));
+    const { container } = renderGrid({ items, layout: 'list' });
+    const list = container.querySelector('[data-shelf-grid="virtual-list"]')!;
+    const first = await screen.findByRole('button', { name: 'List book 0' });
+    expect(list).toHaveAttribute('data-row-count', '1000');
+    expect(list.querySelectorAll('[data-index]').length).toBeLessThan(30);
+
+    act(() => first.focus());
+    act(() => {
+      window.scrollY = 500 * 89;
+      window.dispatchEvent(new Event('scroll'));
+    });
+    const middle = await screen.findByRole('button', { name: 'List book 500' });
+    expect(first).toHaveFocus();
+    expect(list.querySelectorAll('[data-index]').length).toBeLessThan(30);
+
+    act(() => middle.focus());
+    expect(first).not.toBeInTheDocument();
+  });
+
   it('renders item content and exposes grid metadata', async () => {
     renderGrid();
 

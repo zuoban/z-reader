@@ -1,11 +1,10 @@
 package bookrender
 
 import (
-	"bytes"
+	"fmt"
 	"iter"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,6 +21,7 @@ type SanitizeOptions struct {
 	ResolveResource func(basePath, rawRef string) string
 	ResolveHref     func(basePath, rawHref string) string
 	LoadStylesheet  func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
+	stylesheetMemo  *stylesheetMemo
 }
 
 var (
@@ -149,18 +149,39 @@ var (
 
 func normalizeXHTMLSelfClosingTags(raw string) string {
 	raw = xmlDeclRe.ReplaceAllString(raw, "")
-	return selfClosingTagRe.ReplaceAllStringFunc(raw, func(match string) string {
-		sub := selfClosingTagRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return match
+	var out strings.Builder
+	written := 0
+	for start := 0; start < len(raw); {
+		closingOffset := strings.IndexByte(raw[start:], '>')
+		if closingOffset < 0 {
+			break
 		}
-		tag := strings.ToLower(sub[1])
-		if voidHTMLTags[tag] || allowedSVGTags[tag] {
-			return match
+		closing := start + closingOffset
+		slash := closing - 1
+		for slash >= start && strings.ContainsRune(" \t\n\f\r", rune(raw[slash])) {
+			slash--
 		}
-		attrs := sub[2]
-		return "<" + sub[1] + attrs + "></" + sub[1] + ">"
-	})
+		// The pattern cannot cross '>'. Only run it on spans with a self-closing suffix.
+		if slash >= start && raw[slash] == '/' {
+			if match := selfClosingTagRe.FindStringSubmatchIndex(raw[start : closing+1]); match != nil {
+				name := raw[start+match[2] : start+match[3]]
+				tag := strings.ToLower(name)
+				if !voidHTMLTags[tag] && !allowedSVGTags[tag] {
+					out.WriteString(raw[written:slash])
+					out.WriteString("></")
+					out.WriteString(name)
+					out.WriteByte('>')
+					written = closing + 1
+				}
+			}
+		}
+		start = closing + 1
+	}
+	if written == 0 {
+		return raw
+	}
+	out.WriteString(raw[written:])
+	return out.String()
 }
 
 // SanitizeAndIndexChapter cleans raw book HTML + stylesheets, rewrites resource/internal links,
@@ -170,8 +191,7 @@ func SanitizeAndIndexChapter(
 	rawHTML string,
 	opts SanitizeOptions,
 ) (*SectionCachePayload, error) {
-	normalized := normalizeXHTMLSelfClosingTags(rawHTML)
-	doc, err := html.Parse(strings.NewReader(normalized))
+	doc, err := parseChapter(rawHTML)
 	if err != nil {
 		return nil, err
 	}
@@ -185,19 +205,7 @@ func SanitizeAndIndexChapter(
 		}
 	}
 
-	body := findElement(doc, "body")
-	if body == nil {
-		body = doc
-	}
-
-	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
-	for child := body.FirstChild; child != nil; child = child.NextSibling {
-		sanitizeInto(container, child, false, opts)
-	}
-
-	wrapMixedInlineRuns(container, true)
-	normalizePreBlocks(container)
-
+	container := normalizeChapterBody(doc, &opts)
 	anchors := make(map[string]int)
 	var blocks []PlainBlock
 	stampBlocksAndCollect(container, anchors, &blocks)
@@ -211,7 +219,7 @@ func SanitizeAndIndexChapter(
 	}
 
 	// Ensure even an image-only or empty section still produces clean HTML.
-	var out bytes.Buffer
+	var out strings.Builder
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
 		if err := html.Render(&out, child); err != nil {
 			return nil, err
@@ -234,6 +242,45 @@ func SanitizeAndIndexChapter(
 		},
 		Blocks: blocks,
 	}, nil
+}
+
+func parseChapter(rawHTML string) (*html.Node, error) {
+	return html.Parse(strings.NewReader(normalizeXHTMLSelfClosingTags(rawHTML)))
+}
+
+func normalizeChapterBody(doc *html.Node, opts *SanitizeOptions) *html.Node {
+	body := findElement(doc, "body")
+	if body == nil {
+		body = doc
+	}
+
+	sanitizeChildren(body, false, opts)
+	container := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
+	for child := body.FirstChild; child != nil; child = body.FirstChild {
+		body.RemoveChild(child)
+		container.AppendChild(child)
+	}
+	wrapMixedInlineRuns(container, true)
+	normalizePreBlocks(container)
+	return container
+}
+
+func indexChapterText(rawHTML string) ([]PlainBlock, error) {
+	doc, err := parseChapter(rawHTML)
+	if err != nil {
+		return nil, err
+	}
+	container := normalizeChapterBody(doc, nil)
+	// Like the renderer, reject malformed trees such as void HTML tags with
+	// children inside foreign markup.
+	for node := range container.Descendants() {
+		if node.FirstChild != nil && voidHTMLTags[node.Data] {
+			return nil, fmt.Errorf("html: void element <%s> has child nodes", node.Data)
+		}
+	}
+	var blocks []PlainBlock
+	stampBlocksAndCollect(container, nil, &blocks)
+	return blocks, nil
 }
 
 func collectDocumentStyles(
@@ -266,7 +313,7 @@ func collectDocumentStyles(
 				if cssText, resolvedBase, ok := opts.LoadStylesheet(opts.DocumentPath, href); ok {
 					if !visited[resolvedBase] {
 						visited[resolvedBase] = true
-						if cleaned := SanitizeStylesheet(cssText, resolvedBase, opts, visited, 1); cleaned != "" {
+						if cleaned := opts.stylesheetMemo.sanitizeLinked(cssText, resolvedBase, opts, visited, 1); cleaned != "" {
 							*out = append(*out, cleaned)
 						}
 					}
@@ -304,46 +351,42 @@ func getAttr(node *html.Node, name string) string {
 	return ""
 }
 
-func sanitizeInto(parent, src *html.Node, inSVG bool, opts SanitizeOptions) {
-	switch src.Type {
-	case html.TextNode:
-		parent.AppendChild(&html.Node{
-			Type: html.TextNode,
-			Data: src.Data,
-		})
-	case html.ElementNode:
-		tag := strings.ToLower(src.Data)
-		if droppedTags[tag] {
-			return
-		}
-		if tag == "svg" {
-			inSVG = true
-		}
-		allowed := (inSVG && allowedSVGTags[tag]) || allowedHTMLTags[tag]
-		if !allowed {
-			// Unwrap unknown/container tags (e.g. mbp:frameset) while keeping inner content.
-			for c := src.FirstChild; c != nil; c = c.NextSibling {
-				sanitizeInto(parent, c, inSVG, opts)
+// sanitizeChildren edits the parser's private tree, keeping the original node order.
+func sanitizeChildren(parent *html.Node, inSVG bool, opts *SanitizeOptions) {
+	for node := parent.FirstChild; node != nil; {
+		next := node.NextSibling
+		switch node.Type {
+		case html.TextNode:
+			// Parsed text contains no attributes or child nodes.
+		case html.ElementNode:
+			tag := strings.ToLower(node.Data)
+			if droppedTags[tag] {
+				parent.RemoveChild(node)
+				break
 			}
-			return
+			childInSVG := inSVG || tag == "svg"
+			if allowedHTMLTags[tag] || (childInSVG && allowedSVGTags[tag]) {
+				node.Data = tag
+				node.DataAtom = atom.Lookup([]byte(tag))
+				if opts == nil {
+					node.Attr = nil
+				} else {
+					node.Attr = sanitizeAttributes(tag, node.Attr, childInSVG, *opts)
+				}
+				sanitizeChildren(node, childInSVG, opts)
+				break
+			}
+			// Unwrap unknown tags only after sanitizing their descendants.
+			sanitizeChildren(node, childInSVG, opts)
+			for child := node.FirstChild; child != nil; child = node.FirstChild {
+				node.RemoveChild(child)
+				parent.InsertBefore(child, node)
+			}
+			parent.RemoveChild(node)
+		default:
+			parent.RemoveChild(node)
 		}
-
-		dst := &html.Node{
-			Type:      html.ElementNode,
-			Data:      tag,
-			DataAtom:  atom.Lookup([]byte(tag)),
-			Namespace: src.Namespace,
-		}
-		dst.Attr = sanitizeAttributes(tag, src.Attr, inSVG, opts)
-
-		for c := src.FirstChild; c != nil; c = c.NextSibling {
-			sanitizeInto(dst, c, inSVG, opts)
-		}
-		parent.AppendChild(dst)
-	case html.DocumentNode:
-		for c := src.FirstChild; c != nil; c = c.NextSibling {
-			sanitizeInto(parent, c, inSVG, opts)
-		}
+		node = next
 	}
 }
 
@@ -561,7 +604,7 @@ func SanitizeStylesheet(
 		}
 		if nextCSS, nextBase, ok := opts.LoadStylesheet(basePath, sub[1]); ok && !visited[nextBase] {
 			visited[nextBase] = true
-			if cleaned := SanitizeStylesheet(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
+			if cleaned := opts.stylesheetMemo.sanitizeLinked(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
 				imported = append(imported, cleaned)
 			}
 		}
@@ -1157,11 +1200,13 @@ func stampBlocksAndCollect(
 
 		if isLeafCandidate || isContainerLeaf {
 			blockIdx := len(*blocks)
-			node.Attr = append(node.Attr, html.Attribute{
-				Key: "data-zr-block",
-				Val: strconv.Itoa(blockIdx),
-			})
-			collectIDs(node, blockIdx, anchors)
+			if anchors != nil {
+				node.Attr = append(node.Attr, html.Attribute{
+					Key: "data-zr-block",
+					Val: strconv.Itoa(blockIdx),
+				})
+				collectIDs(node, blockIdx, anchors)
+			}
 			*blocks = append(*blocks, PlainBlock{
 				Index: blockIdx,
 				Text:  extractNodeText(node),
@@ -1170,7 +1215,7 @@ func stampBlocksAndCollect(
 		}
 
 		// Record anchor on wrapper container pointing to the upcoming block index.
-		if id := getAttr(node, "id"); id != "" {
+		if id := getAttr(node, "id"); anchors != nil && id != "" {
 			if _, exists := anchors[id]; !exists {
 				anchors[id] = len(*blocks)
 			}
@@ -1199,6 +1244,12 @@ func collectIDs(node *html.Node, blockIdx int, anchors map[string]int) {
 }
 
 func extractNodeText(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	if child := node.FirstChild; child != nil && child == node.LastChild && child.Type == html.TextNode {
+		return child.Data
+	}
 	var b strings.Builder
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
@@ -1239,13 +1290,6 @@ type textMatch struct {
 	EndByte    int
 	StartUTF16 int
 	EndUTF16   int
-}
-
-// FindCaseInsensitiveMatches finds non-overlapping case-insensitive matches of query in text,
-// returning both UTF-8 byte bounds and exact UTF-16 code-unit offsets.
-func FindCaseInsensitiveMatches(text, query string) []textMatch {
-	matcher := newTextSearchMatcher(strings.TrimSpace(query))
-	return slices.Collect(matcher.matches(text))
 }
 
 type textSearchMatcher struct {

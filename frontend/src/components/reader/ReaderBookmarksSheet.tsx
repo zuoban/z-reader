@@ -1,7 +1,7 @@
-"use client";
-
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActionIcon } from "@mantine/core";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ActionIcon, Menu } from "@mantine/core";
+import "@mantine/core/styles/Popover.layer.css";
+import "@mantine/core/styles/Menu.layer.css";
 import {
   Bookmark,
   BookmarkPlus,
@@ -23,11 +23,9 @@ import {
   downloadMarkdownFile,
   formatBookmarksAsMarkdown,
 } from "@/lib/bookmarks-export";
-import { getModernReaderSurface, withOpacity } from "@/lib/reader-ui";
+import { getModernReaderSurface } from "@/lib/reader-ui";
 import { useReaderSheetJump } from "@/hooks/useReaderSheetJump";
 import { ReaderEmptyState, ReaderSheet, ReaderSheetJumpStatus } from "@/components/reader/ReaderSheet";
-
-const BOOKMARK_SEARCH_THRESHOLD = 4;
 
 interface ReaderBookmarksSheetProps {
   open: boolean;
@@ -112,13 +110,22 @@ export function ReaderBookmarksSheet({
   const [sortBy, setSortBy] = useState<"recent" | "position">("recent");
   const [notesOnly, setNotesOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState("");
   const [isUpdatingNote, setIsUpdatingNote] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [discardTarget, setDiscardTarget] = useState<"editor" | "sheet" | null>(null);
   const [prevOpen, setPrevOpen] = useState(open);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const editSessionRef = useRef(0);
+  const returnFocusId = useRef<string | null>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const editButtonPrefix = useId();
+  const editingBookmark = editingId === null ? undefined : bookmarks.find((item) => item.id === editingId);
+  const isDirty = Boolean(editingBookmark && draftNote.trim() !== (editingBookmark.note ?? "").trim());
   const { jump, pending, retry, reset } = useReaderSheetJump(open, onGoTo);
 
   function handleJump(bookmark: ReaderBookmark) {
@@ -132,6 +139,11 @@ export function ReaderBookmarksSheet({
         setEditingId(null);
         setDraftNote("");
         setIsUpdatingNote(false);
+        setDiscardTarget(null);
+        setSaveError(false);
+      }
+      if (exportOpen) {
+        setExportOpen(false);
       }
       if (notesOnly) {
         setNotesOnly(false);
@@ -142,30 +154,41 @@ export function ReaderBookmarksSheet({
     }
   }
 
-  if (editingId !== null && !bookmarks.some((item) => item.id === editingId)) {
+  if (editingId !== null && !editingBookmark) {
     setEditingId(null);
     setDraftNote("");
     setIsUpdatingNote(false);
+    setDiscardTarget(null);
+    setSaveError(false);
   }
 
   useEffect(() => {
     if (!open || editingId === null) {
       editSessionRef.current += 1;
+      if (!open) returnFocusId.current = null;
+      const id = returnFocusId.current;
+      if (id !== null) {
+        returnFocusId.current = null;
+        (document.getElementById(`${editButtonPrefix}-${id}`) ?? searchInputRef.current)?.focus();
+      }
       return;
     }
     const el = textareaRef.current;
     if (!el) return;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
-  }, [open, editingId]);
+  }, [open, editingId, editButtonPrefix]);
+
+  useEffect(() => {
+    if (discardTarget !== null) keepEditingRef.current?.focus();
+  }, [discardTarget]);
 
   const notedCount = useMemo(
     () => bookmarks.filter((item) => Boolean(item.note?.trim())).length,
     [bookmarks],
   );
   const effectiveNotesOnly = notesOnly && notedCount > 0;
-  const showSearch = bookmarks.length >= BOOKMARK_SEARCH_THRESHOLD;
-  const normalizedQuery = showSearch ? searchQuery.trim().toLowerCase() : "";
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const isFiltering = Boolean(normalizedQuery || effectiveNotesOnly);
 
   const sortedBookmarks = useMemo(() => {
@@ -178,7 +201,7 @@ export function ReaderBookmarksSheet({
       );
     });
 
-    return [...filtered].sort((left, right) => {
+    return filtered.sort((left, right) => {
       if (sortBy === "position" && left.percentage !== right.percentage) {
         return left.percentage - right.percentage;
       }
@@ -195,31 +218,57 @@ export function ReaderBookmarksSheet({
     setEditingId(bookmark.id);
     setDraftNote(bookmark.note ?? "");
     setIsUpdatingNote(false);
+    setSaveError(false);
   }
 
-  function handleCancelEdit() {
+  function finishEditing(restoreFocus: boolean) {
     editSessionRef.current += 1;
+    returnFocusId.current = restoreFocus ? editingId : null;
     setEditingId(null);
     setDraftNote("");
     setIsUpdatingNote(false);
+    setDiscardTarget(null);
+    setSaveError(false);
+  }
+
+  function handleClose(target: "editor" | "sheet") {
+    if (isUpdatingNote) return;
+    if (isDirty) {
+      setDiscardTarget(target);
+      return;
+    }
+    if (target === "editor") {
+      finishEditing(true);
+      return;
+    }
+    reset();
+    onOpenChange(false);
+  }
+
+  function keepEditing() {
+    setDiscardTarget(null);
+    textareaRef.current?.focus();
   }
 
   async function handleSaveNote(bookmarkId: string) {
-    if (!onUpdateNote || isUpdatingNote) return;
+    if (!onUpdateNote || !isDirty || isUpdatingNote || discardTarget) return;
     const session = editSessionRef.current;
     setIsUpdatingNote(true);
+    setSaveError(false);
     try {
       const result = await onUpdateNote(bookmarkId, draftNote);
       if (editSessionRef.current !== session) return;
       if (result !== false) {
-        setEditingId(null);
-        setDraftNote("");
+        finishEditing(true);
+        return;
       }
+      setSaveError(true);
     } catch {
-      // Keep edit mode open with the current draft on failure.
+      if (editSessionRef.current === session) setSaveError(true);
     } finally {
       if (editSessionRef.current === session) {
         setIsUpdatingNote(false);
+        textareaRef.current?.focus();
       }
     }
   }
@@ -254,19 +303,19 @@ export function ReaderBookmarksSheet({
   return (
     <ReaderSheet
       open={open}
-      onClose={() => {
-        reset();
-        onOpenChange(false);
-      }}
-      closeOnEscape={editingId === null && !searchQuery}
+      onClose={() => handleClose("sheet")}
+      closeOnEscape={!editingBookmark && !searchQuery && !exportOpen}
       guardComposingEscape
-      widthClassName="sm:w-[460px]"
+      widthClassName="sm:w-[460px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       closeLabel="关闭书签"
       title="书签"
       titleAddon={
-        bookmarks.length > 0 ? (
+        editingBookmark ? (
+          <span className="text-xs text-[var(--reader-panel-muted)]">编辑笔记</span>
+        ) : bookmarks.length > 0 ? (
           <span
             className="text-xs font-medium tabular-nums"
             style={{ color: surface.muted }}
@@ -277,14 +326,16 @@ export function ReaderBookmarksSheet({
         ) : null
       }
       onContentKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.nativeEvent.isComposing &&
-          editingId === null &&
-          searchQuery
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+        if (!exportOpen && !editingBookmark && !searchQuery) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (exportOpen) {
+          setExportOpen(false);
+          exportButtonRef.current?.focus();
+        } else if (discardTarget) keepEditing();
+        else if (editingBookmark) handleClose("editor");
+        else {
           setSearchQuery("");
           searchInputRef.current?.focus();
         }
@@ -300,90 +351,110 @@ export function ReaderBookmarksSheet({
           </p>
         </div>
       }
-      headerActions={
-        <button
-          type="button"
-          onClick={onCreate}
-          disabled={!canCreate || isSaving}
-          aria-busy={isSaving || undefined}
-          title={canCreate ? "添加当前位置为书签" : "当前位置尚未就绪"}
-          aria-label="添加当前书签"
-          className="reader-panel-action"
-        >
-          {isSaving ? (
-            <Loader2
-              className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
-              strokeWidth={1.6}
-              aria-hidden="true"
-            />
-          ) : (
-            <BookmarkPlus className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+      headerActions={!editingBookmark && (
+        <>
+          {bookmarks.length > 0 && (
+            <Menu
+              opened={exportOpen}
+              onChange={setExportOpen}
+              closeOnEscape={false}
+              withinPortal={false}
+              position="bottom-end"
+              width={184}
+              offset={4}
+            >
+              <Menu.Target>
+                <ActionIcon
+                  ref={exportButtonRef}
+                  type="button"
+                  variant="subtle"
+                  className="reader-panel-icon"
+                  aria-label="书签导出"
+                  title="导出或复制书签"
+                >
+                  <Download className="size-4" strokeWidth={1.6} aria-hidden="true" />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown className="reader-bookmark-menu">
+                <Menu.Item
+                  onClick={handleExportMarkdown}
+                  leftSection={<Download className="size-4" strokeWidth={1.6} aria-hidden="true" />}
+                >
+                  导出 Markdown
+                </Menu.Item>
+                <Menu.Item
+                  onClick={() => void handleCopyMarkdown()}
+                  leftSection={<Copy className="size-4" strokeWidth={1.6} aria-hidden="true" />}
+                >
+                  复制 Markdown
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
           )}
-          <span>{isSaving ? "保存中…" : "添加"}</span>
-        </button>
-      }
+          <button
+            type="button"
+            onClick={onCreate}
+            disabled={!canCreate || isSaving}
+            aria-busy={isSaving || undefined}
+            title={canCreate ? "添加当前位置为书签" : "当前位置尚未就绪"}
+            aria-label="添加当前书签"
+            className="reader-panel-action"
+          >
+            {isSaving ? (
+              <Loader2
+                className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+            ) : (
+              <BookmarkPlus className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
+            <span>{isSaving ? "保存中…" : "添加"}</span>
+          </button>
+        </>
+      )}
       headerExtra={
-        bookmarks.length > 0 ? (
+        !editingBookmark && bookmarks.length > 0 ? (
           <div className="mt-2.5 space-y-2">
-            {showSearch ? (
-              <div className="reader-panel-search">
-                <Search
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: surface.muted }}
-                  aria-hidden="true"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.nativeEvent.isComposing &&
-                      normalizedQuery &&
-                      sortedBookmarks.length > 0
-                    ) {
-                      event.preventDefault();
-                      handleJump(sortedBookmarks[0]);
-                    }
+            <div className="reader-panel-search has-[button]:pr-0">
+              <Search
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: surface.muted }}
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.nativeEvent.isComposing &&
+                    normalizedQuery &&
+                    sortedBookmarks.length > 0
+                  ) {
+                    event.preventDefault();
+                    handleJump(sortedBookmarks[0]);
+                  }
+                }}
+                placeholder="搜索书签章节或笔记"
+                aria-label="搜索书签"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    searchInputRef.current?.focus();
                   }}
-                  placeholder="搜索书签章节或笔记"
-                  aria-label="搜索书签"
-                />
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label="清空书签搜索"
-                    title="清空"
-                    className="reader-panel-icon !size-7"
-                  >
-                    <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportMarkdown}
-                className="reader-panel-secondary !h-8 px-2.5 text-xs"
-              >
-                <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                <span>导出 Markdown</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyMarkdown()}
-                className="reader-panel-secondary !h-8 px-2.5 text-xs"
-              >
-                <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                <span>复制 Markdown</span>
-              </button>
+                  aria-label="清空书签搜索"
+                  title="清空"
+                  className="reader-panel-icon"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             {(bookmarks.length > 1 || notedCount > 0) && (
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -406,12 +477,7 @@ export function ReaderBookmarksSheet({
                           type="button"
                           onClick={() => setSortBy(option.id)}
                           aria-pressed={isActive}
-                          className="reader-settings-option inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium"
-                          style={{
-                            borderColor: isActive ? uiScheme.link : surface.hairline,
-                            background: isActive ? withOpacity(uiScheme.link, 0.08) : "transparent",
-                            color: isActive ? uiScheme.link : surface.fg,
-                          }}
+                          className="reader-settings-option inline-flex h-11 items-center border px-3 text-xs font-medium lg:h-9"
                         >
                           {option.label}
                         </button>
@@ -426,17 +492,10 @@ export function ReaderBookmarksSheet({
                     type="button"
                     onClick={() => setNotesOnly((prev) => !prev)}
                     aria-pressed={effectiveNotesOnly}
-                    className="reader-settings-option inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium"
-                    style={{
-                      borderColor: effectiveNotesOnly ? uiScheme.link : surface.hairline,
-                      background: effectiveNotesOnly
-                        ? withOpacity(uiScheme.link, 0.08)
-                        : "transparent",
-                      color: effectiveNotesOnly ? uiScheme.link : surface.fg,
-                    }}
+                    className="reader-settings-option inline-flex h-11 items-center gap-1 border px-3 text-xs font-medium lg:h-9"
                   >
                     <span>有笔记</span>
-                    <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    <span className="font-mono text-xs tabular-nums opacity-80">
                       {notedCount}
                     </span>
                   </button>
@@ -448,283 +507,240 @@ export function ReaderBookmarksSheet({
         ) : null
       }
     >
-      <div className="reader-panel-body custom-scrollbar px-3 py-2 sm:px-5">
-        <div className="divide-y pb-3">
-          {sortedBookmarks.length > 0 ? (
-            sortedBookmarks.map((bookmark) =>
-              editingId === bookmark.id ? (
+      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
+        {editingBookmark ? (
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 wrap-anywhere text-sm font-medium leading-6">
+                {editingBookmark.chapter || "未识别章节"}
+              </span>
+              <span className="shrink-0 text-xs tabular-nums text-[var(--reader-panel-accent)]">
+                {formatPercent(editingBookmark.percentage)}
+              </span>
+            </div>
+            <textarea
+              ref={textareaRef}
+              value={draftNote}
+              onChange={(event) => {
+                setDraftNote(event.target.value);
+                setSaveError(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                void handleSaveNote(editingBookmark.id);
+              }}
+              aria-label="书签备注"
+              placeholder="添加阅读笔记或摘录…"
+              rows={4}
+              maxLength={10240}
+              readOnly={isUpdatingNote || discardTarget !== null}
+              className="reader-bookmark-editor"
+            />
+          </div>
+        ) : sortedBookmarks.length > 0 ? (
+          <div className="divide-y pb-3">
+            {sortedBookmarks.map((bookmark) => {
+              const isCurrentLocation = Boolean(currentCFI && bookmark.cfi === currentCFI);
+              return (
                 <div
                   key={bookmark.id}
-                  className="py-2.5"
+                  className="group flex items-center gap-2 py-1.5 sm:gap-3"
                   style={{ borderColor: surface.hairline }}
                 >
-                  <div className="px-2.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div
-                        className="truncate text-sm font-medium leading-6"
+                  <button
+                    type="button"
+                    aria-label={`打开书签：${bookmark.chapter || "未识别章节"}，${formatPercent(bookmark.percentage)}`}
+                    className="reader-panel-item min-w-0 flex-1 flex-col items-stretch px-2.5 py-2"
+                    disabled={pending}
+                    onClick={() => handleJump(bookmark)}
+                  >
+                    <div
+                      className="truncate text-sm font-medium leading-6"
+                      style={{ color: surface.fg }}
+                      title={bookmark.chapter || "未识别章节"}
+                    >
+                      <HighlightedText
+                        text={bookmark.chapter || "未识别章节"}
+                        query={normalizedQuery}
+                        markClassName="reader-search-mark"
+                      />
+                    </div>
+                    {bookmark.note ? (
+                      <p
+                        className="mt-1 line-clamp-2 wrap-anywhere text-sm leading-5"
                         style={{ color: surface.fg }}
-                        title={bookmark.chapter || "未识别章节"}
+                        title={bookmark.note}
                       >
-                        {bookmark.chapter || "未识别章节"}
-                      </div>
-                      <span
-                        className="shrink-0 text-xs font-medium tabular-nums"
-                        style={{ color: uiScheme.link }}
-                      >
+                        <HighlightedText
+                          text={bookmark.note}
+                          query={normalizedQuery}
+                          markClassName="reader-search-mark"
+                        />
+                      </p>
+                    ) : null}
+                    <div
+                      className="mt-1 flex flex-wrap items-center gap-2 text-xs leading-5"
+                      style={{ color: surface.muted }}
+                    >
+                      <span className="font-mono tabular-nums">
                         {formatPercent(bookmark.percentage)}
                       </span>
-                    </div>
-                    <textarea
-                      ref={textareaRef}
-                      value={draftNote}
-                      onChange={(event) => setDraftNote(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          (event.metaKey || event.ctrlKey) &&
-                          event.key === "Enter"
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          void handleSaveNote(bookmark.id);
-                          return;
-                        }
-                        if (
-                          event.key === "Escape" &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          handleCancelEdit();
-                        }
-                      }}
-                      aria-label="书签备注"
-                      placeholder="添加阅读笔记或摘录…"
-                      rows={3}
-                      maxLength={10240}
-                      disabled={isUpdatingNote}
-                      className="mt-2 w-full resize-y rounded-lg border px-2.5 py-2 text-xs leading-5 outline-none transition-colors focus-visible:border-[var(--reader-panel-accent)] focus-visible:ring-2 focus-visible:ring-[var(--reader-panel-accent)]/25"
-                      style={{
-                        color: surface.fg,
-                        borderColor: surface.border,
-                        backgroundColor: uiScheme.cardBg,
-                      }}
-                    />
-                    <div className="mt-2 flex items-center justify-between gap-2">
+                      {isCurrentLocation && (
+                        <span
+                          data-current-bookmark="true"
+                          className="font-medium"
+                          style={{ color: uiScheme.link }}
+                        >
+                          当前位置
+                        </span>
+                      )}
                       <span
-                        className="flex items-center gap-2 text-[11px] tabular-nums"
-                        style={{ color: surface.muted }}
-                      >
-                        <span className="hidden sm:inline">⌘/Ctrl + Enter 保存</span>
-                        <span className="font-mono">{draftNote.trim().length} 字</span>
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleCancelEdit}
-                          disabled={isUpdatingNote}
-                          className="reader-panel-secondary !h-8 px-3 text-xs"
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveNote(bookmark.id)}
-                          disabled={isUpdatingNote}
-                          aria-busy={isUpdatingNote || undefined}
-                          className="reader-panel-action !h-8 px-3 text-xs"
-                        >
-                          {isUpdatingNote ? (
-                            <Loader2
-                              className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                              strokeWidth={1.6}
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          <span>保存</span>
-                        </button>
-                      </div>
+                        aria-hidden="true"
+                        className="h-1 w-1 rounded-full bg-current opacity-30"
+                      />
+                      <span>{formatDate(bookmark.created_at)}</span>
                     </div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {onUpdateNote ? (
+                      <ActionIcon
+                        id={`${editButtonPrefix}-${bookmark.id}`}
+                        variant="subtle"
+                        size={44}
+                        radius="md"
+                        type="button"
+                        onClick={() => handleStartEdit(bookmark)}
+                        title={bookmark.note ? "编辑备注" : "添加备注"}
+                        aria-label={`编辑书签备注：${bookmark.chapter || "未识别章节"}`}
+                        className="reader-panel-icon"
+                      >
+                        <Pencil className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                      </ActionIcon>
+                    ) : null}
+                    <ActionIcon
+                      variant="subtle"
+                      size={44}
+                      radius="md"
+                      type="button"
+                      onClick={() => onDelete(bookmark.id)}
+                      title="删除书签"
+                      aria-label={`删除书签：${bookmark.chapter || "未识别章节"}`}
+                      className="reader-panel-danger"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                    </ActionIcon>
                   </div>
                 </div>
-              ) : (
-                (() => {
-                  const isCurrentLocation = Boolean(currentCFI && bookmark.cfi === currentCFI);
-                  return (
-                    <div
-                      key={bookmark.id}
-                      className="group flex items-center gap-2 py-1.5 sm:gap-3"
-                      style={{ borderColor: surface.hairline }}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`打开书签：${bookmark.chapter || "未识别章节"}，${formatPercent(bookmark.percentage)}`}
-                        className="reader-panel-item min-w-0 flex-1 flex-col items-stretch px-2.5 py-2"
-                        disabled={pending}
-                        onClick={() => handleJump(bookmark)}
-                      >
-                        <div
-                          className="truncate text-sm font-medium leading-6"
-                          style={{ color: surface.fg }}
-                          title={bookmark.chapter || "未识别章节"}
-                        >
-                          <HighlightedText
-                            text={bookmark.chapter || "未识别章节"}
-                            query={normalizedQuery}
-                            markClassName="reader-search-mark"
-                          />
-                        </div>
-                        {bookmark.note ? (
-                          <p
-                            className="mt-1.5 line-clamp-2 border-l-2 pl-2.5 text-xs leading-5"
-                            style={{
-                              borderColor: uiScheme.link,
-                              color: surface.muted,
-                            }}
-                            title={bookmark.note}
-                          >
-                            <HighlightedText
-                              text={bookmark.note}
-                              query={normalizedQuery}
-                              markClassName="reader-search-mark"
-                            />
-                          </p>
-                        ) : null}
-                        <div
-                          className="mt-1.5 flex flex-wrap items-center gap-2 text-xs leading-5"
-                          style={{ color: surface.muted }}
-                        >
-                          <span
-                            className="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums"
-                            style={{
-                              background: `color-mix(in srgb, ${uiScheme.link} 12%, transparent)`,
-                              color: uiScheme.link,
-                            }}
-                          >
-                            {formatPercent(bookmark.percentage)}
-                          </span>
-                          {isCurrentLocation && (
-                            <span
-                              data-current-bookmark="true"
-                              className="rounded px-1.5 py-0.5 text-[11px] font-medium leading-none"
-                              style={{
-                                background: `color-mix(in srgb, ${uiScheme.link} 16%, transparent)`,
-                                color: uiScheme.link,
-                              }}
-                            >
-                              当前位置
-                            </span>
-                          )}
-                          <span
-                            aria-hidden="true"
-                            className="h-1 w-1 rounded-full bg-current opacity-30"
-                          />
-                          <span>{formatDate(bookmark.created_at)}</span>
-                        </div>
-                        <div
-                          aria-hidden="true"
-                          className="mt-2 h-[2px] w-full overflow-hidden rounded-full"
-                          style={{ background: surface.hairline }}
-                        >
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.max(0, Math.min(bookmark.percentage, 100))}%`,
-                              background: uiScheme.link,
-                              opacity: 0.65,
-                            }}
-                          />
-                        </div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        {onUpdateNote ? (
-                          <ActionIcon
-                            variant="subtle"
-                            size={44}
-                            radius="md"
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleStartEdit(bookmark);
-                            }}
-                            title={bookmark.note ? "编辑备注" : "添加备注"}
-                            aria-label={`编辑书签备注：${bookmark.chapter || "未识别章节"}`}
-                            className="reader-panel-icon opacity-80 focus-visible:opacity-100 sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                          >
-                            <Pencil className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                          </ActionIcon>
-                        ) : null}
-                        <ActionIcon
-                          variant="subtle"
-                          size={44}
-                          radius="md"
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDelete(bookmark.id);
-                          }}
-                          title="删除书签"
-                          aria-label={`删除书签：${bookmark.chapter || "未识别章节"}`}
-                          className="reader-panel-danger opacity-80 focus-visible:opacity-100 sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                        >
-                          <Trash2 className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                        </ActionIcon>
-                      </div>
-                    </div>
-                  );
-                })()
-              ),
-            )
-          ) : bookmarks.length > 0 ? (
-            <ReaderEmptyState
-              icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
-              iconTone="muted"
-              title="未找到匹配书签"
-              description="试试其他关键词，或清空筛选查看全部书签"
-              uiScheme={uiScheme}
-              action={
+              );
+            })}
+          </div>
+        ) : bookmarks.length > 0 ? (
+          <ReaderEmptyState
+            icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
+            iconTone="muted"
+            title="未找到匹配书签"
+            description="试试其他关键词，或清空筛选查看全部书签"
+            uiScheme={uiScheme}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setNotesOnly(false);
+                  searchInputRef.current?.focus();
+                }}
+                className="reader-panel-action mt-4 px-3.5 text-xs"
+              >
+                清空筛选
+              </button>
+            }
+          />
+        ) : (
+          <ReaderEmptyState
+            icon={<Bookmark className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
+            title="暂无书签"
+            description="将当前阅读位置存为书签，方便随时回看。"
+            uiScheme={uiScheme}
+            action={
+              <button
+                type="button"
+                onClick={onCreate}
+                disabled={!canCreate || isSaving}
+                aria-busy={isSaving || undefined}
+                className="reader-panel-action mt-4 px-3.5 text-xs"
+              >
+                {isSaving ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <BookmarkPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                )}
+                <span>{isSaving ? "保存中…" : "添加当前位置"}</span>
+              </button>
+            }
+          />
+        )}
+      </div>
+      {editingBookmark && (
+        <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-2">
+          {discardTarget ? (
+            <>
+              <p role="alert" className="mb-1.5 text-sm">笔记有未保存的修改。</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button ref={keepEditingRef} type="button" className="reader-panel-action" onClick={keepEditing}>
+                  继续编辑
+                </button>
                 <button
                   type="button"
+                  className="reader-panel-secondary"
                   onClick={() => {
-                    setSearchQuery("");
-                    setNotesOnly(false);
-                    searchInputRef.current?.focus();
+                    finishEditing(discardTarget === "editor");
+                    if (discardTarget === "sheet") {
+                      reset();
+                      onOpenChange(false);
+                    }
                   }}
-                  className="reader-panel-action mt-4 px-3.5 text-xs"
                 >
-                  清空筛选
+                  放弃修改
                 </button>
-              }
-            />
+              </div>
+            </>
           ) : (
-            <ReaderEmptyState
-              icon={<Bookmark className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
-              title="暂无书签"
-              description="将当前阅读位置存为书签，方便随时回看。"
-              uiScheme={uiScheme}
-              action={
-                <button
-                  type="button"
-                  onClick={onCreate}
-                  disabled={!canCreate || isSaving}
-                  aria-busy={isSaving || undefined}
-                  className="reader-panel-action mt-4 px-3.5 text-xs"
-                >
-                  {isSaving ? (
-                    <Loader2
-                      className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                      strokeWidth={1.6}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <BookmarkPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                  )}
-                  <span>{isSaving ? "保存中…" : "添加当前位置"}</span>
-                </button>
-              }
-            />
+            <>
+              {saveError && <p role="alert" className="mb-1.5 text-sm">笔记未保存，请重试。</p>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs tabular-nums text-[var(--reader-panel-muted)]">{draftNote.trim().length} 字</span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleClose("editor")}
+                    disabled={isUpdatingNote}
+                    className="reader-panel-secondary"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveNote(editingBookmark.id)}
+                    disabled={!isDirty || isUpdatingNote}
+                    aria-busy={isUpdatingNote || undefined}
+                    title="Ctrl/⌘ + Enter 保存"
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    className="reader-panel-action"
+                  >
+                    {isUpdatingNote ? "保存中…" : "保存"}
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
-      </div>
+      )}
     </ReaderSheet>
   );
 }

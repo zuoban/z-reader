@@ -3,10 +3,15 @@ package bookrender
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"z-reader/backend/models"
 )
 
 func BenchmarkReaderTextMatching(b *testing.B) {
@@ -30,6 +35,233 @@ func BenchmarkReaderTextMatching(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderRenderChapter(b *testing.B) {
+	for _, fixture := range []struct {
+		name, paragraph string
+	}{
+		{"Plain", `<p class="line">Chapter text with mixed scripts. 段落包含中文与表情 😀。</p>`},
+		{"InlineMarkup", `<p class="line">正文 <em>强调</em> <span>inline text</span><br/>` +
+			`<unknown>保留文字</unknown><a href="#start">跳转</a>。</p>`},
+	} {
+		b.Run(fixture.name, func(b *testing.B) {
+			raw := `<html><head><style>.line { text-indent: 2em; }</style></head>` +
+				`<body><h1 id="start">Chapter</h1>` + strings.Repeat(fixture.paragraph, 2_000) + `</body></html>`
+			opts := SanitizeOptions{ResolveHref: func(_, _ string) string { return "zr:v1:sec=0#start" }}
+			b.ReportAllocs()
+			for b.Loop() {
+				payload, err := SanitizeAndIndexChapter(0, raw, opts)
+				if err != nil || len(payload.Blocks) != 2_001 {
+					b.Fatalf("render chapter: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkReaderWarmSections(b *testing.B) {
+	const sectionCount = 32
+	engine := NewEngine(b.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	file, err := os.CreateTemp(b.TempDir(), "sections-*.epub")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "sections", Format: "epub"}
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		b.Fatal(err)
+	}
+	manifest := BookManifest{Mode: ModeReflow, Sections: make([]ManifestSection, sectionCount)}
+	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
+		b.Fatal(err)
+	}
+	const text = "中英文混排的一段内容。Text with enough words to fill a few lines."
+	const paragraph = `<p class="line"><span class="note">` + text + `</span></p>`
+	section := SectionCachePayload{
+		Section: RenderedSection{HTML: strings.Repeat(paragraph, 400), CSS: ".line{margin:0}"},
+		Blocks:  make([]PlainBlock, 400),
+	}
+	for index := range section.Blocks {
+		section.Blocks[index] = PlainBlock{Index: index, Text: text}
+	}
+	for index := range sectionCount {
+		if err := engine.cache.WriteJSON(cacheKey, fmt.Sprintf("sec-%d.json", index), &section); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("OpenSection", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := engine.GetSection(book, file, 0); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("SearchBook", func(b *testing.B) {
+		b.ReportAllocs()
+		ctx := context.Background()
+		for b.Loop() {
+			err := engine.SearchContent(ctx, book, file, "absent", func(ContentSearchEvent) error {
+				return nil
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func BenchmarkReaderWarmPDFSearch(b *testing.B) {
+	const pageCount = 320
+	engine := NewEngine(b.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	file, err := os.CreateTemp(b.TempDir(), "text-*.pdf")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "pdf-search", Format: "pdf"}
+	cacheKey, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		b.Fatal(err)
+	}
+	manifest := BookManifest{Mode: ModePaged, Sections: make([]ManifestSection, pageCount)}
+	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
+		b.Fatal(err)
+	}
+	page := RenderedPDFPageText{Width: 612, Height: 792, Spans: make([]PDFTextSpan, 80)}
+	for index := range page.Spans {
+		page.Spans[index] = PDFTextSpan{
+			Index: index, Text: "A reference line in a PDF text layer. 一段用于全文搜索的文字。",
+			Top: float64(index) / 80, Left: 0.11458, Width: 0.4325, Height: 0.011875,
+		}
+	}
+	for index := range pageCount {
+		page.Page = index
+		if err := engine.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", index), &page); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	ctx := context.Background()
+	for b.Loop() {
+		if err := engine.SearchContent(ctx, book, file, "absent", func(ContentSearchEvent) error {
+			return nil
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func benchmarkEPUBWithStylesheet(b *testing.B, chapters int, chapter string) *os.File {
+	b.Helper()
+	var opf, css strings.Builder
+	opf.WriteString(`<package><manifest>`)
+	for index := range chapters {
+		fmt.Fprintf(&opf, `<item id="c%d" href="ch%d.xhtml" media-type="application/xhtml+xml"/>`, index, index)
+	}
+	opf.WriteString(`</manifest><spine>`)
+	for index := range chapters {
+		fmt.Fprintf(&opf, `<itemref idref="c%d"/>`, index)
+	}
+	opf.WriteString(`</spine></package>`)
+	for index := range 500 {
+		fmt.Fprintf(&css, ".line%d {margin-left: 1em; text-indent: 2em; text-align: left; color: red;}\n", index)
+	}
+	chapter = `<html><head><link rel="stylesheet" href="style.css"/></head><body>` + chapter + `</body></html>`
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	writeEntry := func(name, content string) {
+		entry, err := writer.Create(name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	writeEntry("OEBPS/content.opf", opf.String())
+	writeEntry("OEBPS/style.css", css.String())
+	for index := range chapters {
+		writeEntry(fmt.Sprintf("OEBPS/ch%d.xhtml", index), chapter)
+	}
+	if err := writer.Close(); err != nil {
+		b.Fatal(err)
+	}
+	name := filepath.Join(b.TempDir(), "styles.epub")
+	if err := os.WriteFile(name, archive.Bytes(), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = file.Close() })
+	return file
+}
+
+func BenchmarkReaderEPUBSharedStylesheet(b *testing.B) {
+	const chapters = 24
+	file := benchmarkEPUBWithStylesheet(b, chapters, `<p class="line0">章节正文。</p>`)
+	book := &models.Book{ID: "shared-styles", Format: "epub"}
+	b.ReportAllocs()
+	for b.Loop() {
+		engine := NewEngine("", 0)
+		for index := range chapters {
+			section, err := engine.GetSection(book, file, index)
+			if err != nil || !strings.Contains(section.CSS, ".line499") {
+				b.Fatalf("render chapter stylesheet: %v", err)
+			}
+		}
+		if err := engine.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkReaderEPUBSearch(b *testing.B) {
+	const chapters = 24
+	const paragraph = `<p class="line0" style="font-style: italic">段落正文 ` +
+		`<a href="#start">链接</a> mixed with English and emoji 📖.</p>`
+	file := benchmarkEPUBWithStylesheet(b, chapters, strings.Repeat(paragraph, 180))
+	book := &models.Book{ID: "search-epub", Format: "epub"}
+	search := func(b *testing.B, engine *Engine) {
+		b.Helper()
+		err := engine.SearchContent(context.Background(), book, file, "absent", func(ContentSearchEvent) error {
+			return nil
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("Cold", func(b *testing.B) {
+		dir := b.TempDir()
+		b.ReportAllocs()
+		for b.Loop() {
+			engine := NewEngine(dir, 64*1024*1024)
+			search(b, engine)
+			b.StopTimer()
+			if err := engine.Close(); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+		}
+	})
+	b.Run("Warm", func(b *testing.B) {
+		engine := NewEngine(b.TempDir(), 64*1024*1024)
+		defer engine.Close()
+		search(b, engine)
+		b.ReportAllocs()
+		for b.Loop() {
+			search(b, engine)
+		}
+	})
+}
+
 func BenchmarkReaderEPUBResource(b *testing.B) {
 	const resource = "OEBPS/Images/fig.png"
 	var opf strings.Builder
@@ -50,7 +282,13 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 	}
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
-	for name, content := range map[string][]byte{"OEBPS/content.opf": []byte(opf.String()), resource: data} {
+	entries := map[string][]byte{"OEBPS/content.opf": []byte(opf.String()), resource: data}
+	var imagePaths [8]string
+	for index := range imagePaths {
+		imagePaths[index] = fmt.Sprintf("OEBPS/Images/fig-%d.png", index)
+		entries[imagePaths[index]] = data
+	}
+	for name, content := range entries {
 		entry, err := writer.Create(name)
 		if err != nil {
 			b.Fatal(err)
@@ -63,7 +301,7 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 		b.Fatal(err)
 	}
 	reader := bytes.NewReader(archive.Bytes())
-	book, err := openEPUBBook(reader, reader.Size())
+	openedArchive, err := openEPUBArchive(reader, reader.Size())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -78,7 +316,31 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 	b.Run("Read", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := book.readResource(resource); err != nil {
+			if _, err := openedArchive.readResource(resource); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("EightImages", func(b *testing.B) {
+		name := filepath.Join(b.TempDir(), "images.epub")
+		if err := os.WriteFile(name, archive.Bytes(), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		file, err := os.Open(name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer file.Close()
+		metadata := &models.Book{ID: "images", Format: "epub"}
+		b.ReportAllocs()
+		for b.Loop() {
+			engine := NewEngine("", 0)
+			for _, imagePath := range imagePaths {
+				if _, err := engine.GetResource(metadata, file, imagePath); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := engine.Close(); err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -54,6 +54,12 @@ test.describe('reader happy path', () => {
       });
       await gotoStable(page, '/read/book-1');
       const title = page.getByRole('heading', { name: book.title, exact: true });
+      const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
+      const bookParagraph = chapter.locator('.isolated-book-rule');
+      await expect(bookParagraph).toHaveCSS(
+        'color', preset === 'dark' ? 'rgb(238, 238, 238)' : 'rgb(23, 23, 23)',
+        { timeout: 45_000 },
+      );
       await expect(title).toBeVisible();
       await expect(title).toHaveCSS('text-overflow', 'ellipsis');
       expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
@@ -112,8 +118,7 @@ test.describe('reader happy path', () => {
       await size.press('ArrowRight');
       await flow.click();
       await expect(flow).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body'))
-        .toHaveCSS('font-size', '18px');
+      await expect(chapter).toHaveCSS('font-size', '18px');
       await expand.click();
       await expect(passage).toHaveCSS('font-size', '18px');
       await expect(passage).toBeInViewport();
@@ -203,15 +208,15 @@ test.describe('reader happy path', () => {
       const outside = document.createElement('p');
       outside.className = 'isolated-book-rule';
       document.body.append(outside);
-      const outsideColor = getComputedStyle(outside).color;
+      const outsideSpacing = getComputedStyle(outside).letterSpacing;
       outside.remove();
 
       const inside = element.shadowRoot!.querySelector('.isolated-book-rule')!;
-      const insideColor = getComputedStyle(inside).color;
-      return { insideColor, outsideColor };
+      const insideSpacing = getComputedStyle(inside).letterSpacing;
+      return { insideSpacing, outsideSpacing };
     });
-    expect(styleIsolation.insideColor).toBe('rgb(12, 34, 56)');
-    expect(styleIsolation.outsideColor).not.toBe('rgb(12, 34, 56)');
+    expect(styleIsolation.insideSpacing).toBe('0.5px');
+    expect(styleIsolation.outsideSpacing).not.toBe('0.5px');
 
     await page.locator('[data-zr-reader="reflow"]').evaluate((element) => {
       const link = element.shadowRoot!.querySelector('a[data-zr-href="zr:v1:sec=1"]') as HTMLElement;
@@ -572,9 +577,10 @@ test.describe('reader happy path', () => {
     expect(mock.bookmarkUpdates[0].note).toBe('这一段的伏笔很精彩');
     await expect(bookmarksDialog.getByText('这一段的伏笔很精彩')).toBeVisible();
 
+    await bookmarksDialog.getByRole('button', { name: '书签导出' }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      bookmarksDialog.getByRole('button', { name: '导出 Markdown' }).click(),
+      bookmarksDialog.getByRole('menuitem', { name: '导出 Markdown' }).click(),
     ]);
     expect(download.suggestedFilename()).toContain('E2E Sample Book');
     expect(download.suggestedFilename()).toMatch(/\.md$/);
@@ -584,6 +590,26 @@ test.describe('reader happy path', () => {
     const content = await readFile(filePath!, 'utf8');
     expect(content).toContain('# E2E Sample Book');
     expect(content).toContain('> 这一段的伏笔很精彩');
+  });
+
+  test('keeps the toolbar monochrome when switching reading papers', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockReaderHappyPath(page, 'book-1');
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+    await page.keyboard.press('s');
+
+    const settings = page.getByRole('dialog', { name: '阅读偏好' });
+    const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
+    for (const [label, paperColor] of [
+      ['旧书', 'rgb(243, 234, 215)'],
+      ['苔纸', 'rgb(230, 237, 225)'],
+    ]) {
+      await settings.getByRole('button', { name: label, exact: true }).click();
+      await expect(chapter).toHaveCSS('background-color', paperColor);
+      await expect(page.locator('header.reader-chrome'))
+        .toHaveCSS('background-color', 'rgb(250, 250, 250)');
+    }
   });
 
   test('opens TOC, bookmarks, and theme settings via T/B/S keyboard shortcuts', async ({

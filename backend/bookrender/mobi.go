@@ -9,6 +9,7 @@ import (
 	"math/bits"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -759,34 +760,53 @@ func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 	if sec.offset < 0 || sec.offset > len(b.rawText) || skelEnd < sec.offset {
 		return ""
 	}
-	skeleton := append([]byte(nil), b.rawText[sec.offset:skelEnd]...)
+	skeleton := b.rawText[sec.offset:skelEnd]
 	fragBase := sec.offset + sec.length
-	inserted := 0
-	for _, frag := range b.kf8Frags[sec.firstFrag:sec.endFrag] {
-		insOff := frag.insertOffset - sec.offset + inserted
-		if insOff < 0 {
-			insOff = 0
+	fragmentBytes := func(f kf8FragEntry) []byte {
+		start := fragBase + f.offset
+		end := min(start+f.length, len(b.rawText))
+		if start < 0 || start > end {
+			return nil
 		}
-		if insOff > len(skeleton) {
-			insOff = len(skeleton)
-		}
-		fStart := fragBase + frag.offset
-		fEnd := min(fStart+frag.length, len(b.rawText))
-		if fStart < 0 || fStart > len(b.rawText) || fEnd < fStart {
-			continue
-		}
-		fragRaw := b.rawText[fStart:fEnd]
-		if int64(len(skeleton)+len(fragRaw)) > maxEPUBTextEntryBytes {
+		return b.rawText[start:end]
+	}
+
+	// Size the buffer from readable spans, not the lengths claimed by the index.
+	frags := b.kf8Frags[sec.firstFrag:sec.endFrag]
+	size := len(skeleton)
+	for i, frag := range frags {
+		n := len(fragmentBytes(frag))
+		if int64(size+n) > maxEPUBTextEntryBytes {
+			frags = frags[:i]
 			break
 		}
-		next := make([]byte, 0, len(skeleton)+len(fragRaw))
-		next = append(next, skeleton[:insOff]...)
-		next = append(next, fragRaw...)
-		next = append(next, skeleton[insOff:]...)
-		skeleton = next
-		inserted += len(fragRaw)
+		size += n
 	}
-	return mobiparse.DecodeText(skeleton, b.encoding)
+	if size == len(skeleton) {
+		return mobiparse.DecodeText(skeleton, b.encoding)
+	}
+
+	// Keep the unread skeleton tail in rawText. Ordered insertions only append;
+	// a backwards insertion can target bytes produced by an earlier fragment.
+	prefix := make([]byte, 0, size)
+	consumed := 0
+	for _, frag := range frags {
+		data := fragmentBytes(frag)
+		if len(data) == 0 {
+			continue
+		}
+		inserted := len(prefix) - consumed
+		at := min(max(0, frag.insertOffset-sec.offset+inserted), len(skeleton)+inserted)
+		if at < len(prefix) {
+			prefix = slices.Insert(prefix, at, data...)
+			continue
+		}
+		next := at - inserted
+		prefix = append(prefix, skeleton[consumed:next]...)
+		prefix = append(prefix, data...)
+		consumed = next
+	}
+	return mobiparse.DecodeText(append(prefix, skeleton[consumed:]...), b.encoding)
 }
 
 func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {

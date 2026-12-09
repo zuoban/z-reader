@@ -527,6 +527,72 @@ func testKF8FragmentBook(t *testing.T, ids [4]int) *mobiBook {
 	return book
 }
 
+func TestKF8ChapterAssembly(t *testing.T) {
+	type piece struct{ at, offset, length int }
+	for _, tc := range []struct {
+		name, shell, payload string
+		pieces               []piece
+		encoding             uint32
+		want                 string
+	}{
+		{"bare skeleton", "abc", "", nil, 65001, "abc"},
+		{"equal insert positions", "abc", "WXYZ", []piece{{1, 0, 2}, {1, 2, 2}}, 65001, "aWXYZbc"},
+		{"backwards into earlier text", "abcde", "WXYZ!", []piece{{3, 0, 4}, {1, 4, 1}}, 65001, "abcWX!YZde"},
+		{"clamp insert positions", "abc", "XYZ", []piece{{9, 1, 1}, {-9, 2, 1}, {3, 0, 1}}, 65001, "ZabcYX"},
+		{"missing, empty and clipped spans", "abc", "XYZ", []piece{{1, 9, 1}, {0, 0, 0}, {2, 1, 99}}, 65001, "abYZc"},
+		{"split UTF-8 rune", "<p>\xe4\x96</p>", "\xb8", []piece{{4, 0, 1}}, 65001, "<p>世</p>"},
+		{"Windows-1252", "\x80!", "\xe9", []piece{{1, 0, 1}}, 1252, "€é!"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const previous = "previous chapter"
+			raw := previous + tc.shell + tc.payload
+			book := mobiSections{
+				rawText: []byte(raw), encoding: tc.encoding,
+				kf8Secs: []kf8Section{{offset: len(previous), length: len(tc.shell), endFrag: len(tc.pieces)}},
+			}
+			for _, p := range tc.pieces {
+				book.kf8Frags = append(book.kf8Frags, kf8FragEntry{
+					insertOffset: len(previous) + p.at, offset: p.offset, length: p.length,
+				})
+			}
+			if got := book.kf8SectionHTML(0); got != tc.want {
+				t.Errorf("chapter HTML = %q, want %q", got, tc.want)
+			}
+			if string(book.rawText) != raw {
+				t.Error("rendering changed the shared edition")
+			}
+		})
+	}
+}
+
+func TestKF8ChapterAssemblyLimit(t *testing.T) {
+	const shellSize = int(maxEPUBTextEntryBytes) - 3
+	raw := make([]byte, shellSize+4)
+	copy(raw[shellSize:], "WXYZ")
+	for _, tc := range []struct {
+		name    string
+		lengths []int
+		tail    string
+	}{
+		{"exact fit", []int{3, 1}, "WXY"},
+		{"stop before overflow even if a later fragment fits", []int{1, 3, 1}, "W"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			book := mobiSections{
+				rawText: raw, encoding: 65001,
+				kf8Secs: []kf8Section{{length: shellSize, endFrag: len(tc.lengths)}},
+			}
+			for _, n := range tc.lengths {
+				book.kf8Frags = append(book.kf8Frags, kf8FragEntry{insertOffset: shellSize, length: n})
+			}
+			got := book.kf8SectionHTML(0)
+			if len(got) != shellSize+len(tc.tail) || got[shellSize:] != tc.tail {
+				t.Fatalf("expected skeleton plus %q, got %d bytes", tc.tail, len(got))
+			}
+		})
+	}
+}
+
 func TestKF8FragmentNavigation(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

@@ -90,6 +90,55 @@ func BenchmarkReaderKindleIndexedManifest(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderKF8FragmentAssembly(b *testing.B) {
+	const paragraphs = 128
+	const head, tail = "<html><body>", "</body></html>"
+	paragraph := "<p>" + strings.Repeat("A段落 ", 64) + "</p>"
+	want := head + strings.Repeat(paragraph, paragraphs) + tail
+	for _, count := range []int{1, 128} {
+		b.Run(fmt.Sprintf("Fragments%d", count), func(b *testing.B) {
+			// The same chapter each time. Each group keeps its outer <p></p> in the
+			// skeleton and stores the bytes in between in one FRAG record.
+			shell := head + strings.Repeat("<p></p>", count) + tail
+			group := strings.Repeat(paragraph, paragraphs/count)
+			part := group[len("<p>") : len(group)-len("</p>")]
+			frags := make([]testINDXRow, count)
+			for i := range frags {
+				pos := len(head) + i*len("<p></p>") + len("<p>")
+				frags[i] = testINDXRow{formatDec10(pos), []byte{7}, []int{0, i, i * len(part), len(part)}}
+			}
+			skels := []testINDXRow{{"chapter", []byte{3}, []int{count, 0, len(shell)}}}
+			raw := []byte(shell + strings.Repeat(part, count))
+			data := assembleTestPDB("Fragmented", testKF8Tables(raw, skels, frags, nil))
+			container, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				b.Fatal(err)
+			}
+			book, err := container.decodeSections()
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Run("Assemble", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if got := book.kf8SectionHTML(0); got != want {
+						b.Fatal("reconstructed chapter differs from source")
+					}
+				}
+			})
+			b.Run("Render", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					chapter, err := book.renderSection("fragmented", "v1", 0)
+					if err != nil || len(chapter.Blocks) != paragraphs {
+						b.Fatalf("rendering %d paragraphs: %v", paragraphs, err)
+					}
+				}
+			})
+		})
+	}
+}
+
 func BenchmarkReaderKF8Navigation(b *testing.B) {
 	const chapters, stride = 1024, 32
 	bodies := make([]string, chapters)

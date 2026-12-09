@@ -759,6 +759,49 @@ func TestMOBIIndexedTOCDepthLimit(t *testing.T) {
 	}
 }
 
+func TestMOBIPaddedFileposLinksReachRenderedAnchors(t *testing.T) {
+	const toc = `<guide><reference type="toc" filepos="0"></reference></guide>` +
+		`<p><a filepos="1111111111">章首</a><a filepos="2222222222">脚注</a></p>`
+	const prefix = `<mbp:pagebreak/><p>第一段</p><p>`
+	start, note := len(toc), len(toc)+len(prefix)
+	raw := strings.NewReplacer("1111111111", formatDec10(start), "2222222222", formatDec10(note)).
+		Replace(toc) + prefix + "脚注正文</p>"
+	book := &mobiBook{
+		headers:      &mobiHeaders{indx: mobiNoIndex},
+		mobiSections: &mobiSections{rawText: []byte(raw), encoding: 65001},
+	}
+	book.initMOBI6()
+	items := book.extractTOC()
+	if len(items) != 2 {
+		t.Fatalf("unexpected guide TOC: %+v", items)
+	}
+	source, err := book.renderSection("notes", "v1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, err := book.renderSection("notes", "v1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, fp := range []int{start, note} {
+		id := "filepos" + strconv.Itoa(fp)
+		href := "zr:v1:sec=1#" + id
+		if items[i].Section != 1 || items[i].Anchor != id || items[i].Href != href {
+			t.Errorf("TOC entry %d = %+v, want %s", i, items[i], href)
+		}
+		if !strings.Contains(source.Section.HTML, `data-zr-href="`+href+`"`) {
+			t.Errorf("missing inline link %s: %s", href, source.Section.HTML)
+		}
+		if _, ok := source.Section.Anchors[id]; ok {
+			t.Errorf("anchor %s appeared before its section", id)
+		}
+		block, ok := dest.Section.Anchors[id]
+		if !ok || (fp == note && dest.Blocks[block].Text != "脚注正文") {
+			t.Errorf("wrong destination for %s: %+v", id, dest)
+		}
+	}
+}
+
 func TestMOBISectionForFileposBoundaries(t *testing.T) {
 	b := &mobiSections{mobi6Sections: []mobi6Section{{0, 3}, {3, 5}, {5, 9}}}
 	cases := []struct{ pos, section int }{{-1, 0}, {2, 0}, {3, 1}, {4, 1}, {5, 2}, {9, 2}, {50, 2}}

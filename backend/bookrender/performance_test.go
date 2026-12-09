@@ -60,6 +60,32 @@ func BenchmarkReaderRenderChapter(b *testing.B) {
 	}
 }
 
+func BenchmarkReaderMOBI6SectionAnchors(b *testing.B) {
+	for _, chapters := range []int{64, 4096} {
+		b.Run(strconv.Itoa(chapters), func(b *testing.B) {
+			var raw strings.Builder
+			last := 0
+			for range chapters {
+				raw.WriteString("<mbp:pagebreak/>")
+				for range 4 {
+					raw.WriteString("<p>")
+					last = raw.Len()
+					fmt.Fprintf(&raw, `Note <a filepos="%010d">Back</a></p>`, last)
+				}
+			}
+			book := mobiSections{encoding: 65001, rawText: []byte(raw.String())}
+			book.initMOBI6()
+			want := `id="filepos` + strconv.Itoa(last) + `"`
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := book.mobi6SectionHTML(chapters - 1); !strings.Contains(got, want) {
+					b.Fatalf("missing final anchor %s", want)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkReaderKindleIndexedManifest(b *testing.B) {
 	const groupSize = 16
 	for _, format := range []string{"mobi", "azw3"} {

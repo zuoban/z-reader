@@ -318,6 +318,28 @@ go test ./bookrender -run '^$' -bench '^BenchmarkReaderKF8FragmentAssembly$' -be
 复测：在 `backend` 运行 `go test ./bookrender -run '^$' -bench '^BenchmarkReader(PalmDOCTextRecords|KindleColdThreeSections)$' -benchmem -benchtime=30x -cpu=1`。
 这些数字是服务端分配和耗时，不代表峰值内存或浏览器打开时间。
 
+#### MOBI6：目录和正文链接的字节偏移
+
+旧版 MOBI 可以用补零的十进制 `filepos` 指向正文。目录、正文链接和目标锚点现在统一按
+数值生成 ID，避免“跳到正确章节却找不到段落”。渲染缓存从 v3 升至 v4，旧产物按需重建，
+不需要重新上传图书，也不修改阅读进度。
+
+对比 `7912dba6b9`：每章 4 个链接，先解码整本书，再单独测量最后一章的 HTML 重建
+（含插入锚点，不含 HTML 清理、磁盘和 HTTP）。在 Apple M1 上交替运行 8 组，每项 1,000 次，
+单核，取中位数。
+
+| 章节数 | 重建耗时（前 → 后） | 堆分配次数（前 → 后） | 新版耗时更短 |
+| ---: | ---: | ---: | ---: |
+| 64 | 8.40 → 8.19 µs | 17 → 10 | 5/8 组 |
+| 4,096 | 32.26 → 6.55 µs | 17 → 10 | 7/8 组 |
+
+章节只取有序偏移表中属于自己的区间，不再逐章扫描全书目标。复测命令：
+
+```bash
+cd backend
+go test ./bookrender -run '^$' -bench '^BenchmarkReaderMOBI6SectionAnchors$' -benchmem -benchtime=1000x -cpu=1
+```
+
 ## 2026-10-20 TTS 实际服务样本
 
 v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号和独立后端上，

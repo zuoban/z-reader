@@ -590,7 +590,7 @@ func (b *mobiSections) ncxItem(row indxRow, labels map[int]string) (ManifestTOCI
 	} else {
 		offset := firstInt(row.tags[1])
 		section = b.sectionForFilepos(offset)
-		anchor = "filepos" + strconv.Itoa(offset)
+		anchor = mobiFileposID(offset)
 	}
 	return ManifestTOCItem{
 		Label: label, Section: section, Anchor: anchor, Href: formatSectionTarget(section, anchor),
@@ -694,7 +694,7 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 									label := strings.TrimSpace(collapseInlineWhitespace(extractNodeText(n)))
 									if label != "" {
 										secIdx := b.sectionForFilepos(fp)
-										anchor := "filepos" + fpStr
+										anchor := mobiFileposID(fp)
 										items = append(items, ManifestTOCItem{
 											Label:   label,
 											Href:    formatSectionTarget(secIdx, anchor),
@@ -721,6 +721,10 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 	return []ManifestTOCItem{}
 }
 
+func mobiFileposID(fp int) string {
+	return "filepos" + strconv.Itoa(fp)
+}
+
 func (b *mobiSections) sectionForFilepos(fp int) int {
 	// Ends are ordered; the last section also handles positions past EOF.
 	last := max(0, len(b.mobi6Sections)-1)
@@ -731,23 +735,18 @@ func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 	sec := b.mobi6Sections[sectionIndex]
 	raw := b.rawText[sec.start:sec.end]
 
-	// Insert <a id="filepos..."></a> at byte offsets referenced in the book.
-	var local []int
-	for _, fp := range b.mobi6Filepos {
-		if fp >= sec.start && fp < sec.end {
-			local = append(local, fp)
-		}
-	}
+	// initMOBI6 sorted the unique targets; borrow just this section's [start, end) range.
+	first := sort.SearchInts(b.mobi6Filepos, sec.start)
+	local := b.mobi6Filepos[first:]
+	local = local[:sort.SearchInts(local, sec.end)]
 	if len(local) > 0 {
 		var rebuilt bytes.Buffer
+		rebuilt.Grow(len(raw) + len(local)*len(`<a id="filepos0"></a>`))
 		prev := 0
 		for _, fp := range local {
 			off := fp - sec.start
-			if off < prev || off > len(raw) {
-				continue
-			}
 			rebuilt.Write(raw[prev:off])
-			rebuilt.WriteString(fmt.Sprintf(`<a id="filepos%d"></a>`, fp))
+			rebuilt.WriteString(`<a id="` + mobiFileposID(fp) + `"></a>`)
 			prev = off
 		}
 		rebuilt.Write(raw[prev:])
@@ -948,7 +947,7 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 				fpStr := strings.TrimSpace(trimmed[len("filepos:"):])
 				if fp, err := strconv.Atoi(fpStr); err == nil {
 					secIdx := b.sectionForFilepos(fp)
-					return formatSectionTarget(secIdx, "filepos"+fpStr)
+					return formatSectionTarget(secIdx, mobiFileposID(fp))
 				}
 			}
 			return ""

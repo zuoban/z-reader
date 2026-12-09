@@ -120,8 +120,7 @@ func encodeTestVarLen(v int) []byte {
 	return parts
 }
 
-func buildTestAZW3(t *testing.T, imgBytes []byte) string {
-	t.Helper()
+func testKF8Records(imgBytes []byte) [][]byte {
 	skel0 := `<html><body></body></html>`
 	frag0 := `<h1 aid="ch1">AZW3 Chapter 1</h1><p>Hello AZW3 Reader</p><img src="kindle:embed:0001"/>`
 	skel1 := `<html><body></body></html>`
@@ -200,8 +199,12 @@ func buildTestAZW3(t *testing.T, imgBytes []byte) string {
 	records = append(records, skelRecs...)
 	records = append(records, fragRecs...)
 	records = append(records, imgBytes)
+	return records
+}
 
-	pdb := assembleTestPDB("SampleAZW3", records)
+func buildTestAZW3(t *testing.T, imgBytes []byte) string {
+	t.Helper()
+	pdb := assembleTestPDB("SampleAZW3", testKF8Records(imgBytes))
 	p := filepath.Join(t.TempDir(), "sample.azw3")
 	if err := os.WriteFile(p, pdb, 0600); err != nil {
 		t.Fatalf("write azw3: %v", err)
@@ -266,6 +269,37 @@ func TestOpenPDBPreservesRecordOffsets(t *testing.T) {
 	copy(data[60:68], "UNKNOWN!")
 	if _, err := openPDB(bytes.NewReader(data), 78); err == nil || err.Error() != `unsupported PalmDB magic "UNKNOWN!"` {
 		t.Fatalf("bad magic with truncated table: err=%v", err)
+	}
+}
+
+func TestComboMOBIReadsKF8BodyUsingOuterBoundary(t *testing.T) {
+	const boundary = 3 // legacy header, text, BOUNDARY, then the KF8 header
+	const headerLen = 232
+	outer := make([]byte, 16+headerLen)
+	binary.BigEndian.PutUint16(outer[0:2], 1)
+	binary.BigEndian.PutUint16(outer[8:10], 1)
+	copy(outer[16:20], "MOBI")
+	binary.BigEndian.PutUint32(outer[20:24], headerLen)
+	binary.BigEndian.PutUint32(outer[36:40], 6)
+	binary.BigEndian.PutUint32(outer[128:132], 0x40)
+	exth := []byte("EXTH")
+	for _, n := range []uint32{24, 1, 121, 12, boundary} {
+		exth = binary.BigEndian.AppendUint32(exth, n)
+	}
+	kf8 := testKF8Records(buildTestPNG(t))
+	binary.BigEndian.PutUint32(outer[108:112], boundary+uint32(len(kf8))-1)
+	records := [][]byte{append(outer, exth...), []byte("Legacy text"), []byte("BOUNDARY")}
+	data := assembleTestPDB("Combo", append(records, kf8...))
+	book, err := openMOBIBook(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	section, err := book.renderSection("combo", "v1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(section.Section.HTML, "Second AZW3 Section") {
+		t.Fatalf("wrong KF8 body: %s", section.Section.HTML)
 	}
 }
 

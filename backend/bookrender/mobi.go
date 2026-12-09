@@ -291,8 +291,8 @@ func openMOBIBook(r io.ReaderAt, size int64) (*mobiBook, error) {
 				if resourceStart == mobiNoIndex {
 					resourceStart = kf8Hdr.resourceStart
 				}
-				hdr = kf8Hdr
 				start = int(hdr.kf8Boundary)
+				hdr = kf8Hdr
 				isKF8 = true
 			}
 		}

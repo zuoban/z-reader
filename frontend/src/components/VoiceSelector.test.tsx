@@ -61,6 +61,23 @@ describe('VoiceSelector preview lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('plays a preview that finishes synthesis after thirty seconds', async () => {
+    const request = deferred<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(request.promise);
+    renderSelector();
+    fireEvent.click(screen.getByRole('button', { name: '试听当前语音' }));
+    const signal = vi.mocked(fetch).mock.calls[0][1]?.signal;
+
+    await act(() => vi.advanceTimersByTimeAsync(40_000));
+    expect(signal?.aborted).toBe(false);
+    expect(screen.getByRole('button', { name: '停止语音试听' })).toHaveAttribute('aria-busy', 'true');
+
+    request.resolve(audioResponse());
+    await flush();
+    expect(TestAudio.instances[0].paused).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('ignores a request that resolves after stop and a replacement preview', async () => {
     const oldRequest = deferred<Response>();
     vi.mocked(fetch).mockReturnValueOnce(oldRequest.promise);

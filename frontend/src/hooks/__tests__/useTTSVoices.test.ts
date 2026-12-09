@@ -31,6 +31,26 @@ describe('voice loading on demand', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('allows a single attempt to use the server voice-list budget', async () => {
+    vi.useFakeTimers();
+    const voices = [{ ShortName: 'zh-CN-ProviderNeural', Locale: 'zh-CN' }];
+    const fetchMock = vi.fn<typeof fetch>((_url, init) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(new Response(JSON.stringify(voices))), 29_000);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useTTSVoices('zh-CN-XiaoxiaoNeural', true));
+
+    await act(() => vi.advanceTimersByTimeAsync(29_000));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result.current.voicesLoading).toBe(false);
+    expect(result.current.voicesError).toBeNull();
+    expect(result.current.voices).toContainEqual(expect.objectContaining(voices[0]));
+  });
+
   it('starts a fresh load after Strict Mode cleanup and ignores the cancelled request', async () => {
     const previous = deferred<Response>();
     const current = deferred<Response>();

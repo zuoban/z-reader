@@ -8,6 +8,9 @@ import { mergeVoicesWithFallback } from '@/lib/tts';
 import { waitForRetry } from '@/lib/tts-request';
 import type { Voice } from '@/lib/tts';
 
+// The server can spend up to 30 seconds fetching voices before returning a fallback.
+const VOICE_LIST_TIMEOUT_MS = 35_000;
+
 export function useTTSVoices(preferredVoiceName: string, enabled = false) {
   const [voices, setVoices] = useState<Voice[]>(() =>
     mergeVoicesWithFallback([], preferredVoiceName)
@@ -31,7 +34,7 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
       setVoicesError(null);
 
       for (let attempt = 0; attempt < 3 && isCurrent(); attempt += 1) {
-        const { controller, timeoutId } = createAbortController(12000);
+        const { controller, timeoutId } = createAbortController(VOICE_LIST_TIMEOUT_MS);
         const abortAttempt = () => {
           clearTimeout(timeoutId);
           controller.abort();

@@ -11,6 +11,7 @@ import { API_BASE, createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
+import { TTS_REQUEST_TIMEOUT_MS } from '@/lib/tts/types';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { getReaderPanelThemeVars } from '@/lib/reader-ui';
 import { cn } from '@/lib/utils';
@@ -343,7 +344,7 @@ export function VoiceSelector({
       return;
     }
 
-    const { controller, timeoutId } = createAbortController(30000);
+    const { controller, timeoutId } = createAbortController(TTS_REQUEST_TIMEOUT_MS);
     const session: PreviewSession = {
       controller, timeoutId, audio: null, url: null, disposed: false,
     };

@@ -205,7 +205,8 @@ func getEnvDurationSeconds(key string, fallback time.Duration) time.Duration {
 }
 
 func ttsCacheKey(providerName, ssml, outputFormat string) string {
-	sum := sha256.Sum256([]byte(providerName + "\x00" + outputFormat + "\x00" + ssml))
+	// Earlier entries were written before response format validation.
+	sum := sha256.Sum256([]byte("tts-audio-v2\x00" + providerName + "\x00" + outputFormat + "\x00" + ssml))
 	return hex.EncodeToString(sum[:])
 }
 

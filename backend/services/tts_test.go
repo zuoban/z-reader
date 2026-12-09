@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +46,14 @@ func ttsResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func testMP3Frame(marker byte) string {
+	// One silent MPEG-2 Layer III frame at 24 kHz, 48 kbps, mono.
+	frame := make([]byte, 144)
+	copy(frame, "\xff\xf3\x64\xc0")
+	frame[len(frame)-1] = marker
+	return string(frame)
+}
+
 func TestTTSMalformedSSMLDoesNotRefreshCredentials(t *testing.T) {
 	var calls atomic.Int32
 	installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
@@ -71,7 +80,7 @@ func TestTTSSynthesisBudgetIncludesQueueWait(t *testing.T) {
 			return nil, errors.New("missing synthesis deadline")
 		}
 		deadlineRemaining <- time.Until(deadline)
-		return ttsResponse(http.StatusOK, "audio"), nil
+		return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 	})
 	release, err := acquireTTSSlot(runtime)
 	if err != nil {
@@ -90,29 +99,30 @@ func TestTTSSynthesisBudgetIncludesQueueWait(t *testing.T) {
 }
 
 func TestTTSRecoverySynthesizesDespiteMemoryAndDiskHits(t *testing.T) {
+	freshAudio, memoryAudio, diskAudio := testMP3Frame(1), testMP3Frame(2), testMP3Frame(3)
 	var calls atomic.Int32
 	runtime := installTTSTestRuntime(t, func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return ttsResponse(http.StatusOK, "fresh audio"), nil
+		return ttsResponse(http.StatusOK, freshAudio), nil
 	})
 	runtime.config.Dir = t.TempDir()
 	const ssml, format = "<speak>same passage</speak>", "mp3"
 	key := ttsCacheKey(ActiveTTSProvider().Name(), ssml, format)
-	runtime.cache.set(key, []byte("memory audio"))
-	if err := writeDiskTTSCache(runtime.config, key, []byte("disk audio")); err != nil {
+	runtime.cache.set(key, []byte(memoryAudio))
+	if err := writeDiskTTSCache(runtime.config, key, []byte(diskAudio)); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx := context.Background()
 	data, err := RefreshAudioFromSsmlContext(ctx, ssml, format)
-	if err != nil || string(data) != "fresh audio" || calls.Load() != 1 {
+	if err != nil || string(data) != freshAudio || calls.Load() != 1 {
 		t.Fatalf("refresh: got %q, %v after %d provider calls", data, err, calls.Load())
 	}
 	data, err = GenerateAudioFromSsmlContext(ctx, ssml, format)
-	if err != nil || string(data) != "memory audio" || calls.Load() != 1 {
+	if err != nil || string(data) != memoryAudio || calls.Load() != 1 {
 		t.Fatalf("normal request: got %q, %v after %d provider calls", data, err, calls.Load())
 	}
-	if data, ok := readDiskTTSCache(runtime.config, key); !ok || string(data) != "disk audio" {
+	if data, ok := readDiskTTSCache(runtime.config, key); !ok || string(data) != diskAudio {
 		t.Fatalf("disk cache after refresh: got %q, found %v", data, ok)
 	}
 }
@@ -130,7 +140,7 @@ func TestTTSCancelledInflightIsNotReusedByImmediateRetry(t *testing.T) {
 			<-releaseFirst
 			return nil, r.Context().Err()
 		}
-		return ttsResponse(http.StatusOK, "retry audio"), nil
+		return ttsResponse(http.StatusOK, testMP3Frame(1)), nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	firstDone := make(chan error, 1)
@@ -144,7 +154,7 @@ func TestTTSCancelledInflightIsNotReusedByImmediateRetry(t *testing.T) {
 	retryDone := make(chan error, 1)
 	go func() {
 		data, err := GenerateAudioFromSsmlContext(context.Background(), "cancelled", "mp3")
-		if err == nil && string(data) != "retry audio" {
+		if err == nil && string(data) != testMP3Frame(1) {
 			err = errors.New("wrong retry audio")
 		}
 		retryDone <- err
@@ -165,7 +175,7 @@ func TestTTSOneCancelledWaiterDoesNotCancelOthers(t *testing.T) {
 		close(started)
 		select {
 		case <-release:
-			return ttsResponse(http.StatusOK, "audio"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
@@ -255,7 +265,7 @@ func TestTTSAuthenticationRefreshIsBounded(t *testing.T) {
 
 func TestTTSPrometheusReportsCacheHitsAndDurations(t *testing.T) {
 	runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-		return ttsResponse(http.StatusOK, "audio"), nil
+		return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 	})
 	runtime.config.Dir = t.TempDir()
 	for i := 0; i < 3; i++ {
@@ -389,7 +399,7 @@ func TestTTSFailureStatusesAndRetryAfter(t *testing.T) {
 }
 
 func TestTTSPrometheusIsSafeDuringConcurrentRequests(t *testing.T) {
-	installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) { return ttsResponse(http.StatusOK, "audio"), nil })
+	installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) { return ttsResponse(http.StatusOK, testMP3Frame(0)), nil })
 	var workers sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		workers.Add(1)
@@ -488,14 +498,14 @@ func TestDefaultProviderRetriesOnceOnAuthErrors(t *testing.T) {
 				if r.Header.Get("Authorization") != "x.eyJleHAiOjQxMDI0NDQ4MDB9.x" {
 					t.Errorf("retry did not use refreshed token: %q", r.Header.Get("Authorization"))
 				}
-				return ttsResponse(http.StatusOK, "refreshed-audio"), nil
+				return ttsResponse(http.StatusOK, testMP3Frame(2)), nil
 			})
 
 			audio, err := GenerateAudioFromSsml("<speak>retry-"+http.StatusText(status)+"</speak>", "mp3")
 			if err != nil {
 				t.Fatalf("expected retry to succeed, got %v", err)
 			}
-			if string(audio) != "refreshed-audio" {
+			if string(audio) != testMP3Frame(2) {
 				t.Fatalf("unexpected audio %q", string(audio))
 			}
 			if synthCalls.Load() != 2 || endpointCalls.Load() != 1 {
@@ -538,14 +548,14 @@ func TestAzureAndCustomProviderSynthesis(t *testing.T) {
 			gotFormat = r.Header.Get("X-Microsoft-OutputFormat")
 			b, _ := io.ReadAll(r.Body)
 			gotBody = string(b)
-			return ttsResponse(http.StatusOK, "azure-mp3-bytes"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(3)), nil
 		})
 
 		audio, err := GenerateAudioFromText("你好世界", "zh-CN-XiaoxiaoNeural", "0", "0", "general", "audio-24khz-48kbitrate-mono-mp3")
 		if err != nil {
 			t.Fatalf("azure GenerateAudioFromText error: %v", err)
 		}
-		if string(audio) != "azure-mp3-bytes" {
+		if string(audio) != testMP3Frame(3) {
 			t.Fatalf("unexpected audio: %q", string(audio))
 		}
 		if gotURL != "https://westus2.tts.speech.microsoft.com/cognitiveservices/v1" {
@@ -565,14 +575,14 @@ func TestAzureAndCustomProviderSynthesis(t *testing.T) {
 			gotURL = r.URL.String()
 			gotAuth = r.Header.Get("Authorization")
 			gotFormat = r.Header.Get("X-Microsoft-OutputFormat")
-			return ttsResponse(http.StatusOK, "custom-audio"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(4)), nil
 		})
 
 		audio, err := GenerateAudioFromSsmlContext(context.Background(), "<speak>hello custom</speak>", "audio-16khz-32kbitrate-mono-mp3")
 		if err != nil {
 			t.Fatalf("custom synthesis error: %v", err)
 		}
-		if string(audio) != "custom-audio" {
+		if string(audio) != testMP3Frame(4) {
 			t.Fatalf("unexpected audio: %q", string(audio))
 		}
 		if gotURL != "https://tts.custom.internal/synthesize" || gotAuth != "Bearer secret-api-key" || gotFormat != "audio-16khz-32kbitrate-mono-mp3" {
@@ -634,16 +644,21 @@ func TestTTSErrorMessagesUnwrapAndRetryAfterDates(t *testing.T) {
 }
 
 func TestTTSRejectsNonAudioSuccessBeforeCaching(t *testing.T) {
-	const ssml, format = "<speak>cache validation</speak>", "raw-24khz-16bit-mono-pcm"
+	const ssml = "<speak>cache validation</speak>"
 	const pcm = "\x00\x00\xff\x7f\x00\x80\x20\x20"
 	for _, tc := range []struct {
 		name, contentType, body string
+		mp3                     bool
 	}{
 		{name: "empty", contentType: "audio/pcm"},
 		{name: "declared JSON", contentType: "Application/Problem+JSON; charset=utf-8", body: "upstream error"},
 		{name: "declared HTML", contentType: "text/html; charset=utf-8", body: "upstream error"},
+		{name: "declared plain text", contentType: "text/plain; charset=utf-8", body: "upstream error"},
 		{name: "JSON as binary", contentType: "application/octet-stream", body: "\xef\xbb\xbf \n{\"error\":\"upstream error\"}"},
 		{name: "HTML without content type", body: "\n<!DOCTYPE html><html><body>upstream error</body></html>"},
+		{name: "plain text as binary MP3", contentType: "application/octet-stream", body: "upstream error", mp3: true},
+		{name: "plain text as audio/mpeg", contentType: "audio/mpeg", body: "upstream error", mp3: true},
+		{name: "ID3 without MPEG frames", contentType: "audio/mpeg", body: "ID3\x03\x00\x00\x00\x00\x00\x00", mp3: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, provider := range []string{"translator", "custom"} {
@@ -654,9 +669,13 @@ func TestTTSRejectsNonAudioSuccessBeforeCaching(t *testing.T) {
 					if provider == "custom" {
 						t.Setenv("TTS_CUSTOM_ENDPOINT", "https://tts.example.test/synthesize")
 					}
+					format, validAudio := "raw-24khz-16bit-mono-pcm", pcm
+					if tc.mp3 {
+						format, validAudio = "audio-24khz-48kbitrate-mono-mp3", testMP3Frame(0)
+					}
 					var calls atomic.Int32
 					runtime := installTTSTestRuntime(t, func(*http.Request) (*http.Response, error) {
-						contentType, body := "application/octet-stream", pcm
+						contentType, body := "application/octet-stream", validAudio
 						if calls.Add(1) == 1 {
 							contentType, body = tc.contentType, tc.body
 						}
@@ -677,26 +696,76 @@ func TestTTSRejectsNonAudioSuccessBeforeCaching(t *testing.T) {
 					if _, ok := runtime.cache.get(key); ok {
 						t.Fatal("invalid audio entered the memory cache")
 					}
+					runtime.waitDiskWrites()
 					if _, ok := readDiskTTSCache(runtime.config, key); ok {
 						t.Fatal("invalid audio entered the disk cache")
 					}
 
 					for range 2 {
 						data, err = GenerateAudioFromSsml(ssml, format)
-						if err != nil || string(data) != pcm {
-							t.Fatalf("binary PCM: got %q, %v; want %q", data, err, pcm)
+						if err != nil || string(data) != validAudio {
+							t.Fatalf("valid %s response: got %q, %v", format, data, err)
 						}
 					}
 					if got := calls.Load(); got != 2 {
 						t.Fatalf("provider calls = %d, want 2", got)
 					}
 					runtime.waitDiskWrites()
-					if data, ok := readDiskTTSCache(runtime.config, key); !ok || string(data) != pcm {
-						t.Fatalf("binary PCM disk cache: got %q, found %v", data, ok)
+					if data, ok := readDiskTTSCache(runtime.config, key); !ok || string(data) != validAudio {
+						t.Fatalf("%s disk cache: got %q, found %v", format, data, ok)
 					}
 				})
 			}
 		})
+	}
+}
+
+func TestReadTTSAudioResponseChecksRequestedContainer(t *testing.T) {
+	for _, tc := range []struct{ format, header string }{
+		{"riff-24khz-16bit-mono-pcm", "RIFF\x24\x00\x00\x00WAVE"},
+		{"ogg-24khz-16bit-mono-opus", "OggS\x00"},
+		{"webm-24khz-16bit-mono-opus", "\x1a\x45\xdf\xa3"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			resp := ttsResponse(http.StatusOK, tc.header)
+			resp.Header.Set("Content-Type", "application/octet-stream")
+			data, err := readTTSAudioResponse(resp, tc.format)
+			if err != nil || string(data) != tc.header {
+				t.Fatalf("matching header: got %q, %v", data, err)
+			}
+
+			resp = ttsResponse(http.StatusOK, testMP3Frame(0))
+			data, err = readTTSAudioResponse(resp, tc.format)
+			if data != nil || err == nil || TTSHTTPError(err).StatusCode != http.StatusBadGateway {
+				t.Fatalf("mismatched container: got %q, %v; want 502", data, err)
+			}
+		})
+	}
+}
+
+func TestTTSIgnoresLegacyDiskCache(t *testing.T) {
+	const ssml, format = "<speak>legacy cache</speak>", "raw-24khz-16bit-mono-pcm"
+	// Printable PCM bytes can be valid if the provider marks the body as binary.
+	const pcm = "ABCDEFGH"
+	runtime := installTTSTestRuntime(t, func(*http.Request) (*http.Response, error) {
+		resp := ttsResponse(http.StatusOK, pcm)
+		resp.Header.Set("Content-Type", "application/octet-stream")
+		return resp, nil
+	})
+	runtime.config.Dir = t.TempDir()
+	provider := ActiveTTSProvider().Name()
+	oldKey := fmt.Sprintf("%x", sha256.Sum256([]byte(provider+"\x00"+format+"\x00"+ssml)))
+	if err := writeDiskTTSCache(runtime.config, oldKey, []byte("old plain text response")); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := GenerateAudioFromSsml(ssml, format)
+	if err != nil || string(data) != pcm {
+		t.Fatalf("new synthesis: got %q, %v; want %q", data, err, pcm)
+	}
+	runtime.waitDiskWrites()
+	if data, ok := readDiskTTSCache(runtime.config, ttsCacheKey(provider, ssml, format)); !ok || string(data) != pcm {
+		t.Fatalf("new cache entry: got %q, found %v", data, ok)
 	}
 }
 
@@ -708,20 +777,20 @@ func TestTTSCacheSeparatesProvidersAndBoundsResponseSize(t *testing.T) {
 
 		installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
 			if r.Header.Get("Ocp-Apim-Subscription-Key") == "azure-key" {
-				return ttsResponse(http.StatusOK, "azure-audio"), nil
+				return ttsResponse(http.StatusOK, testMP3Frame(5)), nil
 			}
-			return ttsResponse(http.StatusOK, "default-audio"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(6)), nil
 		})
 
 		first, err := GenerateAudioFromSsmlContext(context.Background(), "<speak>same text</speak>", "mp3")
-		if err != nil || string(first) != "default-audio" {
+		if err != nil || string(first) != testMP3Frame(6) {
 			t.Fatalf("unexpected default provider audio: %q err=%v", string(first), err)
 		}
 
 		t.Setenv("AZURE_TTS_KEY", "azure-key")
 		t.Setenv("AZURE_TTS_REGION", "eastus")
 		second, err := GenerateAudioFromSsmlContext(context.Background(), "<speak>same text</speak>", "mp3")
-		if err != nil || string(second) != "azure-audio" {
+		if err != nil || string(second) != testMP3Frame(5) {
 			t.Fatalf("expected azure provider audio after switch, got %q err=%v", string(second), err)
 		}
 	})
@@ -764,7 +833,7 @@ func TestWaitTTSDiskWrites(t *testing.T) {
 
 	t.Run("waits for pending disk writes to complete", func(t *testing.T) {
 		runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-			return ttsResponse(http.StatusOK, "audio"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 		})
 
 		var finished atomic.Bool
@@ -787,7 +856,7 @@ func TestWaitTTSDiskWrites(t *testing.T) {
 
 	t.Run("returns context error on timeout", func(t *testing.T) {
 		runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-			return ttsResponse(http.StatusOK, "audio"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 		})
 
 		unblock := make(chan struct{})
@@ -808,7 +877,7 @@ func TestWaitTTSDiskWrites(t *testing.T) {
 
 	t.Run("rejects new disk writes safely while shutting down under concurrency", func(t *testing.T) {
 		runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-			return ttsResponse(http.StatusOK, "audio-bytes"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 		})
 		runtime.config.Dir = t.TempDir()
 		runtime.config.MaxConcurrent = 8
@@ -855,7 +924,7 @@ func TestWaitTTSDiskWrites(t *testing.T) {
 
 	t.Run("waitDiskWrites test barrier remains reusable across writes", func(t *testing.T) {
 		runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-			return ttsResponse(http.StatusOK, "audio-bytes"), nil
+			return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 		})
 		runtime.config.Dir = t.TempDir()
 
@@ -1009,6 +1078,7 @@ func TestTTSServicesDrainErrorResponseBodies(t *testing.T) {
 	})
 
 	t.Run("draining non-200 body allows HTTP keep-alive connection reuse", func(t *testing.T) {
+		audio := "ID3\x03\x00\x00\x00\x00\x00\x00" + testMP3Frame(0)
 		var reqNum atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if reqNum.Add(1) == 1 {
@@ -1018,7 +1088,7 @@ func TestTTSServicesDrainErrorResponseBodies(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "audio/mpeg")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("ID3-audio-payload"))
+			_, _ = w.Write([]byte(audio))
 		}))
 		defer srv.Close()
 
@@ -1055,8 +1125,9 @@ func TestTTSServicesDrainErrorResponseBodies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		req2.Header.Set("X-Microsoft-OutputFormat", "mp3")
 		data, err := doSynthesisRequest(req2)
-		if err != nil || string(data) != "ID3-audio-payload" {
+		if err != nil || string(data) != audio {
 			t.Fatalf("second request = (%q, %v), want audio payload", string(data), err)
 		}
 		if !reused.Load() {
@@ -1126,7 +1197,7 @@ func TestRefreshEndpointCacheDoesNotReturnExpiredFallback(t *testing.T) {
 
 func TestWaitDiskWritesDoesNotHoldDiskMutexWhileWaiting(t *testing.T) {
 	runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
-		return ttsResponse(http.StatusOK, "audio-bytes"), nil
+		return ttsResponse(http.StatusOK, testMP3Frame(0)), nil
 	})
 	runtime.config.Dir = t.TempDir()
 

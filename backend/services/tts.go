@@ -206,11 +206,12 @@ func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func readTTSAudioResponse(resp *http.Response) ([]byte, error) {
+func readTTSAudioResponse(resp *http.Response, outputFormat string) ([]byte, error) {
 	contentType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
 	contentType = strings.ToLower(strings.TrimSpace(contentType))
-	if contentType == "application/json" || contentType == "text/json" ||
-		strings.HasSuffix(contentType, "+json") || contentType == "text/html" || contentType == "application/xhtml+xml" {
+	if strings.HasPrefix(contentType, "text/") || contentType == "application/json" ||
+		contentType == "application/xml" || strings.HasSuffix(contentType, "+json") ||
+		strings.HasSuffix(contentType, "+xml") {
 		drainResponseBody(resp.Body)
 		return nil, TTSHTTPError(errors.New("upstream returned a non-audio content type"))
 	}
@@ -238,7 +239,51 @@ func readTTSAudioResponse(resp *http.Response) ([]byte, error) {
 			}
 		}
 	}
+	if !matchesTTSAudioHeader(data, outputFormat) {
+		return nil, TTSHTTPError(errors.New("upstream audio header does not match the requested format"))
+	}
 	return data, nil
+}
+
+func matchesTTSAudioHeader(data []byte, outputFormat string) bool {
+	format := strings.ToLower(outputFormat)
+	switch {
+	case format == "mp3" || strings.HasSuffix(format, "-mp3"):
+		return hasMP3FrameHeader(data)
+	case format == "riff" || strings.HasPrefix(format, "riff-") ||
+		format == "wav" || strings.HasSuffix(format, "-wav"):
+		return http.DetectContentType(data) == "audio/wave"
+	case format == "ogg" || strings.HasPrefix(format, "ogg-"):
+		return http.DetectContentType(data) == "application/ogg"
+	case format == "webm" || strings.HasPrefix(format, "webm-"):
+		return http.DetectContentType(data) == "video/webm"
+	default:
+		// Raw formats have no header, and custom providers may use other formats.
+		return true
+	}
+}
+
+func hasMP3FrameHeader(data []byte) bool {
+	if bytes.HasPrefix(data, []byte("ID3")) {
+		const tagHeaderSize = 10
+		if len(data) < tagHeaderSize || (data[6]|data[7]|data[8]|data[9])&0x80 != 0 {
+			return false
+		}
+		// ID3v2 encodes the tag size in four seven-bit bytes.
+		tagSize := int(data[6])<<21 | int(data[7])<<14 | int(data[8])<<7 | int(data[9])
+		frameOffset := tagHeaderSize + tagSize
+		if data[3] == 4 && data[5]&0x10 != 0 {
+			frameOffset += tagHeaderSize // ID3v2.4 may include a footer.
+		}
+		if frameOffset > len(data) {
+			return false
+		}
+		data = data[frameOffset:]
+	}
+
+	// Require MPEG sync and Layer III, then reject reserved version, bitrate and sample rate values.
+	return len(data) > 4 && data[0] == 0xff && data[1]&0xe0 == 0xe0 && data[1]&0x06 == 0x02 &&
+		data[1]&0x18 != 0x08 && data[2]&0xf0 != 0xf0 && data[2]&0x0c != 0x0c
 }
 
 type microsoftTranslatorProvider struct{}
@@ -280,7 +325,7 @@ func callMicrosoftTranslatorTTS(ctx context.Context, ssml, outputFormat string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
-		return readTTSAudioResponse(resp)
+		return readTTSAudioResponse(resp, outputFormat)
 	}
 	drainResponseBody(resp.Body)
 	if !isRetry && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
@@ -393,7 +438,7 @@ func doSynthesisRequest(req *http.Request) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusOK {
-		return readTTSAudioResponse(resp)
+		return readTTSAudioResponse(resp, req.Header.Get("X-Microsoft-OutputFormat"))
 	}
 	drainResponseBody(resp.Body)
 	return nil, ttsProviderError(resp.StatusCode, resp.Header.Get("Retry-After"), true)

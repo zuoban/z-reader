@@ -144,7 +144,10 @@ func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
 		text.WriteString(skel)
 		text.WriteString(chapter)
 	}
+	return testKF8Tables(text.Bytes(), skels, frags, imgBytes)
+}
 
+func testKF8Tables(text []byte, skels, frags []testINDXRow, imgBytes []byte) [][]byte {
 	// SKEL INDX: tag 1 (numFrag, 1 value, mask 0x01), tag 6 (offset+len, 2 values, mask 0x02)
 	skelRecs := buildTestINDX(
 		[][4]byte{{1, 1, 0x01, 0}, {6, 2, 0x02, 0}, {0, 0, 0, 1}},
@@ -158,7 +161,7 @@ func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
 	)
 
 	const recordSize = 4096
-	textRecords := (text.Len() + recordSize - 1) / recordSize
+	textRecords := (len(text) + recordSize - 1) / recordSize
 	skelIdx := uint32(1 + textRecords)
 	fragIdx := skelIdx + uint32(len(skelRecs))
 	resStart := fragIdx + uint32(len(fragRecs))
@@ -166,7 +169,7 @@ func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
 	const mobiHeaderLen = 248
 	rec0 := make([]byte, 16+mobiHeaderLen)
 	binary.BigEndian.PutUint16(rec0[0:2], 1)
-	binary.BigEndian.PutUint32(rec0[4:8], uint32(text.Len()))
+	binary.BigEndian.PutUint32(rec0[4:8], uint32(len(text)))
 	binary.BigEndian.PutUint16(rec0[8:10], uint16(textRecords))
 	binary.BigEndian.PutUint16(rec0[10:12], recordSize)
 	copy(rec0[16:20], "MOBI")
@@ -187,8 +190,8 @@ func testKF8Chapters(chapters []string, imgBytes []byte) [][]byte {
 	rec0 = append(rec0, titleBytes...)
 
 	records := [][]byte{rec0}
-	for text.Len() > 0 {
-		records = append(records, text.Next(recordSize))
+	for start := 0; start < len(text); start += recordSize {
+		records = append(records, text[start:min(start+recordSize, len(text))])
 	}
 	records = append(records, skelRecs...)
 	records = append(records, fragRecs...)
@@ -479,6 +482,99 @@ func testIndexedKindle(t testing.TB, format string, entries []testNCXEntry) *mob
 		t.Fatal(err)
 	}
 	return book
+}
+
+func testKF8FragmentBook(t *testing.T, ids [4]int) *mobiBook {
+	t.Helper()
+	const shell = "<html><body></body></html>"
+	const first = `<p id="first">First</p>`
+	const prefix = `<p id="before">Before</p>`
+	const second = prefix + `<p id="target">Target</p>`
+	const third = `<p name="third">Third text</p>`
+	const last = `<p aid="last">Last text</p>`
+	link := "kindle:pos:fid:" + strconv.FormatInt(int64(ids[1]), 32) + ":off:" +
+		strconv.FormatInt(int64(len(prefix)), 32)
+	intro := `<html><body><a href="` + link + `">Jump</a></body></html>`
+	start1 := len(intro)
+	start2 := start1 + len(shell) + len(first) + len(second)
+	skel := func(count, start, length int) testINDXRow {
+		return testINDXRow{formatDec10(start), []byte{3}, []int{count, start, length}}
+	}
+	frag := func(id, start, offset, length int) testINDXRow {
+		return testINDXRow{formatDec10(start + len("<html><body>")), []byte{7}, []int{0, id, offset, length}}
+	}
+	// Section 0 has no fragments. An empty SKEL between sections 1 and 2 is skipped.
+	skels := []testINDXRow{
+		skel(0, 0, len(intro)), skel(2, start1, len(shell)), skel(0, start2, 0), skel(2, start2, len(shell)),
+	}
+	frags := []testINDXRow{
+		frag(ids[0], start1, 0, len(first)), frag(ids[1], start1, len(first), len(second)),
+		frag(ids[2], start2, 0, len(third)), frag(ids[3], start2, len(third), len(last)),
+		frag(4, start2, 0, len(third)), // not claimed by any SKEL
+	}
+	records := testKF8Tables([]byte(intro+shell+first+second+shell+third+last), skels, frags, nil)
+	binary.BigEndian.PutUint32(records[0][244:248], uint32(len(records)))
+	ncx := buildTestINDX([][4]byte{{3, 1, 1, 0}, {6, 2, 2, 0}, {0, 0, 0, 1}}, 1,
+		[]testINDXRow{{"jump", []byte{3}, []int{0, ids[1], len(prefix)}}}, []string{"Jump"})
+	data := assembleTestPDB("Fragment navigation", append(records, ncx...))
+	book, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.decodeSections(); err != nil {
+		t.Fatal(err)
+	}
+	return book
+}
+
+func TestKF8FragmentNavigation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ids         [4]int
+		thirdTarget int
+		thirdAnchor string
+		missing     int
+	}{
+		{"sequential", [4]int{0, 1, 2, 3}, 2, "third", 9},
+		{"sparse out of order with duplicate", [4]int{65539, 2, 65539, 0}, 1, "first", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			book := testKF8FragmentBook(t, tc.ids)
+			for _, target := range []struct {
+				fid, off, section int
+				anchor            string
+			}{
+				{tc.ids[0], 0, 1, "first"}, {tc.ids[1], 0, 1, "before"},
+				{tc.ids[2], 0, tc.thirdTarget, tc.thirdAnchor}, {tc.ids[3], 0, 2, "last"},
+				{tc.ids[0], 1024, 1, ""}, {4, 0, -1, ""}, {tc.missing, 0, -1, ""},
+			} {
+				section, anchor := book.resolveKF8Pos(target.fid, target.off)
+				if section != target.section || anchor != target.anchor {
+					t.Errorf("fid %d off %d: got %d#%s, want %d#%s",
+						target.fid, target.off, section, anchor, target.section, target.anchor)
+				}
+			}
+			manifest := book.buildManifest("notes", "", "azw3", "", "")
+			if len(manifest.Sections) != 3 || len(manifest.TOC) != 1 || manifest.TOC[0].Href != "zr:v1:sec=1#target" {
+				t.Fatalf("wrong directory target: %+v", manifest.TOC)
+			}
+			intro, err := book.renderSection("notes", "v1", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(intro.Section.HTML, `data-zr-href="zr:v1:sec=1#target"`) {
+				t.Fatalf("wrong in-chapter link: %s", intro.Section.HTML)
+			}
+			tail, err := book.renderSection("notes", "v1", 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, z := strings.Index(tail.Section.HTML, "Third text"), strings.Index(tail.Section.HTML, "Last text")
+			if a < 0 || z <= a {
+				t.Fatalf("fragments missing or reordered: %s", tail.Section.HTML)
+			}
+		})
+	}
 }
 
 func TestKindleIndexedManifestNavigation(t *testing.T) {

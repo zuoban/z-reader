@@ -234,6 +234,7 @@ type mobiSections struct {
 	kf8FDST  [][2]int
 	kf8Frags []kf8FragEntry
 	kf8Secs  []kf8Section
+	kf8FIDs  []kf8FIDRef // Only needed when FIDs differ from fragment ordinals.
 }
 
 type mobi6Section struct {
@@ -243,16 +244,18 @@ type mobi6Section struct {
 
 type kf8FragEntry struct {
 	insertOffset int
-	index        int
+	section      int
 	offset       int
 	length       int
 }
 
 type kf8Section struct {
-	offset, length int
-	frags          []kf8FragEntry
-	size           int
+	offset, length     int
+	firstFrag, endFrag int // Half-open range in kf8Frags, in rendering order.
+	size               int
 }
+
+type kf8FIDRef struct{ fid, ordinal int }
 
 func openMOBIContainer(r io.ReaderAt, size int64) (*mobiBook, error) {
 	pdb, err := openPDB(r, size)
@@ -440,42 +443,59 @@ func (b *mobiBook) initKF8() error {
 		return nil
 	}
 
-	for _, row := range fragIdx.entries {
-		insOff, _ := strconv.Atoi(strings.TrimSpace(row.name))
-		b.kf8Frags = append(b.kf8Frags, kf8FragEntry{
-			insertOffset: insOff,
-			index:        firstInt(row.tags[4]),
-			offset:       firstInt(row.tags[6]),
-			length:       secondInt(row.tags[6]),
-		})
-	}
-
-	fragPos := 0
-	for _, row := range skelIdx.entries {
-		length := secondInt(row.tags[6])
-		end := min(fragPos+firstInt(row.tags[1]), len(b.kf8Frags))
-		frags := b.kf8Frags[fragPos:end]
-		fragPos = end
-		secSize := length
-		for _, f := range frags {
-			secSize += f.length
-		}
-		if len(frags) == 0 && secSize == 0 {
-			continue
-		}
-		b.kf8Secs = append(b.kf8Secs, kf8Section{
-			offset: firstInt(row.tags[6]),
-			length: length,
-			frags:  frags,
-			size:   secSize,
-		})
-	}
+	b.indexKF8Sections(skelIdx.entries, fragIdx.entries)
 
 	if len(b.kf8Secs) == 0 {
 		b.isKF8 = false
 		b.initMOBI6()
 	}
 	return nil
+}
+
+func (b *mobiSections) indexKF8Sections(skels, fragments []indxRow) {
+	// SKEL assigns consecutive FRAG rows to each section. Unclaimed trailing rows
+	// are neither renderable nor valid navigation targets.
+	used := 0
+	for _, row := range skels {
+		length := secondInt(row.tags[6])
+		count := min(firstInt(row.tags[1]), len(fragments)-used)
+		if count == 0 && length == 0 {
+			continue
+		}
+		b.kf8Secs = append(b.kf8Secs, kf8Section{
+			offset: firstInt(row.tags[6]), length: length, size: length,
+			firstFrag: used, endFrag: used + count,
+		})
+		used += count
+	}
+
+	fragments = fragments[:used]
+	b.kf8Frags = make([]kf8FragEntry, used)
+	needsFIDIndex := false
+	for section := range b.kf8Secs {
+		sec := &b.kf8Secs[section]
+		for i := sec.firstFrag; i < sec.endFrag; i++ {
+			row := fragments[i]
+			insertOffset, _ := strconv.Atoi(strings.TrimSpace(row.name))
+			length := secondInt(row.tags[6])
+			b.kf8Frags[i] = kf8FragEntry{
+				insertOffset: insertOffset, section: section,
+				offset: firstInt(row.tags[6]), length: length,
+			}
+			sec.size += length
+			needsFIDIndex = needsFIDIndex || firstInt(row.tags[4]) != i
+		}
+	}
+	if needsFIDIndex {
+		// Size by row count, not the largest ID. A stable sort preserves the
+		// original resolver's first match when multiple fragments claim one ID.
+		refs := make([]kf8FIDRef, used)
+		for i, row := range fragments {
+			refs[i] = kf8FIDRef{fid: firstInt(row.tags[4]), ordinal: i}
+		}
+		sort.SliceStable(refs, func(i, j int) bool { return refs[i].fid < refs[j].fid })
+		b.kf8FIDs = refs
+	}
 }
 
 func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fallbackAuthor string) *BookManifest {
@@ -742,7 +762,7 @@ func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 	skeleton := append([]byte(nil), b.rawText[sec.offset:skelEnd]...)
 	fragBase := sec.offset + sec.length
 	inserted := 0
-	for _, frag := range sec.frags {
+	for _, frag := range b.kf8Frags[sec.firstFrag:sec.endFrag] {
 		insOff := frag.insertOffset - sec.offset + inserted
 		if insOff < 0 {
 			insOff = 0
@@ -770,24 +790,28 @@ func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 }
 
 func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
-	for secIdx, sec := range b.kf8Secs {
-		for _, frag := range sec.frags {
-			if frag.index != fid {
-				continue
-			}
-			fragBase := sec.offset + sec.length + frag.offset
-			start := fragBase + off
-			end := min(fragBase+frag.length, len(b.rawText))
-			if start >= 0 && start < end {
-				snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.encoding)
-				if m := kf8FragAttrRe.FindStringSubmatch(snippet); len(m) >= 3 {
-					return secIdx, m[2]
-				}
-			}
-			return secIdx, ""
+	ordinal := fid
+	if refs := b.kf8FIDs; refs != nil {
+		i := sort.Search(len(refs), func(i int) bool { return refs[i].fid >= fid })
+		if i == len(refs) || refs[i].fid != fid {
+			return -1, ""
+		}
+		ordinal = refs[i].ordinal
+	} else if fid < 0 || fid >= len(b.kf8Frags) {
+		return -1, ""
+	}
+	frag := b.kf8Frags[ordinal]
+	sec := b.kf8Secs[frag.section]
+	fragBase := sec.offset + sec.length + frag.offset
+	start := fragBase + off
+	end := min(fragBase+frag.length, len(b.rawText))
+	if start >= 0 && start < end {
+		snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.encoding)
+		if m := kf8FragAttrRe.FindStringSubmatch(snippet); len(m) >= 3 {
+			return frag.section, m[2]
 		}
 	}
-	return -1, ""
+	return frag.section, ""
 }
 
 func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {

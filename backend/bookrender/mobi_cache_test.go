@@ -97,14 +97,24 @@ func TestMOBISectionMemoDoesNotRetainDetachedDecodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := &models.Book{ID: "sample", Format: "mobi"}
-	for _, reason := range []string{"purge during decode", "backing arrays exceed budget"} {
+	for _, reason := range []string{
+		"purge during decode", "backing arrays exceed budget", "sparse KF8 index exceeds budget",
+	} {
 		t.Run(reason, func(t *testing.T) {
 			var memo mobiSectionMemo
 			_, err := memo.load(book, info, func() (*mobiSections, error) {
 				stale := &mobiSections{mobi6Sections: []mobi6Section{{}}}
-				if reason == "purge during decode" {
+				switch reason {
+				case "purge during decode":
 					memo.purge(book.ID) // Between cache miss and publication.
-				} else {
+				case "sparse KF8 index exceeds budget":
+					stale = testKF8FragmentBook(t, [4]int{100, 2, 100, 0}).mobiSections
+					// All decoded arrays except the sparse FID index fit exactly.
+					other := mobiSliceBytes(stale.kf8Secs) + mobiSliceBytes(stale.kf8Frags)
+					raw := make([]byte, len(stale.rawText), maxMemoizedMOBIBytes-int(other))
+					copy(raw, stale.rawText)
+					stale.rawText = raw
+				default:
 					// Text length fits, but its backing array plus the index does not.
 					stale.rawText = make([]byte, maxMemoizedMOBIBytes/2+1, maxMemoizedMOBIBytes)
 				}
@@ -117,7 +127,11 @@ func TestMOBISectionMemoDoesNotRetainDetachedDecodes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := data.mobi6SectionHTML(0); !strings.Contains(got, "Hello MOBI Reader") {
+			section, err := data.renderSection(book.ID, "v1", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := section.Section.HTML; !strings.Contains(got, "Hello MOBI Reader") {
 				t.Fatalf("reopened stale edition: %q", got)
 			}
 		})

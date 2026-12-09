@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,6 +88,50 @@ func BenchmarkReaderKindleIndexedManifest(b *testing.B) {
 			})
 		}
 	}
+}
+
+func BenchmarkReaderKF8Navigation(b *testing.B) {
+	const chapters, stride = 1024, 32
+	bodies := make([]string, chapters)
+	for i := range bodies {
+		bodies[i] = `<p id="note">Footnote</p>`
+	}
+	var links strings.Builder
+	for fid := stride - 1; fid < chapters; fid += stride {
+		fmt.Fprintf(&links, `<a href="kindle:pos:fid:%s:off:0">Note</a>`, strconv.FormatInt(int64(fid), 32))
+	}
+	bodies[0] += links.String()
+	data := assembleTestPDB("Notes", testKF8Chapters(bodies, nil))
+	container, err := openMOBIContainer(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	book, err := container.decodeSections()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Resolve32", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			for fid := stride - 1; fid < chapters; fid += stride {
+				if section, anchor := book.resolveKF8Pos(fid, 0); section != fid || anchor != "note" {
+					b.Fatalf("fragment %d resolved to %d#%s", fid, section, anchor)
+				}
+			}
+		}
+	})
+	b.Run("Render32Links", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			payload, err := book.renderSection("notes", "v1", 0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if !strings.Contains(payload.Section.HTML, `data-zr-href="zr:v1:sec=1023#note"`) {
+				b.Fatal("last footnote link missing")
+			}
+		}
+	})
 }
 
 // Each iteration starts with no rendered artifacts or decoded book in memory.

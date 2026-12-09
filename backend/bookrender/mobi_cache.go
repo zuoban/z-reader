@@ -85,7 +85,7 @@ func mobiSliceBytes[T any](s []T) int64 {
 }
 
 func (s *mobiSections) backingBytes() int64 {
-	// kf8Secs' fragment slices share the kf8Frags backing array.
 	return int64(cap(s.rawText)) + mobiSliceBytes(s.mobi6Sections) + mobiSliceBytes(s.mobi6Filepos) +
-		mobiSliceBytes(s.kf8FDST) + mobiSliceBytes(s.kf8Frags) + mobiSliceBytes(s.kf8Secs)
+		mobiSliceBytes(s.kf8FDST) + mobiSliceBytes(s.kf8Frags) + mobiSliceBytes(s.kf8Secs) +
+		mobiSliceBytes(s.kf8FIDs)
 }

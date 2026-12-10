@@ -824,9 +824,65 @@ describe('useProgress', () => {
       expectedUpdatedAt: '2026-05-01T00:00:00Z',
       deviceId: expect.any(String),
     });
+    const key = 'z-reader-offline-progress:book-1';
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      cfi: 'epubcfi(/6/6)', expected_updated_at: '2026-05-01T00:00:00Z',
+    });
     await act(async () => request.resolve(MOCK_PROGRESS({ cfi: 'epubcfi(/6/6)', percentage: 30 })));
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(JSON.parse(localStorage.getItem('z-reader-offline-pending-sync-books')!)).toEqual([]);
     window.dispatchEvent(new Event('pagehide'));
     expect(api.saveProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it('checkpoints an already transmitting autosave on exit without sending it twice', async () => {
+    vi.mocked(api.getProgress).mockResolvedValue(MOCK_PROGRESS());
+    const request = deferredProgress();
+    vi.mocked(api.saveProgress).mockReturnValue(request.promise);
+    const { result } = renderHook(() => useProgress({
+      bookId: 'book-1', autoSaveInterval: 200, debounceDelay: 100,
+    }));
+    await act(async () => {});
+    act(() => result.current.updateProgress('last-page', 99));
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    const key = 'z-reader-offline-progress:book-1';
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ cfi: 'last-page' });
+    await act(async () => request.resolve(MOCK_PROGRESS({ cfi: 'last-page', percentage: 99 })));
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('recovers the final page after closing online and losing the request', async () => {
+    const key = 'z-reader-offline-progress:book-1';
+    const baseVersion = '2026-05-01T00:00:00Z';
+    const server = MOCK_PROGRESS({ cfi: 'old', percentage: 10, updated_at: baseVersion });
+    vi.mocked(api.getProgress).mockResolvedValue(server);
+    const firstSave = deferredProgress();
+    let atDispatch: unknown;
+    vi.mocked(api.saveProgress).mockImplementationOnce(() => {
+      atDispatch = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return firstSave.promise;
+    }).mockResolvedValueOnce(MOCK_PROGRESS({ cfi: 'final', percentage: 42 }));
+    const open = () => renderHook(() => useProgress({ bookId: 'book-1' }));
+    const first = open();
+    await act(async () => {});
+    act(() => {
+      first.result.current.updateProgress('final', 42);
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    first.unmount();
+    expect(atDispatch).toMatchObject({ cfi: 'final', percentage: 42, expected_updated_at: baseVersion });
+    await act(async () => firstSave.reject(new TypeError('Network down')));
+    const reopened = open();
+    expect(reopened.result.current.progress?.cfi).toBe('final');
+    await act(async () => {});
+    expect(api.saveProgress).toHaveBeenCalledTimes(2);
+    expect(api.saveProgress).toHaveBeenLastCalledWith('book-1', 'final', 42, {
+      expectedUpdatedAt: baseVersion, deviceId: expect.any(String),
+    });
+    expect(localStorage.getItem(key)).toBeNull();
   });
 
   it('queues a newer position on pagehide while the earlier save is in flight', async () => {

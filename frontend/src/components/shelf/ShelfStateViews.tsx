@@ -134,15 +134,17 @@ export function ShelfEmptyLibraryState({
   );
 }
 
-export function ShelfUploadFeedback({ progress, result, onRetry, onDismiss }: {
+export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDismiss }: {
   progress: UploadProgress | null;
   result: UploadResult | null;
+  onCancel: () => void;
   onRetry: () => void;
   onDismiss: () => void;
 }) {
   const panelRef = useRef<HTMLElement>(null);
   const retryCount = result?.failures.reduce((count, item) => count + Number(Boolean(item.retryFile)), 0) ?? 0;
   const summary = result ? [
+    result.cancelled && '已停止上传',
     result.added > 0 && `已添加 ${result.added} 本`,
     result.duplicates > 0 && `已在书库 ${result.duplicates} 本`,
     result.failures.length > 0 && `未导入 ${result.failures.length} 个文件`,
@@ -163,6 +165,17 @@ export function ShelfUploadFeedback({ progress, result, onRetry, onDismiss }: {
               已处理 {progress.current} / {progress.total}
             </span>
           </div>
+          <Button
+            type="button"
+            variant="default"
+            className="min-h-11"
+            onClick={() => {
+              panelRef.current?.focus();
+              onCancel();
+            }}
+          >
+            取消上传
+          </Button>
           <progress
             aria-label="导入进度"
             value={progress.current}

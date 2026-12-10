@@ -1,3 +1,4 @@
+import { postBookFile } from '@/lib/book-upload';
 import {
   createAbortController,
   DEFAULT_TIMEOUT,
@@ -374,31 +375,22 @@ export const api = {
     return book;
   },
 
-  uploadBook: async (file: File): Promise<BookUploadResponse> => {
+  uploadBook: async (file: File, signal?: AbortSignal): Promise<BookUploadResponse> => {
     const generation = getAccessGeneration();
-    const formData = new FormData();
-    formData.append('file', file);
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      assertCurrentAccess(generation);
-      try {
-        const book = await fetchApi<Book>(
-          '/api/books',
-          { method: 'POST', body: formData },
-          DEFAULT_TIMEOUT,
-          { errorFallback: '上传失败', emptyError: '上传成功但响应为空' },
-        );
-        return { book, duplicate: false };
-      } catch (error) {
-        if (!(error instanceof ApiError && error.status === 401)) assertCurrentAccess(generation);
-        const duplicate = duplicateBookFromError(error);
-        if (duplicate) return { book: duplicate, duplicate: true };
-        if (error instanceof ApiError || attempt === 1) throw error;
-        await new Promise((resolve) => window.setTimeout(resolve, 500));
-      }
+    const res = await postBookFile(file, signal);
+    assertCurrentAccess(generation);
+    handleAuthResponse(res, generation);
+    if (!res.ok) {
+      const error = await parseApiError(res, '上传失败');
+      if (res.status !== 401) assertCurrentAccess(generation);
+      const duplicate = duplicateBookFromError(error);
+      if (duplicate) return { book: duplicate, duplicate: true };
+      throw error;
     }
-
-    throw new Error('上传失败');
+    const body = await res.text();
+    assertCurrentAccess(generation);
+    if (!body) throw new ApiError('上传成功但响应为空', res.status);
+    return { book: JSON.parse(body) as Book, duplicate: false };
   },
 
   deleteBook: async (id: string): Promise<void> => {

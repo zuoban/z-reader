@@ -232,3 +232,36 @@ test('reports mixed imports and retries only recoverable files on a narrow phone
   await panel.getByRole('button', { name: '关闭导入结果' }).click();
   await expect(panel).toBeHidden();
 });
+
+test('cancels a mobile import without starting the rest of the batch', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await installBrowserStubs(page, { authenticated: true });
+  await mockAuthVerified(page);
+  await mockMutableShelfApis(page);
+  const release = Promise.withResolvers<void>();
+  const started: string[] = [];
+  await page.route('**/api/books', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    started.push(route.request().postData() ?? '');
+    await release.promise;
+    await route.abort();
+  });
+  await gotoStable(page, '/shelf');
+  const panel = page.getByRole('region', { name: '导入书籍' });
+  try {
+    await page.locator('input[type="file"]').setInputFiles(
+      ['a', 'b', 'c', 'queued'].map(name => ({
+        name: name + '.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(name),
+      })),
+    );
+    await expect.poll(() => started.length).toBe(3);
+    const cancel = panel.getByRole('button', { name: '取消上传' });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await cancel.click();
+    await expect(panel.getByRole('status')).toHaveText('已停止上传');
+    await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toBeEnabled();
+    expect(started.join('')).not.toContain('queued.epub');
+  } finally {
+    release.resolve();
+  }
+});

@@ -8,6 +8,13 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Book uploads no longer time out while data is moving. Cancel a batch from the
+  import panel; interrupted uploads are retried only when requested.
+- Closing or leaving the reader checkpoints the last pending position locally
+  before syncing, so an interrupted request can be recovered on the next visit.
+
 ## [0.5.1] - 2026-12-06
 
 ### Changed

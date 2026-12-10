@@ -23,6 +23,7 @@ interface UploadFailure {
 export interface UploadResult {
   added: number;
   duplicates: number;
+  cancelled?: boolean;
   failures: UploadFailure[];
 }
 
@@ -54,7 +55,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
-  const activeUpload = useRef<symbol | null>(null);
+  const activeUpload = useRef<AbortController | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isDeletingMany, setIsDeletingMany] = useState(false);
   const [isUpdatingManyCategories, setIsUpdatingManyCategories] = useState(false);
@@ -204,6 +205,11 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     }
   }, [queryOptions, sort, hydrateBooksProgress, nextCursor]);
 
+  useEffect(() => () => {
+    activeUpload.current?.abort();
+    activeUpload.current = null;
+  }, []);
+
   useEffect(() => {
     if (!isAuthenticated) {
       loadGenerationRef.current += 1;
@@ -215,6 +221,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
       setLibrarySummary(null);
       setBooks([]);
       setProgressByBookId({});
+      activeUpload.current?.abort();
       activeUpload.current = null;
       setUploadProgress(null);
       setUploadResult(null);
@@ -372,7 +379,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
 
   const runUpload = useCallback(async (files: readonly File[], prior?: UploadResult) => {
     if (!isAuthenticated || files.length === 0 || activeUpload.current) return;
-    const batch = Symbol();
+    const batch = new AbortController();
     const generation = getAccessGeneration();
     activeUpload.current = batch;
     const isCurrent = () => activeUpload.current === batch && getAccessGeneration() === generation;
@@ -385,18 +392,19 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     let completed = 0;
     let nextIndex = 0;
     async function uploadWorker() {
-      while (nextIndex < files.length && isCurrent()) {
+      while (nextIndex < files.length && isCurrent() && !batch.signal.aborted) {
         const index = nextIndex++;
         const file = files[index];
         try {
           if (file.size === 0) {
             failures[index] = { name: file.name, reason: '文件为空，请选择有效的电子书文件' };
           } else {
-            const result = await api.uploadBook(file);
+            const result = await api.uploadBook(file, batch.signal);
             if (result.duplicate) duplicates += 1;
             else added += 1;
           }
         } catch (error) {
+          if (batch.signal.aborted) return;
           const canRetry = !(error instanceof ApiError) || error.status >= 500 ||
             error.status === 408 || error.status === 429;
           failures[index] = {
@@ -416,9 +424,11 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
       setUploadResult({
         added: (prior?.added ?? 0) + added,
         duplicates: (prior?.duplicates ?? 0) + duplicates,
+        ...(batch.signal.aborted && { cancelled: true }),
         failures: (prior?.failures.filter((item) => !item.retryFile) ?? []).concat(failures.filter(Boolean)),
       });
-      if (added > 0 || duplicates > 0) refreshBooks();
+      // An interrupted response may belong to a file already committed by the server.
+      if (added > 0 || duplicates > 0 || batch.signal.aborted) refreshBooks();
     } finally {
       if (activeUpload.current === batch) {
         activeUpload.current = null;
@@ -599,6 +609,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     setSelectedCategoryId,
     isUploading: uploadProgress !== null,
     uploadProgress,
+    cancelUpload: () => activeUpload.current?.abort(),
     uploadResult,
     retryFailedUploads,
     dismissUploadResult: () => setUploadResult(null),

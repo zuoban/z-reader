@@ -818,68 +818,92 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     vi.useRealTimers();
   });
 
-  it('uploads a book successfully and handles 409 duplicate recovery', async () => {
-    const file = new File(['epub-data'], 'uploaded.epub', { type: 'application/epub+zip' });
-    globalThis.fetch = mockFetch({ body: sampleBook, ok: true });
-
-    await expect(api.uploadBook(file)).resolves.toEqual({ book: sampleBook, duplicate: false });
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/books'),
-      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
-    );
-
-    // A valid 409 identifies the existing book.
-    globalThis.fetch = mockFetch({
-      ok: false,
-      status: 409,
-      body: { error: 'Duplicate', book: sampleBook },
+  function interceptUploads() {
+    const requests: XMLHttpRequest[] = [];
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
+      requests.push(this);
     });
-    await expect(api.uploadBook(file)).resolves.toEqual({ book: sampleBook, duplicate: true });
+    vi.spyOn(XMLHttpRequest.prototype, 'abort').mockImplementation(function (this: XMLHttpRequest) {
+      this.dispatchEvent(new Event('abort'));
+    });
+    return requests;
+  }
 
-    // 409 without valid book details still rejects with ApiError
-    globalThis.fetch = mockFetch({
-      ok: false,
-      status: 409,
-      body: { error: 'Conflict without book', book: { id: 123 } },
+  function respond(xhr: XMLHttpRequest, status: number, body?: unknown) {
+    Object.defineProperties(xhr, {
+      status: { value: status }, responseText: { value: JSON.stringify(body) ?? '' },
     });
-    await expect(api.uploadBook(file)).rejects.toMatchObject({
-      status: 409,
-      message: 'Conflict without book',
-    });
+    xhr.dispatchEvent(new Event('load'));
+  }
+
+  it('lets a slow upload make progress beyond the normal API timeout', async () => {
+    vi.useFakeTimers();
+    const requests = interceptUploads();
+    const upload = api.uploadBook(new File(['file'], 'large.pdf'));
+    const [xhr] = requests;
+    for (const loaded of [1, 2, 3]) {
+      await vi.advanceTimersByTimeAsync(40_000);
+      xhr.upload.dispatchEvent(new ProgressEvent('progress', { loaded }));
+    }
+    xhr.upload.dispatchEvent(new Event('load'));
+    await vi.advanceTimersByTimeAsync(90_000);
+    respond(xhr, 201, sampleBook);
+    await expect(upload).resolves.toEqual({ book: sampleBook, duplicate: false });
+    expect(requests).toHaveLength(1);
+    expect(xhr.abort).not.toHaveBeenCalled();
   });
 
-  it('retries uploadBook once on transient failure and rejects on empty response or persistent error', async () => {
+  it('aborts stalled uploads, distinguishes late server responses, and never resends', async () => {
     vi.useFakeTimers();
-    const file = new File(['epub-data'], 'uploaded.epub');
+    const requests = interceptUploads();
+    const file = new File(['abc'], 'book.epub');
+    const stalled = expect(api.uploadBook(file)).rejects.toThrow('上传已停滞');
+    requests[0].upload.dispatchEvent(new ProgressEvent('progress', { loaded: 1 }));
+    await vi.advanceTimersByTimeAsync(50_000);
+    requests[0].upload.dispatchEvent(new ProgressEvent('progress', { loaded: 1 }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await stalled;
+    const noResponse = expect(api.uploadBook(file)).rejects.toThrow('服务器未及时确认');
+    requests[1].upload.dispatchEvent(new Event('load'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await noResponse;
+    expect(requests).toHaveLength(2);
+    expect(requests[0].abort).toHaveBeenCalledTimes(2);
+  });
 
-    // Transient network error succeeds on second attempt
-    globalThis.fetch = vi.fn()
-      .mockRejectedValueOnce(new TypeError('network reset'))
-      .mockResolvedValueOnce(Response.json(sampleBook));
+  it('stops on cancellation or connection loss without retrying a multipart POST', async () => {
+    vi.useFakeTimers();
+    const requests = interceptUploads();
+    const file = new File(['file'], 'book.epub');
+    const controller = new AbortController();
+    const upload = api.uploadBook(file, controller.signal);
+    controller.abort();
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(api.uploadBook(file, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    const lost = api.uploadBook(file);
+    requests[1].dispatchEvent(new Event('error'));
+    await expect(lost).rejects.toThrow('上传连接中断');
+    await vi.runAllTimersAsync();
+    expect(requests).toHaveLength(2);
+  });
 
-    const retryPromise = api.uploadBook(file);
-    await vi.advanceTimersByTimeAsync(500);
-    await expect(retryPromise).resolves.toEqual({ book: sampleBook, duplicate: false });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-
-    // Empty body throws ApiError without retrying
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: () => Promise.resolve(''),
-    } as Response);
-    await expect(api.uploadBook(file)).rejects.toMatchObject({
-      name: 'ApiError',
-      message: '上传成功但响应为空',
-    });
-
-    // Non-409 API error throws immediately without retry
-    globalThis.fetch = mockFetch({ ok: false, status: 400, body: {} });
-    await expect(api.uploadBook(file)).rejects.toMatchObject({
-      status: 400,
-      message: '上传失败',
-    });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  it('recognizes duplicates and preserves server, empty-response, and authentication errors', async () => {
+    const requests = interceptUploads();
+    const file = new File(['file'], 'book.epub');
+    const duplicate = api.uploadBook(file);
+    respond(requests[0], 409, { book: sampleBook });
+    await expect(duplicate).resolves.toEqual({ book: sampleBook, duplicate: true });
+    const conflict = api.uploadBook(file);
+    respond(requests[1], 409, { error: 'Conflict without book', book: { id: 123 } });
+    await expect(conflict).rejects.toMatchObject({ status: 409, message: 'Conflict without book' });
+    const empty = api.uploadBook(file);
+    respond(requests[2], 200);
+    await expect(empty).rejects.toThrow('上传成功但响应为空');
+    const unauthorized = api.uploadBook(file);
+    const generation = getAccessGeneration();
+    respond(requests[3], 401, { error: 'expired' });
+    await expect(unauthorized).rejects.toMatchObject({ status: 401, message: 'expired' });
+    expect(getAccessGeneration()).not.toBe(generation);
   });
 
   it('uploads a cover and handles errors and empty responses', async () => {

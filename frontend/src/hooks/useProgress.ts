@@ -64,6 +64,13 @@ function safeRemoveStorageItem(key: string): boolean {
   }
 }
 
+// A response only settles the snapshot it sent, never an edit made while it was in flight.
+function clearQueuedSnapshot(key: string, raw: string | null, queueKey: string, id: string) {
+  if (safeGetStorageItem(key) !== raw || !safeRemoveStorageItem(key)) return false;
+  const remaining = readOfflineQueue(queueKey).filter(book => book !== id);
+  return safeSetStorageItem(queueKey, JSON.stringify(remaining));
+}
+
 function isBrowserOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
@@ -163,7 +170,9 @@ export function useProgress({
     (completedLoad?.bookId !== bookId || completedLoad.remoteSyncEnabled !== remoteSyncEnabled);
   const lastSavedRef = useRef<ProgressSnapshot | null>(progress);
   const pendingSaveRef = useRef<PendingProgress | null>(null);
-  const activeSaveRef = useRef<{ data: PendingProgress; version: string | null } | null>(null);
+  const activeSaveRef = useRef<{
+    data: PendingProgress; version: string | null; checkpoint: string | null;
+  } | null>(null);
   const queueSyncRef = useRef<QueueSync | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyLoadedProgress = useCallback((data: {
@@ -196,8 +205,9 @@ export function useProgress({
   const persistOfflineProgress = useCallback((
     data: PendingProgress,
     version = safeGetStorageItem(confirmedVersionKey(bookId, generation)),
+    keepPending = false,
   ) => {
-    if (getAccessGeneration() !== generation) return;
+    if (getAccessGeneration() !== generation) return null;
     const key = offlineProgressKey(bookId, generation);
     const cached = parseOfflineProgress(safeGetStorageItem(key));
     const queue = readOfflineQueue(offlineQueueKey);
@@ -214,14 +224,16 @@ export function useProgress({
         : alreadyQueued && cached ? cached.expected_updated_at ?? null : version,
     };
 
-    const stored = safeSetStorageItem(key, JSON.stringify(offlineSnapshot));
+    const raw = JSON.stringify(offlineSnapshot);
+    const stored = safeSetStorageItem(key, raw);
     const queued = stored && (alreadyQueued ||
       safeSetStorageItem(offlineQueueKey, JSON.stringify([...queue, bookId])));
     setSyncStatus(queued ? 'pending' : 'local-error');
 
     lastSavedRef.current = offlineSnapshot;
     setProgress(offlineSnapshot);
-    if (pendingSaveRef.current === data) pendingSaveRef.current = null;
+    if (!keepPending && pendingSaveRef.current === data) pendingSaveRef.current = null;
+    return stored ? raw : null;
   }, [bookId, generation, offlineQueueKey]);
 
   const syncOfflineProgressQueue = useCallback(async (
@@ -290,12 +302,8 @@ export function useProgress({
           }
         }
 
-        // Another edit may have replaced the snapshot during the request.
-        if (safeGetStorageItem(key) === raw) {
-          safeRemoveStorageItem(key);
-          const remaining = readOfflineQueue(offlineQueueKey).filter(book => book !== id);
-          safeSetStorageItem(offlineQueueKey, JSON.stringify(remaining));
-          if (id === bookId) setSyncStatus(outcome);
+        if (clearQueuedSnapshot(key, raw, offlineQueueKey, id) && id === bookId) {
+          setSyncStatus(outcome);
         }
       } catch (error) {
         console.error(`Failed to background sync progress for book ${id}:`, error);
@@ -323,8 +331,16 @@ export function useProgress({
     }
 
     const version = safeGetStorageItem(confirmedVersionKey(bookId, generation));
-    activeSaveRef.current = { data, version };
+    const active = {
+      data, version, checkpoint: force ? persistOfflineProgress(data, version, true) : null,
+    };
+    activeSaveRef.current = active;
     syncingBooks.add(key);
+    const settleCheckpoint = () => {
+      if (active.checkpoint !== null) {
+        clearQueuedSnapshot(key, active.checkpoint, offlineQueueKey, bookId);
+      }
+    };
     let replayAfterSave = false;
     const latestPending = () => pendingSaveRef.current?.bookId === bookId
       ? pendingSaveRef.current
@@ -336,6 +352,7 @@ export function useProgress({
       });
       if (getAccessGeneration() !== generation) return;
       rememberServerVersion(bookId, saved, generation);
+      settleCheckpoint();
       const hasQueuedProgress = readOfflineQueue(offlineQueueKey).includes(bookId);
       if (hasQueuedProgress) {
         const queued = readOfflineProgressSnapshot(bookId, generation);
@@ -367,6 +384,7 @@ export function useProgress({
           const latest = await loadProgressAfterConflict(bookId, err);
           if (getAccessGeneration() !== generation) return;
           rememberServerVersion(bookId, latest, generation);
+          settleCheckpoint();
           replayAfterSave = readOfflineQueue(offlineQueueKey).includes(bookId);
           if (pendingSaveRef.current === data) {
             pendingSaveRef.current = null;
@@ -387,9 +405,12 @@ export function useProgress({
       if (!isPermanentProgressError(err)) {
         if (!readOfflineQueue(offlineQueueKey).includes(bookId)) {
           persistOfflineProgress(latestPending(), version);
+        } else if (active.checkpoint !== null && pendingSaveRef.current === data) {
+          pendingSaveRef.current = null;
         }
         if (isTransientProgressError(err)) queueSyncRef.current?.retry();
       } else {
+        settleCheckpoint();
         setSyncStatus('sync-error');
       }
     } finally {
@@ -617,6 +638,9 @@ export function useProgress({
     const active = activeSaveRef.current;
     if (active) {
       if (pending.cfi === active.data.cfi && pending.percentage === active.data.percentage) {
+        if (active.checkpoint === null || pending !== active.data) {
+          active.checkpoint = persistOfflineProgress(pending, active.version, true);
+        }
         pendingSaveRef.current = active.data;
       } else {
         persistOfflineProgress(pending, active.version);

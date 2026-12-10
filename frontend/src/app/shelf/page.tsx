@@ -124,6 +124,7 @@ export default function ShelfPage() {
     setSelectedCategoryId,
     isUploading,
     uploadProgress,
+    cancelUpload,
     uploadResult,
     retryFailedUploads,
     dismissUploadResult,
@@ -397,6 +398,7 @@ export default function ShelfPage() {
           <ShelfUploadFeedback
             progress={uploadProgress}
             result={uploadResult}
+            onCancel={cancelUpload}
             onRetry={retryFailedUploads}
             onDismiss={dismissUploadResult}
           />

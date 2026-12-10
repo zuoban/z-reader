@@ -563,7 +563,7 @@ describe('useShelfData', () => {
     });
 
     await waitFor(() => expect(result.current.books).toHaveLength(1));
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile);
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
   });
 
   it('refreshes the current category after a pending upload', async () => {
@@ -695,7 +695,7 @@ describe('useShelfData', () => {
       await result.current.uploadFiles([fakeFile]);
     });
 
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile);
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
     expect(result.current.uploadResult?.failures).toEqual([
       { name: 'notes.txt', reason: '支持的格式：EPUB、MOBI、AZW3、PDF' },
     ]);
@@ -719,7 +719,7 @@ describe('useShelfData', () => {
       await result.current.uploadFiles([fakeFile]);
     });
 
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile);
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
   });
 
   it('uploads every selected file and lets the backend reject unsupported files', async () => {
@@ -743,8 +743,8 @@ describe('useShelfData', () => {
     });
 
     expect(api.uploadBook).toHaveBeenCalledTimes(2);
-    expect(api.uploadBook).toHaveBeenCalledWith(supportedFile);
-    expect(api.uploadBook).toHaveBeenCalledWith(unsupportedFile);
+    expect(api.uploadBook).toHaveBeenCalledWith(supportedFile, expect.any(AbortSignal));
+    expect(api.uploadBook).toHaveBeenCalledWith(unsupportedFile, expect.any(AbortSignal));
   });
 
   it('prevents a second batch while the first is still uploading', async () => {
@@ -762,7 +762,7 @@ describe('useShelfData', () => {
       await uploading;
     });
 
-    expect(api.uploadBook).toHaveBeenCalledExactlyOnceWith(first);
+    expect(api.uploadBook).toHaveBeenCalledExactlyOnceWith(first, expect.any(AbortSignal));
     expect(result.current.uploadResult?.added).toBe(1);
   });
 

@@ -1,10 +1,15 @@
 import { useState, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { AuthStatus } from '@/hooks/useAuth';
 import type { Book } from '@/lib/api';
-import ShelfPage from '@/app/shelf/page';
+import Shelf from '@/app/shelf/page';
+
+function ShelfPage({ path = '/shelf' }: { path?: string }) {
+  return <MemoryRouter initialEntries={[path]}><Shelf /></MemoryRouter>;
+}
 
 const mockPush = vi.fn();
 const mockPrefetch = vi.fn();
@@ -42,8 +47,6 @@ const createShelfDataState = () => ({
   hasMoreBooks: false,
   canAutoLoadMore: false,
   loadError: null as string | null,
-  selectedCategoryId: null as string | null,
-  setSelectedCategoryId: vi.fn(),
   isUploading: false,
   uploadProgress: null as { current: number; total: number } | null,
   deletingId: null as string | null,
@@ -445,11 +448,10 @@ describe('ShelfPage', () => {
   it('resumes the library pick even when it is outside the filtered shelf', () => {
     mockShelfData = {
       ...mockShelfData,
-      selectedCategoryId: '文学',
       resumeBook: { id: 'book-2', title: '继续读的书', author: '作者', percentage: 99.6 },
     };
 
-    render(<ShelfPage />);
+    render(<ShelfPage path="/shelf?category=文学" />);
 
     const resumeBtn = screen.getByRole('button', { name: '继续阅读：继续读的书（99%）' });
     expect(screen.getByRole('main')).toContainElement(resumeBtn);
@@ -458,7 +460,7 @@ describe('ShelfPage', () => {
     fireEvent.focus(resumeBtn);
     expect(mockPrefetch).toHaveBeenCalledWith('/read/book-2');
     fireEvent.click(resumeBtn);
-    expect(mockPush).toHaveBeenCalledWith('/read/book-2');
+    expect(mockPush).toHaveBeenCalledWith('/read/book-2', { fromShelf: true });
   });
 
   it('renders list-mode skeletons while loading in list view mode', () => {
@@ -500,12 +502,7 @@ describe('ShelfPage', () => {
   });
 
   it('shows the selected category in the filtered bar summary', () => {
-    mockShelfData = {
-      ...mockShelfData,
-      selectedCategoryId: '文学',
-    };
-
-    render(<ShelfPage />);
+    render(<ShelfPage path="/shelf?category=文学" />);
 
     expect(screen.getByText('文学', { selector: 'p' })).toBeInTheDocument();
   });

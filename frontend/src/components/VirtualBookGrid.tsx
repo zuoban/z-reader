@@ -15,6 +15,7 @@ import {
   getShelfRowCount,
 } from '@/lib/shelf-grid';
 import { cn } from '@/lib/utils';
+import type { ShelfAnchor } from '@/lib/shelf-position';
 
 const LOAD_MORE_THROTTLE_MS = 400;
 const LIST_ROW_HEIGHT = 89;
@@ -28,6 +29,8 @@ export interface VirtualBookGridProps<T> {
    * and allow another infinite-load cycle.
    */
   resetKey?: string | number;
+  anchor?: ShelfAnchor | null;
+  onRestored?: () => void;
   /** Fired near the end for infinite load. Caller should no-op if busy. */
   onEndReached?: () => void | Promise<unknown>;
   /** Guard so the grid does not spam load-more while a page is in flight. */
@@ -46,6 +49,8 @@ export function VirtualBookGrid<T>({
   getItemKey,
   renderItem,
   resetKey,
+  anchor,
+  onRestored,
   onEndReached,
   canLoadMore = true,
   isLoadingMore = false,
@@ -173,11 +178,27 @@ export function VirtualBookGrid<T>({
     ? -1
     : items.findIndex((item, index) => getItemKey(item, index) === focusedRowKey),
   [focusedRowKey, getItemKey, items]);
+  const foundIndex = useMemo(() => anchor
+    ? items.findIndex((item, index) => getItemKey(item, index) === anchor.id) : -1,
+  [anchor, getItemKey, items]);
+  // Fetch only through the former viewport. A removed book must not trigger a full-library scan.
+  const needsPage = Boolean(anchor && canLoadMore && items.length < Math.min(
+    anchor.end, foundIndex < 0 ? anchor.end : foundIndex + anchor.end - anchor.index,
+  ));
+  const restoreIndex = !anchor || needsPage ? -1
+    : foundIndex >= 0 ? foundIndex : Math.min(anchor.index, items.length - 1);
+  const restoreRow = Math.floor(restoreIndex / columnCount);
+
+  useEffect(() => {
+    if (needsPage && !isLoadingMore) void onEndReached?.();
+  }, [needsPage, isLoadingMore, onEndReached]);
+
   const rangeExtractor = useCallback((range: Range) => {
     const visible = defaultRangeExtractor(range);
-    if (focusedRow < 0 || visible.includes(focusedRow)) return visible;
-    return [...visible, focusedRow].sort((a, b) => a - b);
-  }, [focusedRow]);
+    if (focusedRow >= 0 && !visible.includes(focusedRow)) visible.push(focusedRow);
+    if (restoreRow >= 0 && !visible.includes(restoreRow)) visible.push(restoreRow);
+    return focusedRow >= 0 || restoreRow >= 0 ? visible.sort((a, b) => a - b) : visible;
+  }, [focusedRow, restoreRow]);
 
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
@@ -332,6 +353,26 @@ export function VirtualBookGrid<T>({
   ]);
 
   const virtualRows = virtualizer.getVirtualItems();
+  const anchorMounted = restoreRow >= 0 && virtualRows.some(row => row.index === restoreRow);
+  useLayoutEffect(() => {
+    if (!anchor || !width || !anchorMounted || !onRestored) return;
+    const align = () => {
+      const item = listRef.current?.querySelector<HTMLElement>(`[data-shelf-index="${restoreIndex}"]`);
+      if (!item) return;
+      const rect = item.getBoundingClientRect();
+      const top = Math.max(1 - rect.height, Math.min(anchor.top, window.innerHeight - 1));
+      window.scrollBy({ top: rect.top - top, behavior: 'instant' });
+    };
+    let frame = requestAnimationFrame(() => {
+      align();
+      // Scrolling mounts and measures the neighbouring rows. Correct their estimate once.
+      frame = requestAnimationFrame(() => {
+        align();
+        onRestored();
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [anchor, anchorMounted, onRestored, restoreIndex, width]);
 
   return (
     <div
@@ -376,8 +417,9 @@ export function VirtualBookGrid<T>({
               >
                 {rowItems.map((item, colIndex) => {
                   const index = startIndex + colIndex;
+                  const key = getItemKey(item, index);
                   return (
-                    <div key={getItemKey(item, index)} className="min-w-0">
+                    <div key={key} data-shelf-item={key} data-shelf-index={index} className="min-w-0">
                       {renderItem(item, index)}
                     </div>
                   );

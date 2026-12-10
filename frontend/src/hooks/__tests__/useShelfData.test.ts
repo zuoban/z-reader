@@ -1,11 +1,12 @@
+import { useState } from 'react';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { deferred } from '@/test/deferred';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
-import { useShelfData } from '@/hooks/useShelfData';
+import { useShelfData as useLibraryData } from '@/hooks/useShelfData';
 import { api, ApiError } from '@/lib/api';
-import type { Book, BookLibrarySummary, BookUploadResponse } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookSort, BookUploadResponse } from '@/lib/api';
 
 // Mock the API
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -49,6 +50,12 @@ const mockBook = (overrides: Partial<Book> = {}): Book => ({
 const mockUpload = (overrides: Partial<Book> = {}) => ({
   book: mockBook(overrides), duplicate: false,
 });
+
+function useShelfData(authenticated: boolean, query = '', sort: BookSort = 'recent_read') {
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const data = useLibraryData(authenticated, query, sort, selectedCategoryId, setSelectedCategoryId);
+  return { ...data, selectedCategoryId, setSelectedCategoryId };
+}
 
 describe('useShelfData', () => {
   beforeEach(() => {

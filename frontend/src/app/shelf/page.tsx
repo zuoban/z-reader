@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useSearchParams } from 'react-router';
 import { useAppNavigation } from '@/lib/navigation';
 import { ArrowRight, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
@@ -34,6 +35,7 @@ import {
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
 import { api } from '@/lib/api';
+import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
 type ShelfViewMode = 'grid' | 'list';
@@ -96,9 +98,40 @@ export default function ShelfPage() {
     getServerShelfViewModeSnapshot
   );
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sort, setSort] = useState<BookSort>('recent_read');
+  const [params, setParams] = useSearchParams();
+  const searchText = (params.get('q') ?? '').slice(0, 200);
+  const selectedCategoryId = params.get('category'); // null = all, empty = uncategorized
+  const requestedSort = params.get('sort');
+  const sort: BookSort = requestedSort === 'title' || requestedSort === 'author' ||
+    requestedSort === 'recent_added' ? requestedSort : 'recent_read';
+  const [searchQuery, setSearchQuery] = useState(() => searchText.trim());
+  const [anchor, setAnchor] = useState(readShelfPosition);
+  const finishRestore = useCallback(() => setAnchor(null), []);
+  const changeFilters = useCallback((patch: Partial<Record<'category' | 'sort' | 'q', string | null>>) => {
+    finishRestore();
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+      }
+      return next;
+    }, { replace: true });
+  }, [finishRestore, setParams]);
+  const setSelectedCategoryId = useCallback((category: string | null) => {
+    changeFilters({ category });
+  }, [changeFilters]);
+  useEffect(() => {
+    if (!anchor) return;
+    window.addEventListener('wheel', finishRestore, { passive: true });
+    window.addEventListener('touchstart', finishRestore, { passive: true });
+    window.addEventListener('keydown', finishRestore);
+    return () => {
+      window.removeEventListener('wheel', finishRestore);
+      window.removeEventListener('touchstart', finishRestore);
+      window.removeEventListener('keydown', finishRestore);
+    };
+  }, [anchor, finishRestore]);
 
   const trimmedSearch = searchText.trim();
   useEffect(() => {
@@ -120,8 +153,6 @@ export default function ShelfPage() {
     hasMoreBooks,
     canAutoLoadMore,
     loadError,
-    selectedCategoryId,
-    setSelectedCategoryId,
     isUploading,
     uploadProgress,
     cancelUpload,
@@ -144,7 +175,7 @@ export default function ShelfPage() {
     handleReparseMany,
     uploadFiles,
     formatFileSize,
-  } = useShelfData(isAuthenticated, searchQuery, sort);
+  } = useShelfData(isAuthenticated, searchQuery, sort, selectedCategoryId, setSelectedCategoryId);
 
   const isFiltered = selectedCategoryId !== null || Boolean(searchQuery);
   const isSearching = trimmedSearch !== searchQuery;
@@ -226,9 +257,10 @@ export default function ShelfPage() {
 
   const handleReadBook = useCallback(
     (bookId: string) => {
-      router.push(`/read/${bookId}`);
+      rememberShelfPosition(bookId, sort === 'recent_read');
+      router.push(`/read/${bookId}`, { fromShelf: true });
     },
-    [router]
+    [router, sort]
   );
 
   const handlePrefetchBook = useCallback(
@@ -411,15 +443,15 @@ export default function ShelfPage() {
               sort={sort}
               disabled={isBatchBusy}
               onSearchTextChange={(value) => {
-                if (value.trim() && !searchText.trim() && selectedCategoryId !== null) {
-                  changeSelectedCategory(null);
-                }
-                setSearchText(value);
+                changeFilters({
+                  q: value || null,
+                  ...(value.trim() && !searchText.trim() ? { category: null } : {}),
+                });
                 if (!value.trim()) setSearchQuery('');
                 clearSelectionWhenFiltering();
               }}
               onSortChange={(value) => {
-                setSort(value);
+                changeFilters({ sort: value === 'recent_read' ? null : value });
                 clearSelectionWhenFiltering();
               }}
             />
@@ -461,6 +493,8 @@ export default function ShelfPage() {
               filteredBooks={filteredBooks}
               totalBookCount={bookCounts.total}
               resetKey={JSON.stringify([selectedCategoryId, searchQuery, sort])}
+              anchor={anchor}
+              onRestored={finishRestore}
               resultsLabel={resultsLabel}
               isFiltered={isFiltered}
               isLoadingBooks={isLoadingBooks || isSearching}
@@ -469,9 +503,9 @@ export default function ShelfPage() {
               isLoadingMoreBooks={isLoadingMoreBooks}
               viewMode={viewMode}
               onClearFilters={() => {
-                setSearchText('');
+                changeFilters({ q: null, category: null });
                 setSearchQuery('');
-                changeSelectedCategory(null);
+                clearSelectionWhenFiltering();
               }}
               onLoadMore={loadMoreBooks}
               getBookItemKey={getBookItemKey}

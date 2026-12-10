@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
-import { useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 import { useAppNavigation } from "@/lib/navigation";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
@@ -68,6 +68,7 @@ export default function ReadPage() {
 
 function Reader({ bookId }: { bookId: string }) {
   const router = useAppNavigation();
+  const fromShelf = useLocation().state?.fromShelf === true;
   const {
     isLoading: authLoading,
     isAuthenticated,
@@ -151,8 +152,9 @@ function Reader({ bookId }: { bookId: string }) {
       void document.exitFullscreen()?.catch(() => {});
     }
 
-    router.push("/shelf");
-  }, [saveNow, router]);
+    if (fromShelf) router.back();
+    else router.replace("/shelf");
+  }, [fromShelf, saveNow, router]);
 
   const [hudMessage, setHudMessage] = useState<string | null>(null);
   const hudTimerRef = useRef<number | null>(null);

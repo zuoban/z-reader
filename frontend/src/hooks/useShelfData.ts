@@ -43,7 +43,10 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}M`;
 }
 
-export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSort = 'recent_read') {
+export function useShelfData(
+  isAuthenticated: boolean, query: string, sort: BookSort,
+  selectedCategoryId: string | null, setSelectedCategoryId: (category: string | null) => void,
+) {
   const [books, setBooks] = useState<Book[]>([]);
   const [progressByBookId, setProgressByBookId] = useState<Record<string, number>>({});
   const [librarySummary, setLibrarySummary] = useState<BookLibrarySummary | null>(null);
@@ -52,7 +55,6 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [failedCursor, setFailedCursor] = useState<string | undefined>();
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   const activeUpload = useRef<AbortController | null>(null);
@@ -354,7 +356,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
       }, 0);
       return () => window.clearTimeout(timeoutId);
     }
-  }, [categories, librarySummary, selectedCategoryId]);
+  }, [categories, librarySummary, selectedCategoryId, setSelectedCategoryId]);
 
   const filteredBooks = useMemo(() => {
     if (selectedCategoryId === null) return books;
@@ -551,7 +553,7 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     } finally {
       setIsUpdatingManyCategories(false);
     }
-  }, [refreshBooks, selectedCategoryId]);
+  }, [refreshBooks, selectedCategoryId, setSelectedCategoryId]);
 
   const handleReparseMany = useCallback(async (ids: string[]) => {
     const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
@@ -605,8 +607,6 @@ export function useShelfData(isAuthenticated: boolean, query = '', sort: BookSor
     hasMoreBooks: Boolean(nextCursor),
     canAutoLoadMore: Boolean(nextCursor && nextCursor !== failedCursor),
     loadError,
-    selectedCategoryId,
-    setSelectedCategoryId,
     isUploading: uploadProgress !== null,
     uploadProgress,
     cancelUpload: () => activeUpload.current?.abort(),

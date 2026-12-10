@@ -6,12 +6,15 @@ import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
 import { VirtualBookGrid } from '@/components/VirtualBookGrid';
 import type { Book } from '@/lib/api';
+import type { ShelfAnchor } from '@/lib/shelf-position';
 
 export interface ShelfBookGridProps {
   books: Book[];
   filteredBooks: Book[];
   totalBookCount: number;
   resetKey: string;
+  anchor: ShelfAnchor | null;
+  onRestored: () => void;
   resultsLabel: string;
   isFiltered: boolean;
   isLoadingBooks: boolean;
@@ -30,6 +33,8 @@ export function ShelfBookGrid({
   filteredBooks,
   totalBookCount,
   resetKey,
+  anchor,
+  onRestored,
   resultsLabel,
   isFiltered,
   isLoadingBooks,
@@ -47,6 +52,8 @@ export function ShelfBookGrid({
       items={filteredBooks}
       layout={viewMode}
       resetKey={resetKey}
+      anchor={anchor}
+      onRestored={onRestored}
       canLoadMore={canAutoLoadMore}
       isLoadingMore={isLoadingMoreBooks}
       onEndReached={onLoadMore}

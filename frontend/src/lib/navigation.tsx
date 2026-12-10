@@ -12,7 +12,8 @@ function prefetch(path: string) {
 export function useAppNavigation() {
   const navigate = useNavigate();
   return useMemo(() => ({
-    push: (path: string) => { void navigate(path); },
+    push: (path: string, state?: unknown) => { void navigate(path, { state }); },
+    back: () => { void navigate(-1); },
     replace: (path: string) => { void navigate(path, { replace: true }); },
     prefetch,
   }), [navigate]);

@@ -15,6 +15,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Fixed
 
+- Returning from a book restores shelf filters, search, sort, and the visible
+  books in both grid and list views. Filtered shelf URLs can also be reopened.
 - Failed backups retry after 5 minutes, doubling up to 1 hour, instead of
   waiting a full cycle. A verified backup resets the retry delay even if
   removing expired copies fails.

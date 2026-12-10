@@ -35,7 +35,7 @@ services:
       - METRICS_ENABLED=${METRICS_ENABLED:-false}
       - PPROF_ENABLED=${PPROF_ENABLED:-false}
       - BACKUP_DIR=/app/data/backups
-      - BACKUP_INTERVAL_HOURS=${BACKUP_INTERVAL_HOURS:-24}
+      - BACKUP_INTERVAL_HOURS=${BACKUP_INTERVAL_HOURS:-12}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
     healthcheck:
       test: ["CMD", "/app/healthcheck.sh"]

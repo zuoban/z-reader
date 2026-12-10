@@ -2,12 +2,14 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -106,6 +108,10 @@ func Load() (*Config, error) {
 	if err := validateAllowedOrigins(allowedOrigins); err != nil {
 		return nil, err
 	}
+	intervalHours := getEnvInt("BACKUP_INTERVAL_HOURS", 12)
+	if int64(intervalHours) > math.MaxInt64/int64(time.Hour) {
+		return nil, fmt.Errorf("BACKUP_INTERVAL_HOURS exceeds the supported duration")
+	}
 	dbPath := getEnv("DB_PATH", "./data.db")
 	defaultRenderCacheDir := filepath.Join(filepath.Dir(dbPath), "render-cache")
 	return &Config{
@@ -122,7 +128,7 @@ func Load() (*Config, error) {
 		MetricsEnabled:      getEnvBool("METRICS_ENABLED", false),
 		PprofEnabled:        getEnvBool("PPROF_ENABLED", false),
 		BackupDir:           getEnv("BACKUP_DIR", "./backups"),
-		BackupIntervalHours: getEnvInt("BACKUP_INTERVAL_HOURS", 24),
+		BackupIntervalHours: intervalHours,
 		BackupRetentionDays: getEnvInt("BACKUP_RETENTION_DAYS", 7),
 	}, nil
 }

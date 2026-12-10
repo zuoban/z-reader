@@ -8,8 +8,16 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Changed
+
+- Automatic backups now default to every 12 hours to leave recovery time within
+  the 24-hour target. Explicit intervals, including 0 to disable, are unchanged.
+
 ### Fixed
 
+- Failed backups retry after 5 minutes, doubling up to 1 hour, instead of
+  waiting a full cycle. A verified backup resets the retry delay even if
+  removing expired copies fails.
 - Book uploads no longer time out while data is moving. Cancel a batch from the
   import panel; interrupted uploads are retried only when requested.
 - Closing or leaving the reader checkpoints the last pending position locally

@@ -66,10 +66,10 @@ groups:
         expr: |
           z_reader_backup_enabled == 1
           and time() - z_reader_backup_last_success_timestamp_seconds
-          > z_reader_backup_interval_seconds * 2
+          > clamp_max(z_reader_backup_interval_seconds + 3600, 86400)
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: Z Reader backup is overdue
-          description: No verified backup has completed within twice the configured backup interval.
+          description: The latest verified backup is older than the configured interval plus one hour or the 24-hour recovery target.

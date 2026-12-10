@@ -300,7 +300,7 @@
           "refId": "A"
         },
         {
-          "expr": "(z_reader_backup_interval_seconds * 2) and (z_reader_backup_enabled == 1)",
+          "expr": "clamp_max(z_reader_backup_interval_seconds + 3600, 86400) and (z_reader_backup_enabled == 1)",
           "legendFormat": "overdue threshold",
           "refId": "B"
         }

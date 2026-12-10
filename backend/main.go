@@ -19,7 +19,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
-	"z-reader/backend/backup"
 	"z-reader/backend/config"
 	"z-reader/backend/handlers"
 	"z-reader/backend/logger"
@@ -374,76 +373,6 @@ func startSessionCleaner(ctx context.Context, db *storage.DB) {
 			if err := db.CleanExpiredSessions(); err != nil {
 				logger.Error("Failed to clean expired sessions", "error", err)
 			}
-		}
-	}
-}
-
-func startBackupWorker(ctx context.Context, db *storage.DB, cfg *config.Config) {
-	interval := time.Duration(cfg.BackupIntervalHours) * time.Hour
-	createBackup := func() {
-		startedAt := time.Now()
-		path, err := backup.CreateContext(ctx, db, backup.Config{
-			Dir:           cfg.BackupDir,
-			UploadDir:     cfg.UploadDir,
-			RetentionDays: cfg.BackupRetentionDays,
-		})
-		if path == "" {
-			if errors.Is(err, context.Canceled) {
-				logger.Info("Backup canceled during shutdown")
-				return
-			}
-			telemetry.ObserveBackup(time.Since(startedAt), err)
-			logger.Error("Failed to create verified backup", "error", err)
-			return
-		}
-		telemetry.ObserveBackup(time.Since(startedAt), nil)
-		logger.Info("Verified backup created", "path", path)
-		if err != nil {
-			logger.Warn("Backup retention cleanup failed", "error", err)
-		}
-	}
-
-	initialDelay := time.Duration(0)
-	if latestAt, ok := backup.LatestVerifiedTimeContext(ctx, cfg.BackupDir); ok {
-		telemetry.RecordExistingBackup(latestAt)
-		age := time.Since(latestAt)
-		if age >= 0 && age < interval {
-			initialDelay = interval - age
-		}
-	}
-	if ctx.Err() != nil {
-		logger.Info("Backup worker stopped")
-		return
-	}
-
-	logger.Info("Backup worker started",
-		"interval_hours", cfg.BackupIntervalHours,
-		"next_in", initialDelay.Round(time.Second).String(),
-	)
-
-	if initialDelay > 0 {
-		timer := time.NewTimer(initialDelay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			logger.Info("Backup worker stopped")
-			return
-		case <-timer.C:
-			createBackup()
-		}
-	} else {
-		createBackup()
-	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			logger.Info("Backup worker stopped")
-			return
-		case <-ticker.C:
-			createBackup()
 		}
 	}
 }

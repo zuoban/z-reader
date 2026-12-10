@@ -127,12 +127,13 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 | `METRICS_ENABLED` | 是否启用 Prometheus 格式的 `/metrics`（仅供内网采集） | `false` |
 | `PPROF_ENABLED` | 是否启用 Go pprof 性能诊断端点（仅受信任内网短时启用） | `false` |
 | `BACKUP_DIR` | 自动备份目录 | `./backups` |
-| `BACKUP_INTERVAL_HOURS` | 自动备份间隔；设为 `0` 可关闭 | `24` |
+| `BACKUP_INTERVAL_HOURS` | 自动备份间隔；设为 `0` 可关闭 | `12` |
 | `BACKUP_RETENTION_DAYS` | 备份保留天数；设为 `0` 不自动清理 | `7` |
 
 说明：
 
-- 服务启动后会立即生成一份在线备份，并按 `BACKUP_INTERVAL_HOURS` 周期执行。备份包含主数据库、会话数据库、上传文件、SHA-256 清单，并在发布前执行校验；请将 `BACKUP_DIR` 所在持久化目录同步到异地存储。
+- 启动时若没有周期内的已校验备份，立即备份；否则只等剩余时间。创建或校验失败会在 5 分钟后重试，连续失败逐次加倍，最长等 1 小时。已发布备份不会因清理旧副本失败而重做。
+- 备份包含主数据库、会话数据库、上传文件和 SHA-256 清单；请将已校验的备份同步到异地存储。已有部署显式设置的备份间隔不会随升级改变。
 - 原生 `restore-backup` 支持 Linux、macOS 和 Windows。Windows 建议使用本地 NTFS 卷，运行账户需要有权创建符号链接。其他平台会在创建恢复目录或文件前拒绝恢复。
   恢复前先停止服务，并把当前 `data.db`、`data.db.sessions` 和 `uploads/` 移至安全位置。
   本地开发可运行 `cd backend && go run ./cmd/restore-backup --dir <备份目录>`；Compose 部署可使用

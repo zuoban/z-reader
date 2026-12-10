@@ -66,6 +66,32 @@ func TestLoadReadsUploadLimit(t *testing.T) {
 	}
 }
 
+func TestLoadBackupInterval(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		hours int
+	}{
+		{"", 12},
+		{"0", 0},
+		{"24", 24},
+	} {
+		t.Run("hours="+tt.value, func(t *testing.T) {
+			t.Setenv("BACKUP_INTERVAL_HOURS", tt.value)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.BackupIntervalHours != tt.hours {
+				t.Fatalf("got %d hours, want %d", cfg.BackupIntervalHours, tt.hours)
+			}
+		})
+	}
+	t.Setenv("BACKUP_INTERVAL_HOURS", "2562048") // would overflow time.Duration
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted a backup interval that cannot be scheduled")
+	}
+}
+
 func TestLoadValidatesAllowedOrigins(t *testing.T) {
 	t.Run("accepts valid http and https origins", func(t *testing.T) {
 		t.Setenv("ALLOWED_ORIGINS", "https://reader.example.com, http://localhost:3000, http://[::1]:8080")

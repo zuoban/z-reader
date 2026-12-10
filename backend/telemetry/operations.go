@@ -49,7 +49,7 @@ func ConfigureBackupSchedule(interval time.Duration) {
 }
 
 // RecordExistingBackup seeds the last-success timestamp from a verified backup
-// already on disk when startup skips an immediate redundant backup.
+// already on disk, even when it is old enough to need a replacement.
 func RecordExistingBackup(createdAt time.Time) {
 	if createdAt.IsZero() {
 		return
@@ -63,7 +63,7 @@ func RecordExistingBackup(createdAt time.Time) {
 
 // ObserveBackup records one completed verified-backup attempt. It deliberately
 // stores no path, user, or error text in metrics.
-func ObserveBackup(elapsed time.Duration, err error) {
+func ObserveBackup(startedAt time.Time, err error) {
 	backupMetrics.mu.Lock()
 	defer backupMetrics.mu.Unlock()
 	backupMetrics.metric.attempts++
@@ -71,8 +71,9 @@ func ObserveBackup(elapsed time.Duration, err error) {
 		backupMetrics.metric.failures++
 		return
 	}
-	backupMetrics.metric.lastSuccessUnix = time.Now().Unix()
-	backupMetrics.metric.lastDurationSec = elapsed.Seconds()
+	// Freshness is the age of recoverable data, not the age of its verification.
+	backupMetrics.metric.lastSuccessUnix = startedAt.Unix()
+	backupMetrics.metric.lastDurationSec = time.Since(startedAt).Seconds()
 }
 
 // Observe records an operation's elapsed time and its bounded work-unit count

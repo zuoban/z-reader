@@ -68,8 +68,7 @@ HTTP 指标以请求方法、路由模板和状态码聚合，不包含用户、
 - `z_reader_backup_enabled`、`z_reader_backup_interval_seconds`：是否启用及其配置间隔。
 - `z_reader_backup_attempts_total`、`z_reader_backup_failures_total`：已完成尝试与失败次数（停机取消中的备份不计入失败）。
 - `z_reader_backup_last_success_timestamp_seconds`、`z_reader_backup_last_duration_seconds`：最近一次
-  已校验备份的完成时间与耗时；启动时若磁盘上已有周期内的已校验备份，会先以该备份时间初始化
-  `z_reader_backup_last_success_timestamp_seconds`。
+  已校验备份的开始时间与耗时；重试失败不刷新时间戳。启动时从磁盘上已校验副本的创建时间初始化，忽略未来时间戳。
 
 限流拒绝会输出 `z_reader_rate_limit_rejections_total`，其中 `scope` 为 `client_ip`。
 它不包含真实 IP 或用户标识；如需定位具体接口，请结合 HTTP 指标中的 429 路由聚合。
@@ -92,7 +91,7 @@ clamp_min(sum(rate(z_reader_http_requests_total[5m])), 0.001)
 ```
 
 ```promql
-# 最近一次已校验备份距今的秒数；超过两个备份周期会触发告警
+# 最近一次已校验备份所覆盖的数据距今多少秒
 time() - z_reader_backup_last_success_timestamp_seconds
 ```
 
@@ -142,9 +141,11 @@ sum by (scope) (rate(z_reader_rate_limit_rejections_total[5m]))
 | --- | --- | --- |
 | 就绪失败 | Blackbox exporter 采集 `/readyz` 的 `probe_success` | 连续 5 分钟失败，紧急 |
 | 备份失败 | `increase(z_reader_backup_failures_total[1h])` | 任意一次失败，紧急 |
-| 备份超期 | 备份距今时间超过两个 `z_reader_backup_interval_seconds` | 持续 15 分钟，警告 |
+| 备份超期 | 已校验备份的年龄超过「配置间隔加 1 小时」与「24 小时 RPO」中的较小值 | 持续 15 分钟，警告；禁用自动备份时不触发 |
 | 数据盘空间不足 | Node exporter 的 `node_filesystem_avail_bytes / node_filesystem_size_bytes` | 少于 10%，警告；少于 5%，紧急 |
 | TTS 过载 | `z_reader_tts_queue_depth / z_reader_tts_queue_capacity` | 超过 80% 持续 5 分钟，警告 |
+
+备份超期规则只检查本机副本，不代表异地复制已经完成。若有意采用超过 24 小时的备份间隔和恢复目标，请同步调整告警规则与 Grafana 阈值。
 
 告警应发送到你能实际响应的渠道。个人部署通常只需一个即时通知渠道；不要为单人项目配置
 无人值守的多级值班流程。处理告警时记录时间、影响、根因和修复，作为每月可靠性复盘的输入。

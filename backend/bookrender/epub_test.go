@@ -184,6 +184,81 @@ func TestEPUBSearchReportsSkippedChapterWithResults(t *testing.T) {
 	}
 }
 
+func TestBlankChapterCacheHit(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 1024*1024)
+	defer engine.Close()
+	file, err := os.CreateTemp(t.TempDir(), "no-source-*.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "blank", Format: "epub"}
+	key, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := SanitizeAndIndexChapter(0, "<body></body>", SanitizeOptions{})
+	if err != nil || payload.Blocks == nil {
+		t.Fatalf("empty section should have an empty index: %+v, %v", payload, err)
+	}
+	if err := engine.cache.WriteJSON(key, "sec-0.json", payload); err != nil {
+		t.Fatal(err)
+	}
+	section, err := engine.GetSection(book, file, 0)
+	if err != nil || section.HTML != "" {
+		t.Fatalf("expected a cached empty chapter: %+v, %v", section, err)
+	}
+	blocks, err := indexChapterText("<body></body>")
+	if err != nil || blocks == nil || len(blocks) != 0 {
+		t.Fatalf("invalid empty search index: %+v, %v", blocks, err)
+	}
+}
+
+func TestEPUBRebuildsMismatchedCacheEntries(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 1024*1024)
+	defer engine.Close()
+	file, err := os.Open(buildTestEPUBFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	book := &models.Book{ID: "edition", Format: "epub", ContentHash: "current"}
+	key, _, err := engine.cacheKeyForBook(book, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := engine.cache.WriteBytes(key, name, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("manifest.json", `{"format":"epub","book_id":"other","content_hash":"old","sections":[{}]}`)
+	manifest, err := engine.GetManifest(book, file)
+	if err != nil || len(manifest.Sections) != 2 || manifest.BookID != book.ID {
+		t.Fatalf("manifest was not rebuilt: %+v, %v", manifest, err)
+	}
+	write("sec-0.json", `{"section":{"block_count":0,"html":"wrong"},"blocks":[]}`)
+	first, err := engine.GetSection(book, file, 0)
+	if err != nil || first.HTML == "wrong" {
+		t.Fatalf("missing chapter index treated as zero: %+v, %v", first, err)
+	}
+	write("sec-1.json", `{"section":{"index":0,"block_count":1,"html":"wrong"},"blocks":[{"text":"wrong"}]}`)
+	write("sec-1-search.json", "null")
+	var total int
+	err = engine.SearchContent(t.Context(), book, file, "样例书第二章", func(event ContentSearchEvent) error {
+		total += len(event.Items)
+		return nil
+	})
+	if err != nil || total != 1 {
+		t.Fatalf("chapter text was not reindexed: %d, %v", total, err)
+	}
+	section, err := engine.GetSection(book, file, 1)
+	if err != nil || section.Index != 1 || !strings.Contains(section.HTML, "样例书第二章") {
+		t.Fatalf("chapter was not rebuilt: %+v, %v", section, err)
+	}
+}
+
 func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	epubPath := buildTestEPUBFile(t)
 	engine := NewEngine(t.TempDir(), 64*1024*1024)

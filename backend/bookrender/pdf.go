@@ -271,6 +271,15 @@ func convertPDFBookmarks(items []responses.GetBookmarksBookmark, numPages int) [
 	return out
 }
 
+func validCachedPageImage(data []byte) bool {
+	const pngEnd = "\x00\x00\x00\x00IEND\xaeB`\x82"
+	if !bytes.HasSuffix(data, []byte(pngEnd)) {
+		return false
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	return err == nil && cfg.Width <= pdfMaxImageDimension && cfg.Height <= pdfMaxImageDimension
+}
+
 func (p *pdfRuntime) renderPageImage(
 	ctx context.Context,
 	r io.ReaderAt,

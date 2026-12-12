@@ -22,17 +22,17 @@ export function lazyModule<Props extends object>(
 export function reloadAfterLazyLoadFailure(buildUrl: string): boolean {
   if (!navigator.onLine) return false;
 
-  const { pathname, search } = window.location;
-  const key = `z-reader:lazy-reload:${JSON.stringify([buildUrl, pathname, search])}`;
+  const { pathname, origin } = window.location;
+  const route = pathname.split('/', 2)[1]?.toLowerCase();
+  const group = ['', 'read', 'shelf', 'login'].includes(route) ? route : 'other';
+  const key = `z-reader:lazy-reload:${group}`;
   try {
-    // React and the browser can both remember the rejected import in this document.
-    if (sessionStorage.getItem(key)) return false;
-    sessionStorage.setItem(key, '1');
+    const build = new URL(buildUrl, origin).pathname;
+    if (sessionStorage.getItem(key) === build) return false;
+    sessionStorage.setItem(key, build);
+    window.location.reload();
+    return true;
   } catch {
-    // A reload cannot be bounded when session storage is unavailable.
     return false;
   }
-
-  window.location.reload();
-  return true;
 }

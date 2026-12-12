@@ -5,14 +5,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+var immutableBundle = regexp.MustCompile(`^assets/[\w.-]+-[\w-]{8}\.(?:js|css|woff2?)$`)
 
 // Frontend serves the compiled SPA through Gin's NoRoute handler. Registered
 // endpoints retain their middleware, and missing API endpoints keep Gin's 404.
@@ -31,18 +36,21 @@ func Frontend(dist fs.FS) (gin.HandlerFunc, error) {
 			return
 		}
 
-		if name != "" && name != "index.html" && serveFrontendFile(c, dist, name) {
-			return
-		}
-
 		c.Header("Cache-Control", "no-cache")
 		if name == "index.html" || isFrontendRoute(r.URL.EscapedPath()) {
 			http.ServeContent(c.Writer, r, "index.html", time.Time{}, bytes.NewReader(index))
-		} else if !isFrontendAssetPath(name) && path.Ext(name) == "" &&
-			strings.Contains(r.Header.Get("Accept"), "text/html") {
+			return
+		}
+		if serveFrontendFile(c, dist, name) || isFrontendAssetPath(name) || path.Ext(trimmedName) != "" {
+			return
+		}
+		c.Writer.Header().Add("Vary", "Accept")
+		if acceptsHTML(r.Header.Values("Accept")) {
 			// Use the app's existing 404 screen for unknown document routes.
 			c.Status(http.StatusNotFound)
 			c.Header("Content-Type", "text/html; charset=utf-8")
+			c.Header("Content-Length", strconv.Itoa(len(index)))
+			c.Writer.WriteHeaderNow()
 			if r.Method == http.MethodGet {
 				_, _ = c.Writer.Write(index)
 			}
@@ -50,7 +58,29 @@ func Frontend(dist fs.FS) (gin.HandlerFunc, error) {
 	}, nil
 }
 
+func acceptsHTML(headers []string) bool {
+	for _, header := range headers {
+		for item := range strings.SplitSeq(header, ",") {
+			mediaType, params, err := mime.ParseMediaType(item)
+			if err != nil || mediaType != "text/html" {
+				continue
+			}
+			quality, present := params["q"]
+			if !present {
+				return true
+			}
+			if value, err := strconv.ParseFloat(quality, 64); err == nil && value > 0 && value <= 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func reservedFrontendPath(name string) bool {
+	if strings.ContainsAny(name, "\\\x00") {
+		return true
+	}
 	first, _, _ := strings.Cut(name, "/")
 	switch strings.ToLower(first) {
 	case "api", "healthz", "readyz", "metrics", "debug":
@@ -100,10 +130,8 @@ func serveFrontendFile(c *gin.Context, dist fs.FS, name string) bool {
 	if err != nil || !info.Mode().IsRegular() || !seekable {
 		return false
 	}
-	if strings.HasPrefix(name, "assets/") {
+	if immutableBundle.MatchString(name) {
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		c.Header("Cache-Control", "no-cache")
 	}
 	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), content)
 	return true

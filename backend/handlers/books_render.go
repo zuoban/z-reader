@@ -39,13 +39,7 @@ func (h *BooksHandler) openBookForRender(c *gin.Context) (*models.Book, *os.File
 }
 
 func renderEntityETag(book *models.Book, info os.FileInfo, suffix string) string {
-	base := strings.TrimSpace(book.ContentHash)
-	if len(base) > 16 {
-		base = base[:16]
-	}
-	if base == "" && info != nil {
-		base = fmt.Sprintf("%d-%d", info.Size(), info.ModTime().UnixNano())
-	}
+	base := bookrender.BookVersionTag(book.ContentHash, info.Size(), info.ModTime())
 	return fmt.Sprintf(`"%s:%s"`, base, suffix)
 }
 

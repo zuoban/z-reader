@@ -685,6 +685,28 @@ describe('useShelfData', () => {
     await waitFor(() => expect(result.current.books).toHaveLength(2));
   });
 
+  it('clears the file picker immediately and reconciles unconfirmed uploads once', async () => {
+    const held = deferred<BookUploadResponse>();
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(api.uploadBook).mockReturnValue(held.promise);
+    const { result } = renderHook(() => useShelfData(true));
+    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+    const file = new File(['book'], 'book.epub');
+    const target = { files: [file], value: file.name };
+    const event = { target } as unknown as React.ChangeEvent<HTMLInputElement>;
+    await act(async () => {
+      const upload = result.current.handleUpload(event);
+      expect(target.value).toBe('');
+      held.reject(new ApiError('invalid confirmation', 201));
+      await upload;
+    });
+    await waitFor(() => expect(api.listBooksPage).toHaveBeenCalledTimes(2));
+    expect(result.current.uploadResult?.added).toBe(0);
+    expect(result.current.uploadResult?.failures[0].retryFile).toBeUndefined();
+    expect(api.uploadBook).toHaveBeenCalledOnce();
+  });
+
   it('handles upload error', async () => {
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.listProgress).mockResolvedValue([]);
@@ -706,6 +728,7 @@ describe('useShelfData', () => {
     expect(result.current.uploadResult?.failures).toEqual([
       { name: 'test.epub', reason: 'Upload failed', retryFile: fakeFile },
     ]);
+    await waitFor(() => expect(api.listBooksPage).toHaveBeenCalledTimes(2));
     expect(result.current.isUploading).toBe(false);
   });
 
@@ -730,6 +753,7 @@ describe('useShelfData', () => {
     expect(result.current.uploadResult?.failures).toEqual([
       { name: 'notes.txt', reason: '支持的格式：EPUB、MOBI、AZW3、PDF' },
     ]);
+    expect(api.listBooksPage).toHaveBeenCalledOnce();
     expect(result.current.isUploading).toBe(false);
   });
 

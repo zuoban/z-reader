@@ -203,12 +203,15 @@ async function parseApiError(res: Response, fallback: string): Promise<ApiError>
   return new ApiError(body?.error || body?.message || fallback, res.status, body);
 }
 
-function duplicateBookFromError(error: unknown): Book | null {
-  if (!(error instanceof ApiError) || error.status !== 409 || !error.details) return null;
-  const details = error.details as { book?: Partial<Book> };
-  const book = details.book;
-  if (!book || typeof book.id !== 'string' || typeof book.filename !== 'string') return null;
-  return book as Book;
+function isUploadedBook(value: unknown): value is Book {
+  if (!value || typeof value !== 'object') return false;
+  const book = value as Partial<Book>;
+  return typeof book.id === 'string' && book.id.trim() !== '' &&
+    typeof book.filename === 'string' && book.filename.trim() !== '' &&
+    typeof book.title === 'string' && typeof book.author === 'string' &&
+    typeof book.format === 'string' && typeof book.user_id === 'string' &&
+    typeof book.created_at === 'string' && typeof book.size === 'number' &&
+    Number.isSafeInteger(book.size) && book.size >= 0;
 }
 
 async function requestApi(
@@ -384,15 +387,27 @@ export const api = {
     handleAuthResponse(res, generation);
     if (!res.ok) {
       const error = await parseApiError(res, '上传失败');
-      if (res.status !== 401) assertCurrentAccess(generation);
-      const duplicate = duplicateBookFromError(error);
-      if (duplicate) return { book: duplicate, duplicate: true };
+      if (res.status === 401) throw error;
+      assertCurrentAccess(generation);
+      signal?.throwIfAborted();
+      const duplicate = (error.details as { book?: unknown } | null)?.book;
+      if (res.status === 409 && isUploadedBook(duplicate)) {
+        return { book: duplicate, duplicate: true };
+      }
       throw error;
     }
     const body = await res.text();
     assertCurrentAccess(generation);
-    if (!body) throw new ApiError('上传成功但响应为空', res.status);
-    return { book: JSON.parse(body) as Book, duplicate: false };
+    signal?.throwIfAborted();
+    if (!body.trim()) throw new ApiError('上传成功但响应为空，请先检查书架', res.status);
+    let book: unknown;
+    try {
+      book = JSON.parse(body);
+    } catch {
+      throw new ApiError('上传响应格式错误，请先检查书架', res.status);
+    }
+    if (!isUploadedBook(book)) throw new ApiError('上传响应缺少书籍信息，请先检查书架', res.status);
+    return { book, duplicate: false };
   },
 
   deleteBook: async (id: string): Promise<void> => {

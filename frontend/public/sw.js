@@ -1,98 +1,107 @@
 const CACHE_NAME = 'z-reader-spa-dev';
-const BUILD_ASSETS = /* build:precache */ [];
-const STATIC_ASSETS = [
-  '/',
-  '/login',
-  '/manifest.json',
-  '/icons/icon.svg',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-];
+const BUILD_ASSETS = [];
+const STATIC_ASSETS = ['/', '/login', '/manifest.json', ...BUILD_ASSETS];
+const BUNDLE = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2?)$/;
+const CONTENT_TYPES = {
+  js: /^(?:application|text)\/javascript$/,
+  css: /^text\/css$/,
+  woff: /^(?:font\/woff|application\/font-woff)$/,
+  woff2: /^font\/woff2$/,
+  json: /^application\/(?:manifest\+)?json$/,
+  svg: /^image\/svg\+xml$/,
+  png: /^image\/png$/,
+};
 
-// Network-First Strategy: Fetch from network first, fallback to a public cache.
-async function networkFirst(request) {
+function isPublicResponse(path, response) {
+  if (response.status !== 200 || response.type !== 'basic' || response.redirected) return false;
+  const control = response.headers.get('Cache-Control') ?? '';
+  const vary = response.headers.get('Vary') ?? '';
+  if (/\b(?:private|no-store)\b/i.test(control) || /(?:^|,)\s*(?:\*|cookie|authorization)\s*(?:,|$)/i.test(vary)) {
+    return false;
+  }
+  const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (path === '/' || path === '/login') return type === 'text/html';
+  return CONTENT_TYPES[path.split('.').pop()]?.test(type) === true;
+}
+
+async function installShell() {
+  const entries = await Promise.all(STATIC_ASSETS.map(async path => {
+    const response = await fetch(path, { credentials: 'omit', redirect: 'error', cache: 'reload' });
+    if (!isPublicResponse(path, response)) throw new Error(`Invalid offline asset: ${path}`);
+    return { path, response };
+  }));
   const cache = await caches.open(CACHE_NAME);
-  const isNavigation = request.mode === 'navigate';
+  await Promise.all(entries.map(({ path, response }) => cache.put(path, response)));
+}
 
+async function removeOldCaches() {
+  const names = await caches.keys();
+  const old = names.filter(name => name !== CACHE_NAME &&
+    /^z-reader-(?:v\d+(?:\.\d+)*|spa-[a-f0-9]+)$/.test(name));
+  await Promise.allSettled(old.map(name => caches.delete(name)));
+}
+
+async function cachedResponse(key) {
   try {
-    const response = await fetch(request);
-    // During a rollout the online document can reference a different build.
-    // Keep the installed shell and its precached assets together for offline use.
-    if (!isNavigation && response.status === 200 && response.type === 'basic') {
-      cache.put(request, response.clone()).catch(() => {});
-    }
-    return response;
+    const cache = await caches.open(CACHE_NAME);
+    return await cache.match(key);
   } catch {
-    const cachedResponse = await cache.match(isNavigation ? '/' : request);
-    return cachedResponse ?? new Response('Offline Content Unavailable', { status: 503 });
+    return undefined;
   }
 }
 
-// Cache-First Strategy: Serve from cache instantly, fetch and store if missing
-async function cacheFirst(request) {
-  const cachedResponse = await caches.match(request);
-  if (cachedResponse) {
-    return cachedResponse;
-  }
-
-  const cache = await caches.open(CACHE_NAME);
+async function navigation(request) {
   try {
-    const response = await fetch(request);
-    if (response && response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
-      cache.put(request, response.clone()).catch(() => {});
-    }
-    return response;
+    return await fetch(request);
+  } catch {
+    return await cachedResponse('/') ?? new Response('Offline Content Unavailable', { status: 503 });
+  }
+}
+
+async function storeAsset(request, response) {
+  const copy = response.clone();
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(request, copy);
+}
+
+async function asset(event, path) {
+  const { request } = event;
+  const hit = await cachedResponse(request);
+  if (hit) return hit;
+  let response;
+  try {
+    response = await fetch(request);
   } catch {
     return new Response('Offline Asset Unavailable', { status: 503 });
   }
+  if (isPublicResponse(path, response)) {
+    event.waitUntil(storeAsset(request, response).catch(() => {}));
+  }
+  return response;
 }
 
-self.addEventListener('install', (event) => {
-  // Let an existing worker keep serving its open documents until they close.
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll([...STATIC_ASSETS, ...BUILD_ASSETS]))
-  );
+self.addEventListener('install', event => event.waitUntil(installShell()));
+
+self.addEventListener('activate', event => {
+  event.waitUntil(removeOldCaches().catch(() => {}).then(() => self.clients.claim()));
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((cacheNames) => Promise.all(
-      cacheNames
-        .filter((name) => name !== CACHE_NAME &&
-          /^z-reader-(?:v\d+(?:\.\d+)*|spa-[a-f0-9]+)$/.test(name))
-        .map((name) => caches.delete(name))
-    )).then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin ||
+      request.headers.has('Authorization') || request.headers.has('Range') ||
+      request.cache === 'no-store') return;
 
-  // Only intercept same-origin GET requests
-  if (request.method !== 'GET' || url.origin !== self.location.origin) {
+  const path = url.pathname;
+  if (request.mode === 'navigate') {
+    if (/^\/(?:index\.html|login|read(?:er)?\/[^/]+)?\/*$/i.test(path)) {
+      event.respondWith(navigation(request));
+    }
     return;
   }
-
-  // Keep content-hashed Vite bundles and fonts available offline.
-  if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(cacheFirst(request));
-    return;
+  if (url.search || path === '/' || path === '/login') return;
+  if (STATIC_ASSETS.includes(path) || BUNDLE.test(path)) {
+    event.respondWith(asset(event, path));
   }
-
-  // API responses and authenticated shelf views must skip shared Cache Storage
-  // so revisiting always validates current library access.
-  if (
-    url.pathname === '/api' ||
-    url.pathname.startsWith('/api/') ||
-    ['/healthz', '/readyz', '/metrics', '/debug'].includes(url.pathname) ||
-    url.pathname.startsWith('/debug/') ||
-    url.pathname === '/shelf' ||
-    url.pathname.startsWith('/shelf/')
-  ) {
-    return;
-  }
-
-  // Refresh the app shell and public assets when online.
-  event.respondWith(networkFirst(request));
 });

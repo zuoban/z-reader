@@ -5,38 +5,75 @@ const RESPONSE_WAIT_MS = 120_000;
 export async function postBookFile(file: File, signal?: AbortSignal): Promise<Response> {
   signal?.throwIfAborted();
   const xhr = new XMLHttpRequest();
-  const abort = () => xhr.abort();
-  let deadline: number | undefined;
-  try {
-    return await new Promise<Response>((resolve, reject) => {
-      const arm = (ms: number, message: string) => {
-        window.clearTimeout(deadline);
-        deadline = window.setTimeout(() => {
-          reject(new Error(message));
-          abort();
-        }, ms);
-      };
-      const watchUpload = () => arm(UPLOAD_IDLE_MS, '上传已停滞，请检查网络后重试');
-      let sent = 0;
-      xhr.upload.onprogress = ({ loaded }) => {
-        if (loaded > sent) {
-          sent = loaded;
-          watchUpload();
-        }
-      };
-      xhr.upload.onload = () => arm(RESPONSE_WAIT_MS, '文件已发送，但服务器未及时确认，请先检查书架');
-      xhr.onload = () => resolve(new Response(xhr.responseText || null, { status: xhr.status }));
-      xhr.onerror = () => reject(new Error('上传连接中断，请检查网络后重试'));
-      xhr.onabort = () => reject(new DOMException('已取消上传', 'AbortError'));
-      signal?.addEventListener('abort', abort);
-      const body = new FormData();
-      body.append('file', file);
-      xhr.open('POST', '/api/books');
-      watchUpload();
+  const body = new FormData();
+  body.append('file', file);
+  xhr.open('POST', '/api/books');
+  signal?.throwIfAborted();
+
+  return new Promise<Response>((resolve, reject) => {
+    let deadline: number | undefined;
+    let sent = 0;
+
+    function stopProgress() {
+      xhr.upload.onprogress = null;
+      xhr.upload.onload = null;
+    }
+
+    function cleanup() {
+      window.clearTimeout(deadline);
+      signal?.removeEventListener('abort', cancel);
+      stopProgress();
+      xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
+    }
+
+    function fail(error: unknown) {
+      cleanup();
+      reject(error);
+    }
+
+    function cancel() {
+      fail(signal?.reason);
+      xhr.abort();
+    }
+
+    function arm(ms: number, message: string) {
+      window.clearTimeout(deadline);
+      deadline = window.setTimeout(() => {
+        fail(new Error(message));
+        xhr.abort();
+      }, ms);
+    }
+
+    const watchUpload = () => arm(UPLOAD_IDLE_MS, '上传已停滞，请检查网络后重试');
+    xhr.upload.onprogress = ({ loaded }) => {
+      if (loaded > sent) {
+        sent = loaded;
+        watchUpload();
+      }
+    };
+    xhr.upload.onload = () => {
+      stopProgress();
+      arm(RESPONSE_WAIT_MS, '文件已发送，但服务器未及时确认，请先检查书架');
+    };
+    xhr.onload = () => {
+      cleanup();
+      try {
+        const status = xhr.status;
+        const text = [204, 205, 304].includes(status) ? null : xhr.responseText || null;
+        resolve(new Response(text, { status }));
+      } catch {
+        reject(new Error('上传响应无效，请先检查书架'));
+      }
+    };
+    xhr.onerror = () => fail(new Error('上传连接中断，请检查网络后重试'));
+    xhr.onabort = () => fail(new DOMException('已取消上传', 'AbortError'));
+    xhr.ontimeout = () => fail(new Error('上传请求超时，请先检查书架'));
+    signal?.addEventListener('abort', cancel, { once: true });
+    watchUpload();
+    try {
       xhr.send(body);
-    });
-  } finally {
-    window.clearTimeout(deadline);
-    signal?.removeEventListener('abort', abort);
-  }
+    } catch (error) {
+      fail(error);
+    }
+  });
 }

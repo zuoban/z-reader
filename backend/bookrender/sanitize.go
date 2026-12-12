@@ -209,7 +209,7 @@ func SanitizeAndIndexChapter(
 
 	container := normalizeChapterBody(doc, &opts)
 	anchors := make(map[string]int)
-	var blocks []PlainBlock
+	blocks := []PlainBlock{}
 	stampBlocksAndCollect(container, anchors, &blocks)
 	if len(blocks) > 0 {
 		lastIdx := len(blocks) - 1
@@ -283,7 +283,7 @@ func indexChapterText(rawHTML string) ([]PlainBlock, error) {
 			return nil, fmt.Errorf("html: void element <%s> has child nodes", node.Data)
 		}
 	}
-	var blocks []PlainBlock
+	blocks := []PlainBlock{}
 	stampBlocksAndCollect(container, nil, &blocks)
 	return blocks, nil
 }

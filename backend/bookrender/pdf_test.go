@@ -152,6 +152,64 @@ func TestPDFEngineManifestImageTextCoordinatesAndSearch(t *testing.T) {
 	}
 }
 
+func TestPDFRebuildsDamagedCacheEntries(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+	path := buildTestTwoPagePDF(t)
+	source := testPDFPageSource(t, path)
+	book := &models.Book{ID: "rebuild", Format: "pdf"}
+	key := bookCacheKey(book.ID, "", source.Info.Size(), source.Info.ModTime())
+	const imageName = "pdf-p0-w1200.png"
+	if err := engine.cache.WriteBytes(key, imageName, []byte("\x89PNG\r\n\x1a\n")); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := engine.GetPDFPageImage(t.Context(), book, source, 0, 1200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+		t.Fatalf("image not rebuilt: %v", err)
+	}
+	if err := engine.cache.WriteBytes(key, "pdf-p0-text.json",
+		[]byte(`{"width":200,"height":300,"spans":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := engine.GetPDFPageText(t.Context(), book, source, 0)
+	if err != nil || len(first.Spans) == 0 {
+		t.Fatalf("missing page number treated as zero: %+v, %v", first, err)
+	}
+	const textName = "pdf-p1-text.json"
+	for _, invalid := range []string{
+		`{"page":0,"width":200,"height":300,"spans":[]}`,
+		`{"page":1,"width":0,"height":300,"spans":[]}`,
+		`{"page":1,"width":200,"height":300}`,
+	} {
+		if err := engine.cache.WriteBytes(key, textName, []byte(invalid)); err != nil {
+			t.Fatal(err)
+		}
+		text, _, err := engine.GetPDFPageText(t.Context(), book, source, 1)
+		if err != nil || text.Page != 1 || len(text.Spans) == 0 {
+			t.Fatalf("text not rebuilt: %+v, %v", text, err)
+		}
+	}
+	if err := engine.cache.WriteBytes(key, textName, []byte(`{"page":0,"spans":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var matches int
+	err = engine.SearchContent(t.Context(), book, file, "Page 2 Bottom", func(event ContentSearchEvent) error {
+		matches += len(event.Items)
+		return nil
+	})
+	if err != nil || matches != 1 {
+		t.Fatalf("search used another page's text: %d, %v", matches, err)
+	}
+}
+
 func TestPDFSearchReturnsWorkersBeforeStreaming(t *testing.T) {
 	engine := NewEngine(t.TempDir(), 64*1024*1024)
 	defer engine.Close()

@@ -944,6 +944,104 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     xhr.dispatchEvent(new Event('load'));
   }
 
+  it('detaches progress when waiting for confirmation and releases all handlers on completion', async () => {
+    vi.useFakeTimers();
+    const requests = interceptUploads();
+    const controller = new AbortController();
+    const upload = api.uploadBook(new File(['file'], 'book.pdf'), controller.signal);
+    const [xhr] = requests;
+    xhr.upload.dispatchEvent(new Event('load'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    xhr.upload.dispatchEvent(new ProgressEvent('progress', { loaded: 4 }));
+    await vi.advanceTimersByTimeAsync(65_000);
+    respond(xhr, 201, sampleBook);
+    await expect(upload).resolves.toMatchObject({ book: sampleBook });
+    controller.abort();
+    expect(xhr.abort).not.toHaveBeenCalled();
+    expect([xhr.upload.onprogress, xhr.upload.onload, xhr.onload, xhr.onerror, xhr.onabort, xhr.ontimeout])
+      .toEqual(Array(6).fill(null));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('preserves cancellation reasons even if XHR does not dispatch abort', async () => {
+    vi.useFakeTimers();
+    const requests = interceptUploads();
+    vi.mocked(XMLHttpRequest.prototype.abort).mockImplementation(() => {});
+    const file = new File(['file'], 'book.pdf');
+    const controller = new AbortController();
+    const upload = api.uploadBook(file, controller.signal);
+    const reason = new Error('left the shelf');
+    controller.abort(reason);
+    respond(requests[0], 201, sampleBook);
+    await expect(upload).rejects.toBe(reason);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const opening = new AbortController();
+    vi.spyOn(XMLHttpRequest.prototype, 'open').mockImplementation(() => opening.abort(reason));
+    await expect(api.uploadBook(file, opening.signal)).rejects.toBe(reason);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('settles native abort, timeout and synchronous send errors without leaving a timer', async () => {
+    vi.useFakeTimers();
+    const requests = interceptUploads();
+    const file = new File(['file'], 'book.pdf');
+    const timedOut = api.uploadBook(file);
+    requests[0].dispatchEvent(new Event('timeout'));
+    await expect(timedOut).rejects.toThrow('上传请求超时');
+    const aborted = api.uploadBook(file);
+    requests[1].dispatchEvent(new Event('abort'));
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+    vi.mocked(XMLHttpRequest.prototype.send).mockImplementation(() => { throw new Error('send failed'); });
+    await expect(api.uploadBook(file)).rejects.toThrow('send failed');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('handles invalid and bodyless XHR statuses without throwing from the load handler', async () => {
+    const requests = interceptUploads();
+    for (const status of [0, 600, 204, 205, 304]) {
+      const upload = api.uploadBook(new File(['file'], 'book.pdf'));
+      respond(requests.at(-1)!, status, sampleBook);
+      if (status === 0 || status === 600) {
+        await expect(upload).rejects.toThrow('上传响应无效');
+      } else {
+        await expect(upload).rejects.toMatchObject({ status });
+      }
+    }
+  });
+
+  it('validates uploaded books and conflicts before counting either as confirmed', async () => {
+    const requests = interceptUploads();
+    const file = new File(['file'], 'book.pdf');
+    for (const book of [
+      null, [], {}, { ...sampleBook, id: ' ' }, { ...sampleBook, filename: ' ' },
+      { ...sampleBook, size: -1 }, { id: 'book', filename: 'book.pdf' },
+    ]) {
+      const upload = api.uploadBook(file);
+      respond(requests.at(-1)!, 201, book);
+      await expect(upload).rejects.toMatchObject({ status: 201, message: expect.stringContaining('缺少书籍') });
+      const conflict = api.uploadBook(file);
+      respond(requests.at(-1)!, 409, { book });
+      await expect(conflict).rejects.toMatchObject({ status: 409 });
+    }
+    const invalid = api.uploadBook(file);
+    const xhr = requests.at(-1)!;
+    Object.defineProperties(xhr, { status: { value: 200 }, responseText: { value: '<html>' } });
+    xhr.dispatchEvent(new Event('load'));
+    await expect(invalid).rejects.toMatchObject({ status: 200, message: expect.stringContaining('格式错误') });
+  });
+
+  it('ignores a success or duplicate cancelled while the response is being consumed', async () => {
+    const requests = interceptUploads();
+    for (const status of [201, 409]) {
+      const controller = new AbortController();
+      const upload = api.uploadBook(new File(['file'], 'book.pdf'), controller.signal);
+      respond(requests.at(-1)!, status, status === 409 ? { book: sampleBook } : sampleBook);
+      controller.abort();
+      await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    }
+  });
+
   it('lets a slow upload make progress beyond the normal API timeout', async () => {
     vi.useFakeTimers();
     const requests = interceptUploads();

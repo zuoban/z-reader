@@ -402,3 +402,28 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 		}
 	}
 }
+func TestRenderTagsSeparateEditions(t *testing.T) {
+	info, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := func(hash string) []string {
+		book := &models.Book{ID: "book", ContentHash: hash}
+		return []string{
+			renderManifestETag(book, info), renderEntityETag(book, info, "sec-1"),
+			bookrender.ResourceETag(book, info, "chapter.css"),
+			bookrender.PDFImageETag(book, info, 1, 1200), bookrender.PDFTextETag(book, info, 1),
+		}
+	}
+	first := tags("0123456789abcdef-first")
+	for index, tag := range tags("0123456789abcdef-second") {
+		if first[index] == tag {
+			t.Errorf("edition collision: %s", tag)
+		}
+	}
+	for _, tag := range tags("bad\"\r\nhash-123456") {
+		if strings.ContainsAny(tag, "\r\n") || strings.Count(tag, `"`) != 2 {
+			t.Errorf("unsafe tag: %q", tag)
+		}
+	}
+}

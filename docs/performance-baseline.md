@@ -540,14 +540,18 @@ Service Worker（`frontend/public/sw.js`）预缓存静态 shell：
 - `/`
 - `/login`
 - `/manifest.json`
-- 图标资源
+- 清单中声明的图标
+- 入口、首页和登录页的构建脚本、样式与静态依赖
 
 `performance-budget.json` 的 `offline.minHitRate`（当前 0.8）表示：在生产构建注册 SW 并
 完成预缓存后，再次访问上述 shell 路由时，静态请求从 Cache Storage 命中的最低比例目标。
 单元测试会核对预缓存列表与预算中的 shell 路由一致；真实命中率请在生产构建下用
 DevTools → Application → Cache Storage / Network（`from ServiceWorker`）复核。
 
+页面导航优先联网，断网时首页、登录页和阅读页可回退到安装时的 `/`。
 `/shelf` 与 `/api/*` 跳过共享 SW 缓存，以便重新访问时检查当前书库的访问权限。
+运行时只缓存公开清单内的静态文件和带构建哈希的脚本、样式、字体。
+在 `frontend/` 运行 `npm run test:reader:smoke` 可用隔离书库验证离线登录页、受保护的接口和发布后刷新恢复。
 
 ## 2026-10-18 验证记录
 

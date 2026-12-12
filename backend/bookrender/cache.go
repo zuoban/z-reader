@@ -2,12 +2,18 @@ package bookrender
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -16,7 +22,7 @@ import (
 
 const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
-	cacheSchemaVersion               = "v5"
+	cacheSchemaVersion               = "v6"
 	staleTempFileAge                 = 10 * time.Minute
 	cacheRescanInterval              = time.Minute
 )
@@ -67,107 +73,164 @@ func (c *diskCache) enabled() bool {
 	return c != nil && strings.TrimSpace(c.dir) != ""
 }
 
-func bookCacheKey(bookID, contentHash string, size int64, modTime time.Time) string {
-	safeID := sanitizeCacheSegment(bookID)
-	tag := strings.TrimSpace(contentHash)
-	if len(tag) > 16 {
-		tag = tag[:16]
-	}
-	if tag == "" {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%d", size, modTime.UnixNano())))
-		tag = hex.EncodeToString(sum[:8])
-	}
-	tag = sanitizeCacheSegment(tag)
-	return fmt.Sprintf("%s.%s.%s", safeID, cacheSchemaVersion, tag)
+var (
+	cacheIDPattern  = regexp.MustCompile(`^[a-z0-9_-]{1,100}$`)
+	cacheKeyPattern = regexp.MustCompile(`^([a-z0-9_-]{1,100}|~[0-9a-f]{32})\.` +
+		cacheSchemaVersion + `\.[0-9a-f]{32}$`)
+	legacyCacheKey   = regexp.MustCompile(`^([\w-]+)(?:\.v[3-5]\.|-v[12]-)[a-f0-9]{16}$`)
+	cacheFilePattern = regexp.MustCompile(`^(?:manifest\.json|sec-\d+(?:-search)?\.json|` +
+		`pdf-p\d+(?:-text\.json|-w\d+\.png))$`)
+	cacheTempPattern = regexp.MustCompile(`^\.tmp-(?:[0-9]{1,10}|[A-Z2-7]{26,})$`)
+)
+
+func cacheDigest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:16])
 }
 
-func sanitizeCacheSegment(raw string) string {
-	var b strings.Builder
-	b.Grow(len(raw))
-	for _, r := range raw {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
+func cacheBookID(id string) string {
+	if cacheIDPattern.MatchString(id) {
+		return id
+	}
+	return "~" + cacheDigest(id)
+}
+
+func BookVersionTag(contentHash string, size int64, modTime time.Time) string {
+	if strings.TrimSpace(contentHash) != "" {
+		return cacheDigest("hash:" + contentHash)
+	}
+	return cacheDigest(fmt.Sprintf("stat:%d:%d", size, modTime.UnixNano()))
+}
+
+func bookCacheKey(bookID, contentHash string, size int64, modTime time.Time) string {
+	return cacheBookID(bookID) + "." + cacheSchemaVersion + "." + BookVersionTag(contentHash, size, modTime)
+}
+
+func (c *diskCache) openRoot(create bool) (*os.Root, error) {
+	dir := filepath.Clean(c.dir)
+	if create {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
 		}
 	}
-	if b.Len() == 0 {
-		return "book"
+	return openCacheDir(nil, dir)
+}
+
+func openCacheDir(parent *os.Root, path string) (*os.Root, error) {
+	lstat, open := os.Lstat, os.OpenRoot
+	if parent != nil {
+		lstat, open = parent.Lstat, parent.OpenRoot
 	}
-	return b.String()
+	info, err := lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fs.ErrInvalid
+	}
+	dir, err := open(path)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = dir.Close()
+		return nil, fs.ErrInvalid
+	}
+	return dir, nil
 }
 
-func (c *diskCache) entryPath(bookKey, filename string) string {
-	return filepath.Join(c.dir, bookKey, filename)
+func (c *diskCache) openEntryDir(key, filename string, create bool) (*os.Root, error) {
+	if !cacheKeyPattern.MatchString(key) || !cacheFilePattern.MatchString(filename) {
+		return nil, fs.ErrInvalid
+	}
+	root, err := c.openRoot(create)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if create {
+		if err := root.Mkdir(key, 0700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+	}
+	return openCacheDir(root, key)
 }
 
-func (c *diskCache) ReadBytes(bookKey, filename string) ([]byte, bool) {
-	return c.readBytes(bookKey, filename, true)
-}
-
-func (c *diskCache) readBytes(bookKey, filename string, touch bool) ([]byte, bool) {
+func (c *diskCache) readEntry(bookKey, filename string, touch bool, valid func([]byte) bool) ([]byte, bool) {
 	if !c.enabled() {
 		return nil, false
 	}
-	target := c.entryPath(bookKey, filename)
-	data, err := os.ReadFile(target)
+	dir, err := c.openEntryDir(bookKey, filename, false)
 	if err != nil {
 		return nil, false
 	}
+	defer dir.Close()
+	info, err := dir.Lstat(filename)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
+		info.Size() > c.maxBytes || info.Size() > math.MaxInt {
+		return nil, false
+	}
+	file, err := dir.Open(filename)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
+		return nil, false
+	}
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil || (valid != nil && !valid(data)) {
+		return nil, false
+	}
 	if touch {
-		now := time.Now()
-		_ = os.Chtimes(target, now, now)
+		if current, err := dir.Lstat(filename); err == nil && os.SameFile(info, current) {
+			now := time.Now()
+			_ = dir.Chtimes(filename, now, now)
+		}
 	}
 	return data, true
 }
 
 func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
-	if !c.enabled() {
+	if !c.enabled() || len(data) == 0 || int64(len(data)) > c.maxBytes {
 		return nil
 	}
-	bookDir := filepath.Join(c.dir, bookKey)
-	if err := os.MkdirAll(bookDir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(bookDir, ".tmp-*")
+	dir, err := c.openEntryDir(bookKey, filename, true)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+	defer dir.Close()
+	tmpName := ".tmp-" + rand.Text()
+	tmp, err := dir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
+	_, writeErr := tmp.Write(data)
+	err = errors.Join(writeErr, tmp.Close())
+	if err == nil {
+		err = dir.Rename(tmpName, filename)
 	}
-	target := filepath.Join(bookDir, filename)
-	if err := os.Rename(tmpName, target); err != nil {
-		_ = os.Remove(tmpName)
+	if err != nil {
+		_ = dir.Remove(tmpName)
 		return err
 	}
 	c.scheduleEviction(int64(len(data)))
 	return nil
 }
 
-func (c *diskCache) ReadJSON(bookKey, filename string, dst any) bool {
-	return c.readJSON(bookKey, filename, dst, true)
-}
-
 // ReadSearchJSON leaves the eviction order unchanged during a full-book scan.
 func (c *diskCache) ReadSearchJSON(bookKey, filename string, dst any) bool {
-	return c.readJSON(bookKey, filename, dst, false)
+	return c.readJSON(bookKey, filename, dst, false, nil)
 }
 
-func (c *diskCache) readJSON(bookKey, filename string, dst any, touch bool) bool {
-	data, ok := c.readBytes(bookKey, filename, touch)
-	if !ok {
-		return false
-	}
-	return json.Unmarshal(data, dst) == nil
+func (c *diskCache) readJSON(bookKey, filename string, dst any, touch bool, valid func() bool) bool {
+	_, ok := c.readEntry(bookKey, filename, touch, func(data []byte) bool {
+		return !bytes.Equal(bytes.TrimSpace(data), []byte("null")) &&
+			json.Unmarshal(data, dst) == nil && (valid == nil || valid())
+	})
+	return ok
 }
 
 func (c *diskCache) WriteJSON(bookKey, filename string, value any) error {
@@ -188,27 +251,17 @@ func (c *diskCache) PurgeBook(bookID string) error {
 	if !c.enabled() {
 		return nil
 	}
-	safeID := sanitizeCacheSegment(bookID)
-	dotPrefix := safeID + "."
-	legacyPrefix := safeID + "-v"
-	entries, err := os.ReadDir(c.dir)
+	root, err := c.openRoot(false)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var firstErr error
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, dotPrefix) && !strings.HasPrefix(name, legacyPrefix) {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(c.dir, name)); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	defer root.Close()
+	return walkCache(root, cacheBookID(bookID), func(dir *os.Root, entry cachedFileEntry) error {
+		return dir.Remove(entry.name)
+	})
 }
 
 func (c *diskCache) scheduleEviction(writtenBytes int64) {
@@ -219,7 +272,7 @@ func (c *diskCache) scheduleEviction(writtenBytes int64) {
 		return
 	default:
 	}
-	c.writtenBytes += writtenBytes
+	c.writtenBytes += min(writtenBytes, math.MaxInt64-c.writtenBytes)
 	if c.evictRunning ||
 		(c.writtenBytes <= c.maxBytes-c.scannedBytes && time.Since(c.scannedAt) < cacheRescanInterval) {
 		c.evictMu.Unlock()
@@ -256,38 +309,94 @@ func (c *diskCache) scheduleEviction(writtenBytes int64) {
 }
 
 type cachedFileEntry struct {
-	path    string
-	size    int64
-	modTime time.Time
+	key  string
+	name string
+	info os.FileInfo
+}
+
+func walkCache(root *os.Root, onlyBook string, visit func(*os.Root, cachedFileEntry) error) error {
+	books, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, book := range books {
+		if !book.IsDir() {
+			continue
+		}
+		key := book.Name()
+		match := cacheKeyPattern.FindStringSubmatch(key)
+		if match == nil {
+			match = legacyCacheKey.FindStringSubmatch(key)
+		}
+		if match == nil || (onlyBook != "" && match[1] != onlyBook) {
+			continue
+		}
+		err := visitBookCache(root, key, visit)
+		if err == nil && onlyBook != "" {
+			_ = root.Remove(key)
+		}
+		if err != nil && !os.IsNotExist(err) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func visitBookCache(root *os.Root, key string, visit func(*os.Root, cachedFileEntry) error) error {
+	dir, err := openCacheDir(root, key)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	files, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, file := range files {
+		name := file.Name()
+		temp := cacheTempPattern.MatchString(name)
+		if !temp && !cacheFilePattern.MatchString(name) {
+			continue
+		}
+		info, err := dir.Lstat(name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if temp {
+			if now.Sub(info.ModTime()) > staleTempFileAge {
+				_ = dir.Remove(name)
+			}
+			continue
+		}
+		if err := visit(dir, cachedFileEntry{key, name, info}); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *diskCache) evictOnce() int64 {
 	if !c.enabled() || c.maxBytes <= 0 {
 		return 0
 	}
+	root, err := c.openRoot(false)
+	if err != nil {
+		return 0
+	}
+	defer root.Close()
 	var files []cachedFileEntry
 	var totalBytes int64
-	now := time.Now()
-	_ = filepath.WalkDir(c.dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		if strings.HasPrefix(d.Name(), ".tmp-") {
-			if now.Sub(info.ModTime()) > staleTempFileAge {
-				_ = os.Remove(path)
-			}
-			return nil
-		}
-		files = append(files, cachedFileEntry{
-			path:    path,
-			size:    info.Size(),
-			modTime: info.ModTime(),
-		})
-		totalBytes += info.Size()
+	_ = walkCache(root, "", func(_ *os.Root, entry cachedFileEntry) error {
+		files = append(files, entry)
+		totalBytes += min(entry.info.Size(), math.MaxInt64-totalBytes)
 		return nil
 	})
 
@@ -296,21 +405,35 @@ func (c *diskCache) evictOnce() int64 {
 	}
 
 	// Evict oldest files down to 85% of maxBytes to avoid thrashing on every write.
-	targetBytes := (c.maxBytes * 85) / 100
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].modTime.Before(files[j].modTime)
+	targetBytes := c.maxBytes/100*85 + c.maxBytes%100*85/100
+	sort.Slice(files, func(left, right int) bool {
+		return files[left].info.ModTime().Before(files[right].info.ModTime())
 	})
-	for _, f := range files {
+	for _, entry := range files {
 		if totalBytes <= targetBytes {
 			break
 		}
-		if err := os.Remove(f.path); err == nil {
-			totalBytes -= f.size
-			dir := filepath.Dir(f.path)
-			if dir != c.dir {
-				_ = os.Remove(dir) // Only removes if empty.
-			}
+		if entry.evict(root) {
+			totalBytes -= entry.info.Size()
 		}
 	}
 	return totalBytes
+}
+
+func (entry cachedFileEntry) evict(root *os.Root) bool {
+	dir, err := openCacheDir(root, entry.key)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	current, err := dir.Lstat(entry.name)
+	if err != nil || !os.SameFile(entry.info, current) ||
+		!current.ModTime().Equal(entry.info.ModTime()) || current.Size() != entry.info.Size() {
+		return false
+	}
+	if err := dir.Remove(entry.name); err != nil {
+		return os.IsNotExist(err)
+	}
+	_ = root.Remove(entry.key)
+	return true
 }

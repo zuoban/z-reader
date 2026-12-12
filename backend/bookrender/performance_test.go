@@ -321,7 +321,9 @@ func BenchmarkReaderWarmSections(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	manifest := BookManifest{Mode: ModeReflow, Sections: make([]ManifestSection, sectionCount)}
+	manifest := BookManifest{
+		BookID: book.ID, Format: book.Format, Mode: ModeReflow, Sections: make([]ManifestSection, sectionCount),
+	}
 	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
 		b.Fatal(err)
 	}
@@ -334,7 +336,9 @@ func BenchmarkReaderWarmSections(b *testing.B) {
 	for index := range section.Blocks {
 		section.Blocks[index] = PlainBlock{Index: index, Text: text}
 	}
+	section.Section.BlockCount = len(section.Blocks)
 	for index := range sectionCount {
+		section.Section.Index = index
 		if err := engine.cache.WriteJSON(cacheKey, fmt.Sprintf("sec-%d.json", index), &section); err != nil {
 			b.Fatal(err)
 		}
@@ -375,7 +379,9 @@ func BenchmarkReaderWarmPDFSearch(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	manifest := BookManifest{Mode: ModePaged, Sections: make([]ManifestSection, pageCount)}
+	manifest := BookManifest{
+		BookID: book.ID, Format: book.Format, Mode: ModePaged, Sections: make([]ManifestSection, pageCount),
+	}
 	if err := engine.cache.WriteJSON(cacheKey, "manifest.json", &manifest); err != nil {
 		b.Fatal(err)
 	}

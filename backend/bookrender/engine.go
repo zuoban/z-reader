@@ -70,14 +70,8 @@ func (e *Engine) cacheKeyForBook(book *models.Book, file *os.File) (string, os.F
 	return bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime()), info, nil
 }
 
-func versionTagForBook(book *models.Book, cacheKey string) string {
-	if len(book.ContentHash) >= 12 {
-		return book.ContentHash[:12]
-	}
-	if len(cacheKey) > 16 {
-		return cacheKey[len(cacheKey)-16:]
-	}
-	return cacheKey
+func cacheVersionTag(cacheKey string) string {
+	return cacheKey[strings.LastIndexByte(cacheKey, '.')+1:]
 }
 
 func resourceETagForTag(versionTag, relPath string) string {
@@ -96,18 +90,16 @@ func pdfTextETagForTag(versionTag string, pageIndex int) string {
 // ComputeEntityETags helpers let HTTP handlers short-circuit conditional 304 responses
 // before decompressing archives or invoking PDFium WASM.
 func ResourceETag(book *models.Book, info os.FileInfo, relPath string) string {
-	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
-	return resourceETagForTag(versionTagForBook(book, cacheKey), relPath)
+	return resourceETagForTag(BookVersionTag(book.ContentHash, info.Size(), info.ModTime()), relPath)
 }
 
 func PDFImageETag(book *models.Book, info os.FileInfo, pageIndex, requestedWidth int) string {
-	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
-	return pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, quantizePDFWidth(requestedWidth))
+	tag := BookVersionTag(book.ContentHash, info.Size(), info.ModTime())
+	return pdfImageETagForTag(tag, pageIndex, quantizePDFWidth(requestedWidth))
 }
 
 func PDFTextETag(book *models.Book, info os.FileInfo, pageIndex int) string {
-	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
-	return pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
+	return pdfTextETagForTag(BookVersionTag(book.ContentHash, info.Size(), info.ModTime()), pageIndex)
 }
 
 func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, error) {
@@ -115,22 +107,26 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 	if err != nil {
 		return nil, err
 	}
-	var cached BookManifest
-	if e.cache.ReadJSON(cacheKey, "manifest.json", &cached) && len(cached.Sections) > 0 {
-		cached.BookID = book.ID
-		cached.ContentHash = book.ContentHash
-		return &cached, nil
+	format := strings.ToLower(strings.TrimSpace(book.Format))
+	readManifest := func() *BookManifest {
+		var cached BookManifest
+		if !e.cache.readJSON(cacheKey, "manifest.json", &cached, true, func() bool {
+			return cached.BookID == book.ID && cached.ContentHash == book.ContentHash &&
+				cached.Format == format && len(cached.Sections) > 0
+		}) {
+			return nil
+		}
+		return &cached
+	}
+	if cached := readManifest(); cached != nil {
+		return cached, nil
 	}
 
 	return e.manifestSF.Do(cacheKey, func() (*BookManifest, error) {
-		var rechecked BookManifest
-		if e.cache.ReadJSON(cacheKey, "manifest.json", &rechecked) && len(rechecked.Sections) > 0 {
-			rechecked.BookID = book.ID
-			rechecked.ContentHash = book.ContentHash
-			return &rechecked, nil
+		if cached := readManifest(); cached != nil {
+			return cached, nil
 		}
 
-		format := strings.ToLower(strings.TrimSpace(book.Format))
 		var manifest *BookManifest
 		switch format {
 		case "epub":
@@ -174,12 +170,18 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 	cacheFile := fmt.Sprintf("sec-%d.json", sectionIndex)
 	readSection := func() *RenderedSection {
 		var cached struct {
-			Section *RenderedSection `json:"section"`
+			Section RenderedSection `json:"section"`
 		}
-		if !e.cache.ReadJSON(cacheKey, cacheFile, &cached) {
+		cached.Section.Index = -1
+		cached.Section.BlockCount = -1
+		if !e.cache.readJSON(cacheKey, cacheFile, &cached, true, func() bool {
+			section := &cached.Section
+			return section.Index == sectionIndex && section.BlockCount >= 0 &&
+				(section.HTML != "" || section.BlockCount == 0 && section.CharCount == 0)
+		}) {
 			return nil
 		}
-		return cached.Section
+		return &cached.Section
 	}
 	if section := readSection(); section != nil {
 		return section, nil
@@ -192,7 +194,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 		}
 
 		format := strings.ToLower(strings.TrimSpace(book.Format))
-		versionTag := versionTagForBook(book, cacheKey)
+		versionTag := cacheVersionTag(cacheKey)
 		var payload *SectionCachePayload
 		switch format {
 		case "epub":
@@ -255,7 +257,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	default:
 		return nil, ErrResourceNotFound
 	}
-	res.ETag = resourceETagForTag(versionTagForBook(book, cacheKey), relPath)
+	res.ETag = resourceETagForTag(cacheVersionTag(cacheKey), relPath)
 	return res, nil
 }
 
@@ -316,9 +318,12 @@ func (e *Engine) GetPDFPageImage(
 	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	w := quantizePDFWidth(requestedWidth)
 	cacheFile := fmt.Sprintf("pdf-p%d-w%d.png", pageIndex, w)
-	etag := pdfImageETagForTag(versionTagForBook(book, cacheKey), pageIndex, w)
+	etag := pdfImageETagForTag(cacheVersionTag(cacheKey), pageIndex, w)
 
-	cached, ok := e.cache.ReadBytes(cacheKey, cacheFile)
+	readImage := func() ([]byte, bool) {
+		return e.cache.readEntry(cacheKey, cacheFile, true, validCachedPageImage)
+	}
+	cached, ok := readImage()
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -331,7 +336,7 @@ func (e *Engine) GetPDFPageImage(
 		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
-		if data, ok := e.cache.ReadBytes(cacheKey, cacheFile); ok {
+		if data, ok := readImage(); ok {
 			return data, nil
 		}
 		file, err := source.openVerified(workCtx)
@@ -372,15 +377,24 @@ func (e *Engine) GetPDFPageText(
 	}
 	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
 	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
-	etag := pdfTextETagForTag(versionTagForBook(book, cacheKey), pageIndex)
+	etag := pdfTextETagForTag(cacheVersionTag(cacheKey), pageIndex)
 
-	var cached RenderedPDFPageText
-	ok := e.cache.ReadJSON(cacheKey, cacheFile, &cached)
+	readText := func() *RenderedPDFPageText {
+		cached := RenderedPDFPageText{Page: -1}
+		if !e.cache.readJSON(cacheKey, cacheFile, &cached, true, func() bool {
+			return cached.Page == pageIndex && cached.Spans != nil &&
+				isValidPDFDim(cached.Width) && isValidPDFDim(cached.Height)
+		}) {
+			return nil
+		}
+		return &cached
+	}
+	cached := readText()
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	if ok {
-		return &cached, etag, nil
+	if cached != nil {
+		return cached, etag, nil
 	}
 
 	sfKey := fmt.Sprintf("%s:text:%d", cacheKey, pageIndex)
@@ -388,9 +402,8 @@ func (e *Engine) GetPDFPageText(
 		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
-		var rechecked RenderedPDFPageText
-		if e.cache.ReadJSON(cacheKey, cacheFile, &rechecked) {
-			return &rechecked, nil
+		if rechecked := readText(); rechecked != nil {
+			return rechecked, nil
 		}
 		file, err := source.openVerified(workCtx)
 		if err != nil {
@@ -453,9 +466,13 @@ func (e *Engine) loadPDFSearchBatch(
 			return err
 		}
 		var cached struct {
+			Page  int          `json:"page"`
 			Spans []PlainBlock `json:"spans"`
 		}
-		if e.cache.ReadSearchJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", start+offset), &cached) {
+		cached.Page = -1
+		pageIndex := start + offset
+		if e.cache.ReadSearchJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", pageIndex), &cached) &&
+			cached.Page == pageIndex && cached.Spans != nil {
 			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
 		} else {
 			pages[offset] = pdfSearchPage{cacheMiss: true}
@@ -521,7 +538,7 @@ func (e *Engine) SearchContent(
 	if err != nil {
 		return err
 	}
-	versionTag := versionTagForBook(book, cacheKey)
+	versionTag := cacheVersionTag(cacheKey)
 	format := strings.ToLower(strings.TrimSpace(book.Format))
 
 	totalMatches := 0
@@ -619,10 +636,17 @@ func (e *Engine) SearchContent(
 
 		cacheFile := fmt.Sprintf("sec-%d.json", i)
 		var cached struct {
+			Section struct {
+				Index      int `json:"index"`
+				BlockCount int `json:"block_count"`
+			} `json:"section"`
 			Blocks []PlainBlock `json:"blocks"`
 		}
+		cached.Section.Index = -1
+		cached.Section.BlockCount = -1
 		var blocks []PlainBlock
-		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) {
+		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) &&
+			cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
 			blocks = cached.Blocks
 		} else {
 			var secErr error

@@ -2,16 +2,33 @@ package bookrender
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
+func (c *diskCache) entryPath(bookKey, filename string) string {
+	return filepath.Join(c.dir, bookKey, filename)
+}
+
+func (c *diskCache) ReadBytes(key, name string) ([]byte, bool) {
+	return c.readEntry(key, name, true, nil)
+}
+
+func (c *diskCache) ReadJSON(key, name string, dst any) bool {
+	return c.readJSON(key, name, dst, true, nil)
+}
+
 func TestDiskCacheSearchReadKeepsEvictionOrder(t *testing.T) {
 	cache := newDiskCache(t.TempDir(), 1024*1024)
 	defer cache.Close()
-	const bookKey, filename, content = "book", "text.json", "cached text"
+	bookKey := bookCacheKey("book", "", 0, time.Time{})
+	const filename, content = "sec-0-search.json", "cached text"
 	if err := cache.WriteJSON(bookKey, filename, content); err != nil {
 		t.Fatal(err)
 	}
@@ -45,31 +62,31 @@ func TestDiskCacheReadWritePurgeAndEviction(t *testing.T) {
 	keyA := bookCacheKey("book-a", "hash-aaaaaaaaaaaa1111", 100, time.Now())
 	keyB := bookCacheKey("book-b", "", 200, time.Now())
 
-	if err := cache.WriteBytes(keyA, "item1.bin", bytes.Repeat([]byte("a"), 150)); err != nil {
+	if err := cache.WriteBytes(keyA, "sec-1.json", bytes.Repeat([]byte("a"), 150)); err != nil {
 		t.Fatalf("WriteBytes item1: %v", err)
 	}
 	oldTime := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(filepath.Join(dir, keyA, "item1.bin"), oldTime, oldTime); err != nil {
+	if err := os.Chtimes(filepath.Join(dir, keyA, "sec-1.json"), oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := cache.WriteBytes(keyB, "item2.bin", bytes.Repeat([]byte("b"), 200)); err != nil {
+	if err := cache.WriteBytes(keyB, "sec-2.json", bytes.Repeat([]byte("b"), 200)); err != nil {
 		t.Fatalf("WriteBytes item2: %v", err)
 	}
 
 	cache.evictOnce()
 
-	if _, ok := cache.ReadBytes(keyA, "item1.bin"); ok {
-		t.Fatalf("expected oldest item1.bin to be evicted")
+	if _, ok := cache.ReadBytes(keyA, "sec-1.json"); ok {
+		t.Fatal("expected oldest section to be evicted")
 	}
-	if got, ok := cache.ReadBytes(keyB, "item2.bin"); !ok || len(got) != 200 {
-		t.Fatalf("expected newer item2.bin to remain cached, ok=%v len=%d", ok, len(got))
+	if got, ok := cache.ReadBytes(keyB, "sec-2.json"); !ok || len(got) != 200 {
+		t.Fatalf("expected newer section to remain cached, ok=%v len=%d", ok, len(got))
 	}
 
 	if err := cache.PurgeBook("book-b"); err != nil {
 		t.Fatalf("PurgeBook: %v", err)
 	}
-	if _, ok := cache.ReadBytes(keyB, "item2.bin"); ok {
+	if _, ok := cache.ReadBytes(keyB, "sec-2.json"); ok {
 		t.Fatalf("expected purged book-b entry to be removed")
 	}
 }
@@ -79,22 +96,22 @@ func TestDiskCacheWriteSchedulesEviction(t *testing.T) {
 	defer cache.Close()
 
 	key := bookCacheKey("book", "", 100, time.Now())
-	if err := cache.WriteBytes(key, "old.bin", make([]byte, 150)); err != nil {
+	if err := cache.WriteBytes(key, "sec-1.json", make([]byte, 150)); err != nil {
 		t.Fatal(err)
 	}
 	oldTime := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(cache.entryPath(key, "old.bin"), oldTime, oldTime); err != nil {
+	if err := os.Chtimes(cache.entryPath(key, "sec-1.json"), oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := cache.WriteBytes(key, "new.bin", make([]byte, 200)); err != nil {
+	if err := cache.WriteBytes(key, "sec-2.json", make([]byte, 200)); err != nil {
 		t.Fatal(err)
 	}
 	cache.wg.Wait()
 
-	if _, ok := cache.ReadBytes(key, "old.bin"); ok {
+	if _, ok := cache.ReadBytes(key, "sec-1.json"); ok {
 		t.Fatal("expected old entry to be evicted by the background worker")
 	}
-	if _, ok := cache.ReadBytes(key, "new.bin"); !ok {
+	if _, ok := cache.ReadBytes(key, "sec-2.json"); !ok {
 		t.Fatal("expected new entry to remain cached")
 	}
 }
@@ -102,37 +119,238 @@ func TestDiskCacheWriteSchedulesEviction(t *testing.T) {
 func TestDiskCacheScansAgainWhenWritesUseRemainingBudget(t *testing.T) {
 	cache := newDiskCache(t.TempDir(), 300)
 	defer cache.Close()
+	key := bookCacheKey("book", "", 0, time.Time{})
 
 	write := func(name string, size int) {
 		t.Helper()
-		if err := cache.WriteBytes("book", name, make([]byte, size)); err != nil {
+		if err := cache.WriteBytes(key, name, make([]byte, size)); err != nil {
 			t.Fatal(err)
 		}
 		cache.wg.Wait()
 	}
 
-	write("old.bin", 100)
+	write("sec-1.json", 100)
 	oldTime := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(cache.entryPath("book", "old.bin"), oldTime, oldTime); err != nil {
+	if err := os.Chtimes(cache.entryPath(key, "sec-1.json"), oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
 	firstScan := cache.scannedAt
 
-	write("middle.bin", 100)
+	write("sec-2.json", 100)
 	if !cache.scannedAt.Equal(firstScan) {
 		t.Fatal("write inside the remaining budget triggered a scan")
 	}
 
-	write("recent.bin", 125)
+	write("sec-3.json", 125)
 	if !cache.scannedAt.After(firstScan) {
 		t.Fatal("writes exceeded the remaining budget without triggering a scan")
 	}
-	if _, ok := cache.ReadBytes("book", "old.bin"); ok {
+	if _, ok := cache.ReadBytes(key, "sec-1.json"); ok {
 		t.Fatal("expected the oldest entry to be evicted")
 	}
-	for _, file := range []string{"middle.bin", "recent.bin"} {
-		if _, ok := cache.ReadBytes("book", file); !ok {
+	for _, file := range []string{"sec-2.json", "sec-3.json"} {
+		if _, ok := cache.ReadBytes(key, file); !ok {
 			t.Fatalf("expected %s to remain cached", file)
 		}
+	}
+}
+
+func TestCacheKeySeparatesEditionsAndUnsafeIDs(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, id := range []string{"", "book", "a.b", "a/b", "a_b", "A_B", strings.Repeat("长", 500)} {
+		for _, hash := range []string{"0123456789abcdef-first", "0123456789abcdef-next", ""} {
+			key := bookCacheKey(id, hash, 42, time.Unix(1, 0))
+			if seen[strings.ToLower(key)] || !cacheKeyPattern.MatchString(key) || len(key) > 255 {
+				t.Fatalf("ambiguous or invalid cache key %q", key)
+			}
+			seen[strings.ToLower(key)] = true
+		}
+	}
+	if BookVersionTag("", 42, time.Unix(1, 0)) == BookVersionTag("", 42, time.Unix(1, 1)) {
+		t.Fatal("fallback ignored the file modification time")
+	}
+}
+
+func TestCacheCleanupOnlyOwnsKnownFiles(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), 20)
+	cache.Close()
+	key := bookCacheKey("book", "", 0, time.Time{})
+	other := bookCacheKey("book-v2-other", "", 0, time.Time{})
+	keep := []string{
+		"database", ".tmp-123", "book.notes", "book.v5.backup/manifest.json", "book-vault/manifest.json",
+		key + "/private", key + "/.tmp-notes", key + "/sub/manifest.json",
+	}
+	write := func(path string) {
+		t.Helper()
+		full := filepath.Join(cache.dir, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(full, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := []string{
+		key + "/manifest.json", "book-v2-1234567890abcdef/sec-2.json",
+		"book.v5.0123456789abcdef/pdf-p1-w1200.png", key + "/.tmp-987",
+	}
+	for _, paths := range [][]string{keep, remove, {other + "/manifest.json"}} {
+		for _, path := range paths {
+			write(path)
+		}
+	}
+	if err := os.WriteFile(cache.entryPath(key, ".tmp-42"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if remaining := cache.evictOnce(); remaining != 16 {
+		t.Fatalf("eviction accounted for unrelated data, remaining=%d", remaining)
+	}
+	if err := cache.PurgeBook("book"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range append(keep, other+"/manifest.json", key+"/.tmp-42") {
+		if data, err := os.ReadFile(filepath.Join(cache.dir, path)); err != nil || string(data) != "data" {
+			t.Fatalf("unrelated file %s was changed: %v", path, err)
+		}
+	}
+	for _, path := range remove {
+		if _, err := os.Stat(filepath.Join(cache.dir, path)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected remaining cache entry %s: %v", path, err)
+		}
+	}
+}
+
+func TestCacheEntryBoundaries(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), 10)
+	cache.Close()
+	key := bookCacheKey("book", "", 0, time.Time{})
+	const name = "manifest.json"
+	for _, path := range [][2]string{{"../book", name}, {key, "../manifest.json"}, {key, "other"}} {
+		if err := cache.WriteBytes(path[0], path[1], []byte("x")); !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("invalid path accepted: %v, %v", path, err)
+		}
+		if _, ok := cache.ReadBytes(path[0], path[1]); ok {
+			t.Fatalf("read invalid path: %v", path)
+		}
+	}
+	for _, size := range []int{10, 11, 0} {
+		if err := cache.WriteBytes(key, name, make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, ok := cache.ReadBytes(key, name); !ok || len(data) != 10 {
+		t.Fatal("uncacheable entry displaced the previous value")
+	}
+	path := cache.entryPath(key, name)
+	if err := os.Truncate(path, 11); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.ReadBytes(key, name); ok {
+		t.Fatal("read oversized cache file")
+	}
+	for _, invalid := range []string{" null\n", "{", ""} {
+		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Unix(100, 0)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		var manifest BookManifest
+		if cache.ReadJSON(key, name, &manifest) {
+			t.Fatalf("accepted invalid JSON %q", invalid)
+		}
+		if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) {
+			t.Fatalf("refreshed broken entry: %v, %v", info, err)
+		}
+	}
+}
+
+func TestCacheIgnoresSymlinks(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), 8)
+	cache.Close()
+	outside := t.TempDir()
+	const name = "manifest.json"
+	path := filepath.Join(outside, name)
+	if err := os.WriteFile(path, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := bookCacheKey("book", "", 0, time.Time{})
+	if err := os.Symlink(outside, filepath.Join(cache.dir, key)); err != nil {
+		t.Fatal(err)
+	}
+	linked := newDiskCache(filepath.Join(cache.dir, key)+string(os.PathSeparator), 8)
+	defer linked.Close()
+	if err := linked.WriteBytes(key, name, []byte("x")); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("allowed a symlink as the configured cache root: %v", err)
+	}
+	if err := cache.WriteBytes(key, name, []byte("x")); err == nil {
+		t.Fatal("wrote through a directory symlink")
+	}
+	if _, ok := cache.ReadBytes(key, name); ok {
+		t.Fatal("read through a directory symlink")
+	}
+	other := bookCacheKey("other", "", 0, time.Time{})
+	if err := os.Mkdir(filepath.Join(cache.dir, other), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, cache.entryPath(other, name)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.ReadBytes(other, name); ok || cache.evictOnce() != 0 {
+		t.Fatal("followed a file symlink")
+	}
+	if err := cache.PurgeBook("book"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "outside" {
+		t.Fatalf("external file changed: %q, %v", data, err)
+	}
+}
+
+func TestCacheEvictionSkipsChangedEntries(t *testing.T) {
+	cache := newDiskCache(t.TempDir(), math.MaxInt64)
+	cache.scannedAt = time.Now()
+	cache.writtenBytes = math.MaxInt64 - 1
+	cache.scheduleEviction(2)
+	cache.Close()
+	if cache.writtenBytes != math.MaxInt64 {
+		t.Fatal("cache byte counter wrapped")
+	}
+	key := bookCacheKey("book", "", 0, time.Time{})
+	const name = "manifest.json"
+	if err := cache.WriteBytes(key, name, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := cache.openRoot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	path := cache.entryPath(key, name)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cachedFileEntry{key, name, info}
+	now := info.ModTime().Add(time.Hour)
+	if err := os.Chtimes(path, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if entry.evict(root) {
+		t.Fatal("removed an entry accessed after the scan")
+	}
+	if err := cache.WriteBytes(key, name, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if entry.evict(root) {
+		t.Fatal("removed an entry replaced after the scan")
 	}
 }

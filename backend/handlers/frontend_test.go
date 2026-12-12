@@ -13,10 +13,14 @@ import (
 func TestFrontendRouting(t *testing.T) {
 	const shell = "<!doctype html><title>Z Reader</title>"
 	site, err := Frontend(fstest.MapFS{
-		"index.html":          {Data: []byte(shell)},
-		"assets/entry-v1.js":  {Data: []byte("export {};")},
-		"sw.js":               {Data: []byte("// service worker")},
-		".vite/manifest.json": {Data: []byte("{}")},
+		"index.html":                 {Data: []byte(shell)},
+		"assets/entry-v1.js":         {Data: []byte("export {};")},
+		"assets/app-aB_012-3.js":     {Data: []byte("versioned")},
+		"assets/sub/app-12345678.js": {Data: []byte("unmanaged")},
+		"read/book-1":                {Data: []byte("unrelated")},
+		"shelf":                      {Data: []byte("unrelated")},
+		"sw.js":                      {Data: []byte("// service worker")},
+		".vite/manifest.json":        {Data: []byte("{}")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +44,9 @@ func TestFrontendRouting(t *testing.T) {
 		{"GET", "/read/book/extra/", shell, "no-cache", 404},
 		{"GET", "/read%2Fbook", shell, "no-cache", 404},
 		{"GET", "/somewhere", shell, "no-cache", 404},
-		{"GET", "/assets/entry-v1.js", "export {};", "public, max-age=31536000, immutable", 200},
+		{"GET", "/assets/entry-v1.js", "export {};", "no-cache", 200},
+		{"GET", "/assets/app-aB_012-3.js", "versioned", "public, max-age=31536000, immutable", 200},
+		{"GET", "/assets/sub/app-12345678.js", "unmanaged", "no-cache", 200},
 		{"GET", "/sw.js", "// service worker", "no-cache", 200},
 		{"GET", "/healthz", "healthy", "", 200},
 		{"GET", "/api/unknown", "404 page not found", "", 404},
@@ -48,6 +54,9 @@ func TestFrontendRouting(t *testing.T) {
 		{"GET", "/metrics", "404 page not found", "", 404},
 		{"GET", "/debug/pprof/", "404 page not found", "", 404},
 		{"GET", "/.vite/manifest.json", "404 page not found", "", 404},
+		{"GET", "/read/book%5Cpart", "404 page not found", "", 404},
+		{"GET", "/read/book%00part", "404 page not found", "", 404},
+		{"GET", "/missing.js/", "404 page not found", "no-cache", 404},
 		{"GET", "/assets/missing.js", "404 page not found", "", 404},
 		{"GET", "/ASSETS/missing", "404 page not found", "", 404},
 		{"POST", "/shelf", "404 page not found", "", 404},
@@ -67,5 +76,45 @@ func TestFrontendRouting(t *testing.T) {
 				t.Error("API miss returned HTML")
 			}
 		})
+	}
+}
+
+func TestFrontendFallbackNegotiation(t *testing.T) {
+	site, err := Frontend(fstest.MapFS{"index.html": {Data: []byte("shell")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.NoRoute(site)
+	for _, test := range []struct {
+		accept string
+		html   bool
+	}{
+		{"TEXT/HTML; charset=utf-8", true},
+		{"text/plain, text/html;q=0.5", true},
+		{"text/html;q=0", false},
+		{"text/html;q=NaN", false},
+		{"text/html;q=2", false},
+		{"text/html;q=oops", false},
+		{"text/html-extra", false},
+		{"application/json; profile=\"text/html\"", false},
+		{"*/*", false},
+	} {
+		for _, method := range []string{"GET", "HEAD"} {
+			request := httptest.NewRequest(method, "/unknown/", nil)
+			request.Header.Add("Accept", "application/json")
+			request.Header.Add("Accept", test.accept)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			headers := response.Header()
+			if response.Code != 404 || headers.Get("Vary") != "Accept" ||
+				strings.HasPrefix(headers.Get("Content-Type"), "text/html") != test.html {
+				t.Fatalf("%s %q: status %d, headers %v", method, test.accept, response.Code, headers)
+			}
+			if test.html && (headers.Get("Content-Length") != "5" ||
+				(method == "HEAD" && response.Body.Len() != 0)) {
+				t.Fatalf("unexpected %s response: %v %q", method, headers, response.Body)
+			}
+		}
 	}
 }

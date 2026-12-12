@@ -390,6 +390,7 @@ export function useShelfData(
 
     let added = 0;
     let duplicates = 0;
+    let unconfirmed = false;
     const failures: UploadFailure[] = [];
     let completed = 0;
     let nextIndex = 0;
@@ -407,8 +408,9 @@ export function useShelfData(
           }
         } catch (error) {
           if (batch.signal.aborted) return;
-          const canRetry = !(error instanceof ApiError) || error.status >= 500 ||
-            error.status === 408 || error.status === 429;
+          const interrupted = !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
+          const canRetry = interrupted || error.status === 429;
+          if (interrupted || error.status < 300) unconfirmed = true;
           failures[index] = {
             name: file.name,
             reason: error instanceof Error && error.message.trim() ? error.message.trim() : '上传失败',
@@ -430,7 +432,7 @@ export function useShelfData(
         failures: (prior?.failures.filter((item) => !item.retryFile) ?? []).concat(failures.filter(Boolean)),
       });
       // An interrupted response may belong to a file already committed by the server.
-      if (added > 0 || duplicates > 0 || batch.signal.aborted) refreshBooks();
+      if (added > 0 || duplicates > 0 || batch.signal.aborted || unconfirmed) refreshBooks();
     } finally {
       if (activeUpload.current === batch) {
         activeUpload.current = null;
@@ -449,9 +451,10 @@ export function useShelfData(
     void runUpload(files, uploadResult);
   }
 
-  const handleUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await uploadFiles(e.target.files);
-    e.target.value = '';
+  const handleUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const pending = uploadFiles(event.target.files);
+    event.target.value = '';
+    return pending;
   }, [uploadFiles]);
 
   const handleDelete = useCallback(async (id: string) => {

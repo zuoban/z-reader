@@ -17,6 +17,7 @@ export { PERSONAL_LIBRARY } from '@/lib/library-access';
 
 // Keep encoded UUID status paths below 4 KiB, leaving room for HTTP headers.
 const BOOK_STATUS_BATCH_SIZE = 100;
+const MAX_SEARCH_EVENT_CHARS = 4 * 1024 * 1024;
 const MANIFEST_PREFETCH_TTL_MS = 30_000;
 const MAX_MANIFEST_PREFETCH_CACHE = 24;
 
@@ -546,51 +547,62 @@ export const api = {
     }
 
     const emitLine = (line: string) => {
+      if (line.length > MAX_SEARCH_EVENT_CHARS) throw new Error('书内搜索响应过大');
       const trimmed = line.trim();
-      if (!trimmed) return;
+      if (!trimmed) return false;
+      let event: ContentSearchStreamEvent;
       try {
-        callbacks.onEvent(JSON.parse(trimmed) as ContentSearchStreamEvent);
+        event = JSON.parse(trimmed);
       } catch {
-        // Ignore malformed partial line.
+        return false;
       }
+      if (!event || !['progress', 'results', 'done'].includes(event.type)) return false;
+      assertCurrentAccess(generation);
+      callbacks.onEvent(event);
+      return event.type === 'done' || signal?.aborted;
+    };
+
+    let buffer = '';
+    const consume = (chunk: string, final = false) => {
+      if (signal?.aborted) return true;
+      assertCurrentAccess(generation);
+      let start = 0;
+      let newline = chunk.indexOf('\n');
+      while (newline >= 0) {
+        if (emitLine(buffer + chunk.slice(start, newline))) return true;
+        buffer = '';
+        start = newline + 1;
+        newline = chunk.indexOf('\n', start);
+      }
+      buffer += chunk.slice(start);
+      if (buffer.length > MAX_SEARCH_EVENT_CHARS) throw new Error('书内搜索响应过大');
+      if (final) emitLine(buffer);
+      return final;
     };
 
     if (!res.body) {
-      const fullText = await res.text();
-      assertCurrentAccess(generation);
-      for (const line of fullText.split('\n')) {
-        if (signal?.aborted) break;
-        emitLine(line);
-      }
+      consume(await res.text(), true);
       return;
     }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
+    let ended = false;
+    const cancel = () => {
+      if (ended) return;
+      ended = true;
+      void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
-      while (true) {
-        if (signal?.aborted) {
-          void reader.cancel().catch(() => {});
-          break;
-        }
+      while (!signal?.aborted) {
         const { done, value } = await reader.read();
-        if (done) break;
-        assertCurrentAccess(generation);
-        buffer += decoder.decode(value, { stream: true });
-        let newlineIdx = buffer.indexOf('\n');
-        while (newlineIdx >= 0) {
-          const line = buffer.slice(0, newlineIdx);
-          buffer = buffer.slice(newlineIdx + 1);
-          emitLine(line);
-          newlineIdx = buffer.indexOf('\n');
-        }
-      }
-      buffer += decoder.decode();
-      if (!signal?.aborted && buffer.trim()) {
-        emitLine(buffer);
+        if (done) ended = true;
+        if (consume(decoder.decode(value, { stream: !done }), done)) return;
       }
     } finally {
+      signal?.removeEventListener('abort', cancel);
+      cancel();
       reader.releaseLock();
     }
   },

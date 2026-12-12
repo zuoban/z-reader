@@ -11,6 +11,34 @@ import {
 import type { TTSSentence } from '../types';
 
 describe('reader-locator', () => {
+  it('only emits readable indices and encodes malformed anchor text safely', () => {
+    expect(formatReflowRange(NaN, Infinity, 2 ** 53, -1, 3.5, true))
+      .toBe('zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=3');
+    expect(formatPagedLocator(-Infinity, NaN, 1, Infinity))
+      .toBe('zr:v1:page=0&blk=0&off=1&eoff=0');
+    expect(parseReaderLocator(formatReflowSection(2, '📕\ud800'))).toEqual({
+      kind: 'reflow', section: 2, anchor: '📕�',
+    });
+    expect(parseReaderLocator({})).toBeNull();
+    expect(parseReaderLocator('epubcfi(/6/9007199254740992!/4/2)')).toBeNull();
+  });
+
+  it('falls back for invalid boundaries and incompatible text range endpoints', () => {
+    const first = { start: 0, end: 4, cfi: formatReflowPoint(1, 2, 10) };
+    const last = { start: 6, end: 11, cfi: formatReflowPoint(1, 3, 0) };
+    const sentence = { cfi: 'original', textRanges: [first, last] };
+    for (const [start, end] of [[-1, 1], [1, 1], [2, 1], [NaN, 2], [4, 9], [0, 5], [2, 3.5]]) {
+      expect(sliceReaderLocator(sentence, start, end)).toBe(sentence.cfi);
+    }
+    for (const cfi of [
+      formatReflowPoint(2, 3), formatReflowPoint(1, 1), formatReflowPoint(1, 2),
+      formatReflowRange(1, 3, 0, 3, 5, true), formatReflowPoint(1, 3, Number.MAX_SAFE_INTEGER),
+    ]) {
+      const textRanges = [first, { ...last, cfi }];
+      expect(sliceReaderLocator({ ...sentence, textRanges }, 1, 9)).toBe(sentence.cfi);
+    }
+  });
+
   it('formats reflow section, point, range, and paged locators deterministically', () => {
     expect(formatReflowSection(2)).toBe('zr:v1:sec=2');
     expect(formatReflowSection(-3.9, 'ch 1#top')).toBe('zr:v1:sec=0#ch%201%23top');

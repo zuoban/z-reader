@@ -396,6 +396,37 @@ describe('useProgress', () => {
     expect(api.saveProgress).toHaveBeenCalled();
   });
 
+  it('replays the latest edit on the original version after an autosave fails', async () => {
+    const version = '2026-05-01T00:00:00Z';
+    const request = deferredProgress();
+    vi.mocked(api.getProgress).mockResolvedValue(
+      MOCK_PROGRESS({ cfi: 'start', updated_at: version }),
+    );
+    vi.mocked(api.saveProgress)
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValueOnce(MOCK_PROGRESS({ cfi: 'latest', percentage: 40 }));
+    const { result } = renderHook(() => useProgress({
+      bookId: 'book-1', autoSaveInterval: 200, debounceDelay: 100,
+    }));
+    await act(async () => {});
+    act(() => result.current.updateProgress('first', 30));
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    const options = { expectedUpdatedAt: version, deviceId: expect.any(String) };
+    expect(api.saveProgress).toHaveBeenCalledWith('book-1', 'first', 30, options);
+
+    act(() => result.current.updateProgress('latest', 40));
+    await act(async () => request.reject(new TypeError('Network down')));
+    const key = 'z-reader-offline-progress:book-1';
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      cfi: 'latest', percentage: 40, expected_updated_at: version,
+    });
+
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(api.saveProgress).toHaveBeenCalledTimes(2);
+    expect(api.saveProgress).toHaveBeenLastCalledWith('book-1', 'latest', 40, options);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
   it('queues offline backup on network save error and syncs when back online', async () => {
     vi.mocked(api.getProgress).mockResolvedValue(MOCK_PROGRESS({ cfi: '', percentage: 0 }));
     vi.mocked(api.saveProgress)

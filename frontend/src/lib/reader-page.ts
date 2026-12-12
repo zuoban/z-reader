@@ -19,7 +19,7 @@ export function normalizeBookmarkExcerpt(text: string) {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return '';
   if (normalized.length <= BOOKMARK_EXCERPT_MAX_LENGTH) return normalized;
-  return `${normalized.slice(0, BOOKMARK_EXCERPT_MAX_LENGTH)}…`;
+  return `${normalized.slice(0, BOOKMARK_EXCERPT_MAX_LENGTH).replace(/\p{Cs}$/u, '')}…`;
 }
 
 function getElementFromRange(range: Range) {
@@ -31,11 +31,11 @@ function getElementFromRange(range: Range) {
 
 /** Best-effort excerpt for the current reading location. */
 export function getBookmarkExcerpt(view: ReaderViewHandle | null) {
-  const explicit = view?.getBookmarkExcerpt?.();
-  if (explicit) return normalizeBookmarkExcerpt(explicit);
+  const explicit = normalizeBookmarkExcerpt(view?.getBookmarkExcerpt?.() ?? '');
+  if (explicit) return explicit;
 
-  const locationExcerpt = view?.lastLocation?.excerpt;
-  if (locationExcerpt) return normalizeBookmarkExcerpt(locationExcerpt);
+  const locationExcerpt = normalizeBookmarkExcerpt(view?.lastLocation?.excerpt ?? '');
+  if (locationExcerpt) return locationExcerpt;
 
   const range = view?.lastLocation?.range;
   const rangeText = range ? normalizeBookmarkExcerpt(range.toString()) : '';
@@ -45,20 +45,12 @@ export function getBookmarkExcerpt(view: ReaderViewHandle | null) {
   const block = startElement?.closest(
     '[data-zr-block], p, li, blockquote, dd, dt, h1, h2, h3, h4, h5, h6'
   );
-  const blockText = block?.textContent
-    ? normalizeBookmarkExcerpt(block.textContent)
-    : '';
+  const blockText = normalizeBookmarkExcerpt(block?.textContent ?? '');
   if (blockText) return blockText;
 
-  const firstContent = view?.renderer?.getContents?.()[0];
-  if (firstContent?.root) {
-    const firstBlock = firstContent.root.querySelector('[data-zr-block]');
-    if (firstBlock?.textContent) {
-      return normalizeBookmarkExcerpt(firstBlock.textContent);
-    }
-  }
-  const doc = range?.startContainer.ownerDocument ?? firstContent?.doc;
-  return normalizeBookmarkExcerpt(doc?.body?.textContent ?? '');
+  const root = view?.renderer?.getContents?.()[0]?.root;
+  const firstBlock = root?.querySelector('[data-zr-block]');
+  return normalizeBookmarkExcerpt(firstBlock?.textContent ?? '');
 }
 
 export function getNextImageZoomScale(

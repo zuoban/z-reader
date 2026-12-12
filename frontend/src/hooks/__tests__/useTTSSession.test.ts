@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTTSSession } from '@/hooks/useTTSSession';
+import { ACCESS_GENERATION_KEY } from '@/lib/library-access';
 import { TTS_SESSION_TTL } from '@/lib/tts-helpers';
 import type { ReaderViewHandle } from '@/lib/types';
 import type { TTSMark } from '@/lib/tts';
@@ -16,6 +17,24 @@ describe('speech session persistence', () => {
       bookId: 'book', currentMarkRef, viewRef, getSettings,
     })) };
   }
+
+  it('blocks stale reads, pending writes and deletion after access changes', () => {
+    const { result, currentMarkRef } = setup();
+    const key = 'z-reader-tts-session:book';
+    act(() => result.current.saveTTSSession());
+    const original = localStorage.getItem(key);
+    expect(original).toContain('cfi-0');
+    currentMarkRef.current = { name: '1', text: 'two', cfi: 'cfi-1' };
+    act(() => result.current.saveTTSSession());
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'next');
+    expect(result.current.loadTTSSession()).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2000);
+      result.current.flushTTSSession();
+      result.current.clearTTSSession();
+    });
+    expect(localStorage.getItem(key)).toBe(original);
+  });
 
   it('coalesces frequent marks and eventually persists the latest spoken position', () => {
     const writes = vi.spyOn(localStorage, 'setItem');

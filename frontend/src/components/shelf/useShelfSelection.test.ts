@@ -119,6 +119,20 @@ describe('useShelfSelection', () => {
     expect(onDeleteMany).toHaveBeenCalledWith(ids.slice(1));
   });
 
+  it('reclaims hidden selections at the limit when a new result is selected', async () => {
+    const ids = Array.from({ length: 500 }, (_, index) => String(index));
+    const { result, rerender } = renderHook(
+      (filteredBookIds: string[]) => useShelfSelection({ ...defaultOptions, filteredBookIds }),
+      { initialProps: ids },
+    );
+    act(() => result.current.toggleVisibleSelection());
+    rerender(['0', 'new']);
+    act(() => result.current.toggleBookSelection('new'));
+    expect(result.current.selectedCount).toBe(2);
+    await act(async () => { await result.current.confirmBatchDelete(); });
+    expect(onDeleteMany).toHaveBeenCalledWith(['0', 'new']);
+  });
+
   it('clears selection when filtering only while selectionMode is active and non-empty', () => {
     const { result } = renderHook(() => useShelfSelection(defaultOptions));
 

@@ -1,6 +1,6 @@
 import { buildAzureSSML, isSkippableTTSText } from '@/lib/tts';
-import { estimateSpokenSeconds } from '@/lib/tts-text';
-import { sliceReaderLocator } from '@/lib/reader-locator';
+import { estimateSpokenSeconds, speechSpeed } from '@/lib/tts-text';
+import { firstEndingAfter, sliceReaderLocator } from '@/lib/reader-locator';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
 import type { TTSSentence, TTSSentenceIterator, TTSSentenceSource } from '@/lib/types';
 
@@ -24,25 +24,6 @@ export interface TTSAudioChunk {
 }
 
 export const estimateTTSDuration = estimateSpokenSeconds;
-
-/** Find an offset in sorted source runs without rescanning an entire long sentence per slice. */
-function firstEndingAfter<T extends { end: number }>(
-  entries: T[], offset: number, inclusive = false,
-): number {
-  let low = 0;
-  let high = entries.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (inclusive ? entries[middle].end >= offset : entries[middle].end > offset) high = middle;
-    else low = middle + 1;
-  }
-  return low;
-}
-
-/** Exact character offsets map directly to deterministic zr:v1 block/offset locators. */
-function rangeCFI(sentence: TTSSentence, start: number, end: number): string {
-  return sliceReaderLocator(sentence, start, end);
-}
 
 interface SpeechNode {
   node: Node;
@@ -98,11 +79,6 @@ function indexSSML(root: Element): SpeechTree {
       estimateTTSDuration(override), phonemeSeconds, spellingSeconds);
   }
   return { root: indexedRoot, text, atomics };
-}
-
-/** A partial pronunciation override has no valid partial ph/alias, so read that text normally. */
-function speechSpeed(rate: number): number {
-  return Math.max(0.25, 1 + (Number.isFinite(rate) ? rate : 0) / 100);
 }
 
 function slicedDuration(
@@ -162,7 +138,7 @@ function sliceSentence(
     const to = Math.min(end, wordEnd);
     if (wordStart < 0 || to <= from) continue;
     words.push({ text: source.text.slice(from, to),
-      cfi: from === wordStart && to === wordEnd ? word.cfi : rangeCFI(source, from, to),
+      cfi: from === wordStart && to === wordEnd ? word.cfi : sliceReaderLocator(source, from, to),
       start: from - start, end: to - start });
   }
   const textRanges = source.textRanges ? [] as NonNullable<TTSSentence['textRanges']> : undefined;
@@ -172,10 +148,12 @@ function sliceSentence(
       const range = source.textRanges[index];
       const from = Math.max(start, range.start);
       const to = Math.min(end, range.end);
-      textRanges.push({ start: from - start, end: to - start, cfi: rangeCFI(source, from, to) });
+      textRanges.push({
+        start: from - start, end: to - start, cfi: sliceReaderLocator(source, from, to),
+      });
     }
   }
-  return { ...source, text: source.text.slice(start, end), cfi: rangeCFI(source, start, end),
+  return { ...source, text: source.text.slice(start, end), cfi: sliceReaderLocator(source, start, end),
     ssml: new XMLSerializer().serializeToString(rawRoot), words, textRanges };
 }
 

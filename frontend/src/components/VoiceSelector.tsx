@@ -6,8 +6,6 @@ import '@mantine/core/styles/Combobox.layer.css';
 import { Check, ChevronDown, Loader2, RotateCw, Square, Volume2 } from 'lucide-react';
 import { buildAzureSSML } from '@/lib/tts';
 import { createAbortController } from '@/lib/config';
-import { handleAuthResponse } from '@/lib/api';
-import { getAccessGeneration } from '@/lib/library-access';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { requestTTSAudio } from '@/lib/tts-request';
 import { TTS_REQUEST_TIMEOUT_MS } from '@/lib/tts/types';
@@ -293,10 +291,6 @@ export function VoiceSelector({
     onUpdateSettings({ style: value === '__clear__' ? undefined : value });
   }, [onUpdateSettings]);
 
-  const buildSSML = useCallback((text: string): string => {
-    return buildAzureSSML(text, settings);
-  }, [settings]);
-
   const finishPreview = useCallback((session: PreviewSession) => {
     if (session.disposed) return;
     session.disposed = true;
@@ -366,18 +360,9 @@ export function VoiceSelector({
       }
       onPreviewStart?.();
       if (!isActive()) return;
-      const ssml = buildSSML('你好，这是一个语音试听示例。');
-      const generation = getAccessGeneration();
-      const response = await requestTTSAudio(ssml, controller.signal);
-
-      if (!isActive() || generation !== getAccessGeneration()) return;
-      handleAuthResponse(response, generation);
-      if (!response.ok) {
-        throw new Error(`语音试听失败，状态码：${response.status}`);
-      }
-
-      const blob = await response.blob();
-      if (!isActive() || generation !== getAccessGeneration()) return;
+      const ssml = buildAzureSSML('你好，这是一个语音试听示例。', settings);
+      const blob = await requestTTSAudio(ssml, controller.signal);
+      if (!isActive()) return;
       clearTimeout(timeoutId);
       session.url = URL.createObjectURL(blob);
       const audio = new Audio(session.url);
@@ -403,7 +388,7 @@ export function VoiceSelector({
         finishPreview(session);
       }
     }
-  }, [buildSSML, finishPreview, onPreviewStart, stopPreview]);
+  }, [settings, finishPreview, onPreviewStart, stopPreview]);
 
   const voiceOptions: ReaderSelectOption[] = zhVoices.map((voice) => {
     const genderLabel = GENDER_LABELS[voice.Gender];

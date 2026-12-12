@@ -15,39 +15,43 @@ function formatPercentage(value: number): string {
   return `${Math.max(0, Math.min(value, 100)).toFixed(1)}%`;
 }
 
-function normalizeSingleLine(value?: string | null): string {
-  if (!value) return "";
-  return value.replace(/\r\n?|\n/g, " ").replace(/\s+/g, " ").trim();
+function escapeMarkdown(value: string): string {
+  return value
+    .replace(/[\p{Bidi_Control}\p{Cc}]/gu, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\`*_[\]~|#]/g, "\\$&")
+    .replace(/^(\s*)([-+=])/, "$1\\$2")
+    .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2");
+}
+
+function singleLine(value?: string | null): string {
+  return escapeMarkdown((value ?? "").replace(/\s+/g, " ")).trim();
 }
 
 function formatBlockquote(text: string): string {
-  const normalized = text.replace(/\r\n?/g, "\n").trim();
+  const normalized = text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").trim();
   if (!normalized) return "";
   return normalized
     .split("\n")
     .map((line) => {
-      const trimmedEnd = line.trimEnd();
+      const trimmedEnd = escapeMarkdown(line).trimEnd();
       return trimmedEnd ? `> ${trimmedEnd}` : ">";
     })
     .join("\n");
 }
 
-function sortBookmarksChronologically(bookmarks: Bookmark[]): Bookmark[] {
+function sortBookmarksChronologically(bookmarks: Bookmark[]) {
   return bookmarks
-    .map((bookmark, index) => ({
-      bookmark,
-      index,
-      timestamp: Date.parse(bookmark.created_at),
-    }))
-    .sort((left, right) => {
-      const leftValid = !Number.isNaN(left.timestamp);
-      const rightValid = !Number.isNaN(right.timestamp);
-      if (leftValid && rightValid && left.timestamp !== right.timestamp) {
-        return left.timestamp - right.timestamp;
-      }
-      return left.index - right.index;
+    .map((bookmark) => {
+      const date = new Date(bookmark.created_at);
+      return { bookmark, date: Number.isNaN(date.getTime()) ? null : date };
     })
-    .map((entry) => entry.bookmark);
+    .sort((left, right) => {
+      if (!left.date) return right.date ? 1 : 0;
+      return right.date ? left.date.getTime() - right.date.getTime() : -1;
+    });
 }
 
 export function formatBookmarksAsMarkdown(
@@ -55,13 +59,12 @@ export function formatBookmarksAsMarkdown(
   bookmarks: Bookmark[],
   exportedAt: Date = new Date(),
 ): string {
-  const title = normalizeSingleLine(book.title) || "未命名书籍";
-  const author = normalizeSingleLine(book.author);
+  const title = singleLine(book.title) || "未命名书籍";
+  const author = singleLine(book.author);
   const safeExportDate = Number.isNaN(exportedAt.getTime())
     ? new Date()
     : exportedAt;
 
-  const headerLines = [`# ${title}`];
   const metaLines: string[] = [];
   if (author) {
     metaLines.push(`> 作者：${author}`);
@@ -70,7 +73,7 @@ export function formatBookmarksAsMarkdown(
     `> 导出时间：${formatDateTime(safeExportDate)} · 共 ${bookmarks.length} 条书签`,
   );
 
-  const sections: string[] = [headerLines.join("\n"), metaLines.join("\n")];
+  const sections = [`# ${title}`, metaLines.join("\n")];
 
   if (bookmarks.length === 0) {
     sections.push("暂无书签。");
@@ -79,12 +82,9 @@ export function formatBookmarksAsMarkdown(
 
   const ordered = sortBookmarksChronologically(bookmarks);
 
-  ordered.forEach((bookmark, index) => {
-    const chapter = normalizeSingleLine(bookmark.chapter) || "未识别章节";
-    const createdDate = new Date(bookmark.created_at);
-    const createdPart = Number.isNaN(createdDate.getTime())
-      ? ""
-      : ` · **时间**：${formatDateTime(createdDate)}`;
+  ordered.forEach(({ bookmark, date }, index) => {
+    const chapter = singleLine(bookmark.chapter) || "未识别章节";
+    const createdPart = date ? ` · **时间**：${formatDateTime(date)}` : "";
 
     const entryParts = [
       `## ${index + 1}. ${chapter}`,
@@ -104,35 +104,36 @@ export function formatBookmarksAsMarkdown(
 
 export function buildBookmarksMarkdownFilename(title: string): string {
   const cleaned = title
-    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
     .replace(/[<>:"/\\|?*]+/g, "-")
     .replace(/\s+/g, " ")
     .replace(/-+/g, "-")
-    .replace(/^[\s.-]+|[\s.-]+$/g, "")
+    .replace(/^[\s.-]+/, "")
     .slice(0, MAX_FILENAME_BASE_LENGTH)
+    .replace(/\p{Cs}/gu, "")
     .replace(/[\s.-]+$/g, "");
 
   if (!cleaned) {
     return "bookmarks.md";
   }
 
-  return `${cleaned}-书签.md`;
+  const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *\./i.test(cleaned);
+  return `${reserved ? "_" : ""}${cleaned}-书签.md`;
 }
 
 export function downloadMarkdownFile(filename: string, content: string): void {
   if (typeof document === "undefined" || typeof URL === "undefined") return;
 
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
-
-  anchor.href = url;
   anchor.download = filename;
   anchor.rel = "noopener";
   anchor.style.display = "none";
 
-  document.body.appendChild(anchor);
+  const url = URL.createObjectURL(blob);
   try {
+    anchor.href = url;
+    document.body.appendChild(anchor);
     anchor.click();
   } finally {
     anchor.remove();

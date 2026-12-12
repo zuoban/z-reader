@@ -1,7 +1,5 @@
 import { createAbortController } from '@/lib/config';
-import { handleAuthResponse } from '@/lib/api';
-import { getAccessGeneration } from '@/lib/library-access';
-import { parseTTSRetryAfter, requestTTSAudio, TTSRequestError } from '@/lib/tts-request';
+import { requestTTSAudio, TTSRequestError } from '@/lib/tts-request';
 import { TTS_REQUEST_TIMEOUT_MS } from './types';
 
 export class TTSAudioFetcher {
@@ -32,31 +30,23 @@ export class TTSAudioFetcher {
     controller: AbortController,
     refreshAudio = false,
   ): Promise<Blob> {
-    if (this.providerRetryError && Date.now() < this.providerRetryNotBefore) {
+    controller.signal.throwIfAborted();
+    const remaining = this.providerRetryNotBefore - Date.now();
+    if (this.providerRetryError && remaining > 0) {
       throw new TTSRequestError(
         this.providerRetryError.status,
         this.providerRetryError.code,
-        this.providerRetryNotBefore - Date.now(),
+        remaining,
       );
     }
 
-    const generation = getAccessGeneration();
-    const response = await requestTTSAudio(ssml, controller.signal, refreshAudio);
-
-    if (generation !== getAccessGeneration()) {
-      throw new DOMException('登录状态已变更', 'AbortError');
-    }
-    handleAuthResponse(response, generation);
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { code?: string } | null;
-      const error = new TTSRequestError(
-        response.status,
-        body?.code,
-        parseTTSRetryAfter(response.headers.get('Retry-After')),
-      );
+    try {
+      return await requestTTSAudio(ssml, controller.signal, refreshAudio);
+    } catch (error) {
       // A failed background prefetch must not discard a provider's cooldown.
       // It applies to every following chunk, including a different SSML key.
-      if ([429, 503].includes(response.status) && error.retryAfterMs > 0) {
+      if (error instanceof TTSRequestError && [429, 503].includes(error.status) &&
+          error.retryAfterMs > 0) {
         const retryNotBefore = Date.now() + error.retryAfterMs;
         if (retryNotBefore > this.providerRetryNotBefore) {
           this.providerRetryNotBefore = retryNotBefore;
@@ -65,11 +55,5 @@ export class TTSAudioFetcher {
       }
       throw error;
     }
-
-    const audio = await response.blob();
-    if (generation !== getAccessGeneration()) {
-      throw new DOMException('登录状态已变更', 'AbortError');
-    }
-    return audio;
   }
 }

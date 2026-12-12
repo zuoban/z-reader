@@ -72,6 +72,30 @@ describe('useShelfData', () => {
     vi.useRealTimers();
   });
 
+  it('retries only transient failures and keeps prior batch totals until dismissed', async () => {
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    vi.mocked(api.uploadBook)
+      .mockResolvedValueOnce({ ...mockUpload(), duplicate: true })
+      .mockRejectedValueOnce(new ApiError('busy', 429))
+      .mockResolvedValueOnce(mockUpload());
+    const empty = new File([], 'empty.epub');
+    const duplicate = new File(['book'], 'existing.epub');
+    const retry = new File(['book'], 'retry.epub');
+    const { result } = renderHook(() => useShelfData(true));
+    await act(async () => { await result.current.uploadFiles([empty, duplicate, retry]); });
+    expect(result.current.uploadResult?.failures.map(item => item.name))
+      .toEqual([empty.name, retry.name]);
+    act(() => result.current.retryFailedUploads());
+    await waitFor(() => expect(result.current.isUploading).toBe(false));
+    expect(vi.mocked(api.uploadBook).mock.calls.map(([file]) => file.name))
+      .toEqual([duplicate.name, retry.name, retry.name]);
+    expect(result.current.uploadResult).toMatchObject({
+      added: 1, duplicates: 1, failures: [{ name: empty.name }],
+    });
+    act(() => result.current.dismissUploadResult());
+    expect(result.current.uploadResult).toBeNull();
+  });
+
   it('loads books when authenticated', async () => {
     const books = [mockBook()];
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: books });

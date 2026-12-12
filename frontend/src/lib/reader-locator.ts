@@ -40,16 +40,18 @@ function parseNonNegativeInt(raw: string | null): number | undefined {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+function locatorIndex(value: number): number {
+  const index = Math.floor(value);
+  return Number.isSafeInteger(index) && index >= 0 ? index : 0;
+}
+
 export function formatReflowSection(section: number, anchor?: string): string {
-  const safeSec = Math.max(0, Math.floor(section));
-  if (anchor) {
-    return `${REFLOW_PREFIX}${safeSec}#${encodeURIComponent(anchor)}`;
-  }
-  return `${REFLOW_PREFIX}${safeSec}`;
+  const base = `${REFLOW_PREFIX}${locatorIndex(section)}`;
+  return anchor ? `${base}#${encodeURIComponent(anchor.replace(/\p{Cs}/gu, '\uFFFD'))}` : base;
 }
 
 export function formatReflowPoint(section: number, block: number, offset = 0): string {
-  return `${REFLOW_PREFIX}${Math.max(0, Math.floor(section))}&blk=${Math.max(0, Math.floor(block))}&off=${Math.max(0, Math.floor(offset))}`;
+  return `${formatReflowSection(section)}&blk=${locatorIndex(block)}&off=${locatorIndex(offset)}`;
 }
 
 export function formatReflowRange(
@@ -61,12 +63,9 @@ export function formatReflowRange(
   sourceOffsets = false,
 ): string {
   return (
-    `${REFLOW_PREFIX}${Math.max(0, Math.floor(section))}` +
-    `&blk=${Math.max(0, Math.floor(startBlock))}` +
-    `&off=${Math.max(0, Math.floor(startOffset))}` +
+    formatReflowPoint(section, startBlock, startOffset) +
     (sourceOffsets ? '&src=1' : '') +
-    `&eblk=${Math.max(0, Math.floor(endBlock))}` +
-    `&eoff=${Math.max(0, Math.floor(endOffset))}`
+    `&eblk=${locatorIndex(endBlock)}&eoff=${locatorIndex(endOffset)}`
   );
 }
 
@@ -76,14 +75,14 @@ export function formatPagedLocator(
   startOffset?: number,
   endOffset?: number,
 ): string {
-  const base = `${PAGED_PREFIX}${Math.max(0, Math.floor(page))}`;
+  const base = `${PAGED_PREFIX}${locatorIndex(page)}`;
   if (spanIndex === undefined) return base;
-  let out = `${base}&blk=${Math.max(0, Math.floor(spanIndex))}`;
+  let out = `${base}&blk=${locatorIndex(spanIndex)}`;
   if (startOffset !== undefined) {
-    out += `&off=${Math.max(0, Math.floor(startOffset))}`;
+    out += `&off=${locatorIndex(startOffset)}`;
   }
   if (endOffset !== undefined) {
-    out += `&eoff=${Math.max(0, Math.floor(endOffset))}`;
+    out += `&eoff=${locatorIndex(endOffset)}`;
   }
   return out;
 }
@@ -92,16 +91,16 @@ export function parseLegacyEpubCFI(raw: string): ParsedLegacyCFILocator | null {
   const trimmed = raw.trim();
   const match = LEGACY_CFI_SPINE_RE.exec(trimmed);
   if (!match) return null;
-  const step = Number.parseInt(match[1], 10);
-  if (!Number.isFinite(step) || step < 2) return { kind: 'legacy-cfi', section: 0 };
+  const step = parseNonNegativeInt(match[1]);
+  if (step === undefined) return null;
   return {
     kind: 'legacy-cfi',
     section: Math.max(0, Math.floor(step / 2) - 1),
   };
 }
 
-export function parseReaderLocator(raw: string | null | undefined): ParsedReaderLocator | null {
-  if (!raw) return null;
+export function parseReaderLocator(raw: unknown): ParsedReaderLocator | null {
+  if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -158,8 +157,8 @@ export function parseReaderLocator(raw: string | null | undefined): ParsedReader
   return parseLegacyEpubCFI(trimmed);
 }
 
-function firstEndingAfter<T extends { end: number }>(
-  entries: T[],
+export function firstEndingAfter(
+  entries: readonly { end: number }[],
   offset: number,
   inclusive = false,
 ): number {
@@ -186,24 +185,30 @@ export function sliceReaderLocator(
   end: number,
 ): string {
   const ranges = sentence.textRanges;
-  if (!ranges?.length) return sentence.cfi;
+  if (!ranges?.length || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      start < 0 || start >= end) return sentence.cfi;
   const first = ranges[firstEndingAfter(ranges, start)];
   const last = ranges[firstEndingAfter(ranges, end, true)];
-  if (!first || !last) return sentence.cfi;
+  if (!first || !last || start < first.start || end <= last.start) return sentence.cfi;
 
   const firstParsed = parseReaderLocator(first.cfi);
-  const lastParsed = parseReaderLocator(last.cfi);
+  const lastParsed = first === last ? firstParsed : parseReaderLocator(last.cfi);
   if (
     firstParsed?.kind !== 'reflow' ||
     lastParsed?.kind !== 'reflow' ||
     firstParsed.block === undefined ||
-    lastParsed.block === undefined
+    lastParsed.block === undefined ||
+    firstParsed.section !== lastParsed.section ||
+    firstParsed.sourceOffsets !== lastParsed.sourceOffsets ||
+    firstParsed.block > lastParsed.block
   ) {
     return sentence.cfi;
   }
 
-  const startOffset = Math.max(0, (firstParsed.offset ?? 0) + (start - first.start));
-  const endOffset = Math.max(0, (lastParsed.offset ?? 0) + (end - last.start));
+  const startOffset = (firstParsed.offset ?? 0) + (start - first.start);
+  const endOffset = (lastParsed.offset ?? 0) + (end - last.start);
+  if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) ||
+      (firstParsed.block === lastParsed.block && startOffset >= endOffset)) return sentence.cfi;
   return formatReflowRange(
     firstParsed.section,
     firstParsed.block,

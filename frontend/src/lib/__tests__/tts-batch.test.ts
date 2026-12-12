@@ -21,6 +21,21 @@ async function* source() {
 }
 
 describe('TTS text buffer', () => {
+  it('keeps adjacent pronunciation overrides in order with adjusted speech speed', async () => {
+    async function* pronunciation() {
+      yield {
+        ...sentence('甲乙', 0),
+        ssml: '<speak><sub alias="第一">甲</sub><sub alias="第二">乙</sub></speak>',
+      };
+    }
+    const buffer = new TTSSpeechBuffer(pronunciation());
+    const chunk = await buffer.chunk(0, 12, { ...settings, rate: 50 });
+    const parsed = new DOMParser().parseFromString(chunk!.ssml, 'application/xml');
+    expect(Array.from(parsed.querySelectorAll('sub'), element => element.getAttribute('alias')))
+      .toEqual(['第一', '第二']);
+    expect(parsed.documentElement.textContent).toBe('甲乙');
+  });
+
   it('uses a short first chunk and prepares longer chunks across section boundaries', async () => {
     const buffer = new TTSSpeechBuffer(source());
     const first = await buffer.chunk(0, 12, settings);

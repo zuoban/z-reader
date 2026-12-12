@@ -23,6 +23,9 @@ describe('reader search helper', () => {
       match: 'World',
       post: '!',
     });
+    expect(normalizeSearchExcerpt('İ📖 [A+b].', '[a+B]')).toEqual({
+      pre: 'İ📖 ', match: '[A+b]', post: '.',
+    });
     expect(normalizeSearchExcerpt('No match here', 'xyz')).toEqual({
       pre: 'No match here',
       match: '',
@@ -161,5 +164,39 @@ describe('reader search helper', () => {
       callbacks.onEvent({ type: 'progress', progress: 0.5 });
     });
     await expect(searchBookContent('book-1', 'test')).rejects.toThrow('书内搜索中断');
+  });
+
+  it('ignores malformed locators, non-integer counters and events after completion', async () => {
+    const onResults = vi.fn();
+    vi.spyOn(api, 'streamBookContentSearch').mockImplementation(async (_id, _query, callbacks) => {
+      const excerpt = { pre: '', match: 'ok', post: '' };
+      callbacks.onEvent({ type: 'results', items: [{ cfi: 'unknown', excerpt }] });
+      callbacks.onEvent({ type: 'done', skipped_sections: 2.5 });
+      callbacks.onEvent({ type: 'results', items: [{ cfi: 'zr:v1:page=0', excerpt }] });
+      callbacks.onEvent({ type: 'done', skipped_sections: 1, truncated: true });
+    });
+    await expect(searchBookContent('id', 'ok', { onResults })).resolves.toEqual({
+      total: 0, supported: true, truncated: false,
+    });
+    expect(onResults).not.toHaveBeenCalled();
+  });
+
+  it('does not normalize excerpts beyond the result limit', async () => {
+    const extra = vi.fn(() => ({ pre: '', match: 'x', post: '' }));
+    vi.spyOn(api, 'streamBookContentSearch').mockImplementation(async (_id, _query, callbacks) => {
+      const item = { cfi: 'zr:v1:sec=1', excerpt: { pre: '', match: 'x', post: '' } };
+      callbacks.onEvent({
+        type: 'results',
+        items: [
+          ...Array.from({ length: MAX_BOOK_SEARCH_RESULTS }, () => item),
+          { cfi: item.cfi, get excerpt() { return extra(); } },
+        ],
+      });
+      callbacks.onEvent({ type: 'done' });
+    });
+    await expect(searchBookContent('id', 'x')).resolves.toMatchObject({
+      total: MAX_BOOK_SEARCH_RESULTS, truncated: true,
+    });
+    expect(extra).not.toHaveBeenCalled();
   });
 });

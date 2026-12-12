@@ -1,4 +1,5 @@
 import { api } from '@/lib/api';
+import { parseReaderLocator } from '@/lib/reader-locator';
 import type {
   BookSearchCallbacks,
   BookSearchExcerpt,
@@ -22,12 +23,13 @@ export function normalizeSearchExcerpt(
 
   if (typeof excerpt === 'string') {
     if (fallbackQuery) {
-      const idx = excerpt.toLowerCase().indexOf(fallbackQuery.toLowerCase());
-      if (idx !== -1) {
+      const literal = fallbackQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(literal, 'iu').exec(excerpt);
+      if (match) {
         return {
-          pre: excerpt.slice(0, idx),
-          match: excerpt.slice(idx, idx + fallbackQuery.length),
-          post: excerpt.slice(idx + fallbackQuery.length),
+          pre: excerpt.slice(0, match.index),
+          match: match[0],
+          post: excerpt.slice(match.index + match[0].length),
         };
       }
     }
@@ -58,7 +60,7 @@ export async function searchBookContent(
     trimmedQuery,
     {
       onEvent: (event) => {
-        if (signal?.aborted) return;
+        if (signal?.aborted || completed) return;
         if (event.type === 'progress' && typeof event.progress === 'number') {
           const clamped = Number.isFinite(event.progress)
             ? Math.max(0, Math.min(1, event.progress))
@@ -71,7 +73,11 @@ export async function searchBookContent(
             typeof event.section_label === 'string' ? event.section_label : '';
           const batch: BookSearchResultItem[] = [];
           for (const item of event.items) {
-            if (!item?.cfi) continue;
+            if (typeof item?.cfi !== 'string' || !parseReaderLocator(item.cfi)) continue;
+            if (total + batch.length >= MAX_BOOK_SEARCH_RESULTS) {
+              truncated = true;
+              break;
+            }
             batch.push({
               cfi: item.cfi,
               excerpt: normalizeSearchExcerpt(item.excerpt, trimmedQuery),
@@ -80,25 +86,15 @@ export async function searchBookContent(
           }
           if (batch.length === 0) return;
 
-          const remaining = MAX_BOOK_SEARCH_RESULTS - total;
-          if (remaining <= 0) {
-            truncated = true;
-            return;
-          }
-          const accepted = batch.length > remaining ? batch.slice(0, remaining) : batch;
-          total += accepted.length;
-          callbacks?.onResults?.(accepted);
-          if (batch.length > remaining) {
-            truncated = true;
-          }
+          total += batch.length;
+          callbacks?.onResults?.(batch);
           return;
         }
         if (event.type === 'done') {
           completed = true;
-          skippedSections = event.skipped_sections ?? 0;
-          if (event.truncated) {
-            truncated = true;
-          }
+          const skipped = event.skipped_sections ?? 0;
+          if (Number.isSafeInteger(skipped) && skipped > 0) skippedSections = skipped;
+          truncated ||= event.truncated === true;
         }
       },
     },

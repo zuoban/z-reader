@@ -13,6 +13,7 @@ import {
   saveTTSSettings,
 } from '@/lib/tts/settings';
 import {
+  buildAzureSSML,
   getTextFromSSML,
   isSkippableTTSText,
   isSSMLTooLarge,
@@ -66,6 +67,40 @@ describe('TTS extracted submodules', () => {
   });
 
   describe('settings and voice merging', () => {
+    it('does not carry corrupt preferences or extra fields into playback', () => {
+      localStorage.setItem(TTS_SETTINGS_KEY, JSON.stringify({
+        voiceName: {}, rate: '25', style: [], highlightMode: 'paragraph', extra: 'unexpected',
+      }));
+      expect(loadTTSSettings()).toEqual(DEFAULT_SETTINGS);
+      localStorage.setItem(TTS_SETTINGS_KEY, '{"rate":1e999,"voiceName":"  "}');
+      expect(loadTTSSettings()).toEqual(DEFAULT_SETTINGS);
+      localStorage.setItem(TTS_SETTINGS_KEY, '[]');
+      expect(loadTTSSettings()).not.toBe(DEFAULT_SETTINGS);
+      localStorage.removeItem(TTS_SETTINGS_KEY);
+      expect(loadTTSSettings()).not.toBe(DEFAULT_SETTINGS);
+    });
+
+    it('round-trips an explicitly cleared style while retaining legacy defaults', () => {
+      localStorage.setItem(TTS_SETTINGS_KEY, '{"rate":25}');
+      expect(loadTTSSettings().style).toBe(DEFAULT_SETTINGS.style);
+      const settings = { ...DEFAULT_SETTINGS, style: undefined, highlightMode: 'sentence' as const };
+      saveTTSSettings(settings);
+      expect(loadTTSSettings()).toStrictEqual(settings);
+    });
+
+    it('keeps usable partial voices and normalizes provider style options', () => {
+      const voices = mergeVoicesWithFallback([
+        null, { Name: ' ' }, { ShortName: DEFAULT_SETTINGS.voiceName, Locale: null },
+        { ShortName: ' zh-TW-Voice ', StyleList: ['chat', ' chat ', null, ''] },
+      ] as unknown as Parameters<typeof mergeVoicesWithFallback>[0], 'zh-HK-Test');
+      expect(voices).toHaveLength(5);
+      expect(voices[0]).toMatchObject({ Locale: 'zh-CN', LocalName: '晓晓 多语种' });
+      expect(voices[3]).toMatchObject({
+        Name: 'zh-TW-Voice', Locale: 'zh-TW', LocalName: 'zh-TW-Voice', StyleList: ['chat'],
+      });
+      expect(voices[4].Locale).toBe('zh-HK');
+    });
+
     it('saves, loads, and recovers from corrupted localStorage settings', () => {
       expect(loadTTSSettings()).toEqual(DEFAULT_SETTINGS);
       saveTTSSettings({ ...DEFAULT_SETTINGS, rate: 15 });
@@ -86,6 +121,14 @@ describe('TTS extracted submodules', () => {
   });
 
   describe('SSML and text utilities', () => {
+    it('uses the same script and region in voice metadata and speech', () => {
+      const voiceName = 'zh-Hant-TW-Test';
+      const voice = mergeVoicesWithFallback([], voiceName).find(item => item.Name === voiceName);
+      expect(voice?.Locale).toBe('zh-Hant-TW');
+      expect(buildAzureSSML('測試', { ...DEFAULT_SETTINGS, voiceName }))
+        .toContain('xml:lang="zh-Hant-TW"');
+    });
+
     it('strips SSML tags, checks byte limits, and detects skippable text', () => {
       expect(stripSSML('<speak><mark name="0"/>你好<break time="200ms"/>世界</speak>')).toBe('你好 世界');
       expect(getTextFromSSML('<speak>你好世界</speak>')).toBe('你好世界');

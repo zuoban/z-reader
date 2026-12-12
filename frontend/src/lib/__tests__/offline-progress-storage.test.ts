@@ -35,6 +35,13 @@ describe('offline-progress-storage', () => {
   });
 
   describe('readOfflineQueue', () => {
+    it('deduplicates in order and drops unusable URL path segments', () => {
+      localStorage.setItem('queue', JSON.stringify([
+        'b', '.', '..', '', ' ', 'a/b', 'a\\b', 'a', '\ud800', 'b', '📘',
+      ]));
+      expect(readOfflineQueue('queue')).toEqual(['b', 'a', '📘']);
+    });
+
     it('returns an empty array when the key is missing', () => {
       expect(readOfflineQueue('missing-key')).toEqual([]);
     });
@@ -69,6 +76,91 @@ describe('offline-progress-storage', () => {
   });
 
   describe('transitionOfflineProgress', () => {
+    const source = offlineProgressQueueKey('old');
+    const target = offlineProgressQueueKey('new');
+    const oldKey = offlineProgressKey('book', 'old');
+    const newKey = offlineProgressKey('book', 'new');
+    const snapshot = '{"cfi":"old","expected_updated_at":"version"}';
+
+    function expire() {
+      localStorage.setItem(source, '["book"]');
+      localStorage.setItem(oldKey, snapshot);
+      transitionOfflineProgress('old', 'middle', 'expired');
+    }
+
+    it('replaces a corrupt marker and preserves the destination queue and edits', () => {
+      localStorage.setItem(EXPIRED_PROGRESS_KEY, 'broken');
+      expire();
+      localStorage.setItem(target, '["other"]');
+      localStorage.setItem(newKey, '{"cfi":"new"}');
+      transitionOfflineProgress('middle', 'new', 'login');
+      expect(readOfflineQueue(target)).toEqual(['other', 'book']);
+      expect(localStorage.getItem(newKey)).toBe('{"cfi":"new"}');
+    });
+
+    it('does not delete a queue migrating to its own generation', () => {
+      expire();
+      transitionOfflineProgress('middle', 'old', 'login');
+      expect(readOfflineQueue(source)).toEqual(['book']);
+      expect(localStorage.getItem(oldKey)).toBe(snapshot);
+      expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBeNull();
+    });
+
+    it('keeps the recovery marker when the source queue cannot be read', () => {
+      expire();
+      const read = localStorage.getItem.bind(localStorage);
+      vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+        if (key === source) throw new Error('unavailable');
+        return read(key);
+      });
+      transitionOfflineProgress('middle', 'new', 'login');
+      expect(read(source)).toBe('["book"]');
+      expect(read(EXPIRED_PROGRESS_KEY)).toBe('"old"');
+    });
+
+    it('rolls back partial copies on quota failure and can retry the migration', () => {
+      expire();
+      const write = localStorage.setItem.bind(localStorage);
+      const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === target) throw new Error('quota');
+        write(key, value);
+      });
+      transitionOfflineProgress('middle', 'new', 'login');
+      expect(localStorage.getItem(newKey)).toBeNull();
+      expect(localStorage.getItem(oldKey)).toBe(snapshot);
+      expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBe('"old"');
+      spy.mockRestore();
+      transitionOfflineProgress('middle', 'new', 'login');
+      expect(localStorage.getItem(newKey)).toBe(snapshot);
+      expect(readOfflineQueue(target)).toEqual(['book']);
+    });
+
+    it('clears the marker on logout even when reads fail', () => {
+      expire();
+      const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+        throw new Error('unavailable');
+      });
+      transitionOfflineProgress('middle', 'new', 'logout');
+      spy.mockRestore();
+      expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBeNull();
+    });
+
+    it('does not roll back a newer edit when a queue write fails', () => {
+      expire();
+      const write = localStorage.setItem.bind(localStorage);
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === target) {
+          write(newKey, '{"cfi":"edited"}');
+          throw new Error('quota');
+        }
+        write(key, value);
+      });
+      transitionOfflineProgress('middle', 'new', 'login');
+      expect(localStorage.getItem(newKey)).toBe('{"cfi":"edited"}');
+      expect(localStorage.getItem(oldKey)).toBe(snapshot);
+      expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBe('"old"');
+    });
+
     it('records the expired generation only when pending offline progress exists', () => {
       transitionOfflineProgress('gen-1', 'gen-2', 'expired');
       expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBeNull();

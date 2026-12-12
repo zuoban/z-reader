@@ -1,6 +1,12 @@
-export function requestTTSAudio(ssml: string, signal: AbortSignal, refreshAudio = false) {
-  return fetch('/api/ssml', {
-    credentials: 'include',
+import { handleAuthResponse } from '@/lib/api';
+import { getAccessGeneration } from '@/lib/library-access';
+
+export async function requestTTSAudio(ssml: string, signal: AbortSignal, refreshAudio = false) {
+  signal.throwIfAborted();
+  const generation = getAccessGeneration();
+  const response = await fetch('/api/ssml', {
+    credentials: 'same-origin',
+    redirect: 'error',
     cache: 'no-store',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -11,6 +17,33 @@ export function requestTTSAudio(ssml: string, signal: AbortSignal, refreshAudio 
     }),
     signal,
   });
+
+  const ensureCurrent = () => {
+    if (!signal.aborted && generation === getAccessGeneration()) return;
+    if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
+    signal.throwIfAborted();
+    throw cancelled();
+  };
+  ensureCurrent();
+  handleAuthResponse(response, generation);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    if (response.status !== 401) ensureCurrent();
+    throw new TTSRequestError(
+      response.status,
+      typeof body?.code === 'string' ? body.code : undefined,
+      parseTTSRetryAfter(response.headers.get('Retry-After')),
+    );
+  }
+
+  const audio = await response.blob();
+  ensureCurrent();
+  const mediaType = audio.type.split(';', 1)[0].trim();
+  if (!audio.size || (mediaType && !mediaType.startsWith('audio/') &&
+      mediaType !== 'application/octet-stream')) {
+    throw new TTSRequestError(502, 'invalid_audio');
+  }
+  return audio;
 }
 
 export type TTSErrorKind = 'cancelled' | 'timeout' | 'network' | 'rate-limit' |
@@ -45,12 +78,18 @@ export function classifyTTSError(error: unknown): TTSErrorKind {
 }
 
 export function parseTTSRetryAfter(value: string | null, now = Date.now()): number {
-  if (!value) return 0;
-  if (/^\d+(?:\.\d+)?$/.test(value.trim())) return Number(value) * 1000;
-  // Reject signed numeric strings, which Date.parse can interpret as calendar dates.
-  if (/^[+-]?\d+(?:\.\d+)?$/.test(value.trim())) return 0;
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, date - now) : 0;
+  const header = value?.trim();
+  if (!header) return 0;
+  const seconds = /^(\d+)(?:\.(\d+))?$/.exec(header);
+  if (seconds) {
+    const fraction = seconds[2] ?? '';
+    const millis = Number(fraction.slice(0, 3).padEnd(3, '0'));
+    const delay = Number(seconds[1]) * 1000 + millis + Number(/[1-9]/.test(fraction.slice(3)));
+    return Number.isSafeInteger(delay) ? delay : 0;
+  }
+  const date = new Date(header);
+  if (!Number.isFinite(date.getTime()) || date.toUTCString() !== header) return 0;
+  return Math.max(0, date.getTime() - now);
 }
 
 function cancelled(): Error {

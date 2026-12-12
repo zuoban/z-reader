@@ -398,6 +398,91 @@ describe('server-render reader APIs', () => {
     expect(onEvent.mock.calls).toEqual([[{ type: 'progress', progress: 0.5 }]]);
   });
 
+  it.each(['abort', 'done', 'error'] as const)(
+    'stops within a search chunk on %s and cancels the unread stream',
+    async (reason) => {
+      const controller = new AbortController();
+      const onEvent = vi.fn(() => {
+        if (reason === 'abort') controller.abort();
+        if (reason === 'error') throw new Error('render failed');
+      });
+      const cancel = vi.fn();
+      const stream = new ReadableStream({
+        start(source) {
+          const first = reason === 'done' ? 'done' : 'progress';
+          source.enqueue(new TextEncoder().encode(
+            `null\n{"type":"unknown"}\n{"type":"${first}"}\n{"type":"results"}\n`,
+          ));
+        },
+        cancel,
+      });
+      globalThis.fetch = vi.fn().mockResolvedValue(new Response(stream));
+      const search = api.streamBookContentSearch('id', 'q', { onEvent }, controller.signal);
+      if (reason === 'error') await expect(search).rejects.toThrow('render failed');
+      else await search;
+      expect(onEvent).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(stream.locked).toBe(false);
+    },
+  );
+
+  it('cancels a pending search read even if the transport ignores abort', async () => {
+    const reading = deferred<void>();
+    const cancel = vi.fn();
+    const stream = new ReadableStream({ pull: () => reading.resolve(), cancel }, {
+      highWaterMark: 0,
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(stream));
+    const controller = new AbortController();
+    const search = api.streamBookContentSearch('id', 'q', { onEvent: vi.fn() }, controller.signal);
+    await reading.promise;
+    controller.abort();
+    await search;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+  });
+
+  it('rechecks access before dispatching a second event in the same response', async () => {
+    const onEvent = vi.fn(() => handleAuthResponse(new Response(null, { status: 401 })));
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('{"type":"progress","progress":0.2}\n{"type":"done"}\n'),
+    );
+    await expect(api.streamBookContentSearch('id', 'q', { onEvent }))
+      .rejects.toMatchObject({ status: 401 });
+    expect(onEvent).toHaveBeenCalledOnce();
+  });
+
+  it('limits unterminated search events across chunks', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream({
+      start(source) {
+        source.enqueue(new Uint8Array(4 * 1024 * 1024));
+        source.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(stream));
+    await expect(api.streamBookContentSearch('id', 'q', { onEvent: vi.fn() }))
+      .rejects.toThrow('书内搜索响应过大');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+  });
+
+  it('enforces the same line limit on newline-terminated text responses', async () => {
+    const text = async () => ' '.repeat(4 * 1024 * 1024 + 1) + '\n{"type":"done"}';
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, body: null, text });
+    const onEvent = vi.fn();
+    await expect(api.streamBookContentSearch('id', 'q', { onEvent }))
+      .rejects.toThrow('书内搜索响应过大');
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('retains the original search authentication error after session expiry', async () => {
+    globalThis.fetch = mockFetch({ ok: false, status: 401, body: { error: 'expired' } });
+    await expect(api.streamBookContentSearch('id', 'q', { onEvent: vi.fn() }))
+      .rejects.toMatchObject({ status: 401, message: 'expired' });
+  });
+
   it('releases the search reader even when stream cancellation fails', async () => {
     const controller = new AbortController();
     const onEvent = vi.fn(() => controller.abort());

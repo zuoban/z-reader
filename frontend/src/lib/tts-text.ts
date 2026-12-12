@@ -184,6 +184,10 @@ function estimateWordSeconds(word: string): number {
   return 0.24 + 0.16 * Math.max(1, syllables, letters.length / 6);
 }
 
+export function speechSpeed(rate: number): number {
+  return Math.max(0.25, 1 + (Number.isFinite(rate) ? rate : 0) / 100);
+}
+
 /** Approximate speech time for either a whole sentence or a single highlight token. */
 export function estimateSpokenSeconds(text: string, rate = 0): number {
   const normalized = normalizeText(text);
@@ -196,6 +200,5 @@ export function estimateSpokenSeconds(text: string, rate = 0): number {
 
   const wordSeconds = words.reduce((seconds, word) => seconds + estimateWordSeconds(word), 0);
   const pauses = pausesInText(normalized).reduce((seconds, pause) => seconds + pause.seconds, 0);
-  const speed = Math.max(0.25, 1 + (Number.isFinite(rate) ? rate : 0) / 100);
-  return (cjk / 4 + wordSeconds + digits / 5 + pauses) / speed;
+  return (cjk / 4 + wordSeconds + digits / 5 + pauses) / speechSpeed(rate);
 }

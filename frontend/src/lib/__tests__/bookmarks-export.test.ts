@@ -22,6 +22,32 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
 }
 
 describe("formatBookmarksAsMarkdown", () => {
+  it("keeps book metadata and every note line literal", () => {
+    const markdown = formatBookmarksAsMarkdown(
+      { title: "<i>A & B</i>", author: "[name](url)" },
+      [makeBookmark({
+        chapter: "`Title`\u202e",
+        note: "![image](url)\u2028# title\r1. text\n---\n<img src='remote'>",
+      })],
+    );
+    expect(markdown).toContain("# &lt;i&gt;A &amp; B&lt;/i&gt;");
+    expect(markdown).toContain("> 作者：\\[name\\](url)");
+    expect(markdown).toContain("## 1. \\`Title\\`");
+    expect(markdown).not.toContain("\u202e");
+    expect(markdown).toContain("> !\\[image\\](url)\n> \\# title\n> 1\\. text\n> \\---");
+    expect(markdown).toContain("> &lt;img src='remote'&gt;");
+  });
+
+  it("orders dated entries across invalid dates and keeps ties stable", () => {
+    const bookmarks = ["2026-03-01", "bad", "2026-02-01", "2026-02-01", "bad"]
+      .map((created_at, index) => makeBookmark({ created_at, chapter: `chapter${index}` }));
+    const markdown = formatBookmarksAsMarkdown({ title: "book" }, bookmarks);
+    expect(markdown.match(/chapter\d/g)).toEqual([
+      "chapter2", "chapter3", "chapter0", "chapter1", "chapter4",
+    ]);
+    expect(bookmarks[0].chapter).toBe("chapter0");
+  });
+
   it("formats book metadata and bookmarks chronologically with clean markdown", () => {
     const exportedAt = new Date(2026, 4, 20, 9, 5);
     const later = makeBookmark({
@@ -105,6 +131,14 @@ describe("formatBookmarksAsMarkdown", () => {
 });
 
 describe("buildBookmarksMarkdownFilename", () => {
+  it("avoids direction overrides, split emoji and reserved device names", () => {
+    expect(buildBookmarksMarkdownFilename("A\u202eB")).toBe("AB-书签.md");
+    const prefix = "A".repeat(79);
+    expect(buildBookmarksMarkdownFilename(prefix + "📕B")).toBe(`${prefix}-书签.md`);
+    expect(buildBookmarksMarkdownFilename("con.txt")).toBe("_con.txt-书签.md");
+    expect(buildBookmarksMarkdownFilename("LPT1")).toBe("LPT1-书签.md");
+  });
+
   it("builds a sanitized filename with -书签.md suffix", () => {
     expect(buildBookmarksMarkdownFilename("红楼梦")).toBe("红楼梦-书签.md");
     expect(buildBookmarksMarkdownFilename('A/B:C*D?"E<F>G|H')).toBe(
@@ -130,6 +164,18 @@ describe("buildBookmarksMarkdownFilename", () => {
 });
 
 describe("downloadMarkdownFile", () => {
+  it("releases the URL when the download anchor cannot be attached", () => {
+    vi.useFakeTimers();
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:failed");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(document.body, "appendChild").mockImplementationOnce(() => {
+      throw new Error("blocked");
+    });
+    expect(() => downloadMarkdownFile("book.md", "notes")).toThrow("blocked");
+    vi.runAllTimers();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:failed");
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();

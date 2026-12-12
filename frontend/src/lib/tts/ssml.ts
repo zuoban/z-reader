@@ -1,4 +1,5 @@
 import { enhanceProsodyBreaks } from '@/lib/tts-text';
+import { voiceLocale } from './settings';
 import { MAX_BACKEND_SSML_BYTES, type TTSSettings } from './types';
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -19,11 +20,6 @@ export function stripSSML(ssml: string): string {
     .replace(/<\/?break[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, '')
     .trim();
-}
-
-function inferLocaleFromVoice(voiceName: string): string {
-  const match = voiceName.match(/^([a-z]{2,3}-[A-Z]{2})-/);
-  return match?.[1] ?? 'zh-CN';
 }
 
 function createParserErrorFreeDocument(source: string): XMLDocument | null {
@@ -115,7 +111,7 @@ export function buildAzureSSML(content: string, settings: TTSSettings): string {
     originalRoot?.getAttribute('xml:lang') ||
     originalRoot?.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang') ||
     originalRoot?.getAttribute('lang') ||
-    inferLocaleFromVoice(settings.voiceName);
+    voiceLocale(settings.voiceName) || 'zh-CN';
 
   const doc = document.implementation.createDocument(
     'http://www.w3.org/2001/10/synthesis',

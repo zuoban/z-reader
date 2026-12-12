@@ -1,9 +1,76 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ACCESS_GENERATION_KEY } from '@/lib/library-access';
+import { TTSAudioFetcher } from '@/lib/tts/fetcher';
 import {
-  classifyTTSError, parseTTSRetryAfter, retryTTSRequest, TTSRequestError,
+  classifyTTSError, parseTTSRetryAfter, requestTTSAudio, retryTTSRequest, TTSRequestError,
 } from '@/lib/tts-request';
+import { deferred } from '@/test/deferred';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.removeItem(ACCESS_GENERATION_KEY);
+});
+
+describe('speech response validation', () => {
+  it.each([
+    new Blob([]),
+    new Blob(['{}'], { type: 'application/problem+json' }),
+    new Blob(['<html>'], { type: 'text/html;charset=utf-8' }),
+  ])('rejects empty or non-audio responses before playback', async (blob) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => blob }));
+    await expect(requestTTSAudio('text', new AbortController().signal))
+      .rejects.toMatchObject({ status: 502, code: 'invalid_audio' });
+  });
+
+  it('keeps speech on origin and accepts binary audio', async () => {
+    const audio = new Blob(['mp3'], { type: 'application/octet-stream' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => audio }));
+    await expect(requestTTSAudio('text', new AbortController().signal)).resolves.toBe(audio);
+    expect(fetch).toHaveBeenCalledWith('/api/ssml', expect.objectContaining({
+      credentials: 'same-origin', redirect: 'error',
+    }));
+  });
+
+  it('preserves the current 401 error even when authentication rotates access', async () => {
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'expired');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response('unauthorized', { status: 401 }),
+    ));
+    await expect(requestTTSAudio('text', new AbortController().signal))
+      .rejects.toMatchObject({ status: 401, name: 'TTSRequestError' });
+    expect(localStorage.getItem(ACCESS_GENERATION_KEY)).not.toBe('expired');
+  });
+
+  it('preserves cancellation even if discarding the stale 401 body fails', async () => {
+    const response = deferred<Response>();
+    const cancel = vi.fn().mockRejectedValue(new Error('already closed'));
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(response.promise));
+    const pending = requestTTSAudio('text', new AbortController().signal);
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'new');
+    response.resolve({ status: 401, body: { cancel } } as unknown as Response);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(ACCESS_GENERATION_KEY)).toBe('new');
+  });
+
+  it('ignores a stale error body without imposing a cooldown on the next session', async () => {
+    const body = deferred<unknown>();
+    const json = vi.fn(() => body.promise);
+    const fetcher = new TTSAudioFetcher();
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 429, json, headers: new Headers({
+        'Retry-After': '50',
+      }) })
+      .mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['mp3']) }));
+    const pending = fetcher.fetchActive('old', false);
+    await vi.waitFor(() => expect(json).toHaveBeenCalledOnce());
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'new');
+    body.resolve({});
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(fetcher.fetchActive('new', false)).resolves.toHaveProperty('size', 3);
+  });
+});
 
 describe('speech request recovery policy', () => {
   it('distinguishes timeout, cancellation, permission, and invalid input', () => {
@@ -17,9 +84,14 @@ describe('speech request recovery policy', () => {
 
   it('parses Retry-After seconds and dates without accepting invalid values', () => {
     expect(parseTTSRetryAfter('30')).toBe(30_000);
+    expect(parseTTSRetryAfter('0.0001')).toBe(1);
+    expect(parseTTSRetryAfter('1.001000')).toBe(1001);
+    expect(parseTTSRetryAfter('2.007')).toBe(2007);
+    expect(parseTTSRetryAfter('9'.repeat(400))).toBe(0);
     expect(parseTTSRetryAfter('Tue, 20 Oct 2026 14:00:10 GMT',
       Date.parse('2026-10-20T14:00:00Z'))).toBe(10_000);
     expect(parseTTSRetryAfter('-1')).toBe(0);
+    expect(parseTTSRetryAfter('12/31/2099', 0)).toBe(0);
     expect(parseTTSRetryAfter('nonsense')).toBe(0);
     expect(parseTTSRetryAfter(null)).toBe(0);
   });

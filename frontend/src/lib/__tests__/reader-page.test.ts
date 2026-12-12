@@ -10,6 +10,30 @@ import {
 import type { ReaderViewHandle } from '@/lib/types';
 
 describe('reader-page helpers', () => {
+  it('skips blank excerpts and never copies unrelated application text', () => {
+    const root = document.createElement('main');
+    const outside = document.createElement('aside');
+    outside.textContent = 'private shelf';
+    document.body.append(outside);
+    try {
+      const view = {
+        getBookmarkExcerpt: () => '   ',
+        lastLocation: { excerpt: '\t' },
+        renderer: { getContents: () => [{ doc: document, root, index: 0 }] },
+      } as unknown as ReaderViewHandle;
+      expect(getBookmarkExcerpt(view)).toBe('');
+      root.innerHTML = '<p data-zr-block="0">chapter text</p>';
+      expect(getBookmarkExcerpt(view)).toBe('chapter text');
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('does not split a surrogate pair at the excerpt limit', () => {
+    const prefix = '字'.repeat(BOOKMARK_EXCERPT_MAX_LENGTH - 1);
+    expect(normalizeBookmarkExcerpt(prefix + '📕')).toBe(`${prefix}…`);
+  });
+
   it('clamps values into range', () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-1, 0, 10)).toBe(0);

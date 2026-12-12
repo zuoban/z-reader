@@ -3,17 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VoiceSelector } from '@/components/VoiceSelector';
 import { PRESET_STYLES } from '@/hooks/useReaderTheme';
+import { ACCESS_GENERATION_KEY } from '@/lib/library-access';
 import { FALLBACK_ZH_VOICES } from '@/lib/tts';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
+import { deferred } from '@/test/deferred';
 import { audioResponse, installTestAudio, TestAudio } from '@/test/tts-audio';
 import type { TTSSettings } from '@/lib/tts';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 
 async function flush() {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -45,6 +40,20 @@ describe('VoiceSelector preview lifecycle', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    localStorage.removeItem(ACCESS_GENERATION_KEY);
+  });
+
+  it('releases preview resources immediately if access changes while loading', async () => {
+    const pending = deferred<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise);
+    renderSelector();
+    fireEvent.click(screen.getByRole('button', { name: '试听当前语音' }));
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'other');
+    pending.resolve(audioResponse());
+    await flush();
+    expect(screen.getByRole('button', { name: '试听当前语音' })).toBeEnabled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('releases the active object URL when manually stopped', async () => {

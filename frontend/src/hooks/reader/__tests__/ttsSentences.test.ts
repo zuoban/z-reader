@@ -13,6 +13,21 @@ function createRoot(html: string): HTMLDivElement {
 }
 
 describe('ttsSentences & DOM locator helpers', () => {
+  it('combines inline pronunciation spans and resumes mid-word without a partial override', () => {
+    const root = createRoot(
+      '<p data-zr-block="0"><span data-ssml-ph="fuji">Fu<b>ji</b></span>。下一句。</p>',
+    );
+    const [first, second] = extractSectionTTSSentences(1, root);
+    expect(first.ssml).toContain('<phoneme ph="fuji">Fuji</phoneme>');
+    expect(second.ssml).not.toContain('phoneme');
+    const [resumed] = extractSectionTTSSentences(1, root, {
+      kind: 'reflow', section: 1, block: 0, offset: 2, sourceOffsets: true,
+    });
+    expect(resumed.text).toBe('ji。');
+    expect(resumed.ssml).not.toContain('phoneme');
+    expect(parseReaderLocator(resumed.cfi)).toMatchObject({ offset: 2, endOffset: 5 });
+  });
+
   it('extracts deterministic sentences, words, SSML lang/phoneme, and filters excluded nodes', () => {
     const root = createRoot(`
       <article lang="zh-CN">

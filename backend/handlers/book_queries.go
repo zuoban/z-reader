@@ -11,9 +11,23 @@ import (
 	"z-reader/backend/storage"
 )
 
+func bookSearchQuery(c *gin.Context) (string, bool) {
+	query := strings.TrimSpace(c.Query("q"))
+	switch {
+	case query == "":
+		response.BadRequest(c, "搜索关键词不能为空")
+	case !utf8.ValidString(query) || strings.ContainsRune(query, 0):
+		response.BadRequest(c, "搜索关键词无效")
+	case utf8.RuneCountInString(query) > maxBookSearchQueryRunes:
+		response.BadRequest(c, "搜索关键词过长")
+	default:
+		return query, true
+	}
+	return "", false
+}
+
 func requestedBookCategory(c *gin.Context) *string {
-	if category, ok := c.GetQuery("category"); ok && strings.TrimSpace(category) != "" {
-		category = strings.TrimSpace(category)
+	if category := strings.TrimSpace(c.Query("category")); category != "" {
 		return &category
 	}
 	if c.Query("uncategorized") == "true" {
@@ -25,7 +39,7 @@ func requestedBookCategory(c *gin.Context) *string {
 
 // Status batches processing refreshes without one HTTP request per pending book.
 func (h *BooksHandler) Status(c *gin.Context) {
-	ids := normalizeBookIDs(strings.Split(c.Query("book_ids"), ","))
+	ids := uniqueTrimmed(strings.SplitSeq(c.Query("book_ids"), ","), maxBatchBookIDs+1)
 	if len(ids) == 0 || len(ids) > maxBatchBookIDs {
 		response.BadRequest(c, "book_ids 必须包含 1 到 500 个图书 ID")
 		return
@@ -49,7 +63,7 @@ func (h *BooksHandler) RenameCategory(c *gin.Context) {
 		return
 	}
 	req.From = strings.TrimSpace(req.From)
-	if req.From == "" || utf8.RuneCountInString(req.From) > 50 {
+	if req.From == "" || utf8.RuneCountInString(req.From) > maxCategoryRunes {
 		response.BadRequest(c, "来源分类必须包含 1 到 50 个字符")
 		return
 	}
@@ -57,11 +71,10 @@ func (h *BooksHandler) RenameCategory(c *gin.Context) {
 		response.BadRequest(c, "缺少目标分类")
 		return
 	}
-	category := normalizeBookCategory(req.To.Value)
-	if category != nil && utf8.RuneCountInString(*category) > 50 {
-		response.BadRequest(c, "分类不能超过 50 个字符")
+	if !req.To.normalizeCategory(c) {
 		return
 	}
+	category := req.To.Value
 	ids, err := h.db.RenameBookCategory(storage.PersonalLibrary, req.From, category)
 	if err != nil {
 		response.InternalError(c, "更新分类失败")

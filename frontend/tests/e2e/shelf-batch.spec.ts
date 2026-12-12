@@ -289,7 +289,10 @@ test.describe('shelf batch operations', () => {
     await page.getByRole('menuitem', { name: '重新解析元数据' }).click();
     await expect.poll(() => mock.reparseCalls.length, { timeout: 10_000 }).toBe(1);
     expect(mock.reparseCalls[0]).toBe('book-4');
-    await expect(page.getByText('柏瑞尔·马卡姆')).toBeVisible({ timeout: 10_000 });
+    const card = page.getByRole('button', { name: '阅读《夜航西飞》' });
+    const author = card.getByTitle('柏瑞尔·马卡姆', { exact: true });
+    await expect(author).toBeVisible({ timeout: 10_000 });
+    await expect(author).toHaveText('柏瑞尔·马卡姆');
 
     // Batch reparse via selection mode
     await page.getByRole('button', { name: '更多书库操作' }).click();

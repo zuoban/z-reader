@@ -1,13 +1,16 @@
 package handlers
 
 import (
+	"errors"
 	"math"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 
 	"z-reader/backend/models"
 	"z-reader/backend/response"
@@ -51,13 +54,13 @@ func (h *ProgressHandler) List(c *gin.Context) {
 	)
 	switch {
 	case hasBookIDs:
-		if strings.TrimSpace(bookIDs) == "" {
-			response.BadRequest(c, "book_ids 不能为空")
+		if strings.Count(bookIDs, ",") >= maxProgressBookIDs {
+			response.BadRequest(c, "每次最多查询 100 本图书的进度")
 			return
 		}
-		ids := strings.Split(bookIDs, ",")
-		if len(ids) > maxProgressBookIDs {
-			response.BadRequest(c, "每次最多查询 100 本图书的进度")
+		ids := uniqueTrimmed(strings.SplitSeq(bookIDs, ","), maxProgressBookIDs)
+		if len(ids) == 0 {
+			response.BadRequest(c, "book_ids 不能为空")
 			return
 		}
 		progress, err = h.db.ListProgressForBooks(storage.PersonalLibrary, ids)
@@ -99,12 +102,36 @@ func (h *ProgressHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, progress)
 }
 
+func bindProgress(c *gin.Context, req *ProgressRequest) bool {
+	const invalid = "请求内容无效"
+	mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if !acceptRequest(c, err, invalid) {
+		return false
+	}
+	switch mediaType {
+	case gin.MIMEJSON:
+		return bindJSON(c, req, invalid)
+	case gin.MIMEPOSTForm:
+		if !acceptRequest(c, c.Request.ParseForm(), invalid) {
+			return false
+		}
+		for name, values := range c.Request.PostForm {
+			if !utf8.ValidString(name) || len(values) != 1 || !utf8.ValidString(values[0]) {
+				response.BadRequest(c, invalid)
+				return false
+			}
+		}
+		return acceptRequest(c, c.ShouldBindWith(req, binding.FormPost), invalid)
+	default:
+		response.BadRequest(c, invalid)
+		return false
+	}
+}
+
 func (h *ProgressHandler) Save(c *gin.Context) {
 	id := c.Param("id")
-
 	var req ProgressRequest
-	// 支持 JSON 和 form-urlencoded 格式（sendBeacon 使用 form 格式）
-	if !bindRequest(c, func() error { return c.ShouldBind(&req) }, "请求内容无效") {
+	if !bindProgress(c, &req) {
 		return
 	}
 
@@ -148,24 +175,19 @@ func (h *ProgressHandler) Save(c *gin.Context) {
 	} else {
 		err = h.db.SaveProgressIfCurrent(progress, storage.PersonalLibrary, req.ExpectedUpdatedAt)
 	}
-	if err != nil {
-		if err == storage.ErrNotFound {
-			response.NotFound(c, "书籍不存在")
+	if errors.Is(err, storage.ErrProgressConflict) {
+		current, getErr := h.db.GetProgress(id, storage.PersonalLibrary)
+		if getErr != nil {
+			response.InternalError(c, "获取最新阅读进度失败")
 			return
 		}
-		if err == storage.ErrProgressConflict {
-			current, getErr := h.db.GetProgress(id, storage.PersonalLibrary)
-			if getErr != nil {
-				response.InternalError(c, "获取最新阅读进度失败")
-				return
-			}
-			c.JSON(http.StatusConflict, gin.H{
-				"error":    "阅读进度已在其他设备更新",
-				"progress": current,
-			})
-			return
-		}
-		response.InternalError(c, "保存阅读进度失败")
+		c.JSON(http.StatusConflict, gin.H{
+			"error":    "阅读进度已在其他设备更新",
+			"progress": current,
+		})
+		return
+	}
+	if respondStorageError(c, err, "书籍不存在", "保存阅读进度失败") {
 		return
 	}
 	telemetry.Observe("progress_save", time.Since(writeStartedAt), 1)

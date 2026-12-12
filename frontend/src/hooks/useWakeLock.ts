@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 type WakeLockSentinelLike = {
   release: () => Promise<void>;
@@ -20,7 +20,9 @@ export function useWakeLock() {
 
   const releaseSentinel = useCallback((sentinel: WakeLockSentinelLike) => {
     const releases = releasesRef.current;
-    const release = Promise.resolve().then(() => sentinel.release()).catch((err) => {
+    const release = Promise.resolve().then(() => {
+      if (!sentinel.released) return sentinel.release();
+    }).catch((err) => {
       if (process.env.NODE_ENV === 'development') console.warn('Wake Lock release failed:', err);
     });
     releases.add(release);
@@ -29,6 +31,7 @@ export function useWakeLock() {
   }, []);
 
   const requestWakeLock = useCallback(async () => {
+    if (document.visibilityState !== 'visible') return;
     wantedRef.current = true;
     if (pendingRef.current) return pendingRef.current;
     const wakeLock = (navigator as WakeLockNavigator).wakeLock;
@@ -50,6 +53,7 @@ export function useWakeLock() {
         await releaseSentinel(sentinel);
         return;
       }
+      if (sentinel.released) return;
       wakeLockRef.current = sentinel;
       sentinel.addEventListener?.('release', () => {
         if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
@@ -66,6 +70,8 @@ export function useWakeLock() {
     if (sentinel) releaseSentinel(sentinel);
     await Promise.all([pendingRef.current, ...releasesRef.current]);
   }, [releaseSentinel]);
+
+  useEffect(() => () => { void releaseWakeLock(); }, [releaseWakeLock]);
 
   return {
     requestWakeLock,

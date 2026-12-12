@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,19 +122,16 @@ func (h *BooksHandler) List(c *gin.Context) {
 		return
 	}
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "0"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "0"))
-
-	if page < 0 {
-		page = 0
+	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "0"))
+	pageSize, sizeErr := strconv.Atoi(c.DefaultQuery("page_size", "0"))
+	if pageErr != nil || sizeErr != nil || page < 0 || pageSize < 0 {
+		response.BadRequest(c, "page 和 page_size 必须是非负整数")
+		return
 	}
-	if pageSize < 0 {
-		pageSize = 0
+	pageSize = min(pageSize, 100)
+	if pageSize > 0 && page == 0 {
+		page = 1
 	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-
 	if page > 0 && pageSize == 0 {
 		pageSize = 20
 	}
@@ -168,13 +167,8 @@ func (h *BooksHandler) Summary(c *gin.Context) {
 }
 
 func (h *BooksHandler) Search(c *gin.Context) {
-	query := strings.TrimSpace(c.Query("q"))
-	if query == "" {
-		response.BadRequest(c, "搜索关键词不能为空")
-		return
-	}
-	if utf8.RuneCountInString(query) > maxBookSearchQueryRunes {
-		response.BadRequest(c, "搜索关键词过长")
+	query, ok := bookSearchQuery(c)
+	if !ok {
 		return
 	}
 
@@ -221,29 +215,10 @@ func (h *BooksHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if req.Title.Set && req.Title.Value != nil {
-		title := strings.TrimSpace(*req.Title.Value)
-		if utf8.RuneCountInString(title) > maxBookTitleRunes {
-			response.BadRequest(c, "书名不能超过 500 个字符")
-			return
-		}
-		req.Title.Value = &title
-	}
-	if req.Author.Set && req.Author.Value != nil {
-		author := strings.TrimSpace(*req.Author.Value)
-		if utf8.RuneCountInString(author) > maxBookAuthorRunes {
-			response.BadRequest(c, "作者不能超过 500 个字符")
-			return
-		}
-		req.Author.Value = &author
-	}
-	if req.Category.Set {
-		category := normalizeBookCategory(req.Category.Value)
-		if category != nil && utf8.RuneCountInString(*category) > 50 {
-			response.BadRequest(c, "分类不能超过 50 个字符")
-			return
-		}
-		req.Category.Value = category
+	if !req.Title.trimAndValidate(c, maxBookTitleRunes, "书名") ||
+		!req.Author.trimAndValidate(c, maxBookAuthorRunes, "作者") ||
+		!req.Category.normalizeCategory(c) {
+		return
 	}
 
 	book, err := h.db.UpdateBook(id, storage.PersonalLibrary, func(book *models.Book) bool {
@@ -349,6 +324,19 @@ type optionalString struct {
 	Value *string
 }
 
+func (field *optionalString) trimAndValidate(c *gin.Context, limit int, label string) bool {
+	if field.Value == nil {
+		return true
+	}
+	value := strings.TrimSpace(*field.Value)
+	if utf8.RuneCountInString(value) > limit {
+		response.BadRequest(c, fmt.Sprintf("%s不能超过 %d 个字符", label, limit))
+		return false
+	}
+	field.Value = &value
+	return true
+}
+
 func (o *optionalString) UnmarshalJSON(data []byte) error {
 	o.Set = true
 
@@ -395,7 +383,7 @@ func parseBookPageLimit(c *gin.Context) (int, bool) {
 }
 
 func validateBatchBookIDs(c *gin.Context, rawIDs []string, emptyMessage string) ([]string, bool) {
-	ids := normalizeBookIDs(rawIDs)
+	ids := uniqueTrimmed(slices.Values(rawIDs), maxBatchBookIDs+1)
 	if len(ids) == 0 {
 		response.BadRequest(c, emptyMessage)
 		return nil, false
@@ -411,7 +399,7 @@ func respondStorageError(c *gin.Context, err error, notFoundMsg, internalMsg str
 	if err == nil {
 		return false
 	}
-	if err == storage.ErrNotFound {
+	if errors.Is(err, storage.ErrNotFound) {
 		response.NotFound(c, notFoundMsg)
 	} else {
 		response.InternalError(c, internalMsg)
@@ -438,19 +426,22 @@ func normalizeBookFormats(books []models.Book) {
 	}
 }
 
-func normalizeBookIDs(ids []string) []string {
-	seen := make(map[string]struct{}, len(ids))
-	normalized := make([]string, 0, len(ids))
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
+func uniqueTrimmed(values iter.Seq[string], limit int) []string {
+	seen := make(map[string]struct{})
+	normalized := make([]string, 0)
+	for value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
 			continue
 		}
-		if _, exists := seen[id]; exists {
+		if _, exists := seen[value]; exists {
 			continue
 		}
-		seen[id] = struct{}{}
-		normalized = append(normalized, id)
+		seen[value] = struct{}{}
+		normalized = append(normalized, value)
+		if len(normalized) == limit {
+			break
+		}
 	}
 	return normalized
 }
@@ -488,27 +479,6 @@ func limitUploadBody(c *gin.Context, maxBytes int64) {
 	}
 	limit := min(maxBytes, math.MaxInt64-multipartOverhead) + multipartOverhead
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
-}
-
-func isRequestBodyTooLarge(err error) bool {
-	var maxBytesErr *http.MaxBytesError
-	return errors.As(err, &maxBytesErr)
-}
-
-func bindRequest(c *gin.Context, binder func() error, invalidMsg string) bool {
-	if err := binder(); err != nil {
-		if isRequestBodyTooLarge(err) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "请求体过大"})
-			return false
-		}
-		response.BadRequest(c, invalidMsg)
-		return false
-	}
-	return true
-}
-
-func bindJSON(c *gin.Context, dst any, invalidMsg string) bool {
-	return bindRequest(c, func() error { return c.ShouldBindJSON(dst) }, invalidMsg)
 }
 
 func (h *BooksHandler) setBookCache(c *gin.Context, maxAgeSeconds int) {

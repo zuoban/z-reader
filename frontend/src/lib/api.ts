@@ -5,7 +5,7 @@ import {
   isAbortLikeError,
   normalizeRequestError,
 } from '@/lib/config';
-import { getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
+import { clearRecentSearches, getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
 import type {
   BookManifest,
@@ -144,6 +144,7 @@ function rotateAccess(generation: string | null, reason: 'expired' | 'login' | '
   const next = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
   transitionOfflineProgress(generation, next, reason);
   setAccessGeneration(next);
+  clearRecentSearches(generation);
   try {
     localStorage.removeItem('token');
     localStorage.removeItem('user');

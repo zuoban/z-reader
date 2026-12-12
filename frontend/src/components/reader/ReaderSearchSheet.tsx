@@ -16,6 +16,7 @@ import {
   type BookSearchResultItem,
 } from "@/hooks/useServerReader";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
+import { getAccessGeneration, recentSearchesKey } from "@/lib/library-access";
 import { getModernReaderSurface, handleRovingListKeyDown } from "@/lib/reader-ui";
 import { useReaderSheetJump } from "@/hooks/useReaderSheetJump";
 import { ReaderEmptyState, ReaderSheet, ReaderSheetJumpStatus } from "@/components/reader/ReaderSheet";
@@ -40,13 +41,18 @@ interface SearchResultGroup {
   items: Array<{ item: BookSearchResultItem; index: number }>;
 }
 
-const RECENT_SEARCHES_KEY = "z-reader-book-recent-searches";
 const MAX_RECENT_SEARCHES = 5;
+const MAX_QUERY_CHARS = 200;
 
-function readRecentSearches(): string[] {
+function validSearchTerm(term: string) {
+  return term.length <= MAX_QUERY_CHARS * 2 && !term.includes("\0") &&
+    Array.from(term).length <= MAX_QUERY_CHARS;
+}
+
+function readRecentSearches(key: string): string[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.sessionStorage.getItem(RECENT_SEARCHES_KEY);
+    const raw = window.sessionStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -55,7 +61,7 @@ function readRecentSearches(): string[] {
     for (const entry of parsed) {
       if (typeof entry !== "string") continue;
       const normalized = entry.trim();
-      if (!normalized || seen.has(normalized)) continue;
+      if (!normalized || !validSearchTerm(normalized) || seen.has(normalized)) continue;
       seen.add(normalized);
       items.push(normalized);
       if (items.length >= MAX_RECENT_SEARCHES) break;
@@ -66,10 +72,11 @@ function readRecentSearches(): string[] {
   }
 }
 
-function writeRecentSearches(items: string[]) {
+function writeRecentSearches(key: string, items: string[]) {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(items));
+    if (items.length) window.sessionStorage.setItem(key, JSON.stringify(items));
+    else window.sessionStorage.removeItem(key);
   } catch {
     // Ignore storage failures in restricted contexts.
   }
@@ -116,12 +123,13 @@ export function ReaderSearchSheet({
   const [unsupported, setUnsupported] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeCfi, setActiveCfi] = useState<string | null>(null);
-  const [recentSearches, setRecentSearches] = useState<string[]>(readRecentSearches);
+  const [generation] = useState(getAccessGeneration);
+  const historyKey = recentSearchesKey(generation);
+  const [recentSearches, setRecentSearches] = useState(() => readRecentSearches(historyKey));
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const runIdRef = useRef(0);
 
   const abortActiveSearch = useCallback(() => {
     const controller = abortControllerRef.current;
@@ -129,11 +137,7 @@ export function ReaderSearchSheet({
     controller?.abort();
   }, []);
 
-  useEffect(() => {
-    return () => {
-      abortActiveSearch();
-    };
-  }, [abortActiveSearch]);
+  useEffect(() => abortActiveSearch, [abortActiveSearch]);
 
   useEffect(() => {
     if (!open) return;
@@ -157,7 +161,6 @@ export function ReaderSearchSheet({
   }, [onOpenChange, reset]);
 
   const handleStopSearch = useCallback(() => {
-    runIdRef.current += 1;
     abortActiveSearch();
     setIsSearching(false);
     setSearchStopped(true);
@@ -165,7 +168,6 @@ export function ReaderSearchSheet({
 
   const resetSearchState = useCallback(() => {
     reset();
-    runIdRef.current += 1;
     abortActiveSearch();
     onClearSearch();
     setIsSearching(false);
@@ -192,33 +194,35 @@ export function ReaderSearchSheet({
 
   const handleClearRecentSearches = useCallback(() => {
     setRecentSearches([]);
-    writeRecentSearches([]);
-  }, []);
+    writeRecentSearches(historyKey, []);
+  }, [historyKey]);
 
   const runSearch = useCallback(
     async (rawQuery: string) => {
+      if (generation !== getAccessGeneration()) return;
       const trimmed = rawQuery.trim();
 
       if (!trimmed) {
         resetSearchState();
         return;
       }
+      if (!validSearchTerm(trimmed)) {
+        resetSearchState();
+        setSearchError("请输入不超过 200 个字符的有效关键词");
+        return;
+      }
       reset();
       abortActiveSearch();
 
-      setRecentSearches((prev) => {
-        const next = [trimmed, ...prev.filter((item) => item !== trimmed)].slice(
-          0,
-          MAX_RECENT_SEARCHES,
-        );
-        writeRecentSearches(next);
-        return next;
-      });
+      const next = [trimmed, ...recentSearches.filter((item) => item !== trimmed)]
+        .slice(0, MAX_RECENT_SEARCHES);
+      writeRecentSearches(historyKey, next);
+      setRecentSearches(next);
 
-      const runId = runIdRef.current + 1;
-      runIdRef.current = runId;
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      const isCurrent = () => abortControllerRef.current === controller &&
+        !controller.signal.aborted && generation === getAccessGeneration();
 
       setIsSearching(true);
       setSubmittedQuery(trimmed);
@@ -235,24 +239,18 @@ export function ReaderSearchSheet({
           trimmed,
           {
             onProgress: (value) => {
-              if (runId !== runIdRef.current || controller.signal.aborted) {
-                return;
-              }
+              if (!isCurrent()) return;
               setProgress(value);
             },
             onResults: (batch) => {
-              if (runId !== runIdRef.current || controller.signal.aborted) {
-                return;
-              }
+              if (!isCurrent()) return;
               setResults((prev) => [...prev, ...batch]);
             },
           },
           controller.signal,
         );
 
-        if (runId !== runIdRef.current || controller.signal.aborted) {
-          return;
-        }
+        if (!isCurrent()) return;
 
         setUnsupported(!outcome.supported);
         setTruncated(Boolean(outcome.truncated));
@@ -263,20 +261,16 @@ export function ReaderSearchSheet({
           setProgress(1);
         }
       } catch {
-        if (runId !== runIdRef.current || controller.signal.aborted) {
-          return;
-        }
+        if (!isCurrent()) return;
         setSearchError("搜索失败，请稍后重试");
       } finally {
-        if (runId === runIdRef.current) {
-          if (abortControllerRef.current === controller) {
-            abortControllerRef.current = null;
-          }
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
           setIsSearching(false);
         }
       }
     },
-    [abortActiveSearch, onSearch, reset, resetSearchState],
+    [abortActiveSearch, generation, historyKey, onSearch, recentSearches, reset, resetSearchState],
   );
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -680,9 +674,9 @@ export function ReaderSearchSheet({
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
             title={searchError}
-            description="请检查书籍状态或稍后再试"
+            description={submittedQuery ? "请检查书籍状态或稍后再试" : "请修改关键词后再搜索"}
             uiScheme={uiScheme}
-            action={
+            action={submittedQuery && (
               <button
                 type="button"
                 onClick={retrySearch}
@@ -691,7 +685,7 @@ export function ReaderSearchSheet({
                 <RotateCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 <span>重试搜索</span>
               </button>
-            }
+            )}
           />
         ) : submittedQuery ? (
           <ReaderEmptyState
@@ -709,7 +703,7 @@ export function ReaderSearchSheet({
             description="按回车开始搜索，点击结果即可跳转并高亮正文"
             uiScheme={uiScheme}
             action={
-              recentSearches.length > 0 ? (
+              recentSearches.length > 0 && generation === getAccessGeneration() ? (
                 <div className="mt-5 w-full max-w-sm space-y-2 text-left">
                   <div className="flex items-center justify-between gap-2">
                     <span

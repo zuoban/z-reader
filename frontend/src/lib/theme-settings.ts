@@ -32,7 +32,9 @@ function refreshSettings(storageArea?: Storage | null) {
     storedRaw = raw;
     try {
       const saved = raw === null ? null : JSON.parse(raw);
-      settings = { ...saved, preset: normalizePreset(saved?.preset) };
+      settings = saved && typeof saved === 'object' && !Array.isArray(saved)
+        ? { ...saved, preset: normalizePreset(saved.preset) }
+        : DEFAULT_SETTINGS;
     } catch {
       settings = DEFAULT_SETTINGS;
     }

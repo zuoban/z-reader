@@ -977,7 +977,25 @@ describe('continuous TTS session', () => {
     }
   });
 
-  it('cleans up audio, preloads, and wake lock on unmount', async () => {
+  it('drops the previous mark and timer when the reader switches books', async () => {
+    const viewRef = { current: createView() };
+    const { result, rerender } = renderHook((bookId: string) => useTTS({ viewRef, bookId }), {
+      initialProps: 'first',
+    });
+    await act(() => result.current.start());
+    await waitFor(() => expect(result.current.currentMark?.cfi).toBe('cfi-0'));
+    act(() => result.current.setSleepTimerForMinutes(5));
+    viewRef.current = createView();
+    rerender('second');
+    expect(result.current.currentMark).toBeNull();
+    expect(result.current.sleepTimer.mode).toBe('off');
+    expect(localStorage.getItem('z-reader-tts-session:first')).toContain('cfi-0');
+    expect(localStorage.getItem('z-reader-tts-session:second')).toBeNull();
+    await act(() => result.current.start());
+    expect(viewRef.current.getTTSSentences).toHaveBeenCalledWith('cfi-start');
+  });
+
+  it('cleans up audio, preloads, callbacks and wake lock on unmount', async () => {
     const viewRef = { current: createView() };
     const { result, unmount } = renderHook(() => useTTS({ viewRef, bookId: 'book' }));
     await act(() => result.current.start());
@@ -986,5 +1004,9 @@ describe('continuous TTS session', () => {
     expect(backendTTS.getState()).toBe('stopped');
     expect(backendTTS.getPreloadQueueLength()).toBe(0);
     expect(mocks.releaseWakeLock).toHaveBeenCalled();
+    expect(backendTTS).toMatchObject({
+      onStateChange: null, onMarkChange: null, onEnd: null, onDecodeError: null,
+      onTimeUpdate: null, onPreloadTrigger: null,
+    });
   });
 });

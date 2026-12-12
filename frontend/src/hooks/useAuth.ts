@@ -2,7 +2,7 @@ import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
-import { ACCESS_GENERATION_KEY, getAccessGeneration } from '@/lib/library-access';
+import { ACCESS_GENERATION_KEY, clearRecentSearches, getAccessGeneration } from '@/lib/library-access';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'offline';
 
@@ -96,6 +96,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
 
     function handleStorage(event: StorageEvent) {
       if (event.key === ACCESS_GENERATION_KEY && event.oldValue !== event.newValue) {
+        clearRecentSearches(event.oldValue);
         handleAuthExpired();
       }
     }

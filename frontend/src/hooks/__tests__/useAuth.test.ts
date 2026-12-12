@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { clearAuthCache, useAuth } from '@/hooks/useAuth';
 import { ApiError, AUTH_EXPIRED_EVENT, api } from '@/lib/api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
+import { ACCESS_GENERATION_KEY, recentSearchesKey } from '@/lib/library-access';
 
 const routerPush = vi.fn();
 const routerReplace = vi.fn();
@@ -72,6 +73,21 @@ describe('useAuth', () => {
       expect(clearCoverUrlCache).not.toHaveBeenCalled();
     },
   );
+
+  it('forgets tab-local search history on access changes in another tab', async () => {
+    vi.mocked(api.verify).mockResolvedValue({ valid: true, password_required: true });
+    const { result } = renderHook(() => useAuth());
+    await flushAuthCheck();
+    const key = recentSearchesKey('old');
+    sessionStorage.setItem(key, 'old history');
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: ACCESS_GENERATION_KEY, oldValue: 'old', newValue: 'new',
+      }));
+    });
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(result.current.isAuthenticated).toBe(false);
+  });
 
   it('clears cover cache and marks unauthenticated on HTTP 401', async () => {
     vi.mocked(api.verify).mockRejectedValue(new ApiError('Unauthorized', 401));

@@ -8,6 +8,7 @@ import type {
   BookSearchResultItem,
 } from "@/hooks/useServerReader";
 import { PRESET_STYLES } from "@/hooks/useReaderTheme";
+import { recentSearchesKey, setAccessGeneration } from "@/lib/library-access";
 import { deferred } from "@/test/deferred";
 
 function makeResult(
@@ -27,7 +28,8 @@ function makeResult(
 
 describe("ReaderSearchSheet", () => {
   beforeEach(() => {
-    window.sessionStorage.removeItem("z-reader-book-recent-searches");
+    localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("shows initial prompt, streams results with highlights, and jumps on click", async () => {
@@ -97,6 +99,8 @@ describe("ReaderSearchSheet", () => {
     });
 
     expect(screen.getByText("找到 2 处匹配")).toBeInTheDocument();
+    act(() => capturedCallbacks?.onResults?.([makeResult({ sectionLabel: "迟到章节" })]));
+    expect(screen.queryByText("迟到章节")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "清除高亮" })).toBeInTheDocument();
 
     const firstResult = screen.getByRole("button", {
@@ -443,6 +447,47 @@ describe("ReaderSearchSheet", () => {
     fireEvent.submit(searchInput.closest("form")!);
     fireEvent.click(screen.getByRole("button", { name: "清空最近搜索" }));
     expect(screen.queryByText("最近搜索")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(recentSearchesKey(null))).toBeNull();
+  });
+
+  it("isolates history and ignores invalid and stale submissions", async () => {
+    const keyword = "📚".repeat(200);
+    const key = recentSearchesKey("first");
+    setAccessGeneration("first");
+    sessionStorage.setItem(recentSearchesKey(null), JSON.stringify(["旧词"]));
+    sessionStorage.setItem(key, JSON.stringify([" 合法 ", "合法", "坏\0词", keyword + "字"]));
+    const onSearch = vi.fn().mockResolvedValue({ total: 0, supported: true });
+    render(
+      <ReaderSearchSheet
+        open
+        onOpenChange={vi.fn()}
+        uiScheme={PRESET_STYLES.light}
+        onSearch={onSearch}
+        onClearSearch={vi.fn()}
+        onSelectResult={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "合法" })).toBeVisible();
+    expect(screen.queryByText("旧词")).not.toBeInTheDocument();
+    expect(screen.queryByText(keyword + "字")).not.toBeInTheDocument();
+    const input = screen.getByRole("searchbox");
+    const submit = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.submit(input.closest("form")!);
+    };
+    submit(keyword + "字");
+    expect(screen.getByText(/不超过 200/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "重试搜索" })).not.toBeInTheDocument();
+    expect(onSearch).not.toHaveBeenCalled();
+    submit(keyword);
+    expect(await screen.findByText("未找到匹配内容")).toBeVisible();
+    expect(sessionStorage.getItem(key)).toBe(JSON.stringify([keyword, "合法"]));
+    setAccessGeneration("second");
+    fireEvent.click(screen.getByRole("button", { name: "清空搜索词" }));
+    expect(screen.queryByText("最近搜索")).not.toBeInTheDocument();
+    submit("新会话");
+    expect(onSearch).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(recentSearchesKey("second"))).toBeNull();
   });
 
   it("keeps matches visible when the search skips a section and offers a retry", async () => {

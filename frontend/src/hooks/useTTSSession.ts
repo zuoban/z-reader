@@ -5,28 +5,26 @@ import {
   type TTSSessionSnapshot,
 } from '@/lib/tts-helpers';
 import { accessStorageKey, getAccessGeneration } from '@/lib/library-access';
-import type { TTSMark, TTSSettings } from '@/lib/tts';
+import type { TTSMark } from '@/lib/tts';
 import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseTTSSessionOptions {
   bookId?: string;
   viewRef: RefObject<ReaderViewHandle | null>;
   currentMarkRef: RefObject<TTSMark | null>;
-  getSettings: () => TTSSettings;
 }
 
 export function useTTSSession({
   bookId,
   viewRef,
   currentMarkRef,
-  getSettings,
 }: UseTTSSessionOptions) {
   const [generation] = useState(getAccessGeneration);
   const legacyKey = getTTSSessionKey(bookId);
   const key = legacyKey ? accessStorageKey(legacyKey, generation) : null;
   const pendingRef = useRef<{ key: string; snapshot: TTSSessionSnapshot } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastWriteRef = useRef<number | null>(null);
+  const lastWriteRef = useRef<{ key: string; timestamp: number } | null>(null);
   const writePending = useCallback(() => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = null;
@@ -35,12 +33,12 @@ export function useTTSSession({
     if (!pending || generation !== getAccessGeneration()) return;
     try {
       localStorage.setItem(pending.key, JSON.stringify(pending.snapshot));
-      lastWriteRef.current = Date.now();
+      lastWriteRef.current = { key: pending.key, timestamp: Date.now() };
     } catch {
       // Storage availability must never interrupt narration.
     }
   }, [generation]);
-  useEffect(() => () => writePending(), [bookId, writePending]);
+  useEffect(() => writePending, [bookId, writePending]);
   const loadTTSSession = useCallback((): TTSSessionSnapshot | null => {
     if (!key || generation !== getAccessGeneration()) return null;
 
@@ -48,15 +46,19 @@ export function useTTSSession({
       const saved = localStorage.getItem(key);
       if (!saved) return null;
 
-      const parsed = JSON.parse(saved) as TTSSessionSnapshot;
-      if (!parsed.cfi || Date.now() - parsed.timestamp > TTS_SESSION_TTL) {
-        localStorage.removeItem(key);
-        return null;
+      const parsed = JSON.parse(saved);
+      if (typeof parsed?.cfi === 'string' && parsed.cfi.trim() &&
+          Number.isSafeInteger(parsed.timestamp) && parsed.timestamp >= 0) {
+        const age = Date.now() - parsed.timestamp;
+        if (age >= 0 && age <= TTS_SESSION_TTL) {
+          return { cfi: parsed.cfi.trim(), timestamp: parsed.timestamp };
+        }
       }
-      return parsed;
+      localStorage.removeItem(key);
     } catch {
       return null;
     }
+    return null;
   }, [generation, key]);
 
   const saveTTSSession = useCallback((flush = false) => {
@@ -64,23 +66,17 @@ export function useTTSSession({
     const cfi = currentMarkRef.current?.cfi || viewRef.current?.lastLocation?.cfi;
     if (!key || !cfi) return;
 
-    const mark = currentMarkRef.current;
-    const snapshot: TTSSessionSnapshot = {
-      cfi,
-      markName: mark?.name,
-      markText: mark?.text,
-      timestamp: Date.now(),
-      settings: getSettings(),
-    };
+    const snapshot = { cfi, timestamp: Date.now() };
 
     pendingRef.current = { key, snapshot };
-    const elapsed = lastWriteRef.current === null ? Infinity : Date.now() - lastWriteRef.current;
-    if (flush || elapsed >= 2000) {
+    const lastWrite = lastWriteRef.current;
+    const elapsed = lastWrite?.key === key ? snapshot.timestamp - lastWrite.timestamp : Infinity;
+    if (flush || elapsed < 0 || elapsed >= 2000) {
       writePending();
     } else if (timerRef.current === null) {
       timerRef.current = setTimeout(writePending, 2000 - elapsed);
     }
-  }, [currentMarkRef, generation, getSettings, key, viewRef, writePending]);
+  }, [currentMarkRef, generation, key, viewRef, writePending]);
 
   const flushTTSSession = useCallback(() => saveTTSSession(true), [saveTTSSession]);
 

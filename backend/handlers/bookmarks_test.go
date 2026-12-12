@@ -234,6 +234,23 @@ func TestBookmarksUpdate(t *testing.T) {
 
 	handler := NewBookmarksHandler(db)
 
+	t.Run("incomplete patch keeps the note", func(t *testing.T) {
+		router := gin.New()
+		router.PATCH("/:id/:bookmarkID", handler.Update)
+		for _, body := range []string{`{}`, `{"note":null}`, `{"note":"new"}{}`} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("PATCH", "/book-bookmark/bookmark-edit", strings.NewReader(body))
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("patch %q: got %d", body, rec.Code)
+			}
+		}
+		list, err := db.ListBookmarks("book-bookmark", userID)
+		if err != nil || len(list) != 1 || list[0].Note != "旧备注" {
+			t.Fatalf("unexpected change: %v %v", list, err)
+		}
+	})
+
 	t.Run("success trims note and persists", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)

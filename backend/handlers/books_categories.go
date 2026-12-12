@@ -2,8 +2,6 @@ package handlers
 
 import (
 	"net/http"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -11,6 +9,8 @@ import (
 	"z-reader/backend/response"
 	"z-reader/backend/storage"
 )
+
+const maxCategoryRunes = 50
 
 func (h *BooksHandler) BatchUpdateCategory(c *gin.Context) {
 	var req batchBookCategoryRequest
@@ -26,13 +26,11 @@ func (h *BooksHandler) BatchUpdateCategory(c *gin.Context) {
 		return
 	}
 
-	category := normalizeBookCategory(req.Category.Value)
-	if category != nil && utf8.RuneCountInString(*category) > 50 {
-		response.BadRequest(c, "分类不能超过 50 个字符")
+	if !req.Category.normalizeCategory(c) {
 		return
 	}
 
-	books, err := h.db.UpdateBooksCategory(ids, storage.PersonalLibrary, category)
+	books, err := h.db.UpdateBooksCategory(ids, storage.PersonalLibrary, req.Category.Value)
 	if respondStorageError(c, err, "部分图书不存在", "设置分类失败") {
 		return
 	}
@@ -57,14 +55,12 @@ func (h *BooksHandler) RemoveCategory(c *gin.Context) {
 	c.JSON(http.StatusOK, book)
 }
 
-func normalizeBookCategory(value *string) *string {
-	if value == nil {
-		return nil
+func (field *optionalString) normalizeCategory(c *gin.Context) bool {
+	if !field.trimAndValidate(c, maxCategoryRunes, "分类") {
+		return false
 	}
-
-	category := strings.TrimSpace(*value)
-	if category == "" {
-		return nil
+	if field.Value != nil && *field.Value == "" {
+		field.Value = nil
 	}
-	return &category
+	return true
 }

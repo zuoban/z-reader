@@ -41,6 +41,7 @@ async function mockShelfData(page: Page) {
 test('finds books on mobile without changing the library resume target', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installBrowserStubs(page, { authenticated: true });
+  await mockAuthVerified(page);
   await mockPopulatedShelfApis(page);
   await gotoStable(page, '/shelf');
 

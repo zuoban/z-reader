@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { deferred } from '@/test/deferred';
 import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse } from '@/lib/api';
-import { getAccessGeneration, getOfflineLibrary } from '@/lib/library-access';
+import {
+  getAccessGeneration, getOfflineLibrary, recentSearchesKey, setAccessGeneration,
+} from '@/lib/library-access';
 import { offlineProgressKey, offlineProgressQueueKey } from '@/lib/offline-progress-storage';
 import type { Book, ContentSearchStreamEvent } from '@/lib/api';
 import type { BookManifest } from '@/lib/types';
@@ -40,8 +42,29 @@ describe('ApiError', () => {
 });
 
 describe('library access', () => {
-  beforeEach(() => { localStorage.clear(); });
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it('clears recent and legacy searches only for the expiring session', () => {
+    setAccessGeneration('current');
+    sessionStorage.setItem(recentSearchesKey(null), 'legacy');
+    sessionStorage.setItem(recentSearchesKey('current'), 'current');
+    const expired = new Response(null, { status: 401 });
+    handleAuthResponse(expired, 'stale');
+    expect(sessionStorage.getItem(recentSearchesKey('current'))).toBe('current');
+    handleAuthResponse(expired);
+    expect(sessionStorage.getItem(recentSearchesKey(null))).toBeNull();
+    expect(sessionStorage.getItem(recentSearchesKey('current'))).toBeNull();
+  });
+
+  it('rotates access even if recent search removal fails', () => {
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error(); });
+    handleAuthResponse(new Response(null, { status: 401 }));
+    expect(getAccessGeneration()).not.toBeNull();
+  });
 
   it('submits only the password and uses a cookie', async () => {
     globalThis.fetch = mockFetch({ body: { valid: true, password_required: true } });

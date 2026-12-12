@@ -32,6 +32,20 @@ describe('reader font stylesheets', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => styles.splice(0).forEach((style) => style.remove()));
 
+  it('recovers unsupported layout and font options and reads legacy boolean strings', () => {
+    localStorage.setItem('z-reader-theme', JSON.stringify({
+      fontFamily: 'constructor', flow: 'unsupported', animated: 'false',
+      chineseIndent: 'false', punctuationSqueeze: {}, extra: 'untrusted',
+    }));
+    const { result } = renderHook(() => useReaderTheme());
+    expect(result.current.theme).toEqual({
+      ...DEFAULT_READER_THEME, animated: false, chineseIndent: false,
+    });
+    expect(result.current.getStylesheet()).toContain(FONT_FAMILY_OPTIONS.editorial.stack);
+    act(() => result.current.setTheme({ flow: 'scrolled' }));
+    expect(JSON.parse(localStorage.getItem('z-reader-theme')!)).not.toHaveProperty('extra');
+  });
+
   it('copies reader font faces with absolute asset URLs and their original descriptors', () => {
     const origin = window.location.origin;
     addStyles(`

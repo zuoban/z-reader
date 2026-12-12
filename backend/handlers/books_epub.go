@@ -334,9 +334,10 @@ func metadataFromEPUBPackage(pkg *epubPackage) *epubMetadata {
 	if pkg == nil {
 		return &epubMetadata{}
 	}
+	authors := uniqueTrimmed(slices.Values(pkg.Metadata.Authors), 0)
 	return &epubMetadata{
 		Title:  sanitizeExtractedMetadataValue(pkg.Metadata.Title, maxBookTitleRunes),
-		Author: sanitizeExtractedMetadataValue(strings.Join(normalizeBookIDs(pkg.Metadata.Authors), ", "), maxBookAuthorRunes),
+		Author: sanitizeExtractedMetadataValue(strings.Join(authors, ", "), maxBookAuthorRunes),
 	}
 }
 

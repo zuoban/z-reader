@@ -80,16 +80,15 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     setResumePrompt(null);
     toast.dismiss('tts-resume-hint');
   }, []);
-  const getSettings = useCallback(() => backendTTS.getSettings(), []);
   const { loadTTSSession, saveTTSSession, flushTTSSession: writeTTSSession, clearTTSSession } = useTTSSession({
-    bookId, viewRef, currentMarkRef, getSettings,
+    bookId, viewRef, currentMarkRef,
   });
   const flushTTSSession = useCallback(() => {
     if (currentMarkRef.current || stateRef.current !== 'stopped') writeTTSSession();
   }, [writeTTSSession]);
   const handleSleepExpire = useCallback(() => stopRef.current('sleep'), []);
   const {
-    sleepTimer, sleepTimerRef, setSleepTimerForMinutes, clearSleepTimer, clearSleepTimerTimeout,
+    sleepTimer, sleepTimerRef, setSleepTimerForMinutes, clearSleepTimer,
   } = useTTSSleepTimer({ onExpire: handleSleepExpire, updateVisibleStatus: setTTSStatus });
   const logTTS = useCallback((event: string, detail?: Record<string, unknown>) => {
     recordTTSDiagnostic(event, detail as Record<string, string | number | boolean | null>);
@@ -547,15 +546,18 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
         ? previous : { headline: '正在朗读', detail, tone: 'active' });
     });
     return () => {
-      backendTTS.onDecodeErrorCallback(null);
       shouldResumeOnForegroundRef.current = false;
       flushTTSSession();
+      currentMarkRef.current = null;
+      setCurrentMark(null);
+      setResumePrompt(null);
       resetBuffer();
+      backendTTS.clearCallbacks();
       backendTTS.clearPreload();
-      clearSleepTimerTimeout();
+      clearSleepTimer();
       void releaseWakeLock();
     };
-  }, [clearSleepTimerTimeout, flushTTSSession, logTTS, releaseWakeLock, resetBuffer,
+  }, [clearSleepTimer, flushTTSSession, logTTS, releaseWakeLock, resetBuffer,
     saveTTSSession, sleepExpired, synthesisKey]);
 
   const foregroundResume = useCallback(() => {

@@ -35,7 +35,8 @@ function safeDetail(detail: Record<string, DiagnosticValue>): Record<string, Dia
   return Object.fromEntries(Object.entries(detail).filter(([key, value]) => {
     if (NUMERIC_FIELDS.has(key)) return typeof value === 'number' && Number.isFinite(value);
     if (BOOLEAN_FIELDS.has(key)) return typeof value === 'boolean';
-    return typeof value === 'string' && ENUM_FIELDS[key]?.includes(value);
+    return typeof value === 'string' && Object.hasOwn(ENUM_FIELDS, key) &&
+      ENUM_FIELDS[key].includes(value);
   }));
 }
 

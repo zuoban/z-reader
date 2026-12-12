@@ -3,11 +3,48 @@ import { createAbortController } from '@/lib/config';
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { mergeVoicesWithFallback } from '@/lib/tts';
-import { waitForRetry } from '@/lib/tts-request';
+import { parseTTSRetryAfter, retryTTSRequest, TTSRequestError } from '@/lib/tts-request';
 import type { Voice } from '@/lib/tts';
 
 // The server can spend up to 30 seconds fetching voices before returning a fallback.
 const VOICE_LIST_TIMEOUT_MS = 35_000;
+
+async function fetchVoices(signal: AbortSignal, generation: string | null): Promise<Voice[] | null> {
+  if (generation !== getAccessGeneration()) return null;
+  const { controller, timeoutId } = createAbortController(VOICE_LIST_TIMEOUT_MS);
+  const abortAttempt = () => {
+    clearTimeout(timeoutId);
+    controller.abort();
+  };
+  signal.addEventListener('abort', abortAttempt, { once: true });
+  try {
+    const response = await fetch('/api/voices', {
+      credentials: 'same-origin',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if (!response.ok || controller.signal.aborted || generation !== getAccessGeneration()) {
+      void response.body?.cancel().catch(() => {});
+      controller.signal.throwIfAborted();
+      if (generation !== getAccessGeneration()) return null;
+      handleAuthResponse(response, generation);
+      if (response.status === 401) return null;
+      throw new TTSRequestError(response.status, undefined,
+        parseTTSRetryAfter(response.headers.get('Retry-After')));
+    }
+
+    const voices: unknown = await response.json();
+    controller.signal.throwIfAborted();
+    if (!Array.isArray(voices)) throw new Error('Invalid voice list');
+    return voices;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    signal.removeEventListener('abort', abortAttempt);
+  }
+}
 
 export function useTTSVoices(preferredVoiceName: string, enabled = false) {
   const [voices, setVoices] = useState<Voice[]>(() =>
@@ -27,56 +64,24 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
     const { signal } = lifetime;
     const generation = getAccessGeneration();
     const isCurrent = () => !signal.aborted && generation === getAccessGeneration();
-    const promise = (async () => {
-      setVoicesLoading(true);
-      setVoicesError(null);
-
-      for (let attempt = 0; attempt < 3 && isCurrent(); attempt += 1) {
-        const { controller, timeoutId } = createAbortController(VOICE_LIST_TIMEOUT_MS);
-        const abortAttempt = () => {
-          clearTimeout(timeoutId);
-          controller.abort();
-        };
-        signal.addEventListener('abort', abortAttempt, { once: true });
-
-        try {
-          const response = await fetch('/api/voices', {
-            credentials: 'include',
-            signal: controller.signal,
-          });
-
-          if (!isCurrent()) return;
-          handleAuthResponse(response, generation);
-          if (response.status === 401) return;
-          if (!response.ok) throw new Error(`voice_list_${response.status}`);
-
-          const data = await response.json();
-          if (isCurrent()) {
-            setVoices(mergeVoicesWithFallback(data || [], preferredVoiceRef.current));
-            setVoicesError(null);
-          }
-          return;
-        } catch (err) {
-          if (!isCurrent()) return;
-          if (attempt === 2) {
-            if (process.env.NODE_ENV === 'development') console.error('Failed to load voices:', err);
-            setVoices((prev) => mergeVoicesWithFallback(prev, preferredVoiceRef.current));
-            setVoicesError('声音列表加载失败，已切换到内置声线。');
-            return;
-          }
-        } finally {
-          clearTimeout(timeoutId);
-          signal.removeEventListener('abort', abortAttempt);
+    setVoicesLoading(true);
+    setVoicesError(null);
+    const promise = retryTTSRequest(() => fetchVoices(signal, generation), { signal })
+      .then(data => {
+        if (data && isCurrent()) {
+          setVoices(mergeVoicesWithFallback(data, preferredVoiceRef.current));
         }
-
-        await waitForRetry(600 * (attempt + 1), signal).catch(() => {});
-      }
-    })().finally(() => {
-      if (loadRef.current?.controller === lifetime) {
-        loadRef.current = null;
-        setVoicesLoading(false);
-      }
-    });
+      })
+      .catch(() => {
+        if (!isCurrent()) return;
+        setVoicesError('声音列表加载失败，已保留可用声线。');
+      })
+      .finally(() => {
+        if (loadRef.current?.controller === lifetime) {
+          loadRef.current = null;
+          setVoicesLoading(false);
+        }
+      });
     loadRef.current = { controller: lifetime, promise };
     return promise;
   }, []);
@@ -99,6 +104,7 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
   useEffect(() => {
     preferredVoiceRef.current = preferredVoiceName;
     queueMicrotask(() => {
+      if (!mountedRef.current || preferredVoiceRef.current !== preferredVoiceName) return;
       setVoices((prev) => mergeVoicesWithFallback(prev, preferredVoiceName));
     });
   }, [preferredVoiceName]);

@@ -131,6 +131,15 @@ export class BackendTTS {
     this.onTimeUpdate = cb;
   }
 
+  clearCallbacks(): void {
+    this.onStateChange = null;
+    this.onMarkChange = null;
+    this.onEnd = null;
+    this.onDecodeError = null;
+    this.onTimeUpdate = null;
+    this.onPreloadTrigger = null;
+  }
+
   async speak(
     ssml: string,
     marks?: TTSMark[],

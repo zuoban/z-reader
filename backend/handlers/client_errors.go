@@ -25,10 +25,12 @@ func NewClientErrorHandler() *ClientErrorHandler {
 }
 
 func (h *ClientErrorHandler) Report(c *gin.Context) {
-
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxClientErrorBodyBytes)
 	var report clientErrorReport
-	if err := c.ShouldBindJSON(&report); err != nil || strings.TrimSpace(report.Message) == "" {
+	if !bindJSON(c, &report, "客户端错误报告无效") {
+		return
+	}
+	if strings.TrimSpace(report.Message) == "" {
 		response.BadRequest(c, "客户端错误报告无效")
 		return
 	}

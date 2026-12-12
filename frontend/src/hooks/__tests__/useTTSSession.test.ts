@@ -12,9 +12,8 @@ describe('speech session persistence', () => {
   function setup() {
     const currentMarkRef = { current: { name: '0', text: 'one', cfi: 'cfi-0' } as TTSMark };
     const viewRef = { current: {} as ReaderViewHandle };
-    const getSettings = () => ({ rate: 0, voiceName: 'voice', highlightMode: 'word' as const });
     return { currentMarkRef, ...renderHook(() => useTTSSession({
-      bookId: 'book', currentMarkRef, viewRef, getSettings,
+      bookId: 'book', currentMarkRef, viewRef,
     })) };
   }
 
@@ -90,7 +89,7 @@ describe('speech session persistence', () => {
       settings: { rate: 0, voiceName: 'voice', highlightMode: 'word' as const },
     };
     localStorage.setItem(key, JSON.stringify(valid));
-    expect(result.current.loadTTSSession()).toEqual(valid);
+    expect(result.current.loadTTSSession()).toEqual({ cfi: valid.cfi, timestamp: valid.timestamp });
 
     // Pending debounced save flushes on unmount
     act(() => result.current.saveTTSSession());
@@ -111,12 +110,45 @@ describe('speech session persistence', () => {
         bookId: 'book',
         currentMarkRef: { current: { name: '1', text: 'x', cfi: 'cfi-x' } as TTSMark },
         viewRef: { current: {} as ReaderViewHandle },
-        getSettings: () => ({ rate: 0, voiceName: 'voice', highlightMode: 'word' as const }),
       })
     );
     expect(() => act(() => retryHook.result.current.flushTTSSession())).not.toThrow();
     expect(() => act(() => retryHook.result.current.clearTTSSession())).not.toThrow();
     expect(setItemSpy).toHaveBeenCalled();
     expect(removeItemSpy).toHaveBeenCalled();
+  });
+
+  it('rejects invalid locations, missing dates and future dates', () => {
+    const { result } = setup();
+    const key = 'z-reader-tts-session:book';
+    for (const snapshot of [
+      null, { cfi: '  ', timestamp: Date.now() }, { cfi: {}, timestamp: Date.now() },
+      { cfi: 'mark' }, { cfi: 'mark', timestamp: String(Date.now()) },
+      { cfi: 'mark', timestamp: Date.now() + 1 },
+    ]) {
+      localStorage.setItem(key, JSON.stringify(snapshot));
+      expect(result.current.loadTTSSession()).toBeNull();
+      expect(localStorage.getItem(key)).toBeNull();
+    }
+  });
+
+  it('keeps only location and time and writes promptly after a clock rollback or book change', () => {
+    const currentMarkRef = { current: { name: 'mark', text: 'private', cfi: 'first' } };
+    const viewRef = { current: null };
+    const { result, rerender } = renderHook(
+      (bookId: string) => useTTSSession({ bookId, currentMarkRef, viewRef }),
+      { initialProps: 'first-book' },
+    );
+    act(() => result.current.saveTTSSession());
+    const key = 'z-reader-tts-session:first-book';
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ cfi: 'first', timestamp: Date.now() });
+    vi.setSystemTime(Date.now() - 60_000);
+    currentMarkRef.current.cfi = 'later';
+    act(() => result.current.saveTTSSession());
+    expect(result.current.loadTTSSession()?.cfi).toBe('later');
+    rerender('second-book');
+    currentMarkRef.current.cfi = 'new-book';
+    act(() => result.current.saveTTSSession());
+    expect(result.current.loadTTSSession()?.cfi).toBe('new-book');
   });
 });

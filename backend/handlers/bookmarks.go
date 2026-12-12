@@ -36,7 +36,15 @@ type BookmarkRequest struct {
 }
 
 type BookmarkUpdateRequest struct {
-	Note string `json:"note"`
+	Note *string `json:"note" binding:"required"`
+}
+
+func validBookmarkNote(c *gin.Context, note string) bool {
+	if utf8.RuneCountInString(note) > maxBookmarkNoteRunes {
+		response.BadRequest(c, "书签备注过长")
+		return false
+	}
+	return true
 }
 
 func (h *BookmarksHandler) List(c *gin.Context) {
@@ -73,8 +81,7 @@ func (h *BookmarksHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "章节名称过长")
 		return
 	}
-	if utf8.RuneCountInString(req.Note) > maxBookmarkNoteRunes {
-		response.BadRequest(c, "书签备注过长")
+	if !validBookmarkNote(c, req.Note) {
 		return
 	}
 	if req.Percentage < 0 || req.Percentage > 100 {
@@ -110,13 +117,12 @@ func (h *BookmarksHandler) Update(c *gin.Context) {
 		return
 	}
 
-	req.Note = strings.TrimSpace(req.Note)
-	if utf8.RuneCountInString(req.Note) > maxBookmarkNoteRunes {
-		response.BadRequest(c, "书签备注过长")
+	note := strings.TrimSpace(*req.Note)
+	if !validBookmarkNote(c, note) {
 		return
 	}
 
-	bookmark, err := h.db.UpdateBookmarkNote(bookID, bookmarkID, storage.PersonalLibrary, req.Note)
+	bookmark, err := h.db.UpdateBookmarkNote(bookID, bookmarkID, storage.PersonalLibrary, note)
 	if respondStorageError(c, err, "书签不存在", "更新书签失败") {
 		return
 	}

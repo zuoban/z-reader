@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -298,13 +297,8 @@ func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
 }
 
 func (h *BooksHandler) SearchBookContent(c *gin.Context) {
-	query := strings.TrimSpace(c.Query("q"))
-	if query == "" {
-		response.BadRequest(c, "搜索关键词不能为空")
-		return
-	}
-	if utf8.RuneCountInString(query) > maxBookSearchQueryRunes {
-		response.BadRequest(c, "搜索关键词过长")
+	query, ok := bookSearchQuery(c)
+	if !ok {
 		return
 	}
 

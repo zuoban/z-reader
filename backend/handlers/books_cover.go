@@ -50,7 +50,7 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 			reqCtx = c.Request.Context()
 		}
 		latest, err := h.cacheCoverThumbnail(reqCtx, book)
-		if err == storage.ErrNotFound {
+		if errors.Is(err, storage.ErrNotFound) {
 			response.NotFound(c, "书籍不存在")
 			return
 		}

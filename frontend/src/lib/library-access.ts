@@ -33,3 +33,16 @@ export function getOfflineLibrary(generation = getAccessGeneration()): string {
 export function accessStorageKey(key: string, generation: string | null): string {
   return generation === null ? key : `z-reader-access:${generation}:${key}`;
 }
+
+export function recentSearchesKey(generation: string | null) {
+  return accessStorageKey('z-reader-book-recent-searches', generation);
+}
+
+export function clearRecentSearches(generation: string | null) {
+  try {
+    sessionStorage.removeItem(recentSearchesKey(generation));
+    if (generation !== null) sessionStorage.removeItem(recentSearchesKey(null));
+  } catch {
+    return;
+  }
+}

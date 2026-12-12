@@ -10,15 +10,15 @@ interface UseTTSSleepTimerOptions {
   updateVisibleStatus: (status: TTSVisibleStatus) => void;
 }
 
+const TIMER_OFF: TTSSleepTimer = { mode: 'off', label: '未设置' };
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export function useTTSSleepTimer({
   onExpire,
   updateVisibleStatus,
 }: UseTTSSleepTimerOptions) {
-  const [sleepTimer, setSleepTimer] = useState<TTSSleepTimer>({
-    mode: 'off',
-    label: '未设置',
-  });
-  const sleepTimerRef = useRef<TTSSleepTimer>({ mode: 'off', label: '未设置' });
+  const [sleepTimer, setSleepTimer] = useState(TIMER_OFF);
+  const sleepTimerRef = useRef(TIMER_OFF);
   const sleepTimerTimeoutRef = useRef<number | null>(null);
   const onExpireRef = useRef(onExpire);
 
@@ -33,29 +33,32 @@ export function useTTSSleepTimer({
     }
   }, []);
 
+  useEffect(() => clearSleepTimerTimeout, [clearSleepTimerTimeout]);
+
   const clearSleepTimer = useCallback(() => {
     clearSleepTimerTimeout();
-    const nextTimer: TTSSleepTimer = { mode: 'off', label: '未设置' };
-    sleepTimerRef.current = nextTimer;
-    setSleepTimer(nextTimer);
+    sleepTimerRef.current = TIMER_OFF;
+    setSleepTimer(TIMER_OFF);
   }, [clearSleepTimerTimeout]);
 
   const setSleepTimerForMinutes = useCallback(
     (minutes: number) => {
+      const delay = Math.ceil(minutes * 60_000);
+      if (!Number.isFinite(minutes) || delay <= 0 || delay > MAX_TIMEOUT_MS) return;
       clearSleepTimerTimeout();
-      const endsAt = Date.now() + minutes * 60 * 1000;
       const nextTimer: TTSSleepTimer = {
         mode: 'minutes',
         minutes,
-        endsAt,
+        endsAt: Date.now() + delay,
         label: `${minutes} 分钟后停止`,
       };
       sleepTimerRef.current = nextTimer;
       setSleepTimer(nextTimer);
       sleepTimerTimeoutRef.current = window.setTimeout(() => {
+        if (sleepTimerRef.current !== nextTimer || sleepTimerTimeoutRef.current === null) return;
         clearSleepTimer();
         onExpireRef.current();
-      }, Math.max(0, endsAt - Date.now()));
+      }, delay);
       updateVisibleStatus({
         headline: '已设置睡眠定时',
         detail: `${minutes} 分钟后自动停止`,
@@ -70,6 +73,5 @@ export function useTTSSleepTimer({
     sleepTimerRef,
     setSleepTimerForMinutes,
     clearSleepTimer,
-    clearSleepTimerTimeout,
   };
 }

@@ -1,13 +1,8 @@
-import type { TTSSettings } from '@/lib/tts';
-
 export const TTS_SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
 export interface TTSSessionSnapshot {
   cfi: string;
-  markName?: string;
-  markText?: string;
   timestamp: number;
-  settings: TTSSettings;
 }
 
 export interface TTSVisibleStatus {

@@ -67,6 +67,21 @@ describe('ErrorSuppressor', () => {
     expect(window.onerror).toBe(originalOnError);
   });
 
+  it('forwards genuine DOM failures and preserves a later error handler', () => {
+    const original = vi.fn(() => true);
+    window.onerror = original;
+    const { unmount } = render(<ErrorSuppressor />);
+    const message = 'documentElement failed to render this.document';
+    expect(window.onerror?.(message)).toBe(true);
+    expect(original.mock.contexts[0]).toBe(window);
+    expect(reportClientError).toHaveBeenCalledWith(message, 'window.onerror');
+    const later = vi.fn();
+    window.onerror = later;
+    unmount();
+    expect(window.onerror).toBe(later);
+    window.onerror = null;
+  });
+
   it('reports unhandled rejections except suppressed error patterns', () => {
     const { unmount } = render(<ErrorSuppressor />);
 

@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 import { reportClientError } from '@/lib/error-reporting';
 
 const IGNORED_ERROR_PATTERNS = [
-  'documentElement',
-  'this.document',
+  "Cannot read properties of null (reading 'documentElement')",
+  'this.document is null',
   'ResizeObserver loop completed with undelivered notifications',
   'ResizeObserver loop limit exceeded',
 ];
@@ -22,27 +22,28 @@ export function ErrorSuppressor() {
   useEffect(() => {
     const originalError = window.onerror;
 
-    window.onerror = (message, source, lineno, colno, error) => {
+    const handleError: OnErrorEventHandler = (message, source, lineno, colno, error) => {
       // 忽略阅读器切换过程中的良性 DOM 卸载错误及浏览器 ResizeObserver 循环提示
       if (isIgnoredClientError(message, error)) {
         return true;
       }
-      reportClientError(error ?? message, 'window.onerror');
-      return originalError?.(message, source, lineno, colno, error) ?? false;
+      void reportClientError(error ?? message, 'window.onerror');
+      return originalError?.call(window, message, source, lineno, colno, error) ?? false;
     };
+    window.onerror = handleError;
 
     const handleRejection = (event: PromiseRejectionEvent) => {
       if (isIgnoredClientError(event.reason?.message, event.reason)) {
         event.preventDefault();
         return;
       }
-      reportClientError(event.reason, 'unhandledrejection');
+      void reportClientError(event.reason, 'unhandledrejection');
     };
-    
+
     window.addEventListener('unhandledrejection', handleRejection);
 
     return () => {
-      window.onerror = originalError;
+      if (window.onerror === handleError) window.onerror = originalError;
       window.removeEventListener('unhandledrejection', handleRejection);
     };
   }, []);

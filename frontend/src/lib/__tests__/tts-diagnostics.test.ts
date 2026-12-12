@@ -59,7 +59,7 @@ describe('local TTS diagnostics', () => {
     recordTTSDiagnostic('request-retry', {
       attempt: 1, delayMs: 500, kind: 'network', text: 'private book text',
       ssml: '<speak>private</speak>', token: 'secret', url: 'https://private',
-      unexpected: 'private content',
+      unexpected: 'private content', constructor: 'private',
     });
     expect(window.__zReaderTTSDiagnostics?.[0].detail).toEqual({
       attempt: 1, delayMs: 500, kind: 'network',

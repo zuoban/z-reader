@@ -4,6 +4,42 @@ import { useWakeLock } from '@/hooks/useWakeLock';
 import { deferred } from '@/test/deferred';
 
 describe('screen wake lock', () => {
+  it('skips hidden requests and avoids releasing an already released lock', async () => {
+    const sentinel = { release: vi.fn(), released: false };
+    const request = vi.fn().mockResolvedValue(sentinel);
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    const { result } = renderHook(() => useWakeLock());
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+    try {
+      await result.current.requestWakeLock();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    }
+    await result.current.requestWakeLock();
+    expect(request).toHaveBeenCalledOnce();
+    sentinel.released = true;
+    await result.current.releaseWakeLock();
+    expect(sentinel.release).not.toHaveBeenCalled();
+  });
+
+  it.each(['held', 'pending'])('releases a %s lock after unmount', async (state) => {
+    const sentinel = { release: vi.fn(async () => {}) };
+    const grant = deferred<typeof sentinel>();
+    const request = vi.fn(() => grant.promise);
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    const { result, unmount } = renderHook(() => useWakeLock());
+    const pending = result.current.requestWakeLock();
+    if (state === 'held') {
+      grant.resolve(sentinel);
+      await pending;
+    }
+    unmount();
+    grant.resolve(sentinel);
+    await pending;
+    expect(sentinel.release).toHaveBeenCalledOnce();
+  });
+
   it('keeps a pending lock when playback resumes before it is granted', async () => {
     const sentinel = { release: vi.fn(async () => {}) };
     const grant = deferred<typeof sentinel>();

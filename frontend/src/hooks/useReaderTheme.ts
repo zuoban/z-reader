@@ -208,9 +208,18 @@ function clampNumeric(value: unknown, fallback: number, min: number, max: number
   return clamp(Number.isFinite(numeric) ? numeric : fallback, min, max);
 }
 
-function normalizeReaderTheme(theme: ReaderTheme): ReaderTheme {
+function themeFlag(value: unknown, fallback: boolean) {
+  if (value === "false" || value === false) return false;
+  if (value === "true" || value === true) return true;
+  return fallback;
+}
+
+function normalizeReaderTheme(theme: Partial<ReaderTheme>): ReaderTheme {
   return {
-    ...theme,
+    preset: theme.preset ?? DEFAULT_READER_THEME.preset,
+    fontFamily: theme.fontFamily === "classic" || theme.fontFamily === "humanist"
+      ? theme.fontFamily : DEFAULT_READER_THEME.fontFamily,
+    flow: theme.flow === "scrolled" ? "scrolled" : DEFAULT_READER_THEME.flow,
     fontSize: clampNumeric(theme.fontSize, DEFAULT_READER_THEME.fontSize, 12, 32),
     lineHeight: clampNumeric(theme.lineHeight, DEFAULT_READER_THEME.lineHeight, 1.2, 2.2),
     pagePaddingX: clampNumeric(theme.pagePaddingX, DEFAULT_READER_THEME.pagePaddingX, 8, 56),
@@ -228,24 +237,15 @@ function normalizeReaderTheme(theme: ReaderTheme): ReaderTheme {
       1400
     ),
     gap: clampNumeric(theme.gap, DEFAULT_READER_THEME.gap, 0, 12),
-    animated: Boolean(theme.animated),
-    chineseIndent: theme.chineseIndent !== undefined ? Boolean(theme.chineseIndent) : DEFAULT_READER_THEME.chineseIndent,
-    punctuationSqueeze: theme.punctuationSqueeze !== undefined ? Boolean(theme.punctuationSqueeze) : DEFAULT_READER_THEME.punctuationSqueeze,
-  };
-}
-
-function withReaderDefaults(saved: Partial<ReaderTheme>): ReaderTheme {
-  return {
-    ...DEFAULT_READER_THEME,
-    ...saved,
-    fontFamily: saved.fontFamily || DEFAULT_READER_THEME.fontFamily,
-    flow: saved.flow || DEFAULT_READER_THEME.flow,
+    animated: themeFlag(theme.animated, DEFAULT_READER_THEME.animated),
+    chineseIndent: themeFlag(theme.chineseIndent, DEFAULT_READER_THEME.chineseIndent),
+    punctuationSqueeze: themeFlag(theme.punctuationSqueeze, DEFAULT_READER_THEME.punctuationSqueeze),
   };
 }
 
 function setTheme(patch: Partial<ReaderTheme>) {
   updateThemeSettings((settings) => ({
-    ...normalizeReaderTheme({ ...withReaderDefaults(settings), ...patch }),
+    ...normalizeReaderTheme({ ...settings, ...patch }),
   }));
 }
 
@@ -255,7 +255,7 @@ export function useReaderTheme() {
     getThemeSettings,
     getDefaultThemeSettings,
   );
-  const theme = useMemo(() => normalizeReaderTheme(withReaderDefaults(settings)), [settings]);
+  const theme = useMemo(() => normalizeReaderTheme(settings), [settings]);
   const fontPackVersion = useSyncExternalStore(
     subscribeReaderFontPacks,
     getReaderFontPacksVersion,

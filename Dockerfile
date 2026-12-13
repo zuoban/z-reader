@@ -11,7 +11,7 @@ RUN go mod download
 COPY backend/ ./
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-w -s" -o /app/z-reader main.go
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-w -s" -o /app/z-reader .
 
 # Stage 2: Build Vite frontend
 FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder

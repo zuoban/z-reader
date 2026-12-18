@@ -816,3 +816,147 @@ func TestMOBISectionForFileposBoundaries(t *testing.T) {
 		t.Errorf("empty sections: got %d, want 0", got)
 	}
 }
+
+func TestMOBIResourcePassThroughAndAnchorUnescape(t *testing.T) {
+	// Ensure crafted pre-rewritten traversal URLs or mismatched version tags are stripped,
+	// valid mobi-res URLs work, and escaped #anchors are not double-encoded.
+	secHTML := `<p><img src="/api/books/b1/resources/../../other/cover"/><img src="kindle:embed:0001"/><a href="#sec%201">jump</a></p>`
+	b := &mobiSections{
+		isKF8:   true,
+		kf8Secs: []kf8Section{{}},
+		rawText: []byte(secHTML),
+	}
+	b.kf8Frags = nil
+	// Set skeleton to cover full rawText directly.
+	b.kf8Secs[0] = kf8Section{offset: 0, length: len(secHTML)}
+	sec, err := b.renderSection("b1", "v1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sec.Section.HTML, "../other/cover") {
+		t.Fatalf("traversal resource URL survived sanitization: %s", sec.Section.HTML)
+	}
+	if !strings.Contains(sec.Section.HTML, `/api/books/b1/resources/mobi-res/0?v=v1`) {
+		t.Fatalf("valid kindle:embed resource URL missing: %s", sec.Section.HTML)
+	}
+	if !strings.Contains(sec.Section.HTML, `data-zr-href="zr:v1:sec=0#sec+1"`) || strings.Contains(sec.Section.HTML, "%2520") {
+		t.Fatalf("anchor double-escaped or missing: %s", sec.Section.HTML)
+	}
+}
+
+func TestHUFFCDICDecodeAndSizeCap(t *testing.T) {
+	// Build a minimal valid HUFF + CDIC pair where 8-bit code 0 expands to "hi".
+	huff := make([]byte, 16+256*4+32*8)
+	copy(huff[0:4], "HUFF")
+	binary.BigEndian.PutUint32(huff[8:12], 16)
+	binary.BigEndian.PutUint32(huff[12:16], 16+256*4)
+	// table1[0]: found=1 (0x80), codeLen=8, value=0 -> ((0)<<8)|0x88
+	binary.BigEndian.PutUint32(huff[16:20], 0x88)
+
+	cdic := make([]byte, 16+2+4)
+	copy(cdic[0:4], "CDIC")
+	binary.BigEndian.PutUint32(cdic[4:8], 16)
+	binary.BigEndian.PutUint32(cdic[8:12], 1)
+	binary.BigEndian.PutUint32(cdic[12:16], 8)
+	binary.BigEndian.PutUint16(cdic[16:18], 2) // offset relative to buf (cdic[16:])
+	binary.BigEndian.PutUint16(cdic[18:20], 0x8000|2)
+	copy(cdic[20:22], "hi")
+
+	pdb := assembleTestPDB("HuffBook", [][]byte{make([]byte, 32), huff, cdic})
+	reader, err := openPDB(bytes.NewReader(pdb), int64(len(pdb)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := &mobiBook{
+		pdb: reader,
+		headers: &mobiHeaders{
+			huffcdic:    1,
+			numHuffcdic: 2,
+		},
+	}
+	decode, err := buildHuffCDICDecompressor(book)
+	if err != nil {
+		t.Fatalf("buildHuffCDICDecompressor valid failed: %v", err)
+	}
+	out, err := decode([]byte{0x00, 0x00})
+	if err != nil || string(out) != "hihi" {
+		t.Fatalf("HUFF/CDIC decode = %q, %v; want %q", out, err, "hihi")
+	}
+
+	// Craft a CDIC amplification bomb: 2048 pointers all pointing to a 16 KiB decompressed slice (> 16 MiB).
+	const payloadLen = 16384
+	const numPtrs = 2048
+	bombCDIC := make([]byte, 16+numPtrs*2+2+payloadLen)
+	copy(bombCDIC[0:4], "CDIC")
+	binary.BigEndian.PutUint32(bombCDIC[4:8], 16)
+	binary.BigEndian.PutUint32(bombCDIC[8:12], numPtrs)
+	binary.BigEndian.PutUint32(bombCDIC[12:16], 11)
+	entryOff := uint16(numPtrs * 2)
+	for i := range numPtrs {
+		binary.BigEndian.PutUint16(bombCDIC[16+i*2:16+i*2+2], entryOff)
+	}
+	binary.BigEndian.PutUint16(bombCDIC[16+int(entryOff):16+int(entryOff)+2], 0x8000|payloadLen)
+
+	bombPDB := assembleTestPDB("BombBook", [][]byte{make([]byte, 32), huff, bombCDIC})
+	bombReader, err := openPDB(bytes.NewReader(bombPDB), int64(len(bombPDB)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bombBook := &mobiBook{
+		pdb: bombReader,
+		headers: &mobiHeaders{
+			huffcdic:    1,
+			numHuffcdic: 2,
+		},
+	}
+	if _, err := buildHuffCDICDecompressor(bombBook); err == nil {
+		t.Fatal("expected CDIC amplification bomb to fail")
+	}
+}
+
+func TestParseINDXDeduplicatesIDXTAndCapsTagValues(t *testing.T) {
+	// Duplicate IDXT offsets pointing to one valid entry should produce 1 entry instead of amplifying.
+	hdr := make([]byte, 192)
+	copy(hdr[0:4], "INDX")
+	binary.BigEndian.PutUint32(hdr[4:8], 192)
+	binary.BigEndian.PutUint32(hdr[24:28], 1)
+	binary.BigEndian.PutUint32(hdr[28:32], 65001)
+	tagx := []byte{
+		'T', 'A', 'G', 'X',
+		0, 0, 0, 20, // tagxLen
+		0, 0, 0, 1, // numCtrlBytes
+		1, 1, 0x01, 0, // tag 1, 1 value, mask 0x01
+		0, 0, 0, 1, // end
+	}
+	hdr = append(hdr, tagx...)
+
+	dataRec := make([]byte, 192)
+	copy(dataRec[0:4], "INDX")
+	binary.BigEndian.PutUint32(dataRec[4:8], 192)
+	binary.BigEndian.PutUint32(dataRec[24:28], 100)
+	entryOff := uint16(len(dataRec))
+	dataRec = append(dataRec, 1, 'a', 0x01)
+	dataRec = append(dataRec, encodeTestVarLen(42)...)
+	idxtOff := len(dataRec)
+	binary.BigEndian.PutUint32(dataRec[20:24], uint32(idxtOff))
+	dataRec = append(dataRec, []byte("IDXT")...)
+	for range 100 {
+		var b [2]byte
+		binary.BigEndian.PutUint16(b[:], entryOff)
+		dataRec = append(dataRec, b[:]...)
+	}
+
+	pdb := assembleTestPDB("INDXDup", [][]byte{make([]byte, 32), hdr, dataRec})
+	reader, err := openPDB(bytes.NewReader(pdb), int64(len(pdb)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := &mobiBook{pdb: reader, headers: &mobiHeaders{}}
+	parsed, err := book.parseINDX(1)
+	if err != nil {
+		t.Fatalf("parseINDX failed: %v", err)
+	}
+	if len(parsed.entries) != 1 {
+		t.Fatalf("expected duplicate IDXT offsets to yield 1 entry, got %d", len(parsed.entries))
+	}
+}

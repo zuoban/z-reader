@@ -55,10 +55,13 @@ func (e *Engine) Close() error {
 }
 
 func (e *Engine) PurgeBook(bookID string) error {
-	if e == nil || e.cache == nil {
+	if e == nil {
 		return nil
 	}
 	e.mobiText.purge(bookID)
+	if e.cache == nil {
+		return nil
+	}
 	return e.cache.PurgeBook(bookID)
 }
 
@@ -103,6 +106,16 @@ func PDFTextETag(book *models.Book, info os.FileInfo, pageIndex int) string {
 }
 
 func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, error) {
+	return e.GetManifestContext(context.Background(), book, file)
+}
+
+func (e *Engine) GetManifestContext(ctx context.Context, book *models.Book, file *os.File) (*BookManifest, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return nil, err
@@ -122,7 +135,10 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 		return cached, nil
 	}
 
-	return e.manifestSF.Do(cacheKey, func() (*BookManifest, error) {
+	manifest, _, _, err := e.manifestSF.DoContext(ctx, cacheKey, 0, func(workCtx context.Context) (*BookManifest, error) {
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		if cached := readManifest(); cached != nil {
 			return cached, nil
 		}
@@ -146,7 +162,7 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 			}
 			manifest = mb.buildManifest(book.ID, book.ContentHash, format, book.Title, book.Author)
 		case "pdf":
-			manifest, err = e.pdf.buildManifest(file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author)
+			manifest, err = e.pdf.buildManifest(workCtx, file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author)
 			if err != nil {
 				return nil, err
 			}
@@ -157,6 +173,7 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 		_ = e.cache.WriteJSON(cacheKey, "manifest.json", manifest)
 		return manifest, nil
 	})
+	return manifest, err
 }
 
 func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) (*RenderedSection, error) {
@@ -459,6 +476,7 @@ func (e *Engine) loadPDFSearchBatch(
 	cacheKey string,
 	start int,
 	pages []pdfSearchPage,
+	matcher textSearchMatcher,
 ) error {
 	needsExtraction := false
 	for offset := range pages {
@@ -489,7 +507,22 @@ func (e *Engine) loadPDFSearchBatch(
 				return err
 			}
 			if page.cacheMiss {
-				text, err := extractPageTextFromDoc(ctx, instance, doc, start+offset)
+				pageIndex := start + offset
+				plain, plainErr := extractPagePlainTextFromDoc(instance, doc, pageIndex)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if plainErr == nil {
+					hasHit := false
+					for range matcher.matches(plain) {
+						hasHit = true
+						break
+					}
+					if !hasHit {
+						continue
+					}
+				}
+				text, err := extractPageTextFromDoc(ctx, instance, doc, pageIndex)
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -521,12 +554,40 @@ func (e *Engine) SearchContent(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	matcher := newTextSearchMatcher(trimmed)
-
-	manifest, err := e.GetManifest(book, file)
+	manifest, err := e.GetManifestContext(ctx, book, file)
 	if err != nil {
 		return err
 	}
+	return e.SearchContentWithManifest(ctx, book, file, manifest, query, emit)
+}
+
+// SearchContentWithManifest searches using a caller-supplied manifest so HTTP handlers
+// avoid loading or validating manifest metadata twice.
+func (e *Engine) SearchContentWithManifest(
+	ctx context.Context,
+	book *models.Book,
+	file *os.File,
+	manifest *BookManifest,
+	query string,
+	emit func(ContentSearchEvent) error,
+) error {
+	if manifest == nil {
+		return e.SearchContent(ctx, book, file, query, emit)
+	}
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		total := 0
+		truncated := false
+		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	matcher := newTextSearchMatcher(trimmed)
+
 	totalSections := len(manifest.Sections)
 	if totalSections == 0 {
 		total := 0
@@ -538,7 +599,6 @@ func (e *Engine) SearchContent(
 	if err != nil {
 		return err
 	}
-	versionTag := cacheVersionTag(cacheKey)
 	format := strings.ToLower(strings.TrimSpace(book.Format))
 
 	totalMatches := 0
@@ -593,7 +653,7 @@ func (e *Engine) SearchContent(
 		var batch [pdfSearchBatchSize]pdfSearchPage
 		for start := 0; start < totalSections && !truncated; start += pdfSearchBatchSize {
 			pages := batch[:min(pdfSearchBatchSize, totalSections-start)]
-			if err := e.loadPDFSearchBatch(ctx, file, info.Size(), cacheKey, start, pages); err != nil {
+			if err := e.loadPDFSearchBatch(ctx, file, info.Size(), cacheKey, start, pages, matcher); err != nil {
 				return err
 			}
 			for offset, page := range pages {
@@ -634,6 +694,7 @@ func (e *Engine) SearchContent(
 			return err
 		}
 
+		textCacheFile := fmt.Sprintf("sec-%d-search.json", i)
 		cacheFile := fmt.Sprintf("sec-%d.json", i)
 		var cached struct {
 			Section struct {
@@ -645,17 +706,15 @@ func (e *Engine) SearchContent(
 		cached.Section.Index = -1
 		cached.Section.BlockCount = -1
 		var blocks []PlainBlock
-		if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) &&
+		if e.cache.ReadSearchJSON(cacheKey, textCacheFile, &blocks) {
+			// Hit search-only text index before loading rendered HTML JSON.
+		} else if e.cache.ReadSearchJSON(cacheKey, cacheFile, &cached) &&
 			cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
 			blocks = cached.Blocks
 		} else {
 			var secErr error
 			switch format {
 			case "epub":
-				textCacheFile := fmt.Sprintf("sec-%d-search.json", i)
-				if e.cache.ReadSearchJSON(cacheKey, textCacheFile, &blocks) {
-					break
-				}
 				if openedEPUB == nil {
 					openedEPUB, secErr = openEPUBBook(file, info.Size())
 					if secErr != nil {
@@ -678,11 +737,14 @@ func (e *Engine) SearchContent(
 						return secErr
 					}
 				}
-				var payload *SectionCachePayload
-				payload, secErr = openedMOBI.renderSection(book.ID, versionTag, i)
-				if secErr == nil && payload != nil {
-					blocks = payload.Blocks
-					_ = e.cache.WriteJSON(cacheKey, cacheFile, payload)
+				rawHTML, err := openedMOBI.sectionPlainHTML(i)
+				if err != nil {
+					secErr = err
+					break
+				}
+				blocks, secErr = indexChapterText(rawHTML)
+				if secErr == nil {
+					_ = e.cache.WriteJSON(cacheKey, textCacheFile, blocks)
 				}
 			default:
 				return ErrUnsupportedFormat

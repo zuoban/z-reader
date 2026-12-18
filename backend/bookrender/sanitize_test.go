@@ -373,3 +373,46 @@ func TestSanitizeIndexesMixedInlineAndBlockContainers(t *testing.T) {
 		t.Fatalf("trailing empty anchor out of bounds: %d >= %d", idx, len(payload.Blocks))
 	}
 }
+
+func TestSanitizeCSSBlocksQuoteBreakoutRootSiblingsAndRootDisplayNone(t *testing.T) {
+	css := `
+		p { list-style: url('data:image/png;x")} :host { background: red !important } .x { font-family: "'); }
+		.bad-data { list-style: url('data:image/png;notbase64'); }
+		.good-data { list-style: url('data:image/png;base64,iVBORw0KGgo='); }
+		body ~ .zr-highlight-layer { display: none; }
+		body.foo ~ .zr-highlight-layer { display: none; }
+		body + * { opacity: 0; }
+		html body { text-indent: 2em; display: none; }
+		.zr-chapter-body-custom { margin-top: 1em; display: none; }
+		@media screen and (min-width: 1px) { .ok { text-align: center; } }
+		@media "{" { .evil-media { opacity: 0; } }
+		@media screen and url(https://evil.example/x) { .evil-media2 { opacity: 0; } }
+	`
+	out := SanitizeStylesheet(css, "OEBPS/style.css", SanitizeOptions{}, map[string]bool{}, 0)
+
+	for _, forbidden := range []string{":host", "evil.example", "notbase64", ".zr-highlight-layer", "body + *", "evil-media", "evil-media2"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("unsafe CSS %q survived sanitization:\n%s", forbidden, out)
+		}
+	}
+	if !strings.Contains(out, `url("data:image/png;base64,iVBORw0KGgo=")`) {
+		t.Fatalf("expected valid base64 data URI to be preserved:\n%s", out)
+	}
+	if !strings.Contains(out, ":where(.zr-chapter-body) { text-indent: 2em }") {
+		t.Fatalf("expected collapsed html body rule without display:none:\n%s", out)
+	}
+	if !strings.Contains(out, ":where(.zr-chapter-body) .zr-chapter-body-custom { margin-top: 1em; display: none }") {
+		t.Fatalf("expected non-root .zr-chapter-body-custom selector to stay scoped and keep display:none:\n%s", out)
+	}
+	if !strings.Contains(out, "@media screen and (min-width: 1px)") || !strings.Contains(out, ":where(.zr-chapter-body) .ok") {
+		t.Fatalf("expected valid @media block to be preserved:\n%s", out)
+	}
+
+	inlinePayload, err := SanitizeAndIndexChapter(0, `<p style="list-style: url('data:image/png;x&quot;)} :host { color: red } .x { font-family: &quot;')">hi</p>`, SanitizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(inlinePayload.Section.HTML, ":host") || strings.Contains(inlinePayload.Section.HTML, "list-style") {
+		t.Fatalf("unsafe inline CSS survived sanitization: %s", inlinePayload.Section.HTML)
+	}
+}

@@ -7,13 +7,15 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"unicode"
 )
 
 type Archive struct {
-	entries []*zip.File
-	exact   map[string]*zip.File
-	folded  map[string]*zip.File
+	entries    []*zip.File
+	exact      map[string]*zip.File
+	folded     map[string]*zip.File
+	foldedOnce sync.Once
 }
 
 // New indexes entries without changing their order or names in the ZIP.
@@ -21,7 +23,6 @@ func New(reader *zip.Reader) *Archive {
 	a := &Archive{
 		entries: reader.File,
 		exact:   make(map[string]*zip.File, len(reader.File)),
-		folded:  make(map[string]*zip.File, len(reader.File)),
 	}
 	for _, file := range a.entries {
 		if strings.HasSuffix(file.Name, "/") {
@@ -30,10 +31,6 @@ func New(reader *zip.Reader) *Archive {
 		name := CleanPath(file.Name)
 		if a.exact[name] == nil {
 			a.exact[name] = file
-		}
-		key := FoldName(name)
-		if a.folded[key] == nil {
-			a.folded[key] = file
 		}
 	}
 	return a
@@ -53,6 +50,18 @@ func (a *Archive) Lookup(name string) *zip.File {
 	if file := a.exact[name]; file != nil {
 		return file
 	}
+	a.foldedOnce.Do(func() {
+		a.folded = make(map[string]*zip.File, len(a.exact))
+		for _, file := range a.entries {
+			if strings.HasSuffix(file.Name, "/") {
+				continue
+			}
+			key := FoldName(CleanPath(file.Name))
+			if a.folded[key] == nil {
+				a.folded[key] = file
+			}
+		}
+	})
 	return a.folded[FoldName(name)]
 }
 

@@ -143,6 +143,7 @@ var (
 	cssURLRe             = regexp.MustCompile(`(?i)url\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|([^'"\)\s\\]*))\s*\)`)
 	cssImportantSuffixRe = regexp.MustCompile(`(?i)!\s*important\s*$`)
 	cssUnsafeValueRe     = regexp.MustCompile(`(?i)(expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding|image-set\s*\()`)
+	safeDataImageRe      = regexp.MustCompile(`(?i:^data:image/(?:png|jpe?g|gif|webp);base64,)[A-Za-z0-9+/]+={0,2}$`)
 	cssColorTokenRe      = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b(?:black|white|red|blue|green|gray|grey|silver|maroon|navy|teal|olive|purple|fuchsia|lime|aqua|yellow|orange|brown|ivory|beige|linen|wheat|cornsilk)\b)`)
 	xmlDeclRe            = regexp.MustCompile(`(?i)^\s*<\?xml[^>]*\?>`)
 )
@@ -546,11 +547,7 @@ func resolveSafeResource(rawRef, basePath string, opts SanitizeOptions) string {
 		return ""
 	}
 	if strings.HasPrefix(lower, "data:") {
-		if strings.HasPrefix(lower, "data:image/png;") ||
-			strings.HasPrefix(lower, "data:image/jpeg;") ||
-			strings.HasPrefix(lower, "data:image/jpg;") ||
-			strings.HasPrefix(lower, "data:image/gif;") ||
-			strings.HasPrefix(lower, "data:image/webp;") {
+		if safeDataImageRe.MatchString(ref) {
 			return ref
 		}
 		return ""
@@ -633,13 +630,15 @@ func SanitizeStylesheet(
 			pos = atEnd
 			lower := strings.ToLower(atRule)
 			if strings.HasPrefix(lower, "@media") {
-				braceIdx := strings.IndexByte(atRule, '{')
+				braceIdx := indexUnquotedByte(atRule, '{', 0)
 				if braceIdx > 0 && strings.HasSuffix(atRule, "}") {
 					header := strings.TrimSpace(atRule[:braceIdx])
 					inner := atRule[braceIdx+1 : len(atRule)-1]
-					cleanedInner := SanitizeStylesheet(inner, basePath, opts, visited, depth+1)
-					if cleanedInner != "" {
-						rules = append(rules, header+" {\n"+cleanedInner+"\n}")
+					if isSafeMediaHeader(header) {
+						cleanedInner := SanitizeStylesheet(inner, basePath, opts, visited, depth+1)
+						if cleanedInner != "" {
+							rules = append(rules, header+" {\n"+cleanedInner+"\n}")
+						}
 					}
 				}
 			}
@@ -660,11 +659,11 @@ func SanitizeStylesheet(
 		declsRaw := css[blockStart:blockEnd]
 		pos = blockEnd + 1
 
-		selector := sanitizeCSSSelector(selectorRaw)
+		selector, isRoot := sanitizeCSSSelector(selectorRaw)
 		if selector == "" {
 			continue
 		}
-		decls := sanitizeCSSDeclarations(declsRaw, basePath, opts)
+		decls := sanitizeCSSDeclarations(declsRaw, basePath, opts, isRoot)
 		if decls == "" {
 			continue
 		}
@@ -797,6 +796,83 @@ func isCSSIdentByte(b byte) bool {
 		(b >= '0' && b <= '9') || b == '-' || b == '_'
 }
 
+const (
+	rootSelectorWhere = ":where(.zr-chapter-body)"
+	rootSelectorClass = ".zr-chapter-body"
+)
+
+func isSafeMediaHeader(header string) bool {
+	if !strings.HasPrefix(strings.ToLower(header), "@media") {
+		return false
+	}
+	if strings.ContainsAny(header, "\"'\\;{}") || strings.Contains(strings.ToLower(header), "url(") {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(header); i++ {
+		ch := header[i]
+		if (ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r') || ch == 0x7f {
+			return false
+		}
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+func hasSafeCSSURL(resolved string) bool {
+	if resolved == "" {
+		return false
+	}
+	for i := 0; i < len(resolved); i++ {
+		ch := resolved[i]
+		if ch <= 0x20 || ch == 0x7f {
+			return false
+		}
+		switch ch {
+		case '"', '\'', '(', ')', '\\':
+			return false
+		}
+	}
+	return true
+}
+
+func collapseRootSelectorChain(sel string) string {
+	for {
+		idx := strings.Index(sel, rootSelectorWhere)
+		if idx < 0 {
+			return sel
+		}
+		after := idx + len(rootSelectorWhere)
+		rest := sel[after:]
+		j := 0
+		for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\n' || rest[j] == '\r') {
+			j++
+		}
+		hasSpace := j > 0
+		hasChild := false
+		if j < len(rest) && rest[j] == '>' {
+			hasChild = true
+			j++
+			for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\n' || rest[j] == '\r') {
+				j++
+			}
+		}
+		if (hasSpace || hasChild) && strings.HasPrefix(rest[j:], rootSelectorWhere) {
+			sel = sel[:idx] + rootSelectorWhere + rest[j+len(rootSelectorWhere):]
+			continue
+		}
+		return sel[:after] + collapseRootSelectorChain(rest)
+	}
+}
+
 func rewriteStandaloneRootTags(sel string) string {
 	var b strings.Builder
 	b.Grow(len(sel) + 24)
@@ -811,22 +887,67 @@ func rewriteStandaloneRootTags(sel string) string {
 			}
 		}
 		if matched > 0 {
-			b.WriteString(":where(.zr-chapter-body)")
+			b.WriteString(rootSelectorWhere)
 			i += matched
 			continue
 		}
 		b.WriteByte(sel[i])
 		i++
 	}
-	return b.String()
+	return collapseRootSelectorChain(b.String())
 }
 
-func sanitizeCSSSelector(raw string) string {
+func inspectRootSelectorTail(rest string) (isIdentContinuation, isSibling, targetsRoot bool) {
+	if len(rest) > 0 && isCSSIdentByte(rest[0]) {
+		return true, false, false
+	}
+	parenDepth := 0
+	bracketDepth := 0
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if parenDepth > 0 || bracketDepth > 0 {
+			switch ch {
+			case '(':
+				parenDepth++
+			case ')':
+				parenDepth--
+			case '[':
+				bracketDepth++
+			case ']':
+				bracketDepth--
+			}
+			continue
+		}
+		switch ch {
+		case '(':
+			parenDepth++
+		case '[':
+			bracketDepth++
+		case '+', '~':
+			return false, true, false
+		case '>':
+			return false, false, false
+		case ' ', '\t', '\n', '\r':
+			trimmed := strings.TrimSpace(rest[i:])
+			if trimmed == "" {
+				return false, false, true
+			}
+			if trimmed[0] == '+' || trimmed[0] == '~' {
+				return false, true, false
+			}
+			return false, false, false
+		}
+	}
+	return false, false, true
+}
+
+func sanitizeCSSSelector(raw string) (string, bool) {
 	parts, ok := splitUnquotedCSS(raw, ',')
 	if !ok {
-		return ""
+		return "", false
 	}
 	var kept []string
+	targetsRoot := false
 	for _, part := range parts {
 		sel := strings.TrimSpace(part)
 		lower := strings.ToLower(sel)
@@ -837,20 +958,37 @@ func sanitizeCSSSelector(raw string) string {
 			continue
 		}
 		sel = rewriteStandaloneRootTags(sel)
-		if !strings.HasPrefix(sel, ":where(.zr-chapter-body)") && !strings.HasPrefix(sel, ".zr-chapter-body") {
-			sel = ":where(.zr-chapter-body) " + sel
+		matchedPrefix := ""
+		switch {
+		case strings.HasPrefix(sel, rootSelectorWhere):
+			matchedPrefix = rootSelectorWhere
+		case strings.HasPrefix(sel, rootSelectorClass):
+			matchedPrefix = rootSelectorClass
+		}
+		if matchedPrefix != "" {
+			isIdentCont, isSibling, partTargetsRoot := inspectRootSelectorTail(sel[len(matchedPrefix):])
+			if isSibling {
+				continue
+			}
+			if isIdentCont {
+				sel = rootSelectorWhere + " " + sel
+			} else if partTargetsRoot {
+				targetsRoot = true
+			}
+		} else {
+			sel = rootSelectorWhere + " " + sel
 		}
 		kept = append(kept, sel)
 	}
-	return strings.Join(kept, ", ")
+	return strings.Join(kept, ", "), targetsRoot
 }
 
 func sanitizeInlineStyle(raw, basePath string, opts SanitizeOptions) string {
 	cleaned := cssCommentRe.ReplaceAllString(raw, "")
-	return sanitizeCSSDeclarations(cleaned, basePath, opts)
+	return sanitizeCSSDeclarations(cleaned, basePath, opts, false)
 }
 
-func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string {
+func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot bool) string {
 	decls, ok := splitUnquotedCSS(raw, ';')
 	if !ok {
 		return ""
@@ -894,7 +1032,7 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string 
 					}
 				}
 				resolved := resolveSafeResource(rawRef, basePath, opts)
-				if resolved == "" {
+				if !hasSafeCSSURL(resolved) {
 					valid = false
 					return ""
 				}
@@ -915,7 +1053,11 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions) string 
 			lv := strings.ToLower(val)
 			switch lv {
 			case "block", "inline", "inline-block", "flex", "inline-flex", "grid",
-				"table", "table-row", "table-cell", "table-caption", "list-item", "none":
+				"table", "table-row", "table-cell", "table-caption", "list-item":
+			case "none":
+				if isRoot {
+					continue
+				}
 			default:
 				continue
 			}

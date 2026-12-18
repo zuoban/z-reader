@@ -164,12 +164,16 @@ func quantizePDFWidth(requested int) int {
 }
 
 func (p *pdfRuntime) buildManifest(
+	ctx context.Context,
 	r io.ReaderAt,
 	size int64,
 	bookID, contentHash, fallbackTitle, fallbackAuthor string,
 ) (*BookManifest, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var manifest *BookManifest
-	err := p.withDocument(context.Background(), r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
 			Document: doc.Document,
 		})
@@ -186,14 +190,13 @@ func (p *pdfRuntime) buildManifest(
 
 		sections := make([]ManifestSection, numPages)
 		for i := range numPages {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			w, h := pdfDefaultPageWidth, pdfDefaultPageHeight
-			if sz, szErr := instance.GetPageSize(&requests.GetPageSize{
-				Page: requests.Page{
-					ByIndex: &requests.PageByIndex{
-						Document: doc.Document,
-						Index:    i,
-					},
-				},
+			if sz, szErr := instance.FPDF_GetPageSizeByIndex(&requests.FPDF_GetPageSizeByIndex{
+				Document: doc.Document,
+				Index:    i,
 			}); szErr == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {
 				w = sz.Width
 				h = sz.Height
@@ -360,7 +363,8 @@ func (p *pdfRuntime) renderPageImage(
 		}
 
 		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
+		encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+		if err := encoder.Encode(&buf, img); err != nil {
 			return fmt.Errorf("encode pdf page %d png: %w", pageIndex, err)
 		}
 		encoded = buf.Bytes()
@@ -388,6 +392,48 @@ func (p *pdfRuntime) extractPageText(
 		return nil, err
 	}
 	return result, nil
+}
+
+func extractPagePlainTextFromDoc(
+	instance pdfium.Pdfium,
+	doc *responses.OpenDocument,
+	pageIndex int,
+) (string, error) {
+	textPage, err := instance.FPDFText_LoadPage(&requests.FPDFText_LoadPage{
+		Page: requests.Page{
+			ByIndex: &requests.PageByIndex{
+				Document: doc.Document,
+				Index:    pageIndex,
+			},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_, _ = instance.FPDFText_ClosePage(&requests.FPDFText_ClosePage{
+			TextPage: textPage.TextPage,
+		})
+	}()
+
+	countRes, err := instance.FPDFText_CountChars(&requests.FPDFText_CountChars{
+		TextPage: textPage.TextPage,
+	})
+	if err != nil {
+		return "", err
+	}
+	if countRes.Count <= 0 {
+		return "", nil
+	}
+	textRes, err := instance.FPDFText_GetText(&requests.FPDFText_GetText{
+		TextPage:   textPage.TextPage,
+		StartIndex: 0,
+		Count:      countRes.Count,
+	})
+	if err != nil {
+		return "", err
+	}
+	return textRes.Text, nil
 }
 
 func extractPageTextFromDoc(

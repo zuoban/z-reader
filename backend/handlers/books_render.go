@@ -302,8 +302,10 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 	}
 	defer file.Close()
 
+	ctx := c.Request.Context()
 	// Pre-validate manifest before switching to streaming NDJSON headers so errors return proper HTTP status.
-	if _, err := h.renderEngine.GetManifest(book, file); err != nil {
+	manifest, err := h.renderEngine.GetManifestContext(ctx, book, file)
+	if err != nil {
 		respondRenderError(c, err, "搜索书籍内容失败")
 		return
 	}
@@ -314,8 +316,7 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Status(http.StatusOK)
 
-	ctx := c.Request.Context()
-	err := h.renderEngine.SearchContent(ctx, book, file, query, func(ev bookrender.ContentSearchEvent) error {
+	err = h.renderEngine.SearchContentWithManifest(ctx, book, file, manifest, query, func(ev bookrender.ContentSearchEvent) error {
 		line, err := json.Marshal(ev)
 		if err != nil {
 			return err

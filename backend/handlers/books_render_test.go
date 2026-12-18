@@ -390,18 +390,38 @@ func TestBookRenderHandlersEPUBAndPDF(t *testing.T) {
 	})
 
 	// 6. Deleting book purges its render cache directory.
+	beforeEntries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBefore := false
+	for _, entry := range beforeEntries {
+		if strings.HasPrefix(entry.Name(), "b1.") {
+			foundBefore = true
+			break
+		}
+	}
+	if !foundBefore {
+		t.Fatalf("expected populated render cache entry for b1 before delete, got %d entries", len(beforeEntries))
+	}
+
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/books/b1", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE b1 status=%d", rec.Code)
 	}
-	entries, _ := os.ReadDir(cacheDir)
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "b1-") {
-			t.Fatalf("expected b1 render cache to be purged, found %s", entry.Name())
+		name := entry.Name()
+		if strings.HasPrefix(name, "b1.") || strings.HasPrefix(name, "b1-") {
+			t.Fatalf("expected b1 render cache to be purged, found %s", name)
 		}
 	}
 }
+
 func TestRenderTagsSeparateEditions(t *testing.T) {
 	info, err := os.Stat(t.TempDir())
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,6 +287,8 @@ type pdfTestOpenInstance struct {
 	pdfium.Pdfium
 	open      func(*requests.OpenDocument) (*responses.OpenDocument, error)
 	docClosed chan struct{}
+	closeFn   func() error
+	killFn    func() error
 }
 
 func (i pdfTestOpenInstance) OpenDocument(req *requests.OpenDocument) (*responses.OpenDocument, error) {
@@ -297,7 +300,19 @@ func (i pdfTestOpenInstance) FPDF_CloseDocument(*requests.FPDF_CloseDocument) (*
 	return &responses.FPDF_CloseDocument{}, nil
 }
 
-func (i pdfTestOpenInstance) Close() error { return nil }
+func (i pdfTestOpenInstance) Close() error {
+	if i.closeFn != nil {
+		return i.closeFn()
+	}
+	return nil
+}
+
+func (i pdfTestOpenInstance) Kill() error {
+	if i.killFn != nil {
+		return i.killFn()
+	}
+	return nil
+}
 
 func awaitPDFTest[T any](t *testing.T, ch <-chan T, stage string) T {
 	t.Helper()
@@ -503,5 +518,82 @@ func TestPDFPageSourceRejectsReplacementAndClosesIt(t *testing.T) {
 	}
 	if _, err := awaitPDFTest(t, opened, "replacement open").Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("replacement file not closed: %v", err)
+	}
+}
+
+func TestPDFRuntimeKillsInstanceOnCancel(t *testing.T) {
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+
+	pdfPath := buildTestTwoPagePDF(t)
+	info, err := os.Stat(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	var killCount atomic.Int32
+	var closeCount atomic.Int32
+	killedCh := make(chan struct{})
+	docClosed := make(chan struct{})
+	inFn := make(chan struct{})
+	releaseFn := make(chan struct{})
+	defer func() {
+		select {
+		case <-releaseFn:
+		default:
+			close(releaseFn)
+		}
+	}()
+
+	engine.pdf.pool = pdfTestPool{acquire: func(context.Context) (pdfium.Pdfium, error) {
+		return pdfTestOpenInstance{
+			docClosed: docClosed,
+			open: func(*requests.OpenDocument) (*responses.OpenDocument, error) {
+				return &responses.OpenDocument{}, nil
+			},
+			killFn: func() error {
+				if killCount.Add(1) == 1 {
+					close(killedCh)
+				}
+				return nil
+			},
+			closeFn: func() error {
+				closeCount.Add(1)
+				return nil
+			},
+		}, nil
+	}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- engine.pdf.withDocument(ctx, file, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			close(inFn)
+			<-releaseFn
+			return errors.New("interrupted wasm execution")
+		})
+	}()
+
+	awaitPDFTest(t, inFn, "document callback entry")
+	cancel()
+	awaitPDFTest(t, killedCh, "Kill() on canceled context")
+	close(releaseFn)
+
+	if err := awaitPDFTest(t, done, "withDocument return"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("withDocument() error = %v, want context.Canceled", err)
+	}
+	awaitPDFTest(t, docClosed, "FPDF_CloseDocument")
+	if got := killCount.Load(); got != 1 {
+		t.Fatalf("Kill() count = %d, want 1", got)
+	}
+	if got := closeCount.Load(); got != 0 {
+		t.Fatalf("Close() count = %d, want 0 after Kill()", got)
 	}
 }

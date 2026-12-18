@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/klippa-app/go-pdfium"
@@ -17,6 +18,8 @@ import (
 	"github.com/klippa-app/go-pdfium/responses"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
+	wazeroapi "github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/experimental"
 )
 
 const (
@@ -27,6 +30,8 @@ const (
 	pdfDefaultPageWidth  = 612.0
 	pdfDefaultPageHeight = 792.0
 	pdfInstanceTimeout   = 30 * time.Second
+	pdfOperationTimeout  = 60 * time.Second
+	pdfMaxMemoryPages    = 8192
 	pdfPoolSize          = 4
 	pdfSearchBatchSize   = 16
 )
@@ -62,8 +67,12 @@ func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
 			MaxTotal:     pdfPoolSize,
 			ReuseWorkers: true,
 			FSConfig:     wazero.NewFSConfig(),
-			Stdout:       io.Discard,
-			Stderr:       io.Discard,
+			RuntimeConfig: wazero.NewRuntimeConfig().
+				WithCoreFeatures(wazeroapi.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
+				WithCloseOnContextDone(true).
+				WithMemoryLimitPages(pdfMaxMemoryPages),
+			Stdout: io.Discard,
+			Stderr: io.Discard,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
@@ -87,13 +96,23 @@ func (p *pdfRuntime) Close() error {
 	return nil
 }
 
+func contextCancellationErr(parentCtx, opCtx context.Context) error {
+	if err := parentCtx.Err(); err != nil {
+		return err
+	}
+	return opCtx.Err()
+}
+
 func (p *pdfRuntime) withDocument(
 	ctx context.Context,
 	r io.ReaderAt,
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
-	if err := ctx.Err(); err != nil {
+	opCtx, cancelOp := context.WithTimeout(ctx, pdfOperationTimeout)
+	defer cancelOp()
+
+	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
 	pool, release, err := p.borrowPool()
@@ -101,21 +120,40 @@ func (p *pdfRuntime) withDocument(
 		return err
 	}
 	defer release()
-	if err := ctx.Err(); err != nil {
+	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	acquireCtx, cancel := context.WithTimeout(ctx, pdfInstanceTimeout)
+	acquireCtx, cancel := context.WithTimeout(opCtx, pdfInstanceTimeout)
 	instance, err := pool.GetInstanceWithContext(acquireCtx)
 	cancel()
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
+			return ctxErr
 		}
 		return fmt.Errorf("acquire pdfium instance: %w", err)
 	}
-	defer instance.Close()
 
-	if err := ctx.Err(); err != nil {
+	done := make(chan struct{})
+	watchDone := make(chan struct{})
+	var killed atomic.Bool
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-opCtx.Done():
+			killed.Store(true)
+			_ = instance.Kill()
+		case <-done:
+		}
+	}()
+	defer func() {
+		close(done)
+		<-watchDone
+		if !killed.Load() {
+			_ = instance.Close()
+		}
+	}()
+
+	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
 	sr := io.NewSectionReader(r, 0, size)
@@ -124,6 +162,9 @@ func (p *pdfRuntime) withDocument(
 		FileReaderSize: size,
 	})
 	if err != nil {
+		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("open pdf document: %w", err)
 	}
 	defer func() {
@@ -131,14 +172,17 @@ func (p *pdfRuntime) withDocument(
 			Document: doc.Document,
 		})
 	}()
-	// PDFium's synchronous operations cannot be interrupted in place.
-	if err := ctx.Err(); err != nil {
+	// Context cancellation or timeout triggers Kill() via the watcher above.
+	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
 	if err := fn(instance, doc); err != nil {
+		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
+			return ctxErr
+		}
 		return err
 	}
-	return ctx.Err()
+	return contextCancellationErr(ctx, opCtx)
 }
 
 func (p *pdfRuntime) withSearchDocument(

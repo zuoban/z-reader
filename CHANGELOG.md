@@ -8,10 +8,27 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Added
+
+- Restored bookshelf search, sort, and reading status controls (previously
+  removed in `0.5.1`), along with live category counts and manual metadata
+  reparsing.
+
 ### Changed
 
 - Automatic backups now default to every 12 hours to leave recovery time within
   the 24-hour target. Explicit intervals, including 0 to disable, are unchanged.
+- Reduced frontend bundle and transfer size: stripped legacy `.woff` @fontsource
+  binaries in favor of WOFF2, removed Mantine from `/login`, lazy-loaded reader
+  sheets with online post-load prefetch, tab-gated theme font-pack fetches,
+  isolated `ReaderTTSRuntime` state from the reader page tree, memoized reader
+  stylesheets across font-size adjustments, and added SHA-256 `ETag` `304`
+  responses for `index.html`.
+- Improved backend and pipeline performance: reused verified upload digests and
+  hardlink inode checks across backups, switched PDF page sizing/PNG encoding/text
+  search pre-filtering to lower-overhead paths, added multi-slot bounded MOBI
+  chapter caching, lazy-indexed case-folded EPUB entries, pruned redundant build
+  assets, and expanded core coverage and JS/CSS budget baselines.
 
 ### Fixed
 
@@ -24,6 +41,22 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   import panel; interrupted uploads are retried only when requested.
 - Closing or leaving the reader checkpoints the last pending position locally
   before syncing, so an interrupted request can be recovered on the next visit.
+- Fixed RTL pagination direction/keyboard navigation, paged PDF DPR/text-layer
+  alignment, image zoom pointer handling, code-block TTS exclusion, bookmark
+  retry after load errors, shelf/reader keyboard & focus landmarks, `errors.Is`
+  storage checks, stale temp file cleanup, and Prometheus metric family grouping
+  plus alert/dashboard queries.
+
+### Security
+
+- Hardened the EPUB/MOBI CSS sanitizer against malformed/quoted URL escapes and
+  bounded MOBI `HUFF`/`CDIC`/`INDX` parser allocations.
+- Added panic recovery in `singleflight.DoContext`, IPv6 `/64` buckets plus a
+  global login rate limiter, stricter release CORS/`X-Forwarded-Proto`/CSP headers,
+  bounded startup/shutdown sequencing, and PDFium WebAssembly memory limits
+  with per-operation deadlines and active `Kill()` cancellation.
+- Upgraded backend Go dependencies (resolving `GO-2026-7051` in
+  `golang.org/x/net`) and pinned `govulncheck` in CI.
 
 ## [0.5.1] - 2026-12-06
 

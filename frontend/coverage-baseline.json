@@ -1,6 +1,12 @@
 {
   "schema": 1,
   "files": {
+    "src/hooks/useAuth.ts": {
+      "statements": 91.42,
+      "branches": 80,
+      "functions": 100,
+      "lines": 93.84
+    },
     "src/hooks/useCoverUrl.ts": {
       "statements": 90.58,
       "branches": 82.47,
@@ -8,10 +14,16 @@
       "lines": 94.19
     },
     "src/hooks/useProgress.ts": {
-      "statements": 89.81,
-      "branches": 81.11,
+      "statements": 92.3,
+      "branches": 85.63,
       "functions": 100,
-      "lines": 95.42
+      "lines": 96.4
+    },
+    "src/hooks/useReaderBookmarks.ts": {
+      "statements": 95,
+      "branches": 91.22,
+      "functions": 100,
+      "lines": 94.93
     },
     "src/hooks/useReaderChrome.ts": {
       "statements": 100,
@@ -31,23 +43,41 @@
       "functions": 100,
       "lines": 100
     },
+    "src/hooks/useReaderTheme.ts": {
+      "statements": 100,
+      "branches": 95.45,
+      "functions": 100,
+      "lines": 100
+    },
+    "src/hooks/useReaderTTSBridge.ts": {
+      "statements": 73.33,
+      "branches": 51.42,
+      "functions": 81.81,
+      "lines": 79.48
+    },
     "src/hooks/useShelfData.ts": {
-      "statements": 94.12,
-      "branches": 76.2,
-      "functions": 96.8,
-      "lines": 95.85
+      "statements": 95.8,
+      "branches": 83.7,
+      "functions": 98.78,
+      "lines": 97.66
+    },
+    "src/hooks/reader/codeBlocks.ts": {
+      "statements": 77.74,
+      "branches": 66.15,
+      "functions": 81.25,
+      "lines": 80.46
     },
     "src/hooks/reader/search.ts": {
       "statements": 100,
-      "branches": 95.83,
+      "branches": 98.27,
       "functions": 100,
       "lines": 100
     },
     "src/hooks/reader/ttsSentences.ts": {
-      "statements": 93.92,
-      "branches": 84.61,
+      "statements": 95.78,
+      "branches": 89.53,
       "functions": 100,
-      "lines": 97.45
+      "lines": 98.19
     },
     "src/components/shelf/useShelfFileDrop.ts": {
       "statements": 100,
@@ -62,10 +92,10 @@
       "lines": 100
     },
     "src/lib/api.ts": {
-      "statements": 98.93,
-      "branches": 95.74,
-      "functions": 98.43,
-      "lines": 99.58
+      "statements": 99.67,
+      "branches": 97.02,
+      "functions": 100,
+      "lines": 100
     },
     "src/lib/offline-progress-storage.ts": {
       "statements": 100,
@@ -75,15 +105,15 @@
     },
     "src/lib/reader-locator.ts": {
       "statements": 100,
-      "branches": 98.71,
+      "branches": 100,
       "functions": 100,
       "lines": 100
     },
     "src/lib/reader-page.ts": {
-      "statements": 89.09,
-      "branches": 77.77,
+      "statements": 94.11,
+      "branches": 88.23,
       "functions": 85.71,
-      "lines": 89.36
+      "lines": 95.34
     },
     "src/lib/shelf-grid.ts": {
       "statements": 100,
@@ -98,14 +128,14 @@
       "lines": 94.44
     },
     "src/hooks/useTTS.ts": {
-      "statements": 94.17,
-      "branches": 84.81,
-      "functions": 85.93,
-      "lines": 98.98
+      "statements": 95.2,
+      "branches": 86.26,
+      "functions": 87.69,
+      "lines": 99.02
     },
     "src/hooks/useTTSSession.ts": {
-      "statements": 93.54,
-      "branches": 87.8,
+      "statements": 96.82,
+      "branches": 93.75,
       "functions": 100,
       "lines": 100
     },
@@ -116,26 +146,26 @@
       "lines": 100
     },
     "src/lib/tts.ts": {
-      "statements": 96.55,
+      "statements": 96.72,
       "branches": 92.5,
       "functions": 100,
-      "lines": 96.29
+      "lines": 96.49
     },
     "src/lib/tts-batch.ts": {
-      "statements": 95.43,
-      "branches": 91,
-      "functions": 90.32,
-      "lines": 98.8
+      "statements": 96.88,
+      "branches": 93.56,
+      "functions": 93.33,
+      "lines": 99.2
     },
     "src/lib/tts-request.ts": {
-      "statements": 92.3,
-      "branches": 91.37,
+      "statements": 94.68,
+      "branches": 92.77,
       "functions": 100,
       "lines": 100
     },
     "src/lib/tts-text.ts": {
       "statements": 95.27,
-      "branches": 85.71,
+      "branches": 86.81,
       "functions": 100,
       "lines": 100
     },
@@ -147,9 +177,15 @@
     },
     "src/lib/tts-diagnostics.ts": {
       "statements": 94.73,
-      "branches": 94.11,
+      "branches": 94.28,
       "functions": 100,
       "lines": 100
+    },
+    "src/lib/tts/ssml.ts": {
+      "statements": 92.85,
+      "branches": 81.08,
+      "functions": 100,
+      "lines": 95.45
     }
   }
 }

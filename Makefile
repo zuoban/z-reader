@@ -47,6 +47,6 @@ check-frontend:
 check-release: check-gofmt check-scripts
 	cd backend && go test -race ./... && go vet ./...
 	cd backend && tmp="$$(mktemp)" && trap 'rm -f "$$tmp"' EXIT && \
-		go test ./backup ./handlers ./middleware ./services ./storage -coverprofile="$$tmp" && \
+		go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile="$$tmp" && \
 		go run ./cmd/check-coverage --profile "$$tmp" --baseline coverage-baseline.json
 	cd frontend && npm run lint:strict && npm run test:coverage:check && npm run build && npm run test:js-budget

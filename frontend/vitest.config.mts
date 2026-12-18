@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import { CORE_COVERAGE_FILES } from './coverage-core-files.mjs';
 
 export default defineConfig({
   test: {
@@ -11,33 +12,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],
-      include: [
-        'src/hooks/useCoverUrl.ts',
-        'src/hooks/useProgress.ts',
-        'src/hooks/useReaderChrome.ts',
-        'src/hooks/useReaderImageZoom.ts',
-        'src/hooks/useReaderSheets.ts',
-        'src/hooks/useShelfData.ts',
-        'src/hooks/reader/search.ts',
-        'src/hooks/reader/ttsSentences.ts',
-        'src/components/shelf/useShelfFileDrop.ts',
-        'src/components/shelf/useShelfSelection.ts',
-        'src/lib/api.ts',
-        'src/lib/offline-progress-storage.ts',
-        'src/lib/reader-locator.ts',
-        'src/lib/reader-page.ts',
-        'src/lib/shelf-grid.ts',
-        'src/lib/tts-helpers.ts',
-        'src/lib/tts.ts',
-        'src/lib/tts-batch.ts',
-        'src/lib/tts-request.ts',
-        'src/lib/tts-text.ts',
-        'src/lib/tts-audio-focus.ts',
-        'src/lib/tts-diagnostics.ts',
-        'src/hooks/useTTS.ts',
-        'src/hooks/useTTSSession.ts',
-        'src/hooks/useTTSMediaSession.ts',
-      ],
+      include: CORE_COVERAGE_FILES,
     },
   },
   resolve: {

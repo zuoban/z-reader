@@ -156,8 +156,8 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 # 后端测试
 cd backend && go test ./...
 
-# 后端核心模块覆盖率基线（backup / handlers / middleware / services / storage）
-cd backend && go test ./backup ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
+# 后端核心模块覆盖率基线（backup / bookrender / config / handlers / internal/* / middleware / services / storage / telemetry）
+cd backend && go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile=coverage.out
 cd backend && go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
 
 # 书库性能基准（固定 1,000 / 10,000 本数据集；约 1–2 分钟）

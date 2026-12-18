@@ -15,7 +15,18 @@ import (
 
 const coverageMetric = "statements"
 
-var coreModules = []string{"backup", "handlers", "middleware", "services", "storage"}
+var coreModules = []string{
+	"backup",
+	"bookrender",
+	"config",
+	"handlers",
+	"internal/epubzip",
+	"internal/singleflight",
+	"middleware",
+	"services",
+	"storage",
+	"telemetry",
+}
 
 type baseline struct {
 	Schema  int                `json:"schema"`

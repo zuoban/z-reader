@@ -2,10 +2,15 @@
   "schema": 1,
   "metric": "statements",
   "modules": {
-    "backup": 83.47107438016529,
-    "handlers": 82.183908045977,
-    "middleware": 94.27710843373494,
-    "services": 89.47368421052632,
-    "storage": 83.56664637857578
+    "backup": 83.63892806770099,
+    "bookrender": 80.31984334203655,
+    "config": 95.65217391304348,
+    "handlers": 86.77932405566601,
+    "internal/epubzip": 100,
+    "internal/singleflight": 92.45283018867924,
+    "middleware": 96,
+    "services": 90.48275862068965,
+    "storage": 85.1063829787234,
+    "telemetry": 97.40259740259741
   }
 }

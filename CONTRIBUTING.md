@@ -47,7 +47,7 @@ make dev-frontend
 (
   cd backend
   go test ./...
-  go test ./backup ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
+  go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile=coverage.out
   go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
 )
 

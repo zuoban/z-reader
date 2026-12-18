@@ -8,34 +8,30 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### Added
 
-- Restored bookshelf search, sort, and reading status controls (previously
-  removed in `0.5.1`), along with live category counts and manual metadata
-  reparsing.
-- Original book downloads from the bookshelf card menu (`GET
-  /api/books/:id/file?download=1` with RFC 5987 UTF-8 `Content-Disposition`
-  headers).
-- Automatic first-page PNG cover extraction for uploaded and reparsed PDFs that
-  lack an embedded cover.
-- Multi-language TTS voice filtering and language-aware preview samples in
-  `VoiceSelector` alongside Chinese voices.
+- Search the bookshelf, sort books and filter by reading status again. Category
+  counts update as you browse. You can also reparse metadata from the shelf.
+- Download the original file from a book's menu. The download endpoint
+  (`GET /api/books/:id/file?download=1`) preserves UTF-8 filenames.
+- Generate a cover from the first page when uploading or reparsing a PDF that
+  has no embedded cover.
+- Filter read-aloud voices by language and hear a sample in the selected language.
+- Review import results and retry individual files that failed to upload.
 
 ### Changed
 
+- The home page, sign-in screen and bookshelf now feature day and night ink
+  landscapes. Books without cover art get illustrated covers. The home page
+  preview keeps its controls in place as you switch books and respects reduced motion.
 - Automatic backups now default to every 12 hours to leave recovery time within
   the 24-hour target. Explicit intervals, including 0 to disable, are unchanged.
-- Reduced frontend bundle and transfer size: stripped legacy `.woff` @fontsource
-  binaries in favor of WOFF2, removed Mantine from `/login`, lazy-loaded reader
-  sheets with online post-load prefetch, tab-gated theme font-pack fetches,
-  isolated `ReaderTTSRuntime` state from the reader page tree, memoized reader
-  stylesheets across font-size adjustments, and added SHA-256 `ETag` `304`
-  responses for `index.html`.
-- Improved backend and pipeline performance: reused verified upload digests and
-  hardlink inode checks across backups, switched PDF page sizing/PNG encoding/text
-  search pre-filtering to lower-overhead paths, added multi-slot bounded MOBI
-  chapter caching, lazy-indexed case-folded EPUB entries, pruned redundant build
-  assets, and expanded core coverage and JS/CSS budget baselines.
+- Reduced initial downloads by using WOFF2 fonts, simplifying sign-in and loading
+  reader panels and font packs on demand. Browsers can reuse unchanged HTML.
+- Reduced work when changing font size, starting read-aloud playback, searching
+  PDFs, opening EPUB and MOBI chapters, and backing up unchanged book files.
 
 ### Fixed
 
@@ -44,18 +40,17 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 - Failed backups retry after 5 minutes, doubling up to 1 hour, instead of
   waiting a full cycle. A verified backup resets the retry delay even if
   removing expired copies fails.
-- Book uploads no longer time out while data is moving. Cancel a batch from the
-  import panel; interrupted uploads are retried only when requested.
-- Closing or leaving the reader checkpoints the last pending position locally
-  before syncing, so an interrupted request can be recovered on the next visit.
-- Fixed RTL pagination direction/keyboard navigation, paged PDF DPR/text-layer
-  alignment, image zoom pointer handling, code-block TTS exclusion, bookmark
-  retry after load errors, shelf/reader keyboard & focus landmarks, `errors.Is`
-  storage checks, stale temp file cleanup, and Prometheus metric family grouping
-  plus alert/dashboard queries.
-- Fixed offline PWA navigation fallback in `sw.js` so `/shelf` resolves to the
-  cached shell while keeping `/login`, `/reader/*`, and `/read/*` offline
-  support intact.
+- Slow uploads can continue while data is moving. You can cancel a batch from
+  the import panel and choose when to retry interrupted files.
+- Leaving the reader saves the last pending position locally before syncing.
+  Retrying the same update from the same device no longer causes a conflict.
+- Improved read-aloud playback across chapter boundaries and skipped code blocks.
+- Fixed right-to-left paging, keyboard navigation and focus, PDF text alignment,
+  image zoom, MOBI chapter links and bookmark retries after load errors.
+- Offline navigation to `/shelf` now opens the cached app shell. Opening new
+  books, chapters or pages still requires a connection to the server.
+- Fixed storage error handling, stale temporary file cleanup, Prometheus metric
+  grouping and the related alert and dashboard queries.
 
 ### Security
 
@@ -67,6 +62,20 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   with per-operation deadlines and active `Kill()` cancellation.
 - Upgraded backend Go dependencies (resolving `GO-2026-7051` in
   `golang.org/x/net`) and pinned `govulncheck` in CI.
+- Updated Vite to 8.3.8 to fix remote code execution in network-exposed
+  development servers ([CVE-2026-140097](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)).
+  Updated `semver` to 6.3.2 and 7.8.6 to fix a denial of service in version
+  range parsing ([CVE-2026-137201](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
+
+### Upgrade notes
+
+- Verify a current backup and keep both `/app/data` and `/app/uploads` mounted
+  when upgrading to `ghcr.io/zuoban/z-reader:v0.6.0`. Refresh open browser tabs.
+- To generate covers for existing PDFs, reparse their metadata from the shelf.
+- If you run the development server, run `npm ci` in `frontend` and restart Vite.
+- For rollback, use the previous image and configuration. If data compatibility
+  is uncertain, restore the verified backup to empty directories first. See the
+  [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.6.0/docs/operations-runbook.md#升级与回滚).
 
 ## [0.5.1] - 2026-12-06
 
@@ -487,7 +496,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/zuoban/z-reader/releases/tag/v0.6.0
 [0.5.1]: https://github.com/zuoban/z-reader/releases/tag/v0.5.1
 [0.4.0]: https://github.com/zuoban/z-reader/releases/tag/v0.4.0
 [0.3.0]: https://github.com/zuoban/z-reader/releases/tag/v0.3.0

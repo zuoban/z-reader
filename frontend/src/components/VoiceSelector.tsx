@@ -20,6 +20,31 @@ const GENDER_LABELS: Record<string, string> = {
   Male: '男',
 };
 
+type VoiceLanguageBucket = 'zh' | 'en' | 'ja' | 'other';
+const VOICE_LANGUAGE_ORDER: readonly VoiceLanguageBucket[] = ['zh', 'en', 'ja', 'other'];
+const VOICE_LANGUAGE_LABELS: Record<VoiceLanguageBucket | 'all', string> = {
+  all: '全部',
+  zh: '中文',
+  en: '英语',
+  ja: '日语',
+  other: '其他',
+};
+
+function getVoiceLanguageBucket(locale: string): VoiceLanguageBucket {
+  const normalized = locale.trim().toLowerCase();
+  if (normalized.startsWith('zh')) return 'zh';
+  if (normalized.startsWith('en')) return 'en';
+  if (normalized.startsWith('ja')) return 'ja';
+  return 'other';
+}
+
+function getPreviewSampleText(locale?: string): string {
+  const normalized = (locale ?? '').trim().toLowerCase();
+  if (normalized.startsWith('zh') || !normalized) return '你好，这是一个语音试听示例。';
+  if (normalized.startsWith('ja')) return 'こんにちは、これは音声プレビューのサンプルです。';
+  return 'Hello, this is a voice preview sample.';
+}
+
 interface ReaderSelectOption {
   value: string;
   label: string;
@@ -242,6 +267,7 @@ export function VoiceSelector({
   const [previewPhase, setPreviewPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
   const isPreviewing = previewPhase !== 'idle';
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [userLanguageFilter, setUserLanguageFilter] = useState<VoiceLanguageBucket | 'all' | null>(null);
   const previewRef = useRef<PreviewSession | null>(null);
   const mountedRef = useRef(true);
   const openDropdownsRef = useRef({ voice: false, style: false });
@@ -268,12 +294,30 @@ export function VoiceSelector({
     [handleSelectDropdownOpenChange]
   );
 
-  // 仅保留中文语音
-  const zhVoices = voices.filter(v => v.Locale.startsWith('zh'));
+  // 按语言排序并支持多语言分组筛选
+  const sortedVoices = voices.toSorted(
+    (a, b) => VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(a.Locale))
+      - VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(b.Locale)),
+  );
+  const availableBuckets = VOICE_LANGUAGE_ORDER.filter((bucket) =>
+    sortedVoices.some((voice) => getVoiceLanguageBucket(voice.Locale) === bucket),
+  );
 
   // 当前选中语音支持的风格
   const selectedVoice = voices.find(v =>
     (v.ShortName || v.Name) === settings.voiceName || v.Name === settings.voiceName);
+  const defaultBucket: VoiceLanguageBucket | 'all' = selectedVoice
+    ? getVoiceLanguageBucket(selectedVoice.Locale)
+    : availableBuckets.includes('zh') ? 'zh' : 'all';
+  const activeLanguageFilter: VoiceLanguageBucket | 'all' =
+    availableBuckets.length <= 1
+      ? 'all'
+      : userLanguageFilter === 'all' || (userLanguageFilter && availableBuckets.includes(userLanguageFilter))
+        ? userLanguageFilter
+        : defaultBucket;
+  const filteredVoices = activeLanguageFilter === 'all'
+    ? sortedVoices
+    : sortedVoices.filter((voice) => getVoiceLanguageBucket(voice.Locale) === activeLanguageFilter);
   const availableStyles = selectedVoice?.StyleList || [];
 
   const handleVoiceChange = useCallback((value: string) => {
@@ -360,7 +404,10 @@ export function VoiceSelector({
       }
       onPreviewStart?.();
       if (!isActive()) return;
-      const ssml = buildAzureSSML('你好，这是一个语音试听示例。', settings);
+      const previewLocale = voices.find(v =>
+        (v.ShortName || v.Name) === settings.voiceName || v.Name === settings.voiceName)?.Locale;
+      const sampleText = getPreviewSampleText(previewLocale || settings.voiceName);
+      const ssml = buildAzureSSML(sampleText, settings);
       const blob = await requestTTSAudio(ssml, controller.signal);
       if (!isActive()) return;
       clearTimeout(timeoutId);
@@ -388,13 +435,21 @@ export function VoiceSelector({
         finishPreview(session);
       }
     }
-  }, [settings, finishPreview, onPreviewStart, stopPreview]);
+  }, [settings, voices, finishPreview, onPreviewStart, stopPreview]);
 
-  const voiceOptions: ReaderSelectOption[] = zhVoices.map((voice) => {
+  const voiceOptions: ReaderSelectOption[] = filteredVoices.map((voice) => {
     const genderLabel = GENDER_LABELS[voice.Gender];
+    const bucket = getVoiceLanguageBucket(voice.Locale);
+    if (bucket === 'zh') {
+      return {
+        value: voice.ShortName || voice.Name,
+        label: genderLabel ? `${voice.LocalName} (${genderLabel})` : voice.LocalName,
+      };
+    }
+    const meta = [genderLabel, voice.Locale].filter(Boolean).join(' · ');
     return {
       value: voice.ShortName || voice.Name,
-      label: genderLabel ? `${voice.LocalName} (${genderLabel})` : voice.LocalName,
+      label: meta ? `${voice.LocalName} (${meta})` : voice.LocalName,
     };
   });
 
@@ -413,16 +468,16 @@ export function VoiceSelector({
           >
             声音设置
           </h3>
-          {!voicesLoading && zhVoices.length > 0 && (
+          {!voicesLoading && filteredVoices.length > 0 && (
             <span
-              data-voice-count={zhVoices.length}
+              data-voice-count={filteredVoices.length}
               className="rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums"
               style={{
                 background: 'color-mix(in srgb, var(--reader-panel-hover) 72%, transparent)',
                 color: 'var(--reader-panel-muted)',
               }}
             >
-              {zhVoices.length} 个可用
+              {filteredVoices.length} 个可用
             </span>
           )}
         </div>
@@ -508,7 +563,34 @@ export function VoiceSelector({
         </div>
       )}
 
-      {zhVoices.length > 0 && (
+      {availableBuckets.length > 1 && (
+        <div
+          role="group"
+          aria-label="语音语言筛选"
+          className="flex flex-wrap gap-1.5"
+        >
+          {(['all', ...availableBuckets] as const).map((bucket) => {
+            const active = activeLanguageFilter === bucket;
+            return (
+              <button
+                key={bucket}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setUserLanguageFilter(bucket)}
+                className={cn(
+                  'reader-settings-option min-h-10 border px-2.5 text-xs lg:min-h-8',
+                  active && 'font-medium',
+                )}
+                style={active ? undefined : { borderColor: 'var(--reader-panel-rule)' }}
+              >
+                {VOICE_LANGUAGE_LABELS[bucket]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {filteredVoices.length > 0 && (
         <div className="space-y-1.5">
           <ReaderSelect
             ariaLabel="语音"
@@ -542,12 +624,12 @@ export function VoiceSelector({
         </div>
       )}
 
-      {!voicesLoading && !voicesError && zhVoices.length === 0 && (
+      {!voicesLoading && !voicesError && filteredVoices.length === 0 && (
         <p
           className="reader-tts-status px-3 py-2 text-xs leading-5"
           style={{ color: 'var(--reader-panel-muted)' }}
         >
-          {onReloadVoices ? '暂无可用中文语音，可点击「重载」获取列表。' : '暂无可用中文语音。'}
+          {onReloadVoices ? '暂无可用语音，可点击「重载」获取列表。' : '暂无可用语音。'}
         </p>
       )}
     </div>

@@ -318,7 +318,7 @@ describe('VoiceSelector preview lifecycle', () => {
         onReloadVoices={onReloadVoices}
       />
     );
-    expect(screen.getByText(/暂无可用中文语音/)).toBeVisible();
+    expect(screen.getByText(/暂无可用语音/)).toBeVisible();
   });
 
   it('distinguishes preview loading from playing and omits empty gender parentheses', async () => {
@@ -387,5 +387,66 @@ describe('VoiceSelector preview lifecycle', () => {
     );
 
     expect(container.querySelector('[data-voice-count]')).not.toBeInTheDocument();
+  });
+
+  it('groups multi-language voices with language filters and sends localized preview text', async () => {
+    const onUpdateSettings = vi.fn();
+    const enVoice = {
+      Name: 'Microsoft Server Speech Text to Speech Voice (en-US, JennyNeural)',
+      DisplayName: 'Jenny',
+      ShortName: 'en-US-JennyNeural',
+      LocalName: 'Jenny',
+      Locale: 'en-US',
+      Gender: 'Female',
+    };
+    const jaVoice = {
+      Name: 'ja-JP-NanamiNeural',
+      DisplayName: 'Nanami',
+      ShortName: 'ja-JP-NanamiNeural',
+      LocalName: 'Nanami',
+      Locale: 'ja-JP',
+      Gender: 'Female',
+    };
+    const voices = [FALLBACK_ZH_VOICES[0], enVoice, jaVoice];
+    const { rerender } = render(
+      <VoiceSelector
+        settings={{ voiceName: FALLBACK_ZH_VOICES[0].ShortName, rate: 0, highlightMode: 'word' }}
+        voices={voices}
+        onUpdateSettings={onUpdateSettings}
+        uiScheme={PRESET_STYLES.light}
+      />,
+    );
+
+    expect(screen.getByRole('group', { name: '语音语言筛选' })).toBeVisible();
+    const enButton = screen.getByRole('button', { name: '英语' });
+    fireEvent.click(enButton);
+    expect(enButton).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '语音' }), {
+      key: 'ArrowDown',
+      code: 'ArrowDown',
+    });
+    await flush();
+    fireEvent.click(screen.getByRole('option', { name: 'Jenny (女 · en-US)' }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ voiceName: 'en-US-JennyNeural' });
+
+    rerender(
+      <VoiceSelector
+        settings={{ voiceName: 'en-US-JennyNeural', rate: 0, highlightMode: 'word' }}
+        voices={voices}
+        onUpdateSettings={onUpdateSettings}
+        uiScheme={PRESET_STYLES.light}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '试听当前语音' }));
+    await flush();
+
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const parsedBody = JSON.parse(String(init?.body)) as { ssml: string };
+    expect(parsedBody.ssml).toContain('xml:lang="en-US"');
+    const parsedDoc = new DOMParser().parseFromString(parsedBody.ssml, 'application/xml');
+    const spokenText = (parsedDoc.documentElement.textContent ?? '').replace(/\s+/g, ' ').trim();
+    expect(spokenText).toContain('Hello,');
+    expect(spokenText).toContain('this is a voice preview sample.');
   });
 });

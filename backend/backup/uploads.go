@@ -140,15 +140,12 @@ func copySnapshotUploadsWithDedup(
 		if _, err := input.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		writtenDigest, err := writeCopiedFile(ctx, input, target, 0400, readBuffer, digest == "")
+		writtenDigest, err := writeCopiedFile(ctx, input, target, 0400, readBuffer, true)
 		if err != nil {
 			return err
 		}
-		if digest == "" {
-			digest = writtenDigest
-		}
 		if digests != nil {
-			digests[manifestKey] = digest
+			digests[manifestKey] = writtenDigest
 		}
 		return nil
 	})
@@ -206,6 +203,11 @@ func tryHardLinkFromPreviousBackup(
 	}
 	// The digest of the resulting staged file is verified before publication.
 	if err := os.Link(filepath.Join(prevBackupDir, manifestKey), target); err != nil {
+		return sourceDigest, false, nil
+	}
+	linkedInfo, err := os.Lstat(target)
+	if err != nil || !os.SameFile(prevInfo, linkedInfo) {
+		_ = os.Remove(target)
 		return sourceDigest, false, nil
 	}
 	return sourceDigest, true, nil

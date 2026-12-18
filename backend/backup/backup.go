@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,9 +62,9 @@ func CreateContext(ctx context.Context, db *storage.DB, config Config) (string, 
 		return "", err
 	}
 	prevDir, prevManifest, _ := latestManifest(config.Dir)
-	digests := make(map[string]string)
-	return createWithDigests(ctx, db, config, digests, func(ctx context.Context, snapshot, source, destination string) error {
-		return copySnapshotUploadsWithDedup(ctx, snapshot, source, destination, prevDir, prevManifest, digests)
+	verifiedDigests := make(map[string]string)
+	return createWithVerifiedDigests(ctx, db, config, nil, verifiedDigests, func(ctx context.Context, snapshot, source, destination string) error {
+		return copySnapshotUploadsWithDedup(ctx, snapshot, source, destination, prevDir, prevManifest, verifiedDigests)
 	})
 }
 
@@ -145,6 +146,17 @@ func createWithDigests(
 	precomputedDigests map[string]string,
 	copyUploads func(ctx context.Context, snapshot, source, destination string) error,
 ) (string, error) {
+	return createWithVerifiedDigests(ctx, db, config, precomputedDigests, nil, copyUploads)
+}
+
+func createWithVerifiedDigests(
+	ctx context.Context,
+	db *storage.DB,
+	config Config,
+	precomputedDigests map[string]string,
+	verifiedDigests map[string]string,
+	copyUploads func(ctx context.Context, snapshot, source, destination string) error,
+) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -174,7 +186,7 @@ func createWithDigests(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := db.BackupTo(snapshot); err != nil {
+		if err := db.BackupToContext(ctx, snapshot); err != nil {
 			return fmt.Errorf("snapshot main database: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
@@ -190,14 +202,17 @@ func createWithDigests(
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := db.SessionBackupTo(filepath.Join(temporaryDir, "data.db.sessions")); err != nil {
+	if err := db.SessionBackupToContext(ctx, filepath.Join(temporaryDir, "data.db.sessions")); err != nil {
 		return "", fmt.Errorf("snapshot session database: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 
-	manifest, err := buildManifestWithDigests(ctx, temporaryDir, createdAt, precomputedDigests)
+	manifestDigests := make(map[string]string, len(precomputedDigests)+len(verifiedDigests))
+	maps.Copy(manifestDigests, precomputedDigests)
+	maps.Copy(manifestDigests, verifiedDigests)
+	manifest, err := buildManifestWithDigests(ctx, temporaryDir, createdAt, manifestDigests)
 	if err != nil {
 		return "", err
 	}
@@ -211,7 +226,7 @@ func createWithDigests(
 	if err := os.WriteFile(filepath.Join(temporaryDir, manifestName), data, 0600); err != nil {
 		return "", err
 	}
-	if err := VerifyContext(ctx, temporaryDir); err != nil {
+	if err := verifyContextWithDigests(ctx, temporaryDir, verifiedDigests); err != nil {
 		return "", fmt.Errorf("verify created backup: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -237,6 +252,10 @@ func Verify(path string) error {
 // VerifyContext checks a backup directory like Verify, aborting early if ctx
 // is canceled.
 func VerifyContext(ctx context.Context, path string) error {
+	return verifyContextWithDigests(ctx, path, nil)
+}
+
+func verifyContextWithDigests(ctx context.Context, path string, verifiedDigests map[string]string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -249,7 +268,7 @@ func VerifyContext(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	return verifyManifest(ctx, root, manifest, make([]byte, hashBufferSize))
+	return verifyManifestWithDigests(ctx, root, manifest, make([]byte, hashBufferSize), verifiedDigests)
 }
 
 func readBackupManifest(root *os.Root) (Manifest, error) {
@@ -278,6 +297,10 @@ func readBackupManifest(root *os.Root) (Manifest, error) {
 }
 
 func verifyManifest(ctx context.Context, root *os.Root, manifest Manifest, readBuffer []byte) error {
+	return verifyManifestWithDigests(ctx, root, manifest, readBuffer, nil)
+}
+
+func verifyManifestWithDigests(ctx context.Context, root *os.Root, manifest Manifest, readBuffer []byte, verifiedDigests map[string]string) error {
 	for relativePath, expected := range manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -288,6 +311,10 @@ func verifyManifest(ctx context.Context, root *os.Root, manifest Manifest, readB
 		file, err := openRegularBackupFile(root, relativePath)
 		if err != nil {
 			return err
+		}
+		if verified, ok := verifiedDigests[relativePath]; ok && verified != "" && verified == expected {
+			file.Close()
+			continue
 		}
 		actual, err := hashBackupReaderWithBuffer(ctx, file, readBuffer)
 		file.Close()
@@ -543,20 +570,32 @@ func parseBackupDirTime(name string) (time.Time, bool) {
 }
 
 func removeExpired(root string, retentionDays int) error {
-	if retentionDays <= 0 {
-		return nil
-	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && retentionDays <= 0 {
+			return nil
+		}
 		return err
 	}
-	cutoff := time.Now().AddDate(0, 0, -retentionDays)
+	now := time.Now()
+	staleTempCutoff := now.Add(-24 * time.Hour)
 	var expired []string
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "backup-") {
+		if !entry.IsDir() {
 			continue
 		}
-		dirPath := filepath.Join(root, entry.Name())
+		name := entry.Name()
+		dirPath := filepath.Join(root, name)
+		if strings.HasPrefix(name, ".backup-") {
+			if info, infoErr := entry.Info(); infoErr == nil && info.ModTime().Before(staleTempCutoff) {
+				expired = append(expired, dirPath)
+			}
+			continue
+		}
+		if retentionDays <= 0 || !strings.HasPrefix(name, "backup-") {
+			continue
+		}
+		cutoff := now.AddDate(0, 0, -retentionDays)
 		if createdAt, ok := backupCreatedAt(dirPath, entry); ok && createdAt.Before(cutoff) {
 			expired = append(expired, dirPath)
 		}

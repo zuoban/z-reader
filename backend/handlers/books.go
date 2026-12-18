@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -303,7 +305,63 @@ func (h *BooksHandler) GetFile(c *gin.Context) {
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Type", bookFormatContentType(book.Format))
 	c.Header("Accept-Ranges", "bytes")
+	download := c.Query("download")
+	if download == "1" || strings.EqualFold(download, "true") {
+		c.Header("Content-Disposition", formatBookDownloadDisposition(book.Title, book.ID, book.Format))
+	}
 	serveContentWithETag(c, info.Name(), info.ModTime(), book.ContentHash, file)
+}
+
+func formatBookDownloadDisposition(title, id, format string) string {
+	sanitizeStem := func(raw string) string {
+		var b strings.Builder
+		b.Grow(len(raw))
+		for _, r := range strings.TrimSpace(raw) {
+			if unicode.IsControl(r) {
+				continue
+			}
+			switch r {
+			case '/', '\\', '"', ';':
+				b.WriteByte('_')
+			default:
+				b.WriteRune(r)
+			}
+		}
+		return strings.Trim(b.String(), " .")
+	}
+
+	stem := sanitizeStem(title)
+	if stem == "" {
+		stem = sanitizeStem(id)
+	}
+	if stem == "" {
+		stem = "book"
+	}
+
+	ext := strings.ToLower(strings.TrimSpace(format))
+	fullName := stem
+	if ext != "" {
+		fullName += "." + ext
+	}
+
+	var asciiBuilder strings.Builder
+	for _, r := range stem {
+		if r > unicode.MaxASCII || unicode.IsControl(r) || r == '"' || r == '\\' || r == ';' {
+			asciiBuilder.WriteByte('_')
+		} else {
+			asciiBuilder.WriteRune(r)
+		}
+	}
+	asciiStem := strings.Trim(asciiBuilder.String(), " .")
+	if strings.Trim(asciiStem, "_ .") == "" {
+		asciiStem = "book"
+	}
+	asciiName := asciiStem
+	if ext != "" {
+		asciiName += "." + ext
+	}
+
+	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", asciiName, url.PathEscape(fullName))
 }
 
 func bookFormatContentType(format string) string {

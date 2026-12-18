@@ -394,6 +394,7 @@ describe('server-render reader APIs', () => {
 
     expect(api.getBookPDFPageImageUrl('book/1', 3)).toContain('/api/books/book%2F1/pages/3/image?w=1200');
     expect(api.getBookPDFPageImageUrl('book/1', 3, 1800)).toContain('/api/books/book%2F1/pages/3/image?w=2000');
+    expect(api.getBookDownloadUrl('book/1')).toBe('/api/books/book%2F1/file?download=1');
   });
 
   it('streams content search events across split chunks and falls back to text', async () => {

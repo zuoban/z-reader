@@ -215,6 +215,8 @@ export const BookCard = memo(function BookCard({
     .filter(Boolean).join(' · ');
   const uploadedAtLabel = formatDateTime(book.created_at);
   const categoryLabel = book.category?.trim() || '未分类';
+  const safeDownloadStem = titleLabel.replace(/[\\/\0<>:"|?*]+/g, '_').trim() || book.id;
+  const downloadFilename = `${safeDownloadStem}.${(book.format || 'epub').toLowerCase()}`;
   function activateCard() {
     if (isDeleting) return;
     if (selectionMode) {
@@ -266,6 +268,8 @@ export const BookCard = memo(function BookCard({
       formatLabel={formatLabel}
       sizeLabel={sizeLabel}
       uploadedAtLabel={uploadedAtLabel}
+      downloadUrl={api.getBookDownloadUrl(book.id)}
+      downloadFilename={downloadFilename}
       isDeleting={isDeleting}
       isReparsing={isReparsing}
       onEditClick={() => setEditDialogOpen(true)}

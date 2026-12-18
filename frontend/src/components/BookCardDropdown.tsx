@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
-import { Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
+import { Download, Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface BookCardDropdownProps {
@@ -9,6 +9,8 @@ interface BookCardDropdownProps {
   formatLabel: string;
   sizeLabel: string;
   uploadedAtLabel: string;
+  downloadUrl?: string;
+  downloadFilename?: string;
   isDeleting: boolean;
   isReparsing?: boolean;
   onEditClick: () => void;
@@ -35,6 +37,8 @@ export function BookCardDropdown({
   formatLabel,
   sizeLabel,
   uploadedAtLabel,
+  downloadUrl,
+  downloadFilename,
   isDeleting,
   isReparsing = false,
   onEditClick,
@@ -239,6 +243,22 @@ export function BookCardDropdown({
           >
             <span className="shrink-0">{isReparsing ? '解析中…' : '重新解析元数据'}</span>
           </Menu.Item>
+
+          {downloadUrl && (
+            <Menu.Item
+              component="a"
+              href={isBusy ? undefined : downloadUrl}
+              download={isBusy ? undefined : downloadFilename}
+              disabled={isBusy}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isBusy) e.preventDefault();
+              }}
+              leftSection={<Download strokeWidth={1.5} aria-hidden="true" />}
+            >
+              <span className="shrink-0">下载原书</span>
+            </Menu.Item>
+          )}
 
           <Menu.Divider className="mx-1.5 my-1 border-border/65" />
 

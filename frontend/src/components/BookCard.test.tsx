@@ -95,6 +95,9 @@ describe('BookCard', () => {
     expect(screen.queryByText('上次阅读')).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '编辑信息' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /设置分类/ })).toHaveTextContent('未分类');
+    const downloadItem = screen.getByRole('menuitem', { name: '下载原书' });
+    expect(downloadItem).toHaveAttribute('href', '/api/books/book-1/file?download=1');
+    expect(downloadItem).toHaveAttribute('download', '红楼梦.epub');
     expect(screen.getByRole('menuitem', { name: '删除图书' })).toBeInTheDocument();
   });
 

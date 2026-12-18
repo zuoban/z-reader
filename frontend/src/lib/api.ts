@@ -557,6 +557,9 @@ export const api = {
     return `/api/books/${encodeURIComponent(id)}/pages/${page}/image?w=${quantized}`;
   },
 
+  getBookDownloadUrl: (id: string): string =>
+    `/api/books/${encodeURIComponent(id)}/file?download=1`,
+
   streamBookContentSearch: async (
     id: string,
     query: string,

@@ -113,10 +113,10 @@ test('restores a distant page after scrolling and zooming a mixed-height PDF', a
   }, index);
 
   await scrollToPage(160);
-  await expect(page.getByText('161 / 320', { exact: true })).toBeVisible();
+  await expect(page.getByText('第 161/320 页', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '放大页面' }).click();
   await scrollToPage(249);
-  await expect(page.getByText('250 / 320', { exact: true })).toBeVisible();
+  await expect(page.getByText('第 250/320 页', { exact: true })).toBeVisible();
   await expect.poll(async () => {
     const response = await context.request.get(`/api/progress/${bookID}`);
     expect(response.ok()).toBeTruthy();

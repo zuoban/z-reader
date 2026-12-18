@@ -14,7 +14,9 @@ source of truth for the Docker image version and the GitHub Release.
   version when the frontend package version changes.
 - [ ] Review security alerts, dependency updates, open release blockers, and
   documentation changes.
-- [ ] Run the required checks from a clean checkout:
+- [ ] Run the required checks from a clean checkout (`make check-release` runs the Go
+  race/vet/fmt/coverage, script test, and frontend lint/coverage/build/budget steps
+  locally):
 
   ```bash
   (
@@ -22,8 +24,10 @@ source of truth for the Docker image version and the GitHub Release.
     go test -race ./...
     go vet ./...
     test -z "$(find . -name '*.go' -type f -exec gofmt -l {} +)"
-    go test ./backup ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
+    go test ./backup -run '^TestCreateVerifyRestoreAndReady$' -count=1
+    go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile=coverage.out
     go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
+    go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
   )
 
   node --test scripts/dev.test.mjs
@@ -36,8 +40,10 @@ source of truth for the Docker image version and the GitHub Release.
     npm run test:coverage:check
     npm run build
     npm run test:js-budget
-    npm run test:e2e:ci
-    npm run test:visual
+    npm run test:reader:smoke
+    npm run test:e2e:ci -- --workers=1
+    npm run test:perf:production
+    npm run test:visual -- --workers=1
   )
   ```
 

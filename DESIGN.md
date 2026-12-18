@@ -1,6 +1,6 @@
 ---
 name: Z Reader
-description: White paper and graphite for a personal reading library.
+description: A personal library with ink landscapes, bound covers, and four reading papers.
 colors:
   background: "#fafafa"
   foreground: "#171717"
@@ -25,6 +25,11 @@ colors:
   dark-border: "#404040"
   dark-input: "#828282"
   dark-destructive: "#e4e4e4"
+  library-ink: "#193e3c"
+  library-wash: "#f7f2ed"
+  dark-library-ink: "#c3e1d6"
+  dark-library-wash: "#082027"
+  bookmark: "#af422d"
 rounded:
   control: "8px"
   panel: "16px"
@@ -48,11 +53,11 @@ Z Reader puts the library and the text first. The landing page demonstrates read
 
 ## Colors
 
-Use contrasting ink for primary actions, reading progress, and selection. Use the field border to distinguish inputs from their surroundings. Keep sepia and moss as distinct reading papers. The light and dark papers share the app palette. Runtime colors live in `frontend/src/app/styles/theme.css` and `frontend/src/lib/reader-theme-presets.ts`.
+The entry pages and library pair green ink with a warm river landscape by day and a moonlit one at night. Use vermilion for the ribbon and active bookmark. Keep the four reading papers independent of the illustrations. The light and dark papers retain the app's white and graphite base. Runtime colors live in `frontend/src/app/styles/theme.css` and `frontend/src/lib/reader-theme-presets.ts`.
 
 ## Typography
 
-Use the app sans stack for controls and application headings. Use serif for book and chapter text, the landing title, and the reading preview. Use tabular numerals for progress and book counts.
+Use the app sans stack for controls and metadata. Set fixed Chinese titles in Noto Serif SC and use the system serif stack for book and chapter names. Use tabular numerals for progress and book counts.
 
 ## Layout
 
@@ -68,7 +73,9 @@ Keep the read-aloud playback controls and status visible while its preferences s
 
 ## Elevation & Depth
 
-Use fine borders for fields and the book preview and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Reserve the floating shadow for overlays such as menus and the batch-action bar in the light theme.
+Use fine borders for fields and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Layer the edges of the preview pages and give book covers a narrow spine and a soft shadow. Use a single ink print on books without cover artwork. Reserve the floating shadow for overlays such as menus and the batch-action bar.
+
+When switching sample books, open the new passage from the spine. Keep the reader text still. Respect reduced motion for page, cover, and control transitions.
 
 ## Components
 

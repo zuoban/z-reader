@@ -161,7 +161,17 @@
   }
 
   .reader-toolbar-title {
+    @apply font-serif;
     color: var(--reader-chrome-ink);
+  }
+
+  .reader-chrome .reader-chrome-btn[data-bookmarked="true"] {
+    --reader-chrome-accent: var(--bookmark);
+    background: color-mix(in srgb, var(--bookmark) 9%, var(--reader-chrome-bg));
+  }
+
+  .dark .reader-chrome .reader-chrome-btn[data-bookmarked="true"] {
+    --reader-chrome-accent: #f3997e;
   }
 
   .reader-toolbar-author {
@@ -1031,6 +1041,7 @@
   }
 
   .reader-status-chapter {
+    @apply font-serif;
     color: color-mix(in srgb, var(--reader-status-fg) 80%, var(--reader-status-muted));
   }
 
@@ -1052,6 +1063,21 @@
 
   .reader-status-progress-fill {
     background: var(--reader-status-accent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .reader-status-bar svg,
+    .reader-status-trigger svg {
+      transition: transform var(--paper-duration-base) var(--paper-ease-soft);
+    }
+
+    .reader-status-bar:is(:hover, :focus-visible) svg {
+      transform: translateY(2px);
+    }
+
+    .reader-status-trigger:is(:hover, :focus-visible) svg {
+      transform: translateY(-2px);
+    }
   }
 
   .reader-tts-live-dot {

@@ -66,7 +66,7 @@ export function ShelfFindControls({
               onSearchTextChange('');
             }
           }}
-          className="min-w-0 flex-1 self-stretch bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 self-stretch bg-transparent px-2 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
         />
         {(searchText || searchOpen) && (
           <button
@@ -121,10 +121,10 @@ export function ShelfToolbar({
   resumeAction,
 }: ShelfToolbarProps) {
   return (
-    <div className="mb-2 flex min-w-0 flex-col gap-2 sm:mb-3 sm:gap-4">
+    <div className="shelf-masthead relative mb-2 flex min-w-0 flex-col gap-2 sm:mb-5 sm:gap-4">
       <header className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="font-heading text-2xl font-semibold leading-tight text-foreground sm:text-3xl">
+          <h1 className="font-display text-2xl font-semibold leading-tight text-foreground sm:text-[2rem]">
             我的书库
           </h1>
           {!isOffline && !isLoadingBooks && !loadError && (

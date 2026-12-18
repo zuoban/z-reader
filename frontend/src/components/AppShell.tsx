@@ -42,7 +42,7 @@ export function BrandLogo({
           width="18"
           height="19"
           rx="3"
-          className="fill-card stroke-foreground/80 dark:fill-secondary dark:stroke-foreground/70"
+          className="fill-primary stroke-primary"
           strokeWidth="1.5"
         />
         <line
@@ -50,16 +50,16 @@ export function BrandLogo({
           y1="3.25"
           x2="7.5"
           y2="20.75"
-          className="stroke-foreground/25"
+          className="stroke-primary-foreground/35"
           strokeWidth="1.25"
         />
         <path
-          d="M14.25 3.25H17.75V10.5L16 9.1L14.25 10.5V3.25Z"
-          className="fill-primary"
+          d="M13.5 1.75H18V11L15.75 9.25L13.5 11Z"
+          className="fill-[var(--bookmark)]"
         />
         <path
           d="M10.5 13.5H16.25L10.75 18H16.5"
-          className="stroke-foreground"
+          className="stroke-primary-foreground"
           strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"

@@ -353,7 +353,7 @@ export default function ShelfPage() {
   return (
     <AppScreen
       className="overflow-clip bg-[var(--shelf-app-bg)] font-sans"
-      contentClassName="flex min-h-dvh w-full flex-col"
+      contentClassName="shelf-screen flex min-h-dvh w-full flex-col"
     >
       <ShelfHeader
         isOffline={isOffline}
@@ -368,6 +368,7 @@ export default function ShelfPage() {
         aria-label="书库"
         className="shelf-main app-container relative z-10 flex-1 pt-4 outline-none sm:pt-6"
         data-batch-active={showBatchBar || undefined}
+        data-empty={showEmptyLibrary || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
         onDragLeave={handleShelfDragLeave}
@@ -399,13 +400,15 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
               title={resumeBook.title}
-              className="shelf-resume flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left sm:max-w-md sm:px-4"
+              className="shelf-resume flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 text-left sm:min-h-18 sm:max-w-md sm:gap-4 sm:px-5"
             >
-              <BookOpen className="size-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <BookOpen className="size-5 shrink-0 sm:size-6" strokeWidth={1.5} aria-hidden="true" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-xs leading-4 text-subtle-foreground">继续阅读</span>
                 <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="truncate text-sm font-semibold leading-5">{resumeBook.title}</span>
+                  <span className="truncate font-serif font-semibold leading-5 sm:text-lg">
+                    {resumeBook.title}
+                  </span>
                   {resumeBook.author && (
                     <span className="hidden max-w-[35%] shrink-0 truncate text-xs text-subtle-foreground lg:block">
                       {resumeBook.author}
@@ -413,7 +416,7 @@ export default function ShelfPage() {
                   )}
                 </span>
               </span>
-              <span className="flex min-w-12 shrink-0 flex-col gap-1 text-right" aria-hidden="true">
+              <span className="flex min-w-12 shrink-0 flex-col gap-1.5 text-right sm:min-w-20" aria-hidden="true">
                 <span className="text-xs leading-4 tabular-nums">{resumeLabel}</span>
                 <span className="shelf-resume-track h-0.5 overflow-hidden rounded-full">
                   <span

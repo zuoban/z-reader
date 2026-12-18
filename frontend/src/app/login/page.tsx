@@ -79,9 +79,9 @@ export default function LoginPage() {
           </div>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className="app-container auth-main outline-none">
+      <main id="main-content" tabIndex={-1} className="auth-main river-scene outline-none">
         <form onSubmit={handleSubmit} className="auth-form-panel">
-          <h1 className="font-heading text-3xl font-semibold leading-tight">解锁书库</h1>
+          <h1 className="entry-title text-center text-4xl">解锁书库</h1>
           <div className="flex flex-col">
             <label htmlFor="password" className="mb-2 block text-sm font-medium text-foreground">
               访问密码

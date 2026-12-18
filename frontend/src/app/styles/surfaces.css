@@ -1,23 +1,40 @@
 /* Shared paper surfaces and reusable controls. */
 
 @layer components {
-  .shelf-book-ribbon {
+  /* Full-bleed illustration anchored to the bottom of the available paper. */
+  .river-scene::before {
+    content: "";
     position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: 0.75rem;
-    width: 0.5rem;
-    height: 1.25rem;
-    background: #222;
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+    z-index: -1;
+    bottom: 0;
+    left: 50%;
+    translate: -50% 0;
+    width: min(100vw, 120rem);
+    height: clamp(11rem, 33.333vw, 40rem);
+    max-height: 100%;
+    background: var(--landscape) 32% bottom / cover no-repeat;
+    mask-image: linear-gradient(transparent, black 28%);
     pointer-events: none;
   }
 
-  .shelf-book-ribbon::after {
-    content: "";
+  @media (width > 120rem) {
+    .river-scene::before {
+      mask-image: linear-gradient(transparent, black 28%),
+        linear-gradient(to right, transparent, black 10% 90%, transparent);
+      mask-composite: intersect;
+    }
+  }
+
+  .shelf-book-ribbon,
+  .reader-desk::after {
     position: absolute;
-    inset: 0 1px 2px;
-    background: #eee;
-    clip-path: inherit;
+    inset-block-start: 0;
+    inset-inline-end: 0.875rem;
+    width: 0.75rem;
+    height: 1.875rem;
+    background: var(--bookmark);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+    pointer-events: none;
   }
 
   .book-cover-spine::before {
@@ -25,9 +42,9 @@
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 2;
-    width: 0.5rem;
-    border-inline-end: 1px solid rgb(255 255 255 / 16%);
-    background: rgb(0 0 0 / 13%);
+    width: 7%;
+    background: linear-gradient(to right, rgb(0 0 0 / 20%), rgb(255 255 255 / 16%) 22%,
+      transparent 54%, rgb(0 0 0 / 13%) 78%, transparent);
     pointer-events: none;
   }
 

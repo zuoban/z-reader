@@ -2,6 +2,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Noto Serif SC 600, subset of the fixed Chinese headings. See fonts/OFL.txt. */
+@font-face {
+  font-family: "Library Song";
+  font-weight: 600;
+  font-display: swap;
+  src: url("/src/app/fonts/noto-serif-sc-display.woff2") format("woff2");
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -9,6 +17,7 @@
   --font-serif: "Songti SC", STSong, "Noto Serif CJK SC", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-heading: var(--font-sans);
+  --font-display: "Library Song", "Songti SC", STSong, "Noto Serif CJK SC", serif;
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -73,6 +82,7 @@
   --shelf-surface-selected: var(--accent);
   --shelf-app-bg: var(--background);
   --shelf-card-media: var(--secondary);
+  --bookmark: #af422d;
 }
 
 .dark {
@@ -99,8 +109,46 @@
   --paper-shadow-floating: none;
 }
 
+/* Keep decorative tones out of the reader's four independent paper palettes. */
+:where(.entry-screen, .shelf-screen) {
+  --landscape: url("/src/app/river-day.webp");
+  --wash: #f7f2ed;
+  --foreground: #192f30;
+  --primary: #193e3c;
+  --primary-hover: #295752;
+  --secondary: #e6edea;
+  --accent: #e3ece8;
+  --accent-foreground: var(--primary);
+  --shelf-surface-selected: var(--accent);
+  --shelf-card-media: var(--secondary);
+  --muted-foreground: #546360;
+  --subtle-foreground: #394e4c;
+  --border: #d3dad6;
+  --input: #798582;
+  --ring: var(--primary);
+  --book-shadow: 0 2px 3px rgb(34 45 39 / 12%), 0 8px 18px -8px rgb(34 45 39 / 22%);
+  color: var(--foreground);
+}
+
+.dark :where(.entry-screen, .shelf-screen) {
+  --landscape: url("/src/app/river-night.webp");
+  --wash: #082027;
+  --foreground: #e8efeb;
+  --primary: #c3e1d6;
+  --primary-hover: #d6f3e7;
+  --secondary: #283734;
+  --accent: #243834;
+  --muted-foreground: #acbfba;
+  --subtle-foreground: #cedcd8;
+  --border: #384744;
+  --input: #839a94;
+  --book-shadow: 0 3px 5px rgb(0 0 0 / 22%), 0 10px 24px -8px rgb(0 0 0 / 50%);
+}
+
 @media (prefers-contrast: more) {
-  :root {
+  :root,
+  .entry-screen,
+  .shelf-screen {
     --border: #707070;
     --input: var(--border);
     --muted-foreground: #414141;
@@ -108,7 +156,8 @@
     --ring: #171717;
   }
 
-  .dark {
+  .dark,
+  .dark :is(.entry-screen, .shelf-screen) {
     --border: #999999;
     --input: var(--border);
     --muted-foreground: #d4d4d4;

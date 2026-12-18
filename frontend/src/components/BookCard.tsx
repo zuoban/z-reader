@@ -83,15 +83,16 @@ interface BookCoverFaceProps {
   compact?: boolean;
 }
 
+// Pair each binding with one quadrant of the print sheet, independent of sort order.
 const fallbackCoverPalettes = [
-  { paper: '#eee8db', ink: '#35291e' },
-  { paper: '#354345', ink: '#eef3ed' },
-  { paper: '#d8e0d1', ink: '#26372b' },
-  { paper: '#5e493e', ink: '#fff2de' },
-  { paper: '#d8e0e6', ink: '#263946' },
-  { paper: '#333b35', ink: '#eff3e8' },
-  { paper: '#dfcfbb', ink: '#432e24' },
-  { paper: '#27282c', ink: '#f0eff5' },
+  { paper: '#eee8db', ink: '#433a25', print: 'right bottom' },
+  { paper: '#354345', ink: '#eef3ed', print: 'left bottom' },
+  { paper: '#d8e0d1', ink: '#26372b', print: 'left top' },
+  { paper: '#73453d', ink: '#fff2de', print: 'right top' },
+  { paper: '#d8e0e6', ink: '#263946', print: 'right bottom' },
+  { paper: '#254641', ink: '#f5eddc', print: 'left top' },
+  { paper: '#e5cdb1', ink: '#432e24', print: 'right top' },
+  { paper: '#25354a', ink: '#e1e9ed', print: 'left bottom' },
 ];
 
 function BookCoverFace({
@@ -126,7 +127,11 @@ function BookCoverFace({
     hash = Math.imul(31, hash) + bookId.charCodeAt(i);
   }
   const palette = fallbackCoverPalettes[(hash >>> 0) % fallbackCoverPalettes.length];
-  const coverStyle = { '--cover-color': palette.paper, '--cover-ink': palette.ink } as CSSProperties;
+  const coverStyle = {
+    '--cover-color': palette.paper,
+    '--cover-ink': palette.ink,
+    '--cover-print': palette.print,
+  } as CSSProperties;
 
   if (compact) {
     return (
@@ -146,16 +151,15 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative flex size-full flex-col justify-between gap-3 py-4 pl-5 pr-3 text-left sm:py-6 sm:pl-7 sm:pr-5"
+      className="book-cover-fallback relative flex size-full flex-col text-left"
       style={coverStyle}
     >
-      <div className="min-h-0 overflow-hidden">
-        <p className="line-clamp-4 wrap-anywhere text-pretty font-serif text-xl leading-snug sm:text-2xl">
-          {titleLabel}
-        </p>
-        {author && <p className="mt-2 truncate font-serif text-sm">{author}</p>}
+      <div className="book-cover-type min-h-0 overflow-hidden font-serif">
+        <p className="line-clamp-4 wrap-anywhere text-pretty leading-snug">{titleLabel}</p>
+        {author && <p className="mt-1 truncate text-sm opacity-85">{author}</p>}
       </div>
-      <span className="shrink-0 truncate border-t border-current/30 pt-2 text-xs leading-4 text-current/85">
+      <span className="book-cover-print" />
+      <span className="book-cover-format shrink-0 truncate text-xs leading-4 opacity-85">
         {formatLabel}
       </span>
     </div>

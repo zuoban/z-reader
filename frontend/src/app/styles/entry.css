@@ -12,11 +12,11 @@
   }
 
   .entry-header-row {
-    @apply flex h-14 items-center justify-between gap-4;
+    @apply flex h-14 items-center justify-between gap-2 sm:h-16 sm:gap-4;
   }
 
   .entry-title {
-    @apply font-serif font-normal leading-tight text-foreground;
+    @apply font-display font-semibold leading-tight text-foreground;
   }
 
   .entry-nav-link,
@@ -111,55 +111,152 @@
     outline-offset: -3px;
   }
 
-  .landing-hero {
-    @apply grid items-center gap-8 py-8 sm:py-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)] lg:gap-16 lg:py-14;
+  .landing-hero,
+  .auth-main {
+    position: relative;
+    isolation: isolate;
+    background: linear-gradient(var(--background), var(--wash) 55%);
+  }
+
+  .landing-layout {
+    @apply grid justify-items-center pb-10 pt-9 sm:pt-12;
+  }
+
+  .landing-intro {
+    @apply relative flex min-w-0 flex-col items-center text-center;
+    padding-bottom: clamp(10rem, 31vw, 17rem);
   }
 
   .landing-title {
-    font-size: clamp(2.375rem, 4.5vw, 3.75rem);
-    line-height: 1.15;
-    text-wrap: balance;
+    font-size: clamp(2.5rem, 12.5vw, 4rem);
+    line-height: 1.25;
+    letter-spacing: 0.035em;
+  }
+
+  .landing-intro .entry-action {
+    min-height: 3rem;
+    font-size: 1rem;
+  }
+
+  @media (width < 56rem) {
+    .landing-intro::before {
+      mask-image: linear-gradient(transparent, black 30% 87%, transparent);
+    }
+  }
+
+  @media (width >= 56rem) {
+    .landing-layout {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      gap: min(6vw, 6rem);
+      padding-block: clamp(3.25rem, 5vw, 5.75rem) clamp(9rem, 19vw - 5rem, 18rem);
+    }
+
+    /* Anchor the panorama to the whole spread once the preview sits alongside. */
+    .landing-intro {
+      @apply static items-start justify-self-start pt-3 text-left;
+      padding-bottom: 0;
+    }
+
+    .landing-title {
+      font-size: clamp(3.5rem, 5.55vw, 4.75rem);
+    }
+  }
+
+  .reader-desk {
+    --foreground: var(--paper-fg);
+    --primary: var(--paper-accent);
+    --muted-foreground: var(--paper-muted);
+    --ring: var(--paper-accent);
+    --secondary: color-mix(in srgb, var(--paper-fg) 6%, var(--paper-bg));
+    --gutter: clamp(1rem, 3.1vw, 2.5rem);
+    position: relative;
+    width: 100%;
+    max-width: 37rem;
+    border-radius: 4px 14px 14px 4px;
+    background: var(--paper-bg);
+    color: var(--paper-fg);
+    box-shadow: 0 2px 3px var(--paper-border), 0 7px 1px -3px var(--paper-bg),
+      0 8px 2px -3px var(--paper-border), 0 20px 46px -14px rgb(12 28 26 / 25%);
+    transition: background-color var(--paper-duration-base), color var(--paper-duration-base);
+  }
+
+  .reader-desk[data-paper='dark'] {
+    --bookmark: #e27e62;
+  }
+
+  .reader-desk::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(3%, 1rem);
+    border-radius: inherit;
+    background: linear-gradient(to right, rgb(0 0 0 / 9%), transparent 50%,
+      rgb(0 0 0 / 5%) 65%, transparent);
+    pointer-events: none;
+  }
+
+  .reader-desk::after {
+    content: "";
+    right: var(--gutter);
+    width: clamp(0.875rem, 1.5vw, 1.25rem);
+    height: 2.75rem;
+  }
+
+  .reader-desk-tabs,
+  .reader-desk-controls {
+    @apply flex flex-wrap items-center gap-1 sm:gap-3;
+    padding: 0.25rem var(--gutter);
+    border-color: var(--paper-border);
+  }
+
+  .reader-desk-tabs {
+    padding-block: 0.5rem 0;
+    padding-right: calc(var(--gutter) + 1.25rem);
+    border-bottom-width: 1px;
+  }
+
+  .reader-desk-tabs .app-section-tab {
+    @apply px-1.5 sm:px-2.5;
+  }
+
+  .reader-desk-tabs .app-section-tab[aria-pressed='true'] {
+    border-color: var(--bookmark);
   }
 
   .reader-desk-controls {
-    @apply flex items-center justify-between gap-2 border-t border-border px-3 sm:px-5;
+    justify-content: space-between;
+    border-top-width: 1px;
   }
 
   .reader-desk-swatch-btn {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground sm:px-3;
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-xs text-muted-foreground sm:gap-2 sm:px-3;
+    transition: background-color var(--paper-duration-fast), color var(--paper-duration-fast);
   }
 
   .reader-desk-swatch-btn:hover {
-    @apply text-foreground;
+    @apply bg-secondary text-foreground;
   }
 
   .reader-desk-swatch-btn[aria-pressed='true'] {
-    @apply font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4;
+    @apply font-semibold text-foreground;
+  }
+
+  .reader-desk-swatch-btn[aria-pressed='true'] > span:first-child {
+    outline: 1.5px solid currentColor;
+    outline-offset: 2px;
   }
 
   .reader-desk-page {
-    @apply relative overflow-hidden px-5 py-5 sm:px-8 sm:py-7;
-    background-color: var(--paper-bg);
-    color: var(--paper-fg);
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft),
-      border-color var(--paper-duration-base) var(--paper-ease-soft),
-      color var(--paper-duration-base) var(--paper-ease-soft);
-  }
-
-  .reader-desk-page-header {
-    color: var(--paper-muted);
+    padding: clamp(1.25rem, 2.5vw, 2.25rem) var(--gutter) 1.5rem;
+    overflow: hidden;
   }
 
   .reader-desk-chapter {
-    @apply font-serif text-2xl leading-snug sm:text-3xl;
-    color: var(--paper-fg);
+    @apply font-display text-xl font-semibold leading-snug sm:text-2xl lg:text-[1.65rem];
   }
 
   .reader-desk-excerpt {
-    @apply mt-4 space-y-3 font-serif text-base leading-7;
-    color: var(--paper-fg);
+    @apply mt-4 space-y-3 font-serif text-base leading-[1.9] sm:text-[17px];
   }
 
   .reader-desk-excerpt p {
@@ -167,7 +264,7 @@
   }
 
   .reader-desk-page-footer {
-    @apply mt-5;
+    @apply mt-6;
     color: var(--paper-muted);
   }
 
@@ -186,14 +283,46 @@
     width: 100%;
     background-color: var(--paper-accent);
     transform-origin: left;
-    transition: transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: transform 320ms var(--paper-ease-soft);
   }
 
   .auth-main {
-    @apply flex flex-1 items-start justify-center py-12 sm:pt-24;
+    @apply flex flex-1 items-start justify-center px-5;
+    padding-block: clamp(3rem, 12svh, 8rem) clamp(11rem, 30vw, 32rem);
   }
 
   .auth-form-panel {
-    @apply grid w-full max-w-sm gap-6;
+    @apply grid w-full max-w-sm gap-7;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .reader-desk-leaf[aria-hidden='false'] {
+      transform-origin: left center;
+      animation: openLeaf 360ms var(--paper-ease-soft);
+    }
+
+    .reader-desk::after {
+      transform-origin: top;
+      animation: placeBookmark 560ms var(--paper-ease-soft);
+    }
+
+    .entry-action > svg {
+      transition: transform var(--paper-duration-base) var(--paper-ease-soft);
+    }
+
+    .entry-action:is(:hover, :focus-visible) > svg {
+      transform: translateX(3px);
+    }
+  }
+
+  @keyframes openLeaf {
+    from {
+      opacity: 0.4;
+      transform: perspective(55rem) rotateY(-12deg);
+    }
+  }
+
+  @keyframes placeBookmark {
+    from { transform: scaleY(0); }
   }
 }

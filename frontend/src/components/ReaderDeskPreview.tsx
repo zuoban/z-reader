@@ -71,8 +71,20 @@ export function ReaderDeskPreview() {
     PREVIEW_BOOKS.find((book) => book.id === activeBookId) ?? PREVIEW_BOOKS[0];
 
   return (
-    <figure id="preview" className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-border bg-card" aria-label="书页排版与书架续读示例">
-      <div role="group" aria-label="示例藏书切换" className="flex gap-2 border-b border-border px-3 sm:gap-4 sm:px-5">
+    <figure
+      id="preview"
+      aria-label="书页排版与书架续读示例"
+      className="reader-desk min-w-0 scroll-mt-20"
+      data-paper={activePreset}
+      style={{
+        '--paper-bg': paper.cardBg,
+        '--paper-fg': paper.fg,
+        '--paper-muted': paper.mutedText,
+        '--paper-border': paper.cardBorder,
+        '--paper-accent': paper.link,
+      } as CSSProperties}
+    >
+      <div role="group" aria-label="示例藏书切换" className="reader-desk-tabs">
         {PREVIEW_BOOKS.map((book) => (
           <button
             key={book.id}
@@ -85,24 +97,23 @@ export function ReaderDeskPreview() {
           </button>
         ))}
       </div>
-      <div
-        className="reader-desk-page"
-        style={{
-          '--paper-bg': paper.cardBg,
-          '--paper-fg': paper.fg,
-          '--paper-muted': paper.mutedText,
-          '--paper-border': paper.cardBorder,
-          '--paper-accent': paper.link,
-        } as CSSProperties}
-      >
-        <div className="reader-desk-page-header">
-          <p className="mb-1 text-xs">{activeBook.author}</p>
-          <h2 className="reader-desk-chapter">{activeBook.chapter}</h2>
-        </div>
-
-        <div className="reader-desk-excerpt">
-          {activeBook.paragraphs.map((paragraph, index) => (
-            <p key={`${activeBook.id}-${index}`}>{paragraph}</p>
+      <div className="reader-desk-page">
+        {/* Share one grid cell so the longest passage sets the height at each text size. */}
+        <div className="grid">
+          {PREVIEW_BOOKS.map((book) => (
+            <div
+              key={book.id}
+              aria-hidden={book.id !== activeBookId}
+              className="reader-desk-leaf col-start-1 row-start-1 min-w-0 aria-hidden:invisible"
+            >
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <h2 className="reader-desk-chapter">{book.chapter}</h2>
+                <p className="text-sm text-[var(--paper-muted)]">{book.author}</p>
+              </div>
+              <div className="reader-desk-excerpt">
+                {book.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+              </div>
+            </div>
           ))}
         </div>
 
@@ -121,7 +132,7 @@ export function ReaderDeskPreview() {
       </div>
 
       <div className="reader-desk-controls">
-        <span className="shrink-0 text-xs text-muted-foreground">纸面</span>
+        <span className="shrink-0 text-xs text-[var(--paper-muted)]">纸面</span>
         <div
           role="group"
           aria-label="切换书页纸面"
@@ -137,7 +148,7 @@ export function ReaderDeskPreview() {
             >
               <span
                 aria-hidden="true"
-                className="size-3 shrink-0 rounded-full border"
+                className="size-3.5 shrink-0 rounded-full border"
                 style={{
                   backgroundColor: PRESET_STYLES[preset].bg,
                   borderColor: PRESET_STYLES[preset].cardBorder,

@@ -229,6 +229,21 @@ func TestResizeCoverThumbnailHandlesJPEGAndRGBA(t *testing.T) {
 	}
 }
 
+func TestResizeCoverThumbnailCompositesTransparentNRGBAOntoWhite(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 640, 960))
+	for y := 0; y < 960; y++ {
+		for x := 0; x < 640; x++ {
+			// Fully transparent pixels with dark RGB must composite to white rather than black.
+			src.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+		}
+	}
+	resized := resizeCoverThumbnail(src, 320, 480)
+	center := resized.RGBAAt(160, 240)
+	if center != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+		t.Fatalf("transparent center pixel = %+v, want white", center)
+	}
+}
+
 func TestGetCoverReturnsETagAndNotModified(t *testing.T) {
 	h, uploadDir := newCoverTestHandler(t)
 	coverName := "book-etag.cover.jpg"

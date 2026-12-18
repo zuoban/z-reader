@@ -3,6 +3,7 @@ package handlers
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -66,7 +67,7 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 		return
 	}
 
-	existing, err := h.findDuplicateBook(contentHash)
+	existing, err := h.findDuplicateBook(c.Request.Context(), contentHash)
 	if err != nil {
 		h.removeUploadFiles(filename)
 		response.InternalError(c, "检查重复图书失败")
@@ -92,8 +93,8 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 
 	if err := h.db.CreateBook(book); err != nil {
 		h.removeUploadFiles(filename)
-		if err == storage.ErrDuplicateBookContent {
-			existing, findErr := h.findDuplicateBook(contentHash)
+		if errors.Is(err, storage.ErrDuplicateBookContent) {
+			existing, findErr := h.findDuplicateBook(c.Request.Context(), contentHash)
 			if findErr == nil && existing != nil {
 				respondDuplicateBook(c, existing)
 				return
@@ -105,8 +106,8 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, book)
 	h.enqueueBookProcessing(book)
+	c.JSON(http.StatusOK, book)
 }
 
 func inferUploadedBookFormat(file *multipart.FileHeader, maxExpandedBytes int64) (string, string, bool) {
@@ -270,14 +271,14 @@ func readUploadedFormFile(c *gin.Context, maxBytes int64) (*multipart.FileHeader
 	return file, true
 }
 
-func (h *BooksHandler) findDuplicateBook(contentHash string) (*models.Book, error) {
+func (h *BooksHandler) findDuplicateBook(ctx context.Context, contentHash string) (*models.Book, error) {
 	existing, err := h.db.FindBookByContentHash(storage.PersonalLibrary, contentHash)
 	if err != nil || existing != nil {
 		return existing, err
 	}
 	// A legacy backlog must be checked before accepting new content. File I/O
 	// belongs to the bounded worker; indexed libraries require no legacy scan.
-	if err := h.legacyHashes.catchUp(storage.PersonalLibrary); err != nil {
+	if err := h.legacyHashes.catchUpForUpload(ctx, storage.PersonalLibrary); err != nil {
 		return nil, err
 	}
 	return h.db.FindBookByContentHash(storage.PersonalLibrary, contentHash)

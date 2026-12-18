@@ -46,7 +46,8 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 		runtime.metrics.recordCache(1, false)
 	}
 	var audio []byte
-	audio, _, _, err = ttsInflight.DoContext(ctx, key, defaultTTSSynthesisTimeout, func(workCtx context.Context) ([]byte, error) {
+	budget := max(defaultTTSSynthesisTimeout, runtime.config.QueueWait+25*time.Second)
+	audio, _, _, err = ttsInflight.DoContext(ctx, key, budget, func(workCtx context.Context) ([]byte, error) {
 		logger.Info("TTS cache miss", "key", key, "ssml_bytes", len(ssml))
 		result, synthErr := callTTSAPIThrottled(workCtx, provider, ssml, outputFormat)
 		// A browser decode failure can be local to that client. Recovery leaves

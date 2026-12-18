@@ -146,6 +146,7 @@ func (h *BooksHandler) serveCover(c *gin.Context, name string) {
 		return
 	}
 	defer file.Close()
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.setBookCache(c, bookCoverCacheMaxAge)
 	etag := hashBytes([]byte(fmt.Sprintf("%s:%d:%d", name, info.Size(), info.ModTime().UnixNano())))
 	serveContentWithETag(c, info.Name(), info.ModTime(), etag, file)
@@ -288,7 +289,7 @@ func (h *BooksHandler) markCoverMissing(snapshot *models.Book) {
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
 	})
-	if err != nil && err != storage.ErrNotFound {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		logger.Warn("Failed to persist missing cover state",
 			slog.String("book_id", snapshot.ID),
 			slog.Any("error", err),
@@ -423,7 +424,7 @@ func (h *BooksHandler) cacheExtractedCover(book *models.Book, coverData []byte, 
 	if err == nil {
 		_, err = h.commitCover(book, cover, false)
 	}
-	if err != nil && err != storage.ErrNotFound {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		logger.Warn("Failed to cache extracted cover",
 			slog.String("book_id", book.ID),
 			slog.Any("error", err),
@@ -550,7 +551,7 @@ func (h *BooksHandler) writeCoverFile(bookID, suffix string, write func(io.Write
 		return "", err
 	}
 	defer root.Close()
-	target, err := root.OpenFile(filepath.Clean(filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	target, err := root.OpenFile(filepath.Clean(filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
 	}
@@ -589,6 +590,9 @@ func (h *BooksHandler) createCoverThumbnail(bookID, coverFilename string) (strin
 		return "", nil
 	}
 	bounds := decoded.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return "", nil
+	}
 	thumbnailHeight := max(1, bounds.Dy()*coverThumbnailMaxWidth/bounds.Dx())
 	thumbnail := resizeCoverThumbnail(decoded, coverThumbnailMaxWidth, thumbnailHeight)
 
@@ -601,10 +605,10 @@ func sampleAxis(dstSize, srcSize, offset int) (p0, p1, w []int) {
 	p0 = make([]int, dstSize)
 	p1 = make([]int, dstSize)
 	w = make([]int, dstSize)
-	maxPos := (srcSize - 1) * 256
+	maxPos := int64(srcSize-1) * 256
 	for i := 0; i < dstSize; i++ {
 		// Fixed-point 8-bit fractional coordinates mapping destination centers to source centers.
-		pos := max(0, min(maxPos, ((2*i+1)*srcSize*256)/(2*dstSize)-128))
+		pos := int(max(0, min(maxPos, (int64(2*i+1)*int64(srcSize)*256)/int64(2*dstSize)-128)))
 		ix := pos >> 8
 		p0[i] = offset + ix
 		p1[i] = offset + min(ix+1, srcSize-1)
@@ -620,7 +624,20 @@ func blendChannel(c00, c10, c01, c11, fx, fy int) uint8 {
 	return uint8((top*invY + bot*fy + 32768) >> 16)
 }
 
-func resizeCoverRGBA4(dst *image.RGBA, pix []uint8, stride int, minX, minY int, x0, x1, wx, y0, y1, wy []int) {
+func flattenRGBAOverWhite(pix []uint8, off int, premultiplied bool) (int, int, int) {
+	r, g, b, a := int(pix[off]), int(pix[off+1]), int(pix[off+2]), int(pix[off+3])
+	if a == 255 {
+		return r, g, b
+	}
+	if premultiplied {
+		invA := 255 - a
+		return min(255, r+invA), min(255, g+invA), min(255, b+invA)
+	}
+	invA := 255*(255-a) + 127
+	return (r*a + invA) / 255, (g*a + invA) / 255, (b*a + invA) / 255
+}
+
+func resizeCoverRGBA4(dst *image.RGBA, pix []uint8, stride int, minX, minY int, x0, x1, wx, y0, y1, wy []int, premultiplied bool) {
 	for y, sy0 := range y0 {
 		sy1, fy := y1[y], wy[y]
 		row0 := (sy0 - minY) * stride
@@ -628,11 +645,15 @@ func resizeCoverRGBA4(dst *image.RGBA, pix []uint8, stride int, minX, minY int, 
 		dstRow := dst.Pix[y*dst.Stride:]
 		for x, sx0 := range x0 {
 			cx0, cx1, fx := (sx0-minX)*4, (x1[x]-minX)*4, wx[x]
-			o00, o10, o01, o11 := row0+cx0, row0+cx1, row1+cx0, row1+cx1
+			r00, g00, b00 := flattenRGBAOverWhite(pix, row0+cx0, premultiplied)
+			r10, g10, b10 := flattenRGBAOverWhite(pix, row0+cx1, premultiplied)
+			r01, g01, b01 := flattenRGBAOverWhite(pix, row1+cx0, premultiplied)
+			r11, g11, b11 := flattenRGBAOverWhite(pix, row1+cx1, premultiplied)
 			off := x * 4
-			for c := range 4 {
-				dstRow[off+c] = blendChannel(int(pix[o00+c]), int(pix[o10+c]), int(pix[o01+c]), int(pix[o11+c]), fx, fy)
-			}
+			dstRow[off] = blendChannel(r00, r10, r01, r11, fx, fy)
+			dstRow[off+1] = blendChannel(g00, g10, g01, g11, fx, fy)
+			dstRow[off+2] = blendChannel(b00, b10, b01, b11, fx, fy)
+			dstRow[off+3] = 255
 		}
 	}
 }
@@ -668,9 +689,9 @@ func resizeCoverThumbnail(src image.Image, dstWidth, dstHeight int) *image.RGBA 
 			}
 		}
 	case *image.RGBA:
-		resizeCoverRGBA4(dst, img.Pix, img.Stride, img.Rect.Min.X, img.Rect.Min.Y, x0, x1, wx, y0, y1, wy)
+		resizeCoverRGBA4(dst, img.Pix, img.Stride, img.Rect.Min.X, img.Rect.Min.Y, x0, x1, wx, y0, y1, wy, true)
 	case *image.NRGBA:
-		resizeCoverRGBA4(dst, img.Pix, img.Stride, img.Rect.Min.X, img.Rect.Min.Y, x0, x1, wx, y0, y1, wy)
+		resizeCoverRGBA4(dst, img.Pix, img.Stride, img.Rect.Min.X, img.Rect.Min.Y, x0, x1, wx, y0, y1, wy, false)
 	default:
 		for y := 0; y < dstHeight; y++ {
 			sourceY := bounds.Min.Y + y*srcHeight/dstHeight
@@ -678,11 +699,12 @@ func resizeCoverThumbnail(src image.Image, dstWidth, dstHeight int) *image.RGBA 
 			for x := 0; x < dstWidth; x++ {
 				sourceX := bounds.Min.X + x*srcWidth/dstWidth
 				r, g, b, a := src.At(sourceX, sourceY).RGBA()
+				invA := uint32(0xffff) - min(a, 0xffff)
 				off := x * 4
-				dstRow[off] = uint8(r >> 8)
-				dstRow[off+1] = uint8(g >> 8)
-				dstRow[off+2] = uint8(b >> 8)
-				dstRow[off+3] = uint8(a >> 8)
+				dstRow[off] = uint8(min(0xffff, r+invA) >> 8)
+				dstRow[off+1] = uint8(min(0xffff, g+invA) >> 8)
+				dstRow[off+2] = uint8(min(0xffff, b+invA) >> 8)
+				dstRow[off+3] = 255
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -132,6 +133,8 @@ func (db *DB) runMigrations() error {
 		{version: 11, name: "MergePersonalLibrary", run: mergePersonalLibrary},
 	}
 
+	latestVersion := migrations[len(migrations)-1].version
+
 	return db.Update(func(tx *bbolt.Tx) error {
 		metaB, err := tx.CreateBucketIfNotExists(SystemMetaBucket)
 		if err != nil {
@@ -140,11 +143,17 @@ func (db *DB) runMigrations() error {
 
 		currentVersion := 0
 		if vBytes := metaB.Get([]byte("schema_version")); vBytes != nil {
-			var err error
-			currentVersion, err = strconv.Atoi(string(vBytes))
+			parsedVersion, err := strconv.Atoi(string(vBytes))
 			if err != nil {
-				currentVersion = 0
+				return fmt.Errorf("invalid schema_version %q: %w", string(vBytes), err)
 			}
+			if parsedVersion < 0 {
+				return fmt.Errorf("invalid negative schema_version %d", parsedVersion)
+			}
+			if parsedVersion > latestVersion {
+				return fmt.Errorf("database schema_version %d is newer than supported version %d", parsedVersion, latestVersion)
+			}
+			currentVersion = parsedVersion
 		}
 
 		for _, m := range migrations {
@@ -185,8 +194,16 @@ func migrateUserBooksIndex(tx *bbolt.Tx) error {
 
 func migrateBookCategories(tx *bbolt.Tx) error {
 	booksB := tx.Bucket(BooksBucket)
+	if booksB == nil {
+		return nil
+	}
+	type categoryUpdate struct {
+		key   []byte
+		value []byte
+	}
+	var updates []categoryUpdate
 
-	return booksB.ForEach(func(k, v []byte) error {
+	if err := booksB.ForEach(func(k, v []byte) error {
 		var book models.Book
 		if err := book.UnmarshalDB(v); err != nil {
 			return err
@@ -208,6 +225,19 @@ func migrateBookCategories(tx *bbolt.Tx) error {
 		if err != nil {
 			return err
 		}
-		return booksB.Put(k, data)
-	})
+		updates = append(updates, categoryUpdate{
+			key:   append([]byte(nil), k...),
+			value: data,
+		})
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	for _, u := range updates {
+		if err := booksB.Put(u.key, u.value); err != nil {
+			return err
+		}
+	}
+	return nil
 }

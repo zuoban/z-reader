@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -58,8 +59,17 @@ func (sdb *SessionDB) init() error {
 
 // BackupTo writes a consistent snapshot of the independent session database.
 func (sdb *SessionDB) BackupTo(path string) error {
+	return sdb.BackupToContext(context.Background(), path)
+}
+
+// BackupToContext writes a consistent snapshot of the session database,
+// aborting writes if ctx is canceled.
+func (sdb *SessionDB) BackupToContext(ctx context.Context, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return sdb.View(func(tx *bbolt.Tx) error {
-		return tx.CopyFile(path, 0600)
+		return copyTxToFileContext(ctx, tx, path, 0600)
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"z-reader/backend/logger"
@@ -140,16 +141,27 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 	}
 	files := make([]fileInfo, 0, len(entries))
 
+	now := time.Now()
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".audio" {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".tts-audio-") {
+			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) > time.Hour {
+				removeStaleDiskCache(filepath.Join(config.Dir, name))
+			}
+			continue
+		}
+		if filepath.Ext(name) != ".audio" {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		path := filepath.Join(config.Dir, entry.Name())
-		if time.Since(info.ModTime()) > config.TTL {
+		path := filepath.Join(config.Dir, name)
+		if now.Sub(info.ModTime()) > config.TTL {
 			removeStaleDiskCache(path)
 			continue
 		}

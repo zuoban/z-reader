@@ -1,7 +1,11 @@
 package storage
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -107,18 +111,69 @@ func (db *DB) Check() error {
 // BackupTo writes a consistent, online snapshot of the main database. bbolt
 // creates the snapshot from a read transaction, so writers remain available.
 func (db *DB) BackupTo(path string) error {
+	return db.BackupToContext(context.Background(), path)
+}
+
+// BackupToContext writes a consistent online snapshot of the main database,
+// aborting writes if ctx is canceled.
+func (db *DB) BackupToContext(ctx context.Context, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return db.View(func(tx *bbolt.Tx) error {
-		return tx.CopyFile(path, 0600)
+		return copyTxToFileContext(ctx, tx, path, 0600)
 	})
 }
 
 // SessionBackupTo snapshots the session database together with the main
 // database. Keeping it separate avoids exposing the internal session store.
 func (db *DB) SessionBackupTo(path string) error {
+	return db.SessionBackupToContext(context.Background(), path)
+}
+
+// SessionBackupToContext snapshots the session database, aborting writes if ctx
+// is canceled.
+func (db *DB) SessionBackupToContext(ctx context.Context, path string) error {
 	if db.sessionDB == nil {
 		return fmt.Errorf("session database is unavailable")
 	}
-	return db.sessionDB.BackupTo(path)
+	return db.sessionDB.BackupToContext(ctx, path)
+}
+
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (cw ctxWriter) Write(p []byte) (int, error) {
+	if err := cw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cw.w.Write(p)
+}
+
+func copyTxToFileContext(ctx context.Context, tx *bbolt.Tx, path string, mode os.FileMode) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, writeErr := tx.WriteTo(ctxWriter{ctx: ctx, w: f})
+	var syncErr error
+	if writeErr == nil {
+		syncErr = f.Sync()
+	}
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func uniqueNonEmptyStrings(values []string) []string {

@@ -2,9 +2,13 @@ package singleflight
 
 import (
 	"context"
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"z-reader/backend/logger"
 )
 
 type call[T any] struct {
@@ -76,6 +80,12 @@ func (g *Group[T]) DoContext(
 
 		go func() {
 			defer func() {
+				if r := recover(); r != nil {
+					logger.Error("singleflight call panicked", "key", key, "panic", r, "stack", string(debug.Stack()))
+					var zero T
+					c.val = zero
+					c.err = fmt.Errorf("singleflight panic: %v", r)
+				}
 				g.mu.Lock()
 				if g.calls[key] == c {
 					delete(g.calls, key)

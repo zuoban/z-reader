@@ -195,6 +195,20 @@ func TestRouterCORSMiddlewareOrdering(t *testing.T) {
 			t.Fatalf("status = %d, want 403", rec.Code)
 		}
 	})
+
+	t.Run("spoofed leftmost X-Forwarded-Host is overridden by trusted rightmost value", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/client-errors", strings.NewReader(`{}`))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", "http://evil.example:3000")
+		req.Header.Set("X-Forwarded-Host", "evil.example:3000, 10.144.144.3:3000")
+		req.Header.Set("X-Forwarded-Proto", "http")
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+	})
 }
 
 func TestRegisterPprofRoutesServesGoroutineProfile(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -19,12 +20,40 @@ import (
 )
 
 type AuthHandler struct {
-	cfg *config.Config
-	db  *storage.DB
+	cfg            *config.Config
+	db             *storage.DB
+	trustedProxies []netip.Prefix
 }
 
 func NewAuthHandler(cfg *config.Config, db *storage.DB) *AuthHandler {
-	return &AuthHandler{cfg: cfg, db: db}
+	var trusted []string
+	if cfg != nil {
+		trusted = cfg.TrustedProxies
+	}
+	return &AuthHandler{
+		cfg:            cfg,
+		db:             db,
+		trustedProxies: parseTrustedProxyPrefixes(trusted),
+	}
+}
+
+func parseTrustedProxyPrefixes(proxies []string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(proxies))
+	for _, entry := range proxies {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		if addr, err := netip.ParseAddr(trimmed); err == nil {
+			addr = addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	return prefixes
 }
 
 const sessionDuration = 7 * 24 * time.Hour
@@ -98,31 +127,34 @@ func (h *AuthHandler) Verify(c *gin.Context) {
 }
 
 func (h *AuthHandler) setAccessCookie(c *gin.Context, token string, maxAge int) {
-	var trustedProxies []string
-	if h.cfg != nil {
-		trustedProxies = h.cfg.TrustedProxies
-	}
-	secure := isSecureRequest(c, trustedProxies)
+	secure := isSecureRequest(c, h.trustedProxies)
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(middleware.SessionCookieName, token, maxAge, "/", "", secure, true)
 }
 
-func isSecureRequest(c *gin.Context, trustedProxies []string) bool {
+func lastForwardedHeaderValue(header string) string {
+	if idx := strings.LastIndexByte(header, ','); idx >= 0 {
+		header = header[idx+1:]
+	}
+	return strings.TrimSpace(header)
+}
+
+func isSecureRequest(c *gin.Context, trustedProxies []netip.Prefix) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
 	if c.Request.TLS != nil {
 		return true
 	}
-	proto, _, _ := strings.Cut(c.GetHeader("X-Forwarded-Proto"), ",")
-	if !strings.EqualFold(strings.TrimSpace(proto), "https") {
+	proto := lastForwardedHeaderValue(c.GetHeader("X-Forwarded-Proto"))
+	if !strings.EqualFold(proto, "https") {
 		return false
 	}
 	return isTrustedProxy(c.Request.RemoteAddr, trustedProxies)
 }
 
-func isTrustedProxy(remoteAddr string, trustedProxies []string) bool {
-	if len(trustedProxies) == 0 {
+func isTrustedProxy(remoteAddr string, trustedProxies []netip.Prefix) bool {
+	if len(trustedProxies) == 0 || remoteAddr == "" {
 		return false
 	}
 	host := strings.TrimSpace(remoteAddr)
@@ -131,27 +163,13 @@ func isTrustedProxy(remoteAddr string, trustedProxies []string) bool {
 	} else {
 		host = strings.Trim(host, "[]")
 	}
-	peerIP := net.ParseIP(host)
-
-	for _, entry := range trustedProxies {
-		trimmed := strings.TrimSpace(entry)
-		if trimmed == "" {
-			continue
-		}
-		if trimmed == "*" {
-			return true
-		}
-		if peerIP == nil {
-			continue
-		}
-		if strings.Contains(trimmed, "/") {
-			_, ipNet, err := net.ParseCIDR(trimmed)
-			if err == nil && ipNet.Contains(peerIP) {
-				return true
-			}
-			continue
-		}
-		if trustedIP := net.ParseIP(trimmed); trustedIP != nil && trustedIP.Equal(peerIP) {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, prefix := range trustedProxies {
+		if prefix.Contains(addr) {
 			return true
 		}
 	}

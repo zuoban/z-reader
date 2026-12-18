@@ -39,15 +39,17 @@ func main() {
 	}
 
 	var frontend gin.HandlerFunc
+	var frontendRoot *os.Root
 	if dir := os.Getenv("FRONTEND_DIR"); dir != "" {
 		root, err := os.OpenRoot(dir)
 		if err != nil {
 			logger.Error("Failed to open frontend directory", "error", err)
 			os.Exit(1)
 		}
-		defer root.Close()
+		frontendRoot = root
 		frontend, err = handlers.Frontend(root.FS())
 		if err != nil {
+			_ = root.Close()
 			logger.Error("Failed to configure frontend", "error", err)
 			os.Exit(1)
 		}
@@ -57,11 +59,17 @@ func main() {
 	telemetry.ConfigureBackupSchedule(time.Duration(cfg.BackupIntervalHours) * time.Hour)
 
 	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {
+		if frontendRoot != nil {
+			_ = frontendRoot.Close()
+		}
 		logger.Error("Failed to create upload directory", "error", err)
 		os.Exit(1)
 	}
 	if cfg.RenderCacheDir != "" {
-		if err := os.MkdirAll(cfg.RenderCacheDir, 0755); err != nil {
+		if err := os.MkdirAll(cfg.RenderCacheDir, 0700); err != nil {
+			if frontendRoot != nil {
+				_ = frontendRoot.Close()
+			}
 			logger.Error("Failed to create render cache directory", "error", err)
 			os.Exit(1)
 		}
@@ -69,9 +77,30 @@ func main() {
 
 	db, err := storage.Open(cfg.DBPath)
 	if err != nil {
+		if frontendRoot != nil {
+			_ = frontendRoot.Close()
+		}
 		logger.Error("Failed to open database", "error", err)
 		os.Exit(1)
 	}
+
+	booksHandler := handlers.NewBooksHandler(cfg, db)
+	ttsHandler := handlers.NewTTSHandler()
+	r, err := newRouter(cfg, db, booksHandler, ttsHandler)
+	if err != nil {
+		logger.Error("Failed to configure trusted proxies", "error", err)
+		_ = booksHandler.Close(context.Background())
+		_ = ttsHandler.Close(context.Background())
+		_ = db.Close()
+		if frontendRoot != nil {
+			_ = frontendRoot.Close()
+		}
+		os.Exit(1)
+	}
+	if frontend != nil {
+		r.NoRoute(frontend)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 
@@ -86,17 +115,6 @@ func main() {
 			defer wg.Done()
 			startBackupWorker(ctx, db, cfg)
 		}()
-	}
-
-	booksHandler := handlers.NewBooksHandler(cfg, db)
-	ttsHandler := handlers.NewTTSHandler()
-	r, err := newRouter(cfg, db, booksHandler, ttsHandler)
-	if err != nil {
-		logger.Error("Failed to configure trusted proxies", "error", err)
-		os.Exit(1)
-	}
-	if frontend != nil {
-		r.NoRoute(frontend)
 	}
 
 	server := &http.Server{
@@ -116,17 +134,19 @@ func main() {
 		serverErr <- server.ListenAndServe()
 	}()
 
+	exitCode := 0
 	select {
 	case err := <-serverErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("Server error", "error", err)
+			exitCode = 1
 		}
 	case sig := <-quit:
 		logger.Info("Received signal", "signal", sig)
 	}
 
 	cancel()
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("Failed to shut down server gracefully", "error", err)
@@ -134,21 +154,42 @@ func main() {
 			logger.Error("Failed to force close server", "error", closeErr)
 		}
 	}
-	booksCloseCtx, booksCloseCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	booksCloseCtx, booksCloseCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer booksCloseCancel()
+	booksClosed := true
 	if err := booksHandler.Close(booksCloseCtx); err != nil {
+		booksClosed = false
 		logger.Warn("Timed out waiting for background book workers", "error", err)
 	}
-	ttsCloseCtx, ttsCloseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ttsCloseCtx, ttsCloseCancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer ttsCloseCancel()
 	if err := ttsHandler.Close(ttsCloseCtx); err != nil {
 		logger.Warn("Timed out waiting for TTS disk cache writes", "error", err)
 	}
-	wg.Wait()
-	if err := db.Close(); err != nil {
-		logger.Error("Failed to close database", "error", err)
+	wgDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(wgDone)
+	}()
+	workersDrained := true
+	select {
+	case <-wgDone:
+	case <-time.After(5 * time.Second):
+		workersDrained = false
+		logger.Warn("Timed out waiting for background workers")
+	}
+	if workersDrained && booksClosed {
+		if err := db.Close(); err != nil {
+			logger.Error("Failed to close database", "error", err)
+		}
+	}
+	if frontendRoot != nil {
+		_ = frontendRoot.Close()
 	}
 	logger.Info("Server stopped")
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }
 
 func parseTrustedProxyPrefixes(proxies []string) []netip.Prefix {
@@ -191,9 +232,9 @@ func isTrustedProxyPeer(remoteAddr string, prefixes []netip.Prefix) bool {
 	return false
 }
 
-func firstForwardedValue(header string) string {
-	if idx := strings.IndexByte(header, ','); idx >= 0 {
-		header = header[:idx]
+func lastForwardedValue(header string) string {
+	if idx := strings.LastIndexByte(header, ','); idx >= 0 {
+		header = header[idx+1:]
 	}
 	return strings.TrimSpace(header)
 }
@@ -236,12 +277,12 @@ func buildOriginAllowFunc(allowedOrigins []string, trustedProxies []string) func
 		if !isTrustedProxyPeer(c.Request.RemoteAddr, trustedPrefixes) {
 			return false
 		}
-		forwardedHost := firstForwardedValue(c.GetHeader("X-Forwarded-Host"))
+		forwardedHost := lastForwardedValue(c.GetHeader("X-Forwarded-Host"))
 		if forwardedHost == "" {
 			// Proxies that preserve Host can forward just the original scheme.
 			forwardedHost = c.Request.Host
 		}
-		forwardedProto := firstForwardedValue(c.GetHeader("X-Forwarded-Proto"))
+		forwardedProto := lastForwardedValue(c.GetHeader("X-Forwarded-Proto"))
 		if forwardedProto == "" {
 			if c.Request.TLS != nil {
 				forwardedProto = "https"
@@ -285,7 +326,12 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 	bookmarksHandler := handlers.NewBookmarksHandler(db)
 	clientErrorHandler := handlers.NewClientErrorHandler()
 
-	r.POST("/api/login", middleware.RateLimit(middleware.NewRateLimiter(5, 5*time.Minute)), authHandler.Login)
+	r.POST(
+		"/api/login",
+		middleware.RateLimitGlobal(middleware.NewRateLimiter(60, 5*time.Minute)),
+		middleware.RateLimit(middleware.NewRateLimiter(5, 5*time.Minute)),
+		authHandler.Login,
+	)
 	r.POST("/api/logout", middleware.RateLimit(middleware.NewRateLimiter(30, 5*time.Minute)), authHandler.Logout)
 	r.GET("/healthz", handlers.Health)
 	r.HEAD("/healthz", handlers.Health)

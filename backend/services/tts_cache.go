@@ -212,27 +212,30 @@ func ttsCacheKey(providerName, ssml, outputFormat string) string {
 
 func (c *ttsAudioCache) get(key string) ([]byte, bool) {
 	c.mutex.Lock()
-	defer c.mutex.Unlock()
-
 	el, ok := c.items[key]
 	if !ok {
+		c.mutex.Unlock()
 		return nil, false
 	}
 
 	entry := el.Value.(*ttsCacheEntry)
 	if time.Now().After(entry.expiresAt) {
 		c.removeElement(el)
+		c.mutex.Unlock()
 		return nil, false
 	}
 
 	c.order.MoveToFront(el)
-	return append([]byte(nil), entry.data...), true
+	data := entry.data
+	c.mutex.Unlock()
+	return append([]byte(nil), data...), true
 }
 
 func (c *ttsAudioCache) set(key string, data []byte) {
 	if len(data) == 0 || len(data) > c.config.MaxBytes {
 		return
 	}
+	copied := append([]byte(nil), data...)
 
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -241,7 +244,6 @@ func (c *ttsAudioCache) set(key string, data []byte) {
 		c.removeElement(el)
 	}
 
-	copied := append([]byte(nil), data...)
 	entry := &ttsCacheEntry{
 		key:       key,
 		data:      copied,

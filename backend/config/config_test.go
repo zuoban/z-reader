@@ -142,3 +142,18 @@ func TestLoadValidatesAllowedOrigins(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadReleaseDefaultAllowedOriginsOmitsDevPort(t *testing.T) {
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("ALLOWED_ORIGINS", "")
+	t.Setenv("APP_PORT", "8080")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	for _, origin := range cfg.AllowedOrigins {
+		if len(origin) >= 5 && origin[len(origin)-5:] == ":3000" {
+			t.Fatalf("release mode default origins should not include :3000: %#v", cfg.AllowedOrigins)
+		}
+	}
+}

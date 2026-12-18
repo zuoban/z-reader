@@ -135,3 +135,45 @@ func TestGroupDoContextCancelsOnlyWhenLastWaiterLeaves(t *testing.T) {
 		t.Fatal("expected workCtx to cancel when last waiter left")
 	}
 }
+
+func TestGroupDoContextRecoversPanic(t *testing.T) {
+	var group Group[string]
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	errCh := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, _, _, err := group.DoContext(context.Background(), "panic-key", 0, func(context.Context) (string, error) {
+				select {
+				case <-started:
+				default:
+					close(started)
+				}
+				<-release
+				panic("boom")
+			})
+			errCh <- err
+		}()
+	}
+
+	<-started
+	close(release)
+	for range 2 {
+		select {
+		case err := <-errCh:
+			if err == nil {
+				t.Fatal("expected error from panicking singleflight call")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("waiter hung after singleflight panic")
+		}
+	}
+
+	val, _, completed, err := group.DoContext(context.Background(), "panic-key", 0, func(context.Context) (string, error) {
+		return "recovered", nil
+	})
+	if err != nil || !completed || val != "recovered" {
+		t.Fatalf("subsequent call after panic failed: val=%q completed=%v err=%v", val, completed, err)
+	}
+}

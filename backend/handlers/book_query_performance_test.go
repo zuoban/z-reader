@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -124,7 +125,7 @@ func TestDuplicateMissDoesNotReadKnownHashLibraryRecords(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	book, err := handler.findDuplicateBook("new-hash")
+	book, err := handler.findDuplicateBook(context.Background(), "new-hash")
 	if err != nil || book != nil {
 		t.Fatalf("duplicate miss = %+v, %v", book, err)
 	}
@@ -168,7 +169,7 @@ func TestLegacyHashBackfillStartsFromDurableBacklogAndRetriesMissingFiles(t *tes
 	if err := os.WriteFile(filepath.Join(uploadDir, "restored.epub"), []byte("restored content"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := handler.legacyHashes.catchUp(storage.PersonalLibrary); err != nil {
+	if err := handler.legacyHashes.catchUp(context.Background(), storage.PersonalLibrary); err != nil {
 		t.Fatal(err)
 	}
 	pending, _, err = db.ListBooksMissingHash(&owner, "", 16)

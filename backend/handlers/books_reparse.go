@@ -235,7 +235,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 
 	h.cleanupCoverCommit(cover, previous, updated, updateErr)
 
-	if updateErr == storage.ErrNotFound {
+	if errors.Is(updateErr, storage.ErrNotFound) {
 		return nil, &reparseBookError{status: http.StatusNotFound, message: "书籍不存在"}
 	}
 	if updateErr != nil {

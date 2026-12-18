@@ -3,6 +3,7 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,7 +78,20 @@ func (rl *RateLimiter) Allow(ip string) bool {
 	return allowed
 }
 
+func normalizeRateLimitKey(raw string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+	return addr.String()
+}
+
 func (rl *RateLimiter) allow(ip string) (bool, time.Duration) {
+	ip = normalizeRateLimitKey(ip)
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
@@ -112,6 +126,21 @@ func (rl *RateLimiter) allow(ip string) (bool, time.Duration) {
 func RateLimit(rl *RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if allowed, retryAfter := rl.allow(c.ClientIP()); !allowed {
+			rateLimitRejections.Add(1)
+			c.Header("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"error": "请求过于频繁，请稍后再试",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
+// RateLimitGlobal applies a shared bucket across all client IPs for sensitive public endpoints.
+func RateLimitGlobal(rl *RateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if allowed, retryAfter := rl.allow("global"); !allowed {
 			rateLimitRejections.Add(1)
 			c.Header("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{

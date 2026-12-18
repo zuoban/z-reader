@@ -192,10 +192,24 @@ func TestAccessCookieSecureFlagRespectsTrustedProxiesAndTLS(t *testing.T) {
 			wantSecure:     false,
 		},
 		{
-			name:           "trusted wildcard proxy with X-Forwarded-Proto https",
+			name:           "wildcard trusted proxy is rejected",
 			trustedProxies: []string{"*"},
 			remoteAddr:     "198.51.100.7:1234",
 			forwardedProto: "https",
+			wantSecure:     false,
+		},
+		{
+			name:           "rightmost X-Forwarded-Proto http overrides leftmost https",
+			trustedProxies: []string{"127.0.0.1"},
+			remoteAddr:     "127.0.0.1:1234",
+			forwardedProto: "https, http",
+			wantSecure:     false,
+		},
+		{
+			name:           "rightmost X-Forwarded-Proto https sets Secure",
+			trustedProxies: []string{"127.0.0.1"},
+			remoteAddr:     "127.0.0.1:1234",
+			forwardedProto: "http, https",
 			wantSecure:     true,
 		},
 		{

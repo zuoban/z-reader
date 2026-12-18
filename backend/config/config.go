@@ -60,6 +60,20 @@ func getAllowedOrigins(appPort string) []string {
 		return splitCSV(origins)
 	}
 
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("GIN_MODE")), "release") {
+		origins := []string{
+			"http://localhost:" + appPort,
+			"http://127.0.0.1:" + appPort,
+		}
+		for _, ip := range getLocalIPs() {
+			parsed := net.ParseIP(ip)
+			if parsed != nil && parsed.IsPrivate() {
+				origins = append(origins, "http://"+ip+":"+appPort)
+			}
+		}
+		return uniqueStrings(origins)
+	}
+
 	// 默认允许本地开发与所有局域网/VPN 网卡 IP 访问
 	origins := []string{
 		"http://localhost:3000",

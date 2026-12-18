@@ -70,6 +70,8 @@ type BooksHandler struct {
 	coverCacheStop       chan struct{}
 	coverCacheDone       chan struct{}
 	coverCacheWG         sync.WaitGroup
+	renderCloseOnce      sync.Once
+	renderCloseErr       error
 	extractBookPreviewFn func(*os.File, string) (*epubMetadata, []byte, string, error)
 }
 

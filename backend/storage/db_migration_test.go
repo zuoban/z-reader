@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -355,4 +356,97 @@ func TestOpenMigratesLegacyV4Indexes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRunMigrationsRejectsCorruptNegativeOrFutureSchemaVersion(t *testing.T) {
+	for _, rawVersion := range []string{"corrupt", "-1", "9999"} {
+		t.Run(rawVersion, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "bad-schema-"+rawVersion+".db")
+			rawDB, err := bbolt.Open(dbPath, 0600, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rawDB.Update(func(tx *bbolt.Tx) error {
+				metaB, err := tx.CreateBucketIfNotExists(SystemMetaBucket)
+				if err != nil {
+					return err
+				}
+				return metaB.Put([]byte("schema_version"), []byte(rawVersion))
+			}); err != nil {
+				rawDB.Close()
+				t.Fatal(err)
+			}
+			if err := rawDB.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			db, err := Open(dbPath)
+			if db != nil {
+				_ = db.Close()
+			}
+			if err == nil {
+				t.Fatalf("expected Open to reject schema_version %q", rawVersion)
+			}
+		})
+	}
+}
+
+func TestMigrateBookCategoriesNormalizesMultipleBooksOutsideCursor(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "categories.db")
+	legacyDB, err := bbolt.Open(dbPath, 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.Update(func(tx *bbolt.Tx) error {
+		booksB, err := tx.CreateBucket(BooksBucket)
+		if err != nil {
+			return err
+		}
+		for i, cat := range []string{"  Sci-Fi ", "   ", "\tHistory\n"} {
+			c := cat
+			book := models.Book{ID: fmt.Sprintf("book-%d", i), Title: fmt.Sprintf("Book %d", i), Category: &c}
+			data, err := book.MarshalDB()
+			if err != nil {
+				return err
+			}
+			if err := booksB.Put([]byte(book.ID), data); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+
+	if err := legacyDB.Update(migrateBookCategories); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if err := legacyDB.View(func(tx *bbolt.Tx) error {
+		booksB := tx.Bucket(BooksBucket)
+		want := map[string]*string{
+			"book-0": strPtr("Sci-Fi"),
+			"book-1": nil,
+			"book-2": strPtr("History"),
+		}
+		for id, expected := range want {
+			var got models.Book
+			if err := got.UnmarshalDB(booksB.Get([]byte(id))); err != nil {
+				return err
+			}
+			if (got.Category == nil) != (expected == nil) || (got.Category != nil && *got.Category != *expected) {
+				t.Fatalf("%s category = %v, want %v", id, got.Category, expected)
+			}
+		}
+		return nil
+	}); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	_ = legacyDB.Close()
+}
+
+func strPtr(s string) *string {
+	return &s
 }

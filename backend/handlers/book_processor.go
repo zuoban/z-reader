@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -253,12 +254,6 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 	}
 	coverDone := h.stopCoverCache()
 
-	defer func() {
-		if h.renderEngine != nil {
-			_ = h.renderEngine.Close()
-		}
-	}()
-
 	for _, done := range []<-chan struct{}{legacyDone, processorDone, coverDone} {
 		if done == nil {
 			continue
@@ -270,6 +265,22 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 		}
 		select {
 		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	if h.renderEngine != nil {
+		closeDone := make(chan error, 1)
+		go func() {
+			h.renderCloseOnce.Do(func() {
+				h.renderCloseErr = h.renderEngine.Close()
+			})
+			closeDone <- h.renderCloseErr
+		}()
+		select {
+		case err := <-closeDone:
+			return err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -295,16 +306,17 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		h.markBookProcessingFailed(job, err)
 		return
 	}
+	defer file.Close()
 
 	startedAt := time.Now()
 	format := normalizeBookFormat(book.Format, book.Filename)
 	metadata, coverData, contentType, err := extractBookPreview(file, format)
-	if err == nil && h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" {
+	if err == nil && h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" &&
+		(h.processor == nil || !h.processor.isClosed()) {
 		bookCopy := *book
 		bookCopy.Format = format
 		_, _ = h.renderEngine.GetManifest(&bookCopy, file)
 	}
-	file.Close()
 	telemetry.Observe("book_preview", time.Since(startedAt), 1)
 	if err != nil {
 		h.markBookProcessingFailed(job, err)
@@ -354,7 +366,7 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 		return true
 	})
 	h.cleanupCoverCommit(cover, previous, book, err)
-	if err != nil && err != storage.ErrNotFound {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		logger.Error("Failed to save processed book preview",
 			slog.String("book_id", job.bookID),
 			slog.Any("error", err),
@@ -377,7 +389,7 @@ func (h *BooksHandler) markBookProcessingFailed(job bookProcessingJob, processin
 		book.PendingAuthorEdited = false
 		return true
 	})
-	if err != nil && err != storage.ErrNotFound {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		logger.Error("Failed to save book processing status",
 			slog.String("book_id", job.bookID),
 			slog.Any("error", err),

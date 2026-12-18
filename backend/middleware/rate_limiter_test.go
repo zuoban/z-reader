@@ -235,3 +235,39 @@ func TestRateLimiterRetryAfterFloor(t *testing.T) {
 		t.Fatalf("Retry-After = %q, want %q", got, "1")
 	}
 }
+
+func TestRateLimiterNormalizesIPv6Slash64AndGlobalBucket(t *testing.T) {
+	rl := NewRateLimiter(1, time.Minute)
+	if !rl.Allow("2001:db8::1") {
+		t.Fatal("first IPv6 address in /64 should be allowed")
+	}
+	if rl.Allow("2001:db8::ffff") {
+		t.Fatal("second IPv6 address in same /64 should share bucket")
+	}
+	if !rl.Allow("2001:db8:0:1::1") {
+		t.Fatal("different IPv6 /64 should have independent bucket")
+	}
+	if !rl.Allow("10.0.0.5") {
+		t.Fatal("IPv4 address should be allowed")
+	}
+	if rl.Allow("::ffff:10.0.0.5") {
+		t.Fatal("IPv4-mapped IPv6 address should share IPv4 bucket")
+	}
+
+	gin.SetMode(gin.TestMode)
+	globalHandler := RateLimitGlobal(NewRateLimiter(1, time.Minute))
+	for i, ip := range []string{"198.51.100.1", "198.51.100.2"} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/login", nil)
+		c.Request.RemoteAddr = ip + ":1234"
+		globalHandler(c)
+		want := http.StatusOK
+		if i == 1 {
+			want = http.StatusTooManyRequests
+		}
+		if w.Code != want {
+			t.Fatalf("global request %d (%s) status = %d, want %d", i, ip, w.Code, want)
+		}
+	}
+}

@@ -197,6 +197,7 @@ func TestCacheCleanupOnlyOwnsKnownFiles(t *testing.T) {
 	remove := []string{
 		key + "/manifest.json", "book-v2-1234567890abcdef/sec-2.json",
 		"book.v5.0123456789abcdef/pdf-p1-w1200.png", key + "/.tmp-987",
+		"book.v6.0123456789abcdef0123456789abcdef/sec-1.json",
 	}
 	for _, paths := range [][]string{keep, remove, {other + "/manifest.json"}} {
 		for _, path := range paths {
@@ -206,7 +207,7 @@ func TestCacheCleanupOnlyOwnsKnownFiles(t *testing.T) {
 	if err := os.WriteFile(cache.entryPath(key, ".tmp-42"), []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if remaining := cache.evictOnce(); remaining != 16 {
+	if remaining := cache.evictOnce(); remaining != 20 {
 		t.Fatalf("eviction accounted for unrelated data, remaining=%d", remaining)
 	}
 	if err := cache.PurgeBook("book"); err != nil {

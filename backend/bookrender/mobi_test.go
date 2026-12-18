@@ -560,6 +560,36 @@ func testKF8FragmentBook(t *testing.T, ids [4]int) *mobiBook {
 	return book
 }
 
+func TestKF8RejectsOversizedLinkIndexes(t *testing.T) {
+	const css = `p { text-indent: 7em; }`
+	const target = `<p id="target">Destination</p>`
+	for _, n := range []uint64{1 << 28, 1 << 32, 1 << 63} {
+		large := strconv.FormatUint(n, 32)
+		largeID := strconv.FormatUint(n+1, 32)
+		chapter := `<link rel="stylesheet" href="kindle:flow:` + largeID + `?mime=text/css"/>` +
+			`<p><img src="kindle:embed:` + largeID + `"/>` +
+			`<a href="kindle:pos:fid:` + large + `:off:0">Invalid fragment</a>` +
+			`<a href="kindle:pos:fid:0:off:` + large + `">Invalid offset</a>` +
+			`<a href="kindle:pos:fid:0:off:0">Valid link</a></p>`
+		book := mobiSections{
+			isKF8: true, encoding: 65001, rawText: []byte(chapter + target + css),
+			kf8Secs:  []kf8Section{{length: len(chapter)}},
+			kf8Frags: []kf8FragEntry{{length: len(target)}},
+			kf8FDST:  [][2]int{{0, len(chapter)}, {len(chapter + target), len(chapter + target + css)}},
+		}
+		payload, err := book.renderSection("limits", "v1", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		section := payload.Section
+		if strings.Contains(section.CSS, "7em") || strings.Contains(section.HTML, "mobi-res/") ||
+			strings.Count(section.HTML, "data-zr-href=") != 1 ||
+			!strings.Contains(section.HTML, `data-zr-href="zr:v1:sec=0#target"`) {
+			t.Errorf("index %d: unexpected links or stylesheet: %s %s", n, section.HTML, section.CSS)
+		}
+	}
+}
+
 func TestKF8CSSFlowWithoutEmbeddedImages(t *testing.T) {
 	const chapter = `<link rel="stylesheet" href="kindle:flow:1?mime=text/CSS"/><p>正文😀</p>`
 	const css = `p { text-indent: 2em; }`

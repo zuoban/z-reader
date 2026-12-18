@@ -394,7 +394,6 @@ export class TTSSpeechBuffer {
     this.baseIndex = keepFrom;
     const doc = document.implementation.createDocument(NS, 'speak');
     const speak = doc.documentElement;
-    const serializer = new XMLSerializer();
     const batch: BufferedSentence[] = [];
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
@@ -444,7 +443,7 @@ export class TTSSpeechBuffer {
             end < 0 ? sentence.text.length : end), settings.rate) });
       });
     });
-    const ssml = buildAzureSSML(serializer.serializeToString(doc), settings);
+    const ssml = buildAzureSSML(speak, settings);
     if (encoder.encode(ssml).length > MAX_CHUNK_BYTES)
       throw new Error('朗读片段超出语音服务限制');
     return { ssml, marks, startIndex, endIndex: startIndex + batch.length - 1, estimatedSeconds };

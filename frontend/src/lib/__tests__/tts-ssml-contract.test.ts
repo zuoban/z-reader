@@ -32,13 +32,13 @@ it('shares the actual background speech payload with the backend sanitizer regre
 it.each(['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoyiNeural'])(
   'keeps text and speech controls without unsupported language overrides for %s',
   (voiceName) => {
-    const ssml = buildAzureSSML(
+    const speech = new DOMParser().parseFromString(
       '<speak xmlns="http://www.w3.org/2001/10/synthesis"><lang xml:lang="zh-CN">' +
       '你好<emphasis level="moderate">世界</emphasis><lang xml:lang="en-US">' +
       '<phoneme alphabet="ipa" ph="həˈloʊ">hello</phoneme></lang>' +
-      '<mark name="spot"/></lang></speak>',
-      { voiceName, rate: 0, highlightMode: 'word' },
+      '<mark name="spot"/></lang></speak>', 'application/xml',
     );
+    const ssml = buildAzureSSML(speech.documentElement, { voiceName, rate: 0, highlightMode: 'word' });
     const doc = new DOMParser().parseFromString(ssml, 'application/xml');
     expect(doc.querySelector('parsererror')).toBeNull();
     expect(doc.getElementsByTagNameNS('*', 'lang')).toHaveLength(0);

@@ -83,8 +83,8 @@ describe('TTS text buffer', () => {
           chunks += 1;
         }
         expect(recovered).toBe(text);
-        // One source parse, one synthesis build and one test-side text decode per audio chunk.
-        expect(parser.mock.calls.length).toBeLessThanOrEqual(1 + chunks * 2);
+        // One source parse and one test-side text decode per audio chunk.
+        expect(parser.mock.calls.length).toBeLessThanOrEqual(1 + chunks);
       } finally { parser.mockRestore(); }
     });
 

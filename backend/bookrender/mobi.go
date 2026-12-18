@@ -889,6 +889,16 @@ func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 	return mobiparse.DecodeText(append(prefix, skeleton[consumed:]...), b.encoding)
 }
 
+// KF8 index values use at most four 7-bit groups (see getVarLen). Apply the
+// same limit to base-32 links before converting them to native indexes.
+func parseKF8Index(encoded string) (int, error) {
+	value, err := strconv.ParseUint(encoded, 32, 28)
+	if err != nil {
+		return 0, err
+	}
+	return int(value), nil
+}
+
 func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 	ordinal := fid
 	if refs := b.kf8FIDs; refs != nil {
@@ -901,6 +911,9 @@ func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 		return -1, ""
 	}
 	frag := b.kf8Frags[ordinal]
+	if off < 0 || off >= frag.length {
+		return frag.section, ""
+	}
 	sec := b.kf8Secs[frag.section]
 	fragBase := sec.offset + sec.length + frag.offset
 	start := fragBase + off
@@ -922,13 +935,13 @@ func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (stri
 	var extraCSS []string
 	raw = kindleResourceRe.ReplaceAllStringFunc(raw, func(match string) string {
 		sub := kindleResourceRe.FindStringSubmatch(match)
-		id, err := strconv.ParseInt(sub[2], 32, 64)
+		id, err := parseKF8Index(sub[2])
 		if err != nil {
 			return ""
 		}
 		if sub[1] == "flow" {
 			if strings.Contains(strings.ToLower(sub[3]), "css") {
-				if css := b.loadKF8Flow(int(id)); len(css) > 0 {
+				if css := b.loadKF8Flow(id); len(css) > 0 {
 					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
 				}
 			}
@@ -1002,7 +1015,7 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 					return rawRef
 				}
 				if sub := kindleResourceRe.FindStringSubmatch(rawRef); len(sub) >= 3 && strings.EqualFold(sub[1], "embed") {
-					if idVal, err := strconv.ParseInt(sub[2], 32, 64); err == nil && idVal > 0 {
+					if idVal, err := parseKF8Index(sub[2]); err == nil && idVal > 0 {
 						return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idVal-1), versionTag)
 					}
 				}
@@ -1014,10 +1027,10 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 					return formatSectionTarget(sectionIndex, unescapeMOBIAnchor(strings.TrimPrefix(trimmed, "#")))
 				}
 				if sub := kindlePosRe.FindStringSubmatch(trimmed); len(sub) >= 3 {
-					fid, err1 := strconv.ParseInt(sub[1], 32, 64)
-					off, err2 := strconv.ParseInt(sub[2], 32, 64)
+					fid, err1 := parseKF8Index(sub[1])
+					off, err2 := parseKF8Index(sub[2])
 					if err1 == nil && err2 == nil {
-						if secIdx, anchor := b.resolveKF8Pos(int(fid), int(off)); secIdx >= 0 {
+						if secIdx, anchor := b.resolveKF8Pos(fid, off); secIdx >= 0 {
 							return formatSectionTarget(secIdx, anchor)
 						}
 					}

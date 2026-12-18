@@ -40,6 +40,11 @@ export default function LoginPage() {
       return;
     }
 
+    if (window.isSecureContext === false) {
+      setPasswordError('请通过 HTTPS 访问书库后再输入密码。本机访问可使用 localhost。');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {

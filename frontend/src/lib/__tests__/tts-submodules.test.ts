@@ -17,7 +17,6 @@ import {
   getTextFromSSML,
   isSkippableTTSText,
   isSSMLTooLarge,
-  stripSSML,
 } from '@/lib/tts/ssml';
 import { DEFAULT_SETTINGS, TTS_SETTINGS_KEY } from '@/lib/tts/types';
 
@@ -121,6 +120,12 @@ describe('TTS extracted submodules', () => {
   });
 
   describe('SSML and text utilities', () => {
+    it('decodes entities once and rejects malformed speech markup without joining tag fragments', () => {
+      expect(getTextFromSSML('<speak>A &amp; B &lt; C<break/>D</speak>')).toBe('A & B < C D');
+      expect(getTextFromSSML('<speak><scr<break/>ipt>unclosed</speak>')).toBe('');
+      expect(getTextFromSSML('<!DOCTYPE speak [<!ENTITY x "word">]><speak>&x;</speak>')).toBe('');
+    });
+
     it('uses the same script and region in voice metadata and speech', () => {
       const voiceName = 'zh-Hant-TW-Test';
       const voice = mergeVoicesWithFallback([], voiceName).find(item => item.Name === voiceName);
@@ -130,7 +135,8 @@ describe('TTS extracted submodules', () => {
     });
 
     it('strips SSML tags, checks byte limits, and detects skippable text', () => {
-      expect(stripSSML('<speak><mark name="0"/>你好<break time="200ms"/>世界</speak>')).toBe('你好 世界');
+      expect(getTextFromSSML('<speak><mark name="0"/>你好<break time="200ms"/>世界</speak>'))
+        .toBe('你好 世界');
       expect(getTextFromSSML('<speak>你好世界</speak>')).toBe('你好世界');
       expect(isSSMLTooLarge('<speak>short</speak>')).toBe(false);
       expect(isSSMLTooLarge('中'.repeat(12000))).toBe(true);

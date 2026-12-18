@@ -534,6 +534,22 @@ describe('continuous TTS session', () => {
     expect(result.current.resumePromptVisible).toBe(true);
   });
 
+  it('keeps literal markup in the book as text during the invalid-SSML retry', async () => {
+    const view = createView();
+    const text = '<speak><emphasis>示例</emphasis></speak>';
+    view.getTTSSentences = async function* () {
+      yield { text, ssml: `<speak><![CDATA[${text}]]></speak>`,
+        cfi: 'cfi-0', sectionIndex: 0, words: [] };
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ code: 'invalid_ssml' }, { status: 422 }));
+    const { result } = renderHook(() => useTTS({ viewRef: { current: view }, bookId: 'book' }));
+    await act(() => result.current.start());
+    const retry = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)) as { ssml: string };
+    const doc = new DOMParser().parseFromString(retry.ssml, 'application/xml');
+    expect(doc.querySelector('prosody')?.textContent).toBe(text);
+    expect(doc.querySelector('emphasis')).toBeNull();
+  });
+
   it('falls back to plain text SSML when backend rejects invalid_ssml', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce({

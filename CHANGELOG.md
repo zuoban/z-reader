@@ -8,6 +8,14 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Security
+
+- Protect password checks with salted Argon2id and always mark session cookies
+  `Secure`. Use HTTPS to sign in from another device, including on a LAN.
+- Reject oversized Kindle resource and navigation indexes in MOBI and AZW3 books.
+- Keep literal book text out of speech markup on retries and preview local
+  covers as decoded pixels.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

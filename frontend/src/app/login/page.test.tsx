@@ -44,6 +44,19 @@ describe('LoginPage', () => {
     expect(mockLogin).not.toHaveBeenCalled();
   });
 
+  it('keeps the password off an insecure connection and explains how to log in', () => {
+    vi.stubGlobal('isSecureContext', false);
+    try {
+      render(<LoginPage />);
+      fireEvent.change(screen.getByLabelText('访问密码'), { target: { value: 'secret' } });
+      fireEvent.click(screen.getByRole('button', { name: '进入书架' }));
+      expect(screen.getByRole('alert')).toHaveTextContent('请通过 HTTPS 访问书库');
+      expect(mockLogin).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('disables controls while submitting and clears server error when typing again', async () => {
     let rejectLogin!: (reason?: unknown) => void;
     mockLogin.mockImplementation(

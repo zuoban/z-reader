@@ -4,7 +4,7 @@ import { TTSAudioPlayer } from './tts/audio-player';
 import { TTSAudioFetcher } from './tts/fetcher';
 import { TTSPreloadManager } from './tts/preloader';
 import { loadTTSSettings, saveTTSSettings } from './tts/settings';
-import { isSSMLTooLarge, stripSSML } from './tts/ssml';
+import { getTextFromSSML, isSSMLTooLarge } from './tts/ssml';
 import type {
   TTSMark,
   TTSMetricDetail,
@@ -155,7 +155,7 @@ export class BackendTTS {
     this.playbackWaitController = waitController;
     this.fetcher.abortActive();
     this.player.prepareSpeak();
-    const speechMarks = marks?.length ? marks : [{ name: '0', text: stripSSML(ssml) }];
+    const speechMarks = marks?.length ? marks : [{ name: '0', text: getTextFromSSML(ssml) }];
 
     try {
       const cached = refreshAudio ? undefined : this.preloader.getCached(ssml);

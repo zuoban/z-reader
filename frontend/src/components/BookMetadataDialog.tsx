@@ -36,9 +36,10 @@ function validateCoverFile(file: File): string | null {
     return '封面图片不能超过 10 MB';
   }
   const normalizedType = file.type.trim().toLowerCase();
-  const hasAllowedType = normalizedType !== '' && ACCEPTED_COVER_TYPES.has(normalizedType);
-  const hasAllowedExt = ACCEPTED_COVER_EXTENSIONS.test(file.name);
-  if (!hasAllowedType && !hasAllowedExt) {
+  const supported = !normalizedType || normalizedType === 'application/octet-stream'
+    ? ACCEPTED_COVER_EXTENSIONS.test(file.name)
+    : ACCEPTED_COVER_TYPES.has(normalizedType);
+  if (!supported) {
     return '仅支持 JPG、PNG 或 WebP 格式的封面图片';
   }
   return null;
@@ -154,6 +155,7 @@ export function BookMetadataDialog({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const authorInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const coverCanvasRef = useRef<HTMLCanvasElement>(null);
   const titleErrorId = useId();
   const coverErrorId = useId();
 
@@ -162,15 +164,15 @@ export function BookMetadataDialog({
 
   const [title, setTitle] = useState(normalizedCurrentTitle);
   const [author, setAuthor] = useState(normalizedCurrentAuthor);
-  const [pendingCover, setPendingCover] = useState<{ file: File; previewUrl: string } | null>(null);
+  const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null);
+  const [coverReady, setCoverReady] = useState(false);
   const [pendingRemoveCover, setPendingRemoveCover] = useState(false);
   const [isDraggingCover, setIsDraggingCover] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const wasOpenRef = useRef(open);
-  const pendingCoverRef = useRef<{ file: File; previewUrl: string } | null>(null);
 
-  const pendingCoverFile = pendingCover?.file ?? null;
+  const decodingCover = pendingCoverFile !== null && !coverReady;
   const hasExistingCover = Boolean(currentCoverUrl);
   const trimmedTitle = title.trim();
   const trimmedAuthor = author.trim();
@@ -188,21 +190,40 @@ export function BookMetadataDialog({
   const isTitleMissing = trimmedTitle.length === 0;
   const isTitleTooLong = countRunes(trimmedTitle) > MAX_METADATA_RUNES;
   const isAuthorTooLong = countRunes(trimmedAuthor) > MAX_METADATA_RUNES;
-  const canSubmit = !saving && !isUnchanged && !isTitleMissing && !isTitleTooLong && !isAuthorTooLong;
-  const previewCoverUrl = pendingCover?.previewUrl ?? (pendingRemoveCover ? null : currentCoverUrl ?? null);
+  const canSubmit = !saving && !decodingCover && !isUnchanged && !isTitleMissing &&
+    !isTitleTooLong && !isAuthorTooLong;
+  const previewLabel = trimmedTitle ? `${trimmedTitle} 封面预览` : '封面预览';
 
   useEffect(() => {
-    pendingCoverRef.current = pendingCover;
-  }, [pendingCover]);
+    const canvas = coverCanvasRef.current;
+    if (!open || !pendingCoverFile || !canvas) return;
+    let cancelled = false;
 
-  useEffect(() => {
-    return () => {
-      if (pendingCoverRef.current) {
-        URL.revokeObjectURL(pendingCoverRef.current.previewUrl);
-        pendingCoverRef.current = null;
+    async function drawPreview(file: File, target: HTMLCanvasElement) {
+      let image: ImageBitmap | undefined;
+      try {
+        image = await createImageBitmap(file);
+        if (cancelled) return;
+        // Bound the preview to the displayed size at high pixel density. Upload the original file.
+        const scale = Math.min(1, 336 / Math.max(image.width, image.height));
+        target.width = Math.max(1, Math.round(image.width * scale));
+        target.height = Math.max(1, Math.round(image.height * scale));
+        const context = target.getContext('2d');
+        if (!context) throw new Error('Canvas unavailable');
+        context.drawImage(image, 0, 0, target.width, target.height);
+        setCoverReady(true);
+      } catch {
+        if (cancelled) return;
+        setPendingCoverFile(null);
+        setCoverError('无法预览封面，请选择有效的 JPG、PNG 或 WebP 图片');
+      } finally {
+        image?.close();
       }
-    };
-  }, []);
+    }
+
+    void drawPreview(pendingCoverFile, canvas);
+    return () => { cancelled = true; };
+  }, [open, pendingCoverFile]);
 
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
@@ -213,10 +234,7 @@ export function BookMetadataDialog({
       if (cancelled) return;
       setTitle(normalizedCurrentTitle);
       setAuthor(normalizedCurrentAuthor);
-      setPendingCover((prev) => {
-        if (prev) URL.revokeObjectURL(prev.previewUrl);
-        return null;
-      });
+      setPendingCoverFile(null);
       setPendingRemoveCover(false);
       setIsDraggingCover(false);
       setCoverError(null);
@@ -239,13 +257,11 @@ export function BookMetadataDialog({
       return;
     }
 
-    const previewUrl = URL.createObjectURL(file);
     setCoverError(null);
+    if (pendingCoverFile === file) return;
     setPendingRemoveCover(false);
-    setPendingCover((prev) => {
-      if (prev) URL.revokeObjectURL(prev.previewUrl);
-      return { file, previewUrl };
-    });
+    setCoverReady(false);
+    setPendingCoverFile(file);
   }
 
   function handleCoverFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -257,10 +273,7 @@ export function BookMetadataDialog({
 
   function handleClearPendingCover() {
     if (saving) return;
-    setPendingCover((prev) => {
-      if (prev) URL.revokeObjectURL(prev.previewUrl);
-      return null;
-    });
+    setPendingCoverFile(null);
     setCoverError(null);
   }
 
@@ -326,7 +339,7 @@ export function BookMetadataDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || isUnchanged) return;
+    if (saving || decodingCover || isUnchanged) return;
 
     if (isTitleMissing) {
       toast.error('书名不能为空');
@@ -448,10 +461,18 @@ export function BookMetadataDialog({
                     isDraggingCover && 'border-primary bg-primary/10 ring-2 ring-primary/20'
                   )}
                 >
-                  {previewCoverUrl ? (
+                  {pendingCoverFile ? (
+                    <canvas
+                      ref={coverCanvasRef}
+                      role="img"
+                      aria-label={previewLabel}
+                      aria-busy={decodingCover}
+                      className={cn('h-full w-full object-cover', decodingCover && 'invisible')}
+                    />
+                  ) : currentCoverUrl && !pendingRemoveCover ? (
                     <img
-                      src={previewCoverUrl}
-                      alt={trimmedTitle ? `${trimmedTitle} 封面预览` : '封面预览'}
+                      src={currentCoverUrl}
+                      alt={previewLabel}
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -496,7 +517,7 @@ export function BookMetadataDialog({
                       }
                       className="h-8 rounded-lg border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/75"
                     >
-                      {previewCoverUrl ? '更换封面' : '选择封面'}
+                      {pendingCoverFile || (hasExistingCover && !pendingRemoveCover) ? '更换封面' : '选择封面'}
                     </Button>
                     {pendingCoverFile && (
                       <Button

@@ -15,48 +15,21 @@ export function isSSMLTooLarge(ssml: string): boolean {
   return getUTF8ByteLength(ssml) > MAX_BACKEND_SSML_BYTES;
 }
 
-export function stripSSML(ssml: string): string {
-  return ssml
-    .replace(/<\/?break[^>]*>/gi, ' ')
-    .replace(/<[^>]+>/g, '')
-    .trim();
-}
-
 let domParser: DOMParser | null = null;
 let xmlSerializer: XMLSerializer | null = null;
 
-function getDOMParser(): DOMParser | null {
-  if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
-    return null;
-  }
-  return (domParser ??= new DOMParser());
-}
-
-function getXMLSerializer(): XMLSerializer {
-  return (xmlSerializer ??= new XMLSerializer());
-}
-
-function createParserErrorFreeDocument(source: string): XMLDocument | null {
-  if (!source.trimStart().startsWith('<')) {
-    return null;
-  }
-  const parser = getDOMParser();
-  if (!parser) {
-    return null;
-  }
-
-  const doc = parser.parseFromString(source, 'application/xml');
-  if (doc.querySelector('parsererror')) {
-    return null;
-  }
-
-  return doc;
-}
-
 export function getTextFromSSML(ssml: string): string {
-  const doc = createParserErrorFreeDocument(ssml);
-  const text = doc?.documentElement?.textContent?.trim();
-  return text || stripSSML(ssml);
+  const source = ssml.trim();
+  if (!source.startsWith('<')) return source;
+  if (typeof DOMParser === 'undefined' || source.includes('<!DOCTYPE')) return '';
+
+  const parser = (domParser ??= new DOMParser());
+  const doc = parser.parseFromString(source, 'application/xml');
+  if (doc.querySelector('parsererror') || doc.documentElement.localName !== 'speak') return '';
+  for (const pause of Array.from(doc.getElementsByTagNameNS('*', 'break'))) {
+    pause.replaceWith(' ');
+  }
+  return doc.documentElement.textContent?.trim() ?? '';
 }
 
 function getSignificantLines(text: string): string[] {
@@ -120,11 +93,10 @@ export function isSkippableTTSText(text: string): boolean {
   return false;
 }
 
-export function buildAzureSSML(content: string, settings: TTSSettings): string {
+// Only the speech buffer supplies structured XML. Decoded book text stays literal on retries.
+export function buildAzureSSML(content: string | Element, settings: TTSSettings): string {
   const rateStr = settings.rate >= 0 ? `+${settings.rate}%` : `${settings.rate}%`;
-  const originalDoc = createParserErrorFreeDocument(content);
-  const originalRoot = originalDoc?.documentElement;
-  const originalIsSpeak = originalRoot?.localName.toLowerCase() === 'speak';
+  const originalRoot = typeof content === 'string' ? null : content;
   const lang =
     originalRoot?.getAttribute('xml:lang') ||
     originalRoot?.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang') ||
@@ -167,9 +139,10 @@ export function buildAzureSSML(content: string, settings: TTSSettings): string {
   prosody.setAttribute('rate', rateStr);
   speechContainer.appendChild(prosody);
 
-  if (originalDoc && originalRoot) {
-    const sourceNodes = originalIsSpeak ? originalRoot.childNodes : originalDoc.childNodes;
-    Array.from(sourceNodes).forEach((node) => {
+  if (typeof content === 'string') {
+    prosody.textContent = content;
+  } else {
+    content.childNodes.forEach((node) => {
       prosody.appendChild(doc.importNode(node, true));
     });
     Array.from(prosody.getElementsByTagName('mark')).forEach((mark) => {
@@ -183,8 +156,6 @@ export function buildAzureSSML(content: string, settings: TTSSettings): string {
       bookmark.setAttribute('mark', name);
       mark.replaceWith(bookmark);
     });
-  } else {
-    prosody.appendChild(doc.createTextNode(content));
   }
 
   // Monolingual voices reject lang elements. Multilingual voices can detect
@@ -195,5 +166,5 @@ export function buildAzureSSML(content: string, settings: TTSSettings): string {
 
   enhanceProsodyBreaks(doc, prosody);
 
-  return getXMLSerializer().serializeToString(doc);
+  return (xmlSerializer ??= new XMLSerializer()).serializeToString(doc);
 }

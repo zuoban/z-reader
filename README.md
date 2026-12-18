@@ -49,6 +49,8 @@ docker run -d \
 
 默认直接进入书架。需要密码时，在 `.env` 中设置 `ACCESS_PASSWORD`。Docker 用户在创建容器时加上
 `--env-file .env`，Compose 用户重新执行 `docker compose up -d`。更换密码后，已有设备需要重新解锁。
+启用密码后，会话 Cookie 始终带有 `Secure` 标志。其他设备（包括局域网设备）请通过 HTTPS 登录，
+本机开发可用 `http://localhost:8080`。浏览器若拒绝保存本机 HTTP 的安全 Cookie，请改用 HTTPS。
 
 从多用户版本升级时，后端首次启动会把所有账号的书籍、书签和进度合并到同一个书库。同一本书保留最新的阅读进度。未设置密码时，能连接到服务的人都可以读取和修改书库。
 
@@ -113,7 +115,7 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 | `MAX_REQUEST_BODY_BYTES` | 非文件请求体最大字节数 | `1048576` |
 | `ALLOWED_ORIGINS` | 允许访问后端的前端来源，逗号分隔 | 开发：`localhost`/本机 IP（`:3000`/`APP_PORT`）；`GIN_MODE=release`：`localhost`/`127.0.0.1`/私网 IP（`APP_PORT`） |
 | `ACCESS_PASSWORD` | 全局访问密码，留空即可直接访问 | 空 |
-| `TRUSTED_PROXIES` | 可信反向代理 IP/CIDR，用于转发来源、HTTPS 会话 Cookie 和客户端 IP 判断 | `127.0.0.1,::1` |
+| `TRUSTED_PROXIES` | 可信反向代理 IP/CIDR，用于判断转发来源和客户端 IP | `127.0.0.1,::1` |
 | `FRONTEND_DIR` | Go 提供的 Vite 构建目录 | 空（仅 API），Docker 为 `/app/frontend` |
 | `DEV_API_URL` | Vite 开发代理的 Go 地址 | `http://127.0.0.1:<APP_PORT>` |
 | `DEV_ALLOWED_HOSTS` | 额外允许的 Vite 开发主机名，逗号分隔 | 空 |

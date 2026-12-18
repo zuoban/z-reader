@@ -349,16 +349,27 @@ test.describe('shelf batch operations', () => {
     const dialog = page.getByRole('dialog', { name: '编辑书籍信息' });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
 
+    const coverInput = dialog.getByLabel('选择封面图片');
+    await coverInput.setInputFiles({
+      name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('<p>Not a PNG</p>'),
+    });
+    await expect(dialog.getByRole('alert')).toContainText('无法预览封面');
+    await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled();
+
     const tinyPng = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64'
     );
-    await dialog.getByLabel('选择封面图片').setInputFiles({
+    await coverInput.setInputFiles({
       name: 'night-flight.png',
       mimeType: 'image/png',
       buffer: tinyPng,
     });
     await expect(dialog.getByText('待保存', { exact: true })).toBeVisible();
+    const preview = dialog.getByRole('img', { name: '夜航西飞 封面预览' });
+    await expect(preview).toBeVisible();
+    expect(await preview.evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext('2d')!.getImageData(0, 0, 1, 1).data[3])).toBe(255);
     await dialog.getByRole('textbox', { name: '书名' }).fill('夜航西飞（典藏版）');
 
     await dialog.getByRole('button', { name: '保存' }).click();

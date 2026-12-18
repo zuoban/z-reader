@@ -61,7 +61,8 @@ Compose 默认只发布到宿主机 `127.0.0.1:8080`。公网部署由外部代�
 
 1. 浏览器通过 `GET /api/auth/verify` 检查访问状态。`ACCESS_PASSWORD` 为空时直接进入书库。
 2. 设置了密码时，浏览器通过 `POST /api/login` 提交访问密码。验证成功后，Go 创建七天有效的
-   会话，并通过 HttpOnly、SameSite=Lax Cookie 返回会话标识。
+   会话，并通过带有 `Secure`、`HttpOnly` 和 `SameSite=Lax` 标志的 Cookie 返回会话标识。
+   跨设备登录需要 HTTPS，反向代理与 Go 之间可以使用 HTTP。
 3. 书库 API 的中间件根据当前访问密码和会话标识查询会话。浏览器自动携带 Cookie，
    API 客户端也可以通过 `Authorization` 请求头携带会话标识。
 4. `POST /api/logout` 撤销当前会话。修改访问密码并重启后，原会话失效。

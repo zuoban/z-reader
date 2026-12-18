@@ -22,7 +22,7 @@ import (
 
 const (
 	defaultRenderCacheMaxBytes int64 = 512 * 1024 * 1024
-	cacheSchemaVersion               = "v6"
+	cacheSchemaVersion               = "v7"
 	staleTempFileAge                 = 10 * time.Minute
 	cacheRescanInterval              = time.Minute
 )
@@ -75,8 +75,8 @@ func (c *diskCache) enabled() bool {
 
 var (
 	cacheIDPattern  = regexp.MustCompile(`^[a-z0-9_-]{1,100}$`)
-	cacheKeyPattern = regexp.MustCompile(`^([a-z0-9_-]{1,100}|~[0-9a-f]{32})\.` +
-		cacheSchemaVersion + `\.[0-9a-f]{32}$`)
+	cacheKeyPattern = regexp.MustCompile(`^([a-z0-9_-]{1,100}|~[0-9a-f]{32})\.(?:v6|` +
+		cacheSchemaVersion + `)\.[0-9a-f]{32}$`)
 	legacyCacheKey   = regexp.MustCompile(`^([\w-]+)(?:\.v[3-5]\.|-v[12]-)[a-f0-9]{16}$`)
 	cacheFilePattern = regexp.MustCompile(`^(?:manifest\.json|sec-\d+(?:-search)?\.json|` +
 		`pdf-p\d+(?:-text\.json|-w\d+\.png))$`)

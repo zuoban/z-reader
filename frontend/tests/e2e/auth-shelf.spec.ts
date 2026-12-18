@@ -114,7 +114,7 @@ test('logs in and shows the empty shelf', async ({ page }) => {
       status: 200,
       contentType: 'application/json',
       headers: {
-        'Set-Cookie': 'z_reader_session=test-token; Path=/; HttpOnly; SameSite=Lax',
+        'Set-Cookie': 'z_reader_session=test-token; Path=/; Secure; HttpOnly; SameSite=Lax',
       },
       body: JSON.stringify({ valid: true, password_required: true }),
     });

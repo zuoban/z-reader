@@ -124,8 +124,6 @@ func AppendPrometheus(output *strings.Builder) {
 
 	output.WriteString("# HELP z_reader_operation_duration_seconds Operation execution latency.\n")
 	output.WriteString("# TYPE z_reader_operation_duration_seconds histogram\n")
-	output.WriteString("# HELP z_reader_operation_items_total Work units processed by operations.\n")
-	output.WriteString("# TYPE z_reader_operation_items_total counter\n")
 	for _, row := range rows {
 		for index, upperBound := range durationBuckets {
 			fmt.Fprintf(
@@ -144,6 +142,10 @@ func AppendPrometheus(output *strings.Builder) {
 		)
 		fmt.Fprintf(output, "z_reader_operation_duration_seconds_sum{operation=%q} %.6f\n", row.name, row.metric.durationSec)
 		fmt.Fprintf(output, "z_reader_operation_duration_seconds_count{operation=%q} %d\n", row.name, row.metric.count)
+	}
+	output.WriteString("# HELP z_reader_operation_items_total Work units processed by operations.\n")
+	output.WriteString("# TYPE z_reader_operation_items_total counter\n")
+	for _, row := range rows {
 		fmt.Fprintf(output, "z_reader_operation_items_total{operation=%q} %d\n", row.name, row.metric.items)
 	}
 

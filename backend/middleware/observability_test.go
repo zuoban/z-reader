@@ -174,3 +174,38 @@ func TestRequestLoggerLogsMatchedAndUnmatchedRoutes(t *testing.T) {
 		t.Fatalf("unmatched route got status=%d, want 404", recUnmatched.Code)
 	}
 }
+
+func TestMetricsHandlerGroupsPrometheusFamiliesAndDisablesCache(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previous := httpMetrics
+	httpMetrics = &httpMetricsRegistry{requests: make(map[string]*httpMetric)}
+	t.Cleanup(func() { httpMetrics = previous })
+
+	router := gin.New()
+	router.Use(HTTPMetrics())
+	router.GET("/books/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/metrics", MetricsHandler)
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/books/1", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+
+	body := rec.Body.String()
+	totalHelp := strings.Index(body, "# HELP z_reader_http_requests_total ")
+	durHelp := strings.Index(body, "# HELP z_reader_http_request_duration_seconds ")
+	durType := strings.Index(body, "# TYPE z_reader_http_request_duration_seconds ")
+	lastTotal := strings.LastIndex(body, `z_reader_http_requests_total{`)
+	firstDurSample := strings.Index(body, `z_reader_http_request_duration_seconds_sum{`)
+	if totalHelp < 0 || durHelp <= totalHelp || durType <= durHelp ||
+		lastTotal <= totalHelp || lastTotal >= durHelp || firstDurSample <= durType {
+		t.Fatalf("HTTP metric families are not cleanly grouped:\n%s", body)
+	}
+}

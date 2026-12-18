@@ -63,3 +63,36 @@ func TestRecordExistingBackupOnlySeedsWhenUnset(t *testing.T) {
 		t.Fatalf("lastSuccessUnix = %d, want %d", got, seeded.Unix())
 	}
 }
+
+func TestAppendPrometheusGroupsOperationMetricFamilies(t *testing.T) {
+	operations.mu.Lock()
+	previous := operations.items
+	operations.items = make(map[string]*operationMetric)
+	operations.mu.Unlock()
+	t.Cleanup(func() {
+		operations.mu.Lock()
+		operations.items = previous
+		operations.mu.Unlock()
+	})
+
+	Observe("alpha_op", 10*time.Millisecond, 2)
+	Observe("beta_op", 30*time.Millisecond, 5)
+
+	var output strings.Builder
+	AppendPrometheus(&output)
+	body := output.String()
+
+	durHelp := strings.Index(body, "# HELP z_reader_operation_duration_seconds ")
+	itemsHelp := strings.Index(body, "# HELP z_reader_operation_items_total ")
+	itemsType := strings.Index(body, "# TYPE z_reader_operation_items_total ")
+	alphaCount := strings.Index(body, `z_reader_operation_duration_seconds_count{operation="alpha_op"}`)
+	betaCount := strings.Index(body, `z_reader_operation_duration_seconds_count{operation="beta_op"}`)
+	alphaItems := strings.Index(body, `z_reader_operation_items_total{operation="alpha_op"} 2`)
+	betaItems := strings.Index(body, `z_reader_operation_items_total{operation="beta_op"} 5`)
+	if durHelp < 0 || itemsHelp <= durHelp || itemsType <= itemsHelp ||
+		alphaCount <= durHelp || betaCount <= durHelp ||
+		alphaCount >= itemsHelp || betaCount >= itemsHelp ||
+		alphaItems <= itemsType || betaItems <= itemsType {
+		t.Fatalf("operation metric families are not cleanly grouped:\n%s", body)
+	}
+}

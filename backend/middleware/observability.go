@@ -167,11 +167,14 @@ func MetricsHandler(c *gin.Context) {
 	fmt.Fprintf(&output, "z_reader_http_requests_in_flight %d\n", inFlight)
 	output.WriteString("# HELP z_reader_http_requests_total Completed HTTP requests.\n")
 	output.WriteString("# TYPE z_reader_http_requests_total counter\n")
+	for _, row := range rows {
+		labels := fmt.Sprintf(`method=%q,path=%q,status=%q`, row.method, row.path, row.status)
+		fmt.Fprintf(&output, "z_reader_http_requests_total{%s} %d\n", labels, row.metric.count)
+	}
 	output.WriteString("# HELP z_reader_http_request_duration_seconds Total HTTP request duration.\n")
 	output.WriteString("# TYPE z_reader_http_request_duration_seconds summary\n")
 	for _, row := range rows {
 		labels := fmt.Sprintf(`method=%q,path=%q,status=%q`, row.method, row.path, row.status)
-		fmt.Fprintf(&output, "z_reader_http_requests_total{%s} %d\n", labels, row.metric.count)
 		fmt.Fprintf(&output, "z_reader_http_request_duration_seconds_sum{%s} %.6f\n", labels, row.metric.durationSec)
 		fmt.Fprintf(&output, "z_reader_http_request_duration_seconds_count{%s} %d\n", labels, row.metric.count)
 	}
@@ -179,5 +182,6 @@ func MetricsHandler(c *gin.Context) {
 	appendRateLimitPrometheus(&output)
 	services.AppendTTSPrometheus(&output)
 
+	c.Header("Cache-Control", "no-store")
 	c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(output.String()))
 }

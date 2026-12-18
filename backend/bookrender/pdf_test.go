@@ -597,3 +597,43 @@ func TestPDFRuntimeKillsInstanceOnCancel(t *testing.T) {
 		t.Fatalf("Close() count = %d, want 0 after Kill()", got)
 	}
 }
+
+func TestPDFRenderCover(t *testing.T) {
+	pdfPath := buildTestTwoPagePDF(t)
+	engine := NewEngine(t.TempDir(), 64*1024*1024)
+	defer engine.Close()
+
+	info, err := os.Stat(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	data, err := engine.RenderPDFCover(t.Context(), file, info.Size())
+	if err != nil {
+		t.Fatalf("RenderPDFCover: %v", err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode PDF cover PNG: %v", err)
+	}
+	if cfg.Width <= 0 || cfg.Width > pdfCoverWidthPx || cfg.Height <= 0 {
+		t.Fatalf("unexpected PDF cover dimensions: %dx%d", cfg.Width, cfg.Height)
+	}
+	if _, err := engine.RenderPDFCover(t.Context(), nil, 0); err == nil {
+		t.Fatal("expected error for empty PDF source")
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := engine.RenderPDFCover(canceledCtx, file, info.Size()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from RenderPDFCover, got %v", err)
+	}
+	var nilCtx context.Context
+	if _, err := engine.RenderPDFCover(nilCtx, nil, 0); err == nil {
+		t.Fatal("expected error for nil PDF reader with nil context")
+	}
+}

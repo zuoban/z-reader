@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -271,7 +273,7 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			t.Fatalf("ProcessingState = %q, want pending", uploaded.ProcessingState)
 		}
 
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
 			if err != nil {
@@ -286,6 +288,53 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatal("timed out waiting for PDF metadata processing")
+	})
+
+	t.Run("renderable PDF extracts first page cover asynchronously", func(t *testing.T) {
+		uploadDir := t.TempDir()
+		db := openHandlerTestDB(t)
+		handler := newBooksHandler(t, &config.Config{UploadDir: uploadDir}, db)
+
+		stream := "BT /F1 18 Tf 72 700 Td (Cover Upload Test) ET"
+		pdf := buildSyntheticPDFWithXref([]string{
+			`<< /Type /Catalog /Pages 2 0 R >>`,
+			`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+			`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`,
+			fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+		}, "/Root 1 0 R")
+
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = newMultipartUploadRequest(t, "cover-upload.pdf", pdf)
+		handler.Upload(ctx)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("Upload status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		var uploaded models.Book
+		if err := json.Unmarshal(rec.Body.Bytes(), &uploaded); err != nil {
+			t.Fatal(err)
+		}
+
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b != nil && b.ProcessingState == models.BookProcessingReady {
+				if b.CoverPath == "" || b.CoverThumbPath == "" {
+					t.Fatalf("expected extracted PDF cover and thumbnail, got cover=%q thumb=%q", b.CoverPath, b.CoverThumbPath)
+				}
+				if _, statErr := os.Stat(filepath.Join(uploadDir, b.CoverPath)); statErr != nil {
+					t.Fatalf("expected cover file in uploadDir: %v", statErr)
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for PDF cover extraction")
 	})
 
 	t.Run("malformed PDF keeps filename title and transitions to ready", func(t *testing.T) {
@@ -306,7 +355,7 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			t.Fatal(err)
 		}
 
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
 			if err != nil {

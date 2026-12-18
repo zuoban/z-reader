@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ const (
 	bookProcessingWorkers     = 2
 	bookProcessingQueueSize   = 32
 	bookRecoveryScanBatchSize = 64
+	pdfCoverExtractTimeout    = 15 * time.Second
 )
 
 type bookProcessingJob struct {
@@ -34,6 +36,8 @@ type bookProcessor struct {
 	overflow     []bookProcessingJob
 	pendingSet   map[string]struct{}
 	closed       bool
+	runCtx       context.Context
+	cancelRun    context.CancelFunc
 	notify       chan struct{}
 	stopFeeder   chan struct{}
 	stopRecovery chan struct{}
@@ -45,10 +49,13 @@ type bookProcessor struct {
 }
 
 func newBookProcessor(handler *BooksHandler) *bookProcessor {
+	runCtx, cancelRun := context.WithCancel(context.Background())
 	processor := &bookProcessor{
 		handler:      handler,
 		jobs:         make(chan bookProcessingJob, bookProcessingQueueSize),
 		pendingSet:   make(map[string]struct{}),
+		runCtx:       runCtx,
+		cancelRun:    cancelRun,
 		notify:       make(chan struct{}, 1),
 		stopFeeder:   make(chan struct{}),
 		stopRecovery: make(chan struct{}),
@@ -213,6 +220,9 @@ func (p *bookProcessor) stopAsync() <-chan struct{} {
 		p.mu.Lock()
 		p.closed = true
 		p.mu.Unlock()
+		if p.cancelRun != nil {
+			p.cancelRun()
+		}
 		close(p.stopFeeder)
 		p.signalFeeder()
 
@@ -311,6 +321,10 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 	startedAt := time.Now()
 	format := normalizeBookFormat(book.Format, book.Filename)
 	metadata, coverData, contentType, err := extractBookPreview(file, format)
+	if err == nil && format == "pdf" && len(coverData) == 0 && book.CoverPath == "" && !book.CoverMissing &&
+		(h.processor == nil || !h.processor.isClosed()) {
+		coverData, contentType = h.extractPDFCover(h.processorContext(), file)
+	}
 	if err == nil && h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" &&
 		(h.processor == nil || !h.processor.isClosed()) {
 		bookCopy := *book
@@ -336,6 +350,37 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		cover.missing = true
 	}
 	h.completeBookPreview(job, book.Filename, *metadata, cover)
+}
+
+func (h *BooksHandler) processorContext() context.Context {
+	if h != nil && h.processor != nil && h.processor.runCtx != nil {
+		return h.processor.runCtx
+	}
+	return context.Background()
+}
+
+func (h *BooksHandler) extractPDFCover(ctx context.Context, file *os.File) ([]byte, string) {
+	if h.renderEngine == nil || file == nil {
+		return nil, ""
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	coverCtx, cancel := context.WithTimeout(ctx, pdfCoverExtractTimeout)
+	defer cancel()
+
+	data, err := h.renderEngine.RenderPDFCover(coverCtx, file, info.Size())
+	if err != nil || len(data) == 0 {
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("Failed to render first PDF page as cover", slog.Any("error", err))
+		}
+		return nil, ""
+	}
+	return data, "image/png"
 }
 
 func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename string, metadata epubMetadata, cover bookCover) {

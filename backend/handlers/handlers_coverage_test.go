@@ -652,6 +652,35 @@ func TestBooksSearchDeleteBatchDeleteGetFileAndStatus(t *testing.T) {
 	if etag == "" {
 		t.Fatalf("expected ETag header on GetFile")
 	}
+	if cd := fileRec.Header().Get("Content-Disposition"); cd != "" {
+		t.Fatalf("unexpected Content-Disposition on inline GetFile: %q", cd)
+	}
+
+	downloadRec := httptest.NewRecorder()
+	downloadCtx, _ := gin.CreateTestContext(downloadRec)
+	downloadCtx.Params = gin.Params{{Key: "id", Value: "s1"}}
+	downloadCtx.Request = httptest.NewRequest(http.MethodGet, "/api/books/s1/file?download=1", nil)
+	h.GetFile(downloadCtx)
+	if downloadRec.Code != http.StatusOK || downloadRec.Body.String() != "epub-bytes-content" {
+		t.Fatalf("unexpected download GetFile response: code=%d body=%q", downloadRec.Code, downloadRec.Body.String())
+	}
+	if cd := downloadRec.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment;") || !strings.Contains(cd, ".epub") {
+		t.Fatalf("expected attachment Content-Disposition header, got %q", cd)
+	}
+	cjkDisp := formatBookDownloadDisposition(`红楼梦 / 注释"版"`, "s1", "epub")
+	if !strings.Contains(cjkDisp, `filename="book`) || !strings.Contains(cjkDisp, "filename*=UTF-8''") || strings.Contains(cjkDisp, "/") {
+		t.Fatalf("unexpected sanitized Content-Disposition: %q", cjkDisp)
+	}
+	if fallbackDisp := formatBookDownloadDisposition("\x00\t ", "", ""); fallbackDisp != `attachment; filename="book"; filename*=UTF-8''book` {
+		t.Fatalf("unexpected fallback Content-Disposition: %q", fallbackDisp)
+	}
+	var bareHandler BooksHandler
+	if bareHandler.processorContext() == nil {
+		t.Fatal("expected non-nil fallback processorContext")
+	}
+	if data, ct := bareHandler.extractPDFCover(context.Background(), nil); data != nil || ct != "" {
+		t.Fatalf("expected empty PDF cover when engine/file nil, got len=%d ct=%q", len(data), ct)
+	}
 
 	notModRec := httptest.NewRecorder()
 	notModCtx, _ := gin.CreateTestContext(notModRec)

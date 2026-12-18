@@ -25,6 +25,7 @@ import (
 const (
 	pdfDefaultWidthPx    = 1200
 	pdfHighDPIWidthPx    = 2000
+	pdfCoverWidthPx      = 600
 	pdfMaxImageDimension = 2400
 	pdfMaxPages          = 20000
 	pdfDefaultPageWidth  = 612.0
@@ -48,6 +49,8 @@ type pdfRuntime struct {
 	searchSlots chan struct{}
 }
 
+var pdfCompilationCache = wazero.NewCompilationCache()
+
 func newPDFRuntime() *pdfRuntime {
 	return &pdfRuntime{searchSlots: make(chan struct{}, pdfPoolSize-1)}
 }
@@ -70,7 +73,8 @@ func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
 			RuntimeConfig: wazero.NewRuntimeConfig().
 				WithCoreFeatures(wazeroapi.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
 				WithCloseOnContextDone(true).
-				WithMemoryLimitPages(pdfMaxMemoryPages),
+				WithMemoryLimitPages(pdfMaxMemoryPages).
+				WithCompilationCache(pdfCompilationCache),
 			Stdout: io.Discard,
 			Stderr: io.Discard,
 		})
@@ -334,6 +338,24 @@ func (p *pdfRuntime) renderPageImage(
 	pageIndex int,
 	targetWidth int,
 ) ([]byte, error) {
+	return p.renderPageWithWidth(ctx, r, size, pageIndex, quantizePDFWidth(targetWidth))
+}
+
+func (p *pdfRuntime) renderCover(
+	ctx context.Context,
+	r io.ReaderAt,
+	size int64,
+) ([]byte, error) {
+	return p.renderPageWithWidth(ctx, r, size, 0, pdfCoverWidthPx)
+}
+
+func (p *pdfRuntime) renderPageWithWidth(
+	ctx context.Context,
+	r io.ReaderAt,
+	size int64,
+	pageIndex int,
+	widthPx int,
+) ([]byte, error) {
 	var encoded []byte
 	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
@@ -349,20 +371,16 @@ func (p *pdfRuntime) renderPageImage(
 			return err
 		}
 
-		sz, err := instance.GetPageSize(&requests.GetPageSize{
-			Page: requests.Page{
-				ByIndex: &requests.PageByIndex{
-					Document: doc.Document,
-					Index:    pageIndex,
-				},
-			},
+		sz, err := instance.FPDF_GetPageSizeByIndex(&requests.FPDF_GetPageSizeByIndex{
+			Document: doc.Document,
+			Index:    pageIndex,
 		})
 		pageW, pageH := pdfDefaultPageWidth, pdfDefaultPageHeight
 		if err == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {
 			pageW, pageH = sz.Width, sz.Height
 		}
 
-		wPx := quantizePDFWidth(targetWidth)
+		wPx := max(1, min(widthPx, pdfMaxImageDimension))
 		hPx := int(math.Round(float64(wPx) * (pageH / pageW)))
 		if hPx > pdfMaxImageDimension {
 			hPx = pdfMaxImageDimension

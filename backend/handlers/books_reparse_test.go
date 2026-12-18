@@ -800,4 +800,55 @@ func TestBatchReparseMetadataRespectsContextCancellation(t *testing.T) {
 			t.Fatalf("expected only %d original book files in uploadDir, found %d", totalBooks, len(entries))
 		}
 	})
+
+	t.Run("pdf reparse extracts first page cover without failing on stub pdf", func(t *testing.T) {
+		h, uploadDir := newReparseTestHandler(t)
+		stream := "BT /F1 18 Tf 72 700 Td (PDF Cover Test) ET"
+		objects := []string{
+			`<< /Type /Catalog /Pages 2 0 R >>`,
+			`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+			`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`,
+			fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+		}
+		var pdfBuf bytes.Buffer
+		pdfBuf.WriteString("%PDF-1.4\n")
+		offsets := make([]int, len(objects))
+		for i, obj := range objects {
+			offsets[i] = pdfBuf.Len()
+			fmt.Fprintf(&pdfBuf, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+		}
+		xref := pdfBuf.Len()
+		fmt.Fprintf(&pdfBuf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+		for _, off := range offsets {
+			fmt.Fprintf(&pdfBuf, "%010d 00000 n \n", off)
+		}
+		fmt.Fprintf(&pdfBuf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+
+		if err := os.WriteFile(filepath.Join(uploadDir, "cover-pdf.pdf"), pdfBuf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.db.CreateBook(&models.Book{
+			ID:        "cover-pdf",
+			UserID:    storage.PersonalLibrary,
+			Title:     "Cover PDF",
+			Filename:  "cover-pdf.pdf",
+			Format:    "pdf",
+			CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		rec := performSingleReparse(h, "cover-pdf")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on pdf reparse, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		var updated models.Book
+		if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if updated.CoverPath == "" || updated.CoverThumbPath == "" {
+			t.Fatalf("expected extracted PDF cover paths, got cover=%q thumb=%q", updated.CoverPath, updated.CoverThumbPath)
+		}
+	})
 }

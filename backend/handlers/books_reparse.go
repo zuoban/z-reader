@@ -181,6 +181,9 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 
 	startedAt := time.Now()
 	metadata, coverData, contentType, extractErr := extractFn(file, format)
+	if extractErr == nil && h.extractBookPreviewFn == nil && format == "pdf" && len(coverData) == 0 {
+		coverData, contentType = h.extractPDFCover(ctx, file)
+	}
 	file.Close()
 	telemetry.Observe("book_reparse", time.Since(startedAt), 1)
 	if extractErr != nil {

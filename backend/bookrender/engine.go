@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -378,6 +379,20 @@ func (e *Engine) GetPDFPageImage(
 		return nil, "", err
 	}
 	return data, etag, nil
+}
+
+// RenderPDFCover renders the first page of a PDF at cover resolution without persisting to render cache.
+func (e *Engine) RenderPDFCover(ctx context.Context, r io.ReaderAt, size int64) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if r == nil || size <= 0 {
+		return nil, fmt.Errorf("empty PDF source")
+	}
+	return e.pdf.renderCover(ctx, r, size)
 }
 
 func (e *Engine) GetPDFPageText(

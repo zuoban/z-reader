@@ -424,8 +424,9 @@ export function useReaderTheme() {
       blockquote {
         margin: 1.35em 0 !important;
         padding: 0.65em 1.15em !important;
-        border-left: 3px solid ${withOpacity(preset.link, 0.55)};
-        border-radius: 0 0.65rem 0.65rem 0;
+        border-inline-start: 3px solid ${withOpacity(preset.link, 0.55)};
+        border-start-end-radius: 0.65rem;
+        border-end-end-radius: 0.65rem;
         background: ${withOpacity(preset.link, isDark ? 0.08 : 0.06)};
         color: ${withOpacity(preset.fg, 0.92)} !important;
         break-inside: avoid;
@@ -502,6 +503,10 @@ export function useReaderTheme() {
         color: inherit;
         border-radius: 0.2em;
         padding: 0.05em 0.18em;
+      }
+      .zr-table-wrap {
+        overflow-x: auto;
+        max-width: 100%;
       }
       table {
         border-collapse: collapse;

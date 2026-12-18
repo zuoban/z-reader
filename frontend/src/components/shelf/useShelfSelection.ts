@@ -95,14 +95,14 @@ export function useShelfSelection({
 
   function toggleSelectionMode() {
     if (isBatchBusy) return;
-    setSelectionMode((enabled) => {
-      if (enabled) {
-        setSelectedBookIds(new Set());
-        setBatchDeleteOpen(false);
-        setBatchCategoryOpen(false);
-      }
-      return !enabled;
-    });
+    if (selectionMode) {
+      setSelectedBookIds(new Set());
+      setBatchDeleteOpen(false);
+      setBatchCategoryOpen(false);
+      setSelectionMode(false);
+      return;
+    }
+    setSelectionMode(true);
   }
 
   function toggleVisibleSelection() {

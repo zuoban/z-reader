@@ -35,8 +35,9 @@ interface BookCardProps {
 
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
+  const diffMs = Math.max(0, now.getTime() - date.getTime());
   const diffSecs = Math.floor(diffMs / 1000);
   const diffMins = Math.floor(diffSecs / 60);
   const diffHours = Math.floor(diffMins / 60);
@@ -49,8 +50,8 @@ function formatRelativeTime(dateString: string): string {
   if (diffMins < 60) return `${diffMins}分钟前`;
   if (diffHours < 24) return `${diffHours}小时前`;
   if (diffDays < 7) return `${diffDays}天前`;
-  if (diffWeeks < 4) return `${diffWeeks}周前`;
-  if (diffMonths < 12) return `${diffMonths}个月前`;
+  if (diffDays < 30) return `${Math.max(1, diffWeeks)}周前`;
+  if (diffDays < 365) return `${Math.max(1, Math.min(11, diffMonths))}个月前`;
   return `${diffYears}年前`;
 }
 
@@ -423,7 +424,7 @@ export const BookCard = memo(function BookCard({
                     {progressDisplay}
                   </span>
                 ) : (
-                  <span className="w-9 shrink-0 text-right text-xs text-muted-foreground">
+                  <span className="min-w-9 shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
                     {progressStatus || '未读'}
                   </span>
                 )}

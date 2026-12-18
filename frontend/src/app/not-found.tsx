@@ -20,7 +20,11 @@ export default function NotFound() {
         </div>
       </header>
 
-      <main className="app-container flex flex-1 items-center justify-center py-12">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="app-container flex flex-1 items-center justify-center py-12 outline-none"
+      >
         <section className="w-full max-w-sm">
           <p className="text-sm tabular-nums text-muted-foreground">404</p>
           <h1 className="mt-3 font-heading text-2xl font-semibold leading-tight text-foreground sm:text-3xl">

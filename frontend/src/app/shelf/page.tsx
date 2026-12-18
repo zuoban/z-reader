@@ -99,7 +99,7 @@ export default function ShelfPage() {
   );
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [params, setParams] = useSearchParams();
-  const searchText = (params.get('q') ?? '').slice(0, 200);
+  const searchText = Array.from(params.get('q') ?? '').slice(0, 200).join('');
   const selectedCategoryId = params.get('category'); // null = all, empty = uncategorized
   const requestedSort = params.get('sort');
   const sort: BookSort = requestedSort === 'title' || requestedSort === 'author' ||
@@ -363,9 +363,10 @@ export default function ShelfPage() {
       />
 
       <main
-        id="shelf-main"
+        id="main-content"
+        tabIndex={-1}
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-4 sm:pt-6"
+        className="shelf-main app-container relative z-10 flex-1 pt-4 outline-none sm:pt-6"
         data-batch-active={showBatchBar || undefined}
         onDragEnter={handleShelfDragEnter}
         onDragOver={handleShelfDragOver}
@@ -442,13 +443,16 @@ export default function ShelfPage() {
               searchText={searchText}
               sort={sort}
               disabled={isBatchBusy}
-              onSearchTextChange={(value) => {
+              onSearchTextChange={(rawValue) => {
+                const value = Array.from(rawValue).slice(0, 200).join('');
                 changeFilters({
                   q: value || null,
                   ...(value.trim() && !searchText.trim() ? { category: null } : {}),
                 });
                 if (!value.trim()) setSearchQuery('');
-                clearSelectionWhenFiltering();
+                if (value.trim() !== searchText.trim()) {
+                  clearSelectionWhenFiltering();
+                }
               }}
               onSortChange={(value) => {
                 changeFilters({ sort: value === 'recent_read' ? null : value });

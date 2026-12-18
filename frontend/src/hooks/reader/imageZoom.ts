@@ -11,6 +11,7 @@ export function bindImageZoomRoot(
   const images = Array.from(root.querySelectorAll<Element>('img, image'));
 
   images.forEach((image) => {
+    if (image.closest('a[href], a[data-zr-href]')) return;
     image.setAttribute('data-reader-interactive', 'true');
     const style = image.getAttribute('style') ?? '';
     if (!style.includes('cursor: zoom-in')) {
@@ -22,7 +23,7 @@ export function bindImageZoomRoot(
     const rawTarget = (typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target) ?? event.target;
     if (!(rawTarget instanceof docWindow.Element)) return null;
     const image = rawTarget.closest('img, image');
-    if (!image) return null;
+    if (!image || image.closest('a[href], a[data-zr-href]')) return null;
 
     const src =
       image instanceof docWindow.HTMLImageElement
@@ -84,6 +85,7 @@ export function bindImageZoomRoot(
   const handlePointerDown = (event: Event) => {
     const pe = event as PointerEvent;
     clearSuppressedClick();
+    if (pe.button !== 0 || pe.isPrimary === false) return;
     if (!getZoomImage(pe)) return;
     pointerStart = { x: pe.clientX, y: pe.clientY };
   };
@@ -123,16 +125,10 @@ export function bindImageZoomRoot(
     openImage(me);
   };
 
-  const handleTouchStart = (event: Event) => {
-    if (!getZoomImage(event)) return;
-    event.stopPropagation();
-  };
-
   root.addEventListener('pointerdown', handlePointerDown, true);
   root.addEventListener('pointerup', handlePointerUp, true);
   root.addEventListener('pointercancel', handlePointerCancel, true);
   root.addEventListener('click', handleClick, true);
-  root.addEventListener('touchstart', handleTouchStart, true);
 
   return () => {
     clearSuppressedClick();
@@ -140,6 +136,5 @@ export function bindImageZoomRoot(
     root.removeEventListener('pointerup', handlePointerUp, true);
     root.removeEventListener('pointercancel', handlePointerCancel, true);
     root.removeEventListener('click', handleClick, true);
-    root.removeEventListener('touchstart', handleTouchStart, true);
   };
 }

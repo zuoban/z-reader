@@ -15,7 +15,7 @@ export default function LandingPage() {
         </div>
       </header>
 
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         <section className="app-container landing-hero">
           <div className="min-w-0">
             <h1 className="entry-title landing-title">

@@ -361,7 +361,7 @@ export function ReaderToolbar({
                 })}
                 {renderToolbarButton({
                   title: canCreateBookmark ? "添加当前位置为书签" : "当前位置尚未就绪",
-                  srLabel: isSavingBookmark ? "添加中..." : "添加",
+                  srLabel: isSavingBookmark ? "添加中..." : "添加书签",
                   disabled: !canCreateBookmark || isSavingBookmark,
                   busy: isSavingBookmark,
                   dataBookmarked: isCurrentBookmarked,

@@ -1,6 +1,40 @@
 import { accessStorageKey } from '@/lib/library-access';
 
 const EXPIRED_PROGRESS_KEY = 'z-reader-expired-progress-generation';
+const LOGOUT_PROGRESS_PREFIXES = [
+  'z-reader-offline-progress:',
+  'z-reader-progress-server-version:',
+  'z-reader-tts-session:',
+];
+const LOGOUT_PROGRESS_EXACT = new Set(['z-reader-offline-pending-sync-books']);
+
+function stripAccessGenerationPrefix(key: string): string {
+  if (!key.startsWith('z-reader-access:')) return key;
+  const secondColon = key.indexOf(':', 'z-reader-access:'.length);
+  return secondColon === -1 ? key : key.slice(secondColon + 1);
+}
+
+function clearLogoutProgressStorage(): void {
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      const base = stripAccessGenerationPrefix(key);
+      if (
+        LOGOUT_PROGRESS_EXACT.has(base) ||
+        LOGOUT_PROGRESS_PREFIXES.some((prefix) => base.startsWith(prefix))
+      ) {
+        toRemove.push(key);
+      }
+    }
+    for (const key of toRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage enumeration or deletion errors during logout.
+  }
+}
 
 export function offlineProgressKey(bookId: string, generation: string | null) {
   return accessStorageKey(`z-reader-offline-progress:${bookId}`, generation);
@@ -79,6 +113,7 @@ export function transitionOfflineProgress(
   try {
     if (reason === 'logout') {
       localStorage.removeItem(EXPIRED_PROGRESS_KEY);
+      clearLogoutProgressStorage();
       return;
     }
     const previous = expiredGeneration();

@@ -232,7 +232,7 @@ async function requestApi(
     const res = await fetch(path, {
       ...options,
       credentials: options.credentials ?? 'include',
-      cache: 'no-store',
+      cache: options.cache ?? 'no-store',
       signal: abortRequest?.controller.signal ?? options.signal,
     });
 
@@ -462,17 +462,31 @@ export const api = {
       cached.generation === generation &&
       cached.expiresAt > Date.now()
     ) {
-      const manifest = await cached.promise;
-      if (signal?.aborted) {
-        throw new DOMException('已取消加载目录', 'AbortError');
-      }
+      const manifest = await (signal
+        ? new Promise<BookManifest>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException('已取消加载目录', 'AbortError'));
+            signal.addEventListener('abort', onAbort, { once: true });
+            cached.promise.then(
+              (value) => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+              },
+              (err) => {
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+            );
+          })
+        : cached.promise);
       assertCurrentAccess(generation);
-      manifestPrefetchCache.delete(id);
+      if (manifestPrefetchCache.get(id) === cached) {
+        manifestPrefetchCache.delete(id);
+      }
       return manifest;
     }
     return fetchApi<BookManifest>(
       `/api/books/${encodeURIComponent(id)}/manifest`,
-      { signal },
+      { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
     );
@@ -491,7 +505,7 @@ export const api = {
     }
     const promise = fetchApi<BookManifest>(
       `/api/books/${encodeURIComponent(id)}/manifest`,
-      {},
+      { cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
     );
@@ -519,7 +533,7 @@ export const api = {
   ): Promise<RenderedSection> => {
     return fetchApi<RenderedSection>(
       `/api/books/${encodeURIComponent(id)}/sections/${index}`,
-      { signal },
+      { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: '加载章节失败', emptyError: '章节内容为空' },
     );
@@ -532,7 +546,7 @@ export const api = {
   ): Promise<RenderedPDFPageText> => {
     return fetchApi<RenderedPDFPageText>(
       `/api/books/${encodeURIComponent(id)}/pages/${page}/text`,
-      { signal },
+      { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: '加载页面文本失败', emptyError: '页面文本响应为空' },
     );
@@ -655,6 +669,7 @@ export const api = {
         `/api/books/${encodeURIComponent(id)}/cover${query}`,
         {
           credentials: 'include',
+          cache: 'no-cache',
           signal,
         },
         // When the caller supplies a signal (virtual list cancel), skip the

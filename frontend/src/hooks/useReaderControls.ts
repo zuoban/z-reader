@@ -47,6 +47,7 @@ interface UseReaderControlsOptions {
   onStopTTS?: () => void;
   overlayOpen?: boolean;
   shortcutsOpen?: boolean;
+  isRtl?: boolean;
   onToggleShortcuts?: () => void;
   onCloseShortcuts?: () => void;
   onOpenSearch?: () => void;
@@ -67,6 +68,7 @@ export function useReaderControls({
   onStopTTS,
   overlayOpen = false,
   shortcutsOpen = false,
+  isRtl = false,
   onToggleShortcuts,
   onCloseShortcuts,
   onOpenSearch,
@@ -101,6 +103,7 @@ export function useReaderControls({
     onStopTTS,
     overlayOpen,
     shortcutsOpen,
+    isRtl,
     onToggleShortcuts,
     onCloseShortcuts,
     onOpenSearch,
@@ -121,6 +124,7 @@ export function useReaderControls({
       onStopTTS,
       overlayOpen,
       shortcutsOpen,
+      isRtl,
       onToggleShortcuts,
       onCloseShortcuts,
       onOpenSearch,
@@ -149,6 +153,7 @@ export function useReaderControls({
     onToggleShortcuts,
     overlayOpen,
     shortcutsOpen,
+    isRtl,
   ]);
 
   useEffect(() => {
@@ -216,6 +221,7 @@ export function useReaderControls({
       onBack,
       overlayOpen,
       shortcutsOpen,
+      isRtl,
       onToggleShortcuts,
       onCloseShortcuts,
       onOpenSearch,
@@ -276,9 +282,17 @@ export function useReaderControls({
     }
 
     const isPagingControl = Boolean(element?.closest(PAGING_CONTROL_SELECTOR));
+    const isRtlDirection =
+      Boolean(isRtl) || Boolean(pageRef.current?.querySelector('[data-zr-dir="rtl"]'));
 
     switch (e.key) {
       case 'ArrowLeft':
+        if (!isPagingControl) {
+          markHandled();
+          if (isRtlDirection) onNext();
+          else onPrev();
+        }
+        break;
       case 'PageUp':
       case 'k':
       case 'K':
@@ -288,6 +302,12 @@ export function useReaderControls({
         }
         break;
       case 'ArrowRight':
+        if (!isPagingControl) {
+          markHandled();
+          if (isRtlDirection) onPrev();
+          else onNext();
+        }
+        break;
       case 'PageDown':
       case 'j':
       case 'J':
@@ -400,6 +420,17 @@ export function useReaderControls({
     if (!start || start.source !== e.currentTarget) return;
     swipeStartRef.current = null;
     if (e.defaultPrevented || e.touches.length !== 0 || e.changedTouches.length !== 1) return;
+    if (pageRef.current?.dataset.readerImageZoomOpen === 'true') return;
+    const parentDoc =
+      pageRef.current?.ownerDocument ??
+      (typeof document !== 'undefined' ? document : null);
+    if (
+      optionsRef.current.overlayOpen ||
+      optionsRef.current.shortcutsOpen ||
+      hasActiveOverlay(parentDoc)
+    ) {
+      return;
+    }
     const touch = e.changedTouches[0];
     if (touch.identifier !== start.identifier) return;
 
@@ -413,6 +444,15 @@ export function useReaderControls({
       );
       if (interactive) return;
     }
+
+    const rootNode = target?.getRootNode();
+    const activeSelection =
+      rootNode instanceof ShadowRoot && 'getSelection' in rootNode
+        ? (rootNode as unknown as { getSelection(): Selection | null }).getSelection()
+        : typeof window !== 'undefined'
+          ? window.getSelection()
+          : null;
+    if ((activeSelection?.toString().length ?? 0) > 0) return;
 
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
@@ -439,13 +479,18 @@ export function useReaderControls({
         cur = cur.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
       }
 
+      const isRtlDirection =
+        Boolean(optionsRef.current.isRtl) ||
+        Boolean(pageRef.current?.querySelector('[data-zr-dir="rtl"]'));
       if (deltaX > 0) {
-        optionsRef.current.onPrev(); // Swipe right -> Prev Page
+        if (isRtlDirection) optionsRef.current.onNext();
+        else optionsRef.current.onPrev();
       } else {
-        optionsRef.current.onNext(); // Swipe left -> Next Page
+        if (isRtlDirection) optionsRef.current.onPrev();
+        else optionsRef.current.onNext();
       }
     }
-  }, []);
+  }, [pageRef]);
 
   const bindReaderDocument = useCallback((target: ReaderBindTarget) => {
     if (boundDocsRef.current.has(target)) return;

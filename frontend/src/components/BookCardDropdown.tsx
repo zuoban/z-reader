@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ActionIcon, Menu } from '@mantine/core';
 import { Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -49,6 +49,26 @@ export function BookCardDropdown({
   const isBusy = isDeleting || isReparsing;
   const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
   const currentCategoryText = categoryLabel || '未分类';
+
+  useEffect(() => {
+    if (!menuMounted || !opened) return;
+    if (document.activeElement === document.body) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [menuMounted, opened]);
+
+  useEffect(() => {
+    if (!opened) return;
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpened(false);
+      triggerRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
+  }, [opened]);
   const triggerClasses = cn(
     'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground data-[expanded]:bg-secondary data-[expanded]:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
     triggerClassName

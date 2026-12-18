@@ -20,7 +20,7 @@ export interface PagedStageCallbacks {
   manifest: BookManifest;
   theme: ReaderTheme;
   bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
-  fetchPageText: (pageIndex: number) => Promise<RenderedPDFPageText | null>;
+  fetchPageText: (pageIndex: number, signal?: AbortSignal) => Promise<RenderedPDFPageText | null>;
   onRelocate: (detail: PagedRelocateDetail) => void;
 }
 
@@ -34,6 +34,8 @@ export class PagedPDFStage {
   private readonly scrollEl: HTMLDivElement;
   private readonly pagesWrapperEl: HTMLDivElement;
   private readonly zoomBarEl: HTMLDivElement;
+  private readonly zoomOutBtn: HTMLButtonElement;
+  private readonly zoomInBtn: HTMLButtonElement;
   private readonly zoomLabelEl: HTMLSpanElement;
   private readonly zoomControlsEl: HTMLDivElement;
   private readonly textModeBtn: HTMLButtonElement;
@@ -76,34 +78,37 @@ export class PagedPDFStage {
     this.scrollEl.tabIndex = -1;
 
     this.pagesWrapperEl = document.createElement('div');
-    this.pagesWrapperEl.className = 'mx-auto flex flex-col items-center gap-4';
+    this.pagesWrapperEl.className = 'mx-auto flex w-max min-w-full flex-col gap-4';
 
     this.zoomBarEl = document.createElement('div');
     this.zoomBarEl.dataset.readerInteractive = 'true';
+    this.zoomBarEl.setAttribute('role', 'toolbar');
+    this.zoomBarEl.setAttribute('aria-label', '页面缩放');
     this.zoomBarEl.className =
-      'fixed bottom-12 right-4 z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
+      'fixed bottom-[max(3rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
 
-    const zoomOutBtn = document.createElement('button');
-    zoomOutBtn.type = 'button';
-    zoomOutBtn.setAttribute('aria-label', '缩小页面');
-    zoomOutBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer';
-    zoomOutBtn.textContent = '−';
-    zoomOutBtn.addEventListener('click', () => this.stepZoom(-1));
+    this.zoomOutBtn = document.createElement('button');
+    this.zoomOutBtn.type = 'button';
+    this.zoomOutBtn.setAttribute('aria-label', '缩小页面');
+    this.zoomOutBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+    this.zoomOutBtn.textContent = '−';
+    this.zoomOutBtn.addEventListener('click', () => this.stepZoom(-1));
 
     this.zoomLabelEl = document.createElement('span');
     this.zoomLabelEl.className = 'min-w-10 text-center font-mono tabular-nums';
     this.zoomLabelEl.textContent = '100%';
 
-    const zoomInBtn = document.createElement('button');
-    zoomInBtn.type = 'button';
-    zoomInBtn.setAttribute('aria-label', '放大页面');
-    zoomInBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer';
-    zoomInBtn.textContent = '+';
-    zoomInBtn.addEventListener('click', () => this.stepZoom(1));
+    this.zoomInBtn = document.createElement('button');
+    this.zoomInBtn.type = 'button';
+    this.zoomInBtn.setAttribute('aria-label', '放大页面');
+    this.zoomInBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+    this.zoomInBtn.textContent = '+';
+    this.zoomInBtn.addEventListener('click', () => this.stepZoom(1));
 
     this.zoomControlsEl = document.createElement('div');
     this.zoomControlsEl.className = 'flex items-center gap-1';
-    this.zoomControlsEl.append(zoomOutBtn, this.zoomLabelEl, zoomInBtn);
+    this.zoomControlsEl.append(this.zoomOutBtn, this.zoomLabelEl, this.zoomInBtn);
+    this.updateZoomButtons();
 
     this.textModeBtn = document.createElement('button');
     this.textModeBtn.type = 'button';
@@ -126,7 +131,13 @@ export class PagedPDFStage {
     this.unbindControls = this.callbacks.bindReaderDocument(this.host);
     this.scrollEl.addEventListener('scroll', this.handleScroll, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.refreshTextLayouts());
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.textMode) {
+          this.refreshTextLayouts();
+        } else {
+          this.refreshMountedPageSizes();
+        }
+      });
       this.resizeObserver.observe(this.host);
     }
     document.fonts?.addEventListener?.('loadingdone', this.handleFontLoad);
@@ -186,6 +197,19 @@ export class PagedPDFStage {
     this.textLayouts.clear();
   }
 
+  private updateZoomButtons(): void {
+    this.zoomOutBtn.disabled = this.zoomScale <= PDF_ZOOM_STEPS[0] + 0.01;
+    this.zoomInBtn.disabled = this.zoomScale >= PDF_ZOOM_STEPS[PDF_ZOOM_STEPS.length - 1] - 0.01;
+  }
+
+  private computeRequestImageWidth(pageWidthCss: number): number {
+    const dpr =
+      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+        ? Math.max(1, window.devicePixelRatio)
+        : 1;
+    return Math.round(pageWidthCss * dpr) > 1400 || this.zoomScale > 1.25 ? 2000 : 1200;
+  }
+
   private stepZoom(direction: -1 | 1): void {
     const idx = PDF_ZOOM_STEPS.findIndex((s) => Math.abs(s - this.zoomScale) < 0.05);
     const nextIdx = clamp(
@@ -202,6 +226,7 @@ export class PagedPDFStage {
         : null;
     this.zoomScale = nextScale;
     this.zoomLabelEl.textContent = `${Math.round(this.zoomScale * 100)}%`;
+    this.updateZoomButtons();
     this.refreshMountedPageSizes();
     if (prevScrollRatio !== null && this.scrollEl.scrollHeight > 0) {
       this.scrollEl.scrollTop = Math.round(prevScrollRatio * this.scrollEl.scrollHeight);
@@ -256,7 +281,7 @@ export class PagedPDFStage {
     const slot = document.createElement('div');
     slot.dataset.pageIndex = String(pageIdx);
     slot.className =
-      'zr-pdf-page relative overflow-hidden rounded-sm bg-white shadow-md select-text';
+      'zr-pdf-page relative mx-auto overflow-hidden rounded-sm bg-white shadow-md select-text';
     const w = this.computeTargetPageWidth(ptW);
     const ratio = ptW > 0 && ptH > 0 ? ptW / ptH : 612 / 792;
     slot.style.width = this.textMode ? 'min(100%, var(--zr-pdf-text-width))' : `${w}px`;
@@ -265,17 +290,24 @@ export class PagedPDFStage {
   }
 
   private refreshMountedPageSizes(): void {
-    const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
+    if (this.textMode) return;
     for (const [pageIdx, slot] of this.pageSlots) {
       const sec = this.manifest.sections[pageIdx];
       const w = this.computeTargetPageWidth(sec?.width || 612);
       slot.style.width = `${w}px`;
+      if (slot.childElementCount === 0) continue;
       const img = slot.querySelector('img');
       if (img) {
+        const imageW = this.computeRequestImageWidth(w);
         const nextSrc = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
         if (img.getAttribute('src') !== nextSrc) {
           this.loadPageImage(slot, img, pageIdx, nextSrc);
         }
+      }
+      const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
+      const pageText = textLayer ? this.loadedTexts.get(pageIdx) : undefined;
+      if (textLayer && pageText) {
+        this.scaleTextLayerFonts(textLayer, pageText);
       }
     }
   }
@@ -392,7 +424,8 @@ export class PagedPDFStage {
     text?: RenderedPDFPageText | null,
     readyImage?: HTMLImageElement,
   ): void {
-    const imageW = this.zoomScale > 1.25 ? 2000 : 1200;
+    const sec = this.manifest.sections[pageIdx];
+    const imageW = this.computeRequestImageWidth(this.computeTargetPageWidth(sec?.width || 612));
     const img = readyImage ?? document.createElement('img');
     img.alt = `第 ${pageIdx + 1} 页`;
     img.decoding = 'async';
@@ -465,14 +498,35 @@ export class PagedPDFStage {
     }
   }
 
+  private scaleTextLayerFonts(container: HTMLDivElement, pageText: RenderedPDFPageText): void {
+    const containerH = container.clientHeight || container.parentElement?.clientHeight || 0;
+    if (containerH <= 0) return;
+    const children = container.children;
+    for (let i = 0; i < children.length && i < pageText.spans.length; i += 1) {
+      const el = children[i] as HTMLElement;
+      el.style.fontSize = `${Math.max(1, pageText.spans[i].height * containerH)}px`;
+    }
+  }
+
+  private updateTextLayerHighlight(container: HTMLDivElement, pageIdx: number): void {
+    const highlightedBlock =
+      this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
+    for (const child of container.children) {
+      const el = child as HTMLElement;
+      const matches = highlightedBlock !== undefined && el.dataset.zrBlock === String(highlightedBlock);
+      el.classList.toggle('zr-pdf-image-highlight', matches);
+    }
+  }
+
   private renderTextLayer(
     container: HTMLDivElement,
     pageIdx: number,
     pageText: RenderedPDFPageText,
   ): void {
-    container.replaceChildren();
     const highlightedBlock =
       this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
+    const containerH = container.clientHeight || container.parentElement?.clientHeight || 0;
+    const fragment = document.createDocumentFragment();
 
     for (const span of pageText.spans) {
       const el = document.createElement('span');
@@ -483,6 +537,10 @@ export class PagedPDFStage {
       el.style.top = `${span.top * 100}%`;
       el.style.width = `${Math.max(span.width * 100, 1)}%`;
       el.style.height = `${Math.max(span.height * 100, 1)}%`;
+      el.style.transformOrigin = '0% 0%';
+      if (containerH > 0) {
+        el.style.fontSize = `${Math.max(1, span.height * containerH)}px`;
+      }
       el.style.color = 'transparent';
       el.style.whiteSpace = 'pre';
       el.style.lineHeight = '1';
@@ -490,8 +548,9 @@ export class PagedPDFStage {
       if (highlightedBlock !== undefined && span.index === highlightedBlock) {
         el.classList.add('zr-pdf-image-highlight');
       }
-      container.append(el);
+      fragment.append(el);
     }
+    container.replaceChildren(fragment);
   }
 
   async goToReadyPage(
@@ -510,7 +569,7 @@ export class PagedPDFStage {
       requestSignal.throwIfAborted();
       const highlightBlock = requireHighlight ? highlight?.block : undefined;
       const pageText = this.textMode || highlightBlock !== undefined
-        ? this.loadedTexts.get(clamped) ?? await this.callbacks.fetchPageText(clamped)
+        ? this.loadedTexts.get(clamped) ?? await this.callbacks.fetchPageText(clamped, requestSignal)
         : null;
       requestSignal.throwIfAborted();
       if (highlightBlock !== undefined && !pageText?.spans.some((span) => span.index === highlightBlock)) {
@@ -535,7 +594,8 @@ export class PagedPDFStage {
   }
 
   private preparePageImage(pageIndex: number, signal: AbortSignal): Promise<HTMLImageElement> {
-    const width = this.zoomScale > 1.25 ? 2000 : 1200;
+    const sec = this.manifest.sections[pageIndex];
+    const width = this.computeRequestImageWidth(this.computeTargetPageWidth(sec?.width || 612));
     const src = api.getBookPDFPageImageUrl(this.bookId, pageIndex, width);
     return new Promise((resolve, reject) => {
       const img = document.createElement('img');
@@ -572,6 +632,12 @@ export class PagedPDFStage {
     this.commitPage(pageIndex, highlight);
   }
 
+  private removeHighlightClasses(): void {
+    for (const el of this.pagesWrapperEl.querySelectorAll('.zr-pdf-image-highlight, .zr-pdf-reflow-highlight')) {
+      el.classList.remove('zr-pdf-image-highlight', 'zr-pdf-reflow-highlight');
+    }
+  }
+
   private commitPage(
     pageIndex: number, highlight?: ParsedPagedLocator | null, readyImage?: HTMLImageElement,
   ): void {
@@ -592,18 +658,20 @@ export class PagedPDFStage {
       this.pageSlots.set(clamped, slot);
       this.pagesWrapperEl.replaceChildren(slot);
       this.scrollEl.scrollTop = 0;
+      this.scrollEl.scrollLeft = 0;
       this.mountPageContent(clamped, readyImage);
     } else {
+      this.removeHighlightClasses();
       const slot = this.pageSlots.get(clamped);
+      const wasMounted = this.mountedPages.has(clamped);
       this.mountPageContent(clamped, readyImage);
       if (clamped + 1 < this.manifest.sections.length) this.mountPageContent(clamped + 1);
       if (clamped > 0) this.mountPageContent(clamped - 1);
       if (slot) {
         slot.scrollIntoView?.({ block: 'start' });
-        const loaded = this.loadedTexts.get(clamped);
         const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
-        if (loaded && textLayer) {
-          this.renderTextLayer(textLayer, clamped, loaded);
+        if (wasMounted && textLayer) {
+          this.updateTextLayerHighlight(textLayer, clamped);
         }
         if (slot.dataset.zrPdfText === 'ready') this.updateReflowHighlight(slot, clamped, true);
       }
@@ -614,14 +682,7 @@ export class PagedPDFStage {
 
   clearHighlight(): void {
     this.highlightTarget = null;
-    for (const [pageIdx, slot] of this.pageSlots) {
-      if (slot.dataset.zrPdfText === 'ready') this.updateReflowHighlight(slot, pageIdx, false);
-      const loaded = this.loadedTexts.get(pageIdx);
-      const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
-      if (loaded && textLayer) {
-        this.renderTextLayer(textLayer, pageIdx, loaded);
-      }
-    }
+    this.removeHighlightClasses();
   }
 
   next(): boolean {

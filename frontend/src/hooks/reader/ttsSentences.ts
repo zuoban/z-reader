@@ -28,7 +28,8 @@ function isElementAllowedForTTS(el: Element): boolean {
   if (
     EXCLUDED_TAGS.has(el.localName.toLowerCase()) ||
     el.hasAttribute('hidden') ||
-    el.getAttribute('aria-hidden')?.toLowerCase() === 'true'
+    el.getAttribute('aria-hidden')?.toLowerCase() === 'true' ||
+    el.getAttribute('data-zr-tts-ignore') === 'true'
   ) {
     return false;
   }

@@ -18,6 +18,7 @@ import type { ReaderZoomImage } from './types';
 
 export interface ReflowRelocateDetail {
   sectionIndex: number;
+  blockIndex: number;
   cfi: string;
   percentage: number;
   pageLabel: string;
@@ -97,6 +98,7 @@ export class ReflowReaderStage {
 
     this.host = document.createElement('div');
     this.host.dataset.zrReader = 'reflow';
+    this.host.dataset.zrDir = this.manifest.dir ?? 'ltr';
     this.host.className = 'h-full w-full overflow-hidden';
     this.host.style.display = 'block';
     this.host.style.width = '100%';
@@ -515,6 +517,10 @@ export class ReflowReaderStage {
     this.paginationFontsChanged = false;
   }
 
+  private isRTL(): boolean {
+    return this.manifest.dir === 'rtl';
+  }
+
   private applyPretextPagination(apply: () => void, expectedPages: number): void {
     if (this.destroyed || !this.currentSection || this.theme.flow !== 'paginated' ||
         expectedPages > this.totalPages + Math.max(1, Math.floor(this.totalPages / 10))) return;
@@ -525,7 +531,8 @@ export class ReflowReaderStage {
     if (this.totalPages !== expectedPages) {
       this.pretextPagination?.clear();
       this.measurePagination();
-      this.pageIndex = prevPage;
+      this.pageIndex = Math.min(prevPage, Math.max(0, this.totalPages - 1));
+      this.applyPageTransform(false);
       return;
     }
     this.restorePageAnchor(anchor);
@@ -540,15 +547,19 @@ export class ReflowReaderStage {
 
   private applyPageTransform(animated: boolean): void {
     if (this.theme.flow !== 'paginated') return;
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const shouldAnimate = animated && this.theme.animated && !reducedMotion;
+    const shouldAnimate =
+      animated &&
+      this.theme.animated &&
+      !(
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
     const transition = shouldAnimate
       ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
       : 'none';
-    const transform = `translate3d(${-this.pageIndex * this.stridePx}px, 0px, 0px)`;
+    const offsetPx = (this.isRTL() ? this.pageIndex : -this.pageIndex) * this.stridePx;
+    const transform = `translate3d(${offsetPx}px, 0px, 0px)`;
     if (this.trackEl.style.transition !== transition) this.trackEl.style.transition = transition;
     if (this.trackEl.style.transform !== transform) this.trackEl.style.transform = transform;
   }
@@ -634,6 +645,7 @@ export class ReflowReaderStage {
         }) ?? undefined;
       }
       if (anchor) this.scrollToAnchor(anchor, Boolean(options.highlight), false, false);
+      else this.stageEl.scrollTop = 0;
     } else if (options.atEnd) {
       if (this.theme.flow === 'paginated') {
         this.pageIndex = Math.max(0, this.totalPages - 1);
@@ -803,11 +815,12 @@ export class ReflowReaderStage {
   }
 
   private findPageForElement(el: Element): number {
-    const bodyLeft = this.chapterBody.getBoundingClientRect().left;
+    const bodyRect = this.chapterBody.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return 0;
+    const inlineOffset = this.isRTL() ? bodyRect.right - rect.right : rect.left - bodyRect.left;
     return clamp(
-      Math.floor((rect.left - bodyLeft + 2) / this.stridePx),
+      Math.floor((inlineOffset + 2) / this.stridePx),
       0,
       this.totalPages - 1,
     );
@@ -822,9 +835,10 @@ export class ReflowReaderStage {
           : range.startContainer.parentElement;
       return startEl ? this.findPageForElement(startEl) : 0;
     }
-    const bodyLeft = this.chapterBody.getBoundingClientRect().left;
+    const bodyRect = this.chapterBody.getBoundingClientRect();
+    const inlineOffset = this.isRTL() ? bodyRect.right - rect.right : rect.left - bodyRect.left;
     return clamp(
-      Math.floor((rect.left - bodyLeft + 2) / this.stridePx),
+      Math.floor((inlineOffset + 2) / this.stridePx),
       0,
       this.totalPages - 1,
     );
@@ -858,7 +872,10 @@ export class ReflowReaderStage {
 
     const frameRect = this.frameEl.getBoundingClientRect();
     const stageRect = this.stageEl.getBoundingClientRect();
-    const bodyLeft = this.chapterBody.getBoundingClientRect().left;
+    const bodyRect = this.chapterBody.getBoundingClientRect();
+    const bodyLeft = bodyRect.left;
+    const bodyRight = bodyRect.right;
+    const isRTL = this.isRTL();
     const hasGeometry = frameRect.width > 0 && frameRect.height > 0;
     const pageStart = this.pageIndex * this.stridePx;
     const pageEnd = pageStart + this.contentWidthPx;
@@ -879,8 +896,9 @@ export class ReflowReaderStage {
         if (rect.height <= 0) continue;
         const visible =
           this.theme.flow === 'paginated'
-            ? rect.width > 0 && rect.right - bodyLeft > pageStart + 2 &&
-              rect.left - bodyLeft < pageEnd - 2
+            ? rect.width > 0 && (isRTL
+              ? bodyRight - rect.left > pageStart + 2 && bodyRight - rect.right < pageEnd - 2
+              : rect.right - bodyLeft > pageStart + 2 && rect.left - bodyLeft < pageEnd - 2)
             : rect.bottom > stageRect.top + 8 && rect.top < stageRect.bottom - 8;
         if (visible) {
           const idx = Number.parseInt(el.getAttribute('data-zr-block') ?? '0', 10);
@@ -978,6 +996,7 @@ export class ReflowReaderStage {
 
     this.callbacks.onRelocate({
       sectionIndex: secIdx,
+      blockIndex: visible.blockIndex,
       cfi: cfi?.replace(/&eblk=.*$/, '') ?? formatReflowPoint(secIdx, visible.blockIndex, 0),
       percentage,
       pageLabel,

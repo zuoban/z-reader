@@ -11,18 +11,20 @@ import { SUPPORTED_FORMATS_ACCEPT } from './constants';
 export function ShelfAuthLoadingView() {
   return (
     <AppScreen>
-      <div
-        className="flex min-h-dvh items-center justify-center"
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-        aria-label="正在加载书库"
-      >
-        <div className="flex flex-col items-center gap-4">
-          <LoadingSpinner className="h-9 w-9 border-primary/20" />
-          <p className="text-xs font-medium text-muted-foreground">正在加载书库</p>
+      <main id="main-content" tabIndex={-1} className="outline-none">
+        <div
+          className="flex min-h-dvh items-center justify-center"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          aria-label="正在加载书库"
+        >
+          <div className="flex flex-col items-center gap-4">
+            <LoadingSpinner className="h-9 w-9 border-primary/20" />
+            <p className="text-xs font-medium text-muted-foreground">正在加载书库</p>
+          </div>
         </div>
-      </div>
+      </main>
     </AppScreen>
   );
 }

@@ -275,11 +275,14 @@ export function useProgress({
             const newer = parseOfflineProgress(newerRaw);
             if (newerRaw !== raw && newer && (newer.expected_updated_at ?? null) === version) {
               // A successful upload advances the base of newer local edits in this queue.
-              safeSetStorageItem(key, JSON.stringify({
-                ...newer,
-                expected_updated_at: saved.updated_at,
-              }));
-              queue.push(id);
+              if (
+                safeSetStorageItem(key, JSON.stringify({
+                  ...newer,
+                  expected_updated_at: saved.updated_at,
+                }))
+              ) {
+                queue.push(id);
+              }
             }
           } catch (error) {
             if (getAccessGeneration() !== generation) return;
@@ -571,8 +574,10 @@ export function useProgress({
 
   useEffect(() => {
     if (!remoteSyncEnabled) return;
+    let active = true;
+    let inFlight = false;
     const refreshRemoteProgress = async () => {
-      if (isBrowserOffline() || getAccessGeneration() !== generation) return;
+      if (!active || inFlight || isBrowserOffline() || getAccessGeneration() !== generation) return;
       if (readOfflineQueue(offlineQueueKey).includes(bookId)) {
         queueSyncRef.current?.flush(true);
         return;
@@ -580,9 +585,10 @@ export function useProgress({
       if (!lastSavedRef.current || activeSaveRef.current || pendingSaveRef.current) return;
       const versionKey = confirmedVersionKey(bookId, generation);
       const versionBeforeRefresh = safeGetStorageItem(versionKey);
+      inFlight = true;
       try {
         const latest = await api.getProgress(bookId);
-        if (getAccessGeneration() !== generation ||
+        if (!active || getAccessGeneration() !== generation ||
             safeGetStorageItem(versionKey) !== versionBeforeRefresh) return;
         rememberServerVersion(bookId, latest, generation);
         if (!latest.cfi || !latest.updated_at || readOfflineQueue(offlineQueueKey).includes(bookId)) return;
@@ -598,6 +604,8 @@ export function useProgress({
         }
       } catch (err) {
         console.error('Failed to refresh remote progress:', err);
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -610,6 +618,7 @@ export function useProgress({
     window.addEventListener('focus', refreshRemoteProgress);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      active = false;
       window.removeEventListener('focus', refreshRemoteProgress);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -654,6 +663,11 @@ export function useProgress({
     }
   }, [bookId, generation, persistOfflineProgress, saveProgress]);
 
+  const flushPendingRef = useRef(flushPending);
+  useEffect(() => {
+    flushPendingRef.current = flushPending;
+  }, [flushPending]);
+
   useEffect(() => {
     const handlePageHide = () => flushPending();
     const handleVisibilityChange = () => {
@@ -667,6 +681,12 @@ export function useProgress({
       window.removeEventListener('pagehide', handlePageHide);
     };
   }, [flushPending]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingRef.current();
+    };
+  }, []);
 
   function updateProgress(cfi: string, percentage: number) {
     if (getAccessGeneration() !== generation) return;

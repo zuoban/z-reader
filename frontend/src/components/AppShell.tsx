@@ -14,11 +14,7 @@ export function AppScreen({
 }: AppScreenProps) {
   return (
     <div className={cn('relative min-h-dvh overflow-x-clip bg-background text-foreground', className)}>
-      <div
-        id="main-content"
-        tabIndex={-1}
-        className={cn('relative z-10 min-h-dvh outline-none', contentClassName)}
-      >
+      <div className={cn('relative z-10 min-h-dvh', contentClassName)}>
         {children}
       </div>
     </div>

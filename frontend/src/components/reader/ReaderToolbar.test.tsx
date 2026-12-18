@@ -44,7 +44,7 @@ describe('ReaderToolbar', () => {
     expect(desktopActions).toBeInTheDocument();
 
     const desktop = within(desktopActions as HTMLElement);
-    const add = desktop.getByText('添加');
+    const add = desktop.getByText('添加书签');
     const readAloud = desktop.getByText('朗读');
     const settings = desktop.getByRole('button', { name: '字号与排版' });
 

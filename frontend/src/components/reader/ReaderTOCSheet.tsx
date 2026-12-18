@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -181,7 +182,7 @@ export function ReaderTOCSheet({
     Number.isFinite(jumpBackPercentage);
   const hasNavigation = Boolean(prevChapter || nextChapter || onGoToFraction);
 
-  function handleClose() {
+  const handleClose = useCallback(() => {
     if (pendingLocateFrameRef.current !== null) {
       window.cancelAnimationFrame(pendingLocateFrameRef.current);
       pendingLocateFrameRef.current = null;
@@ -190,7 +191,12 @@ export function ReaderTOCSheet({
     setDraftPercentage(null);
     setSearchQuery("");
     onOpenChange(false);
-  }
+  }, [onOpenChange]);
+
+  const handleTOCItemGoTo = useCallback((href: string) => {
+    onGoTo(href);
+    handleClose();
+  }, [onGoTo, handleClose]);
 
   function handleScrubPointerDown() {
     isDraggingRef.current = true;
@@ -379,10 +385,7 @@ export function ReaderTOCSheet({
               <MemoizedReaderTOCNode
                 key={`${item.href}-${item.label}-${idx}`}
                 item={item}
-                onGoTo={(href) => {
-                  onGoTo(href);
-                  handleClose();
-                }}
+                onGoTo={handleTOCItemGoTo}
                 currentChapter={currentChapter}
                 currentChapterHref={currentChapterHref}
                 searchQuery={normalizedQuery}

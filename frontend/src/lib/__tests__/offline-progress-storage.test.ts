@@ -300,6 +300,50 @@ describe('offline-progress-storage', () => {
       });
       expect(() => transitionOfflineProgress('gen-2', 'gen-3', 'logout')).not.toThrow();
       expect(logoutRemoveSpy).toHaveBeenCalledWith(EXPIRED_PROGRESS_KEY);
+      logoutRemoveSpy.mockRestore();
+    });
+
+    it('clears partitioned and legacy progress and TTS session keys on logout while preserving device/theme', () => {
+      localStorage.setItem(offlineProgressKey('book-1', 'gen-1'), '{"cfi":"a"}');
+      localStorage.setItem(offlineProgressKey('book-2', null), '{"cfi":"b"}');
+      localStorage.setItem(offlineProgressQueueKey('gen-1'), JSON.stringify(['book-1']));
+      localStorage.setItem(offlineProgressQueueKey(null), JSON.stringify(['book-2']));
+      localStorage.setItem('z-reader-access:gen-1:z-reader-progress-server-version:book-1', '2026-01-01T00:00:00Z');
+      localStorage.setItem('z-reader-progress-server-version:book-2', '2026-01-01T00:00:00Z');
+      localStorage.setItem('z-reader-access:gen-1:z-reader-tts-session:book-1', '{"cfi":"a"}');
+      localStorage.setItem('z-reader-access:malformed', 'keep');
+      localStorage.setItem('z-reader-device-id', 'dev-1');
+      localStorage.setItem('z-reader-theme', '{"preset":"dark"}');
+
+      transitionOfflineProgress('gen-1', 'gen-2', 'logout');
+
+      expect(localStorage.getItem(offlineProgressKey('book-1', 'gen-1'))).toBeNull();
+      expect(localStorage.getItem(offlineProgressKey('book-2', null))).toBeNull();
+      expect(localStorage.getItem(offlineProgressQueueKey('gen-1'))).toBeNull();
+      expect(localStorage.getItem(offlineProgressQueueKey(null))).toBeNull();
+      expect(localStorage.getItem('z-reader-access:gen-1:z-reader-progress-server-version:book-1')).toBeNull();
+      expect(localStorage.getItem('z-reader-progress-server-version:book-2')).toBeNull();
+      expect(localStorage.getItem('z-reader-access:gen-1:z-reader-tts-session:book-1')).toBeNull();
+      expect(localStorage.getItem('z-reader-access:malformed')).toBe('keep');
+      expect(localStorage.getItem('z-reader-device-id')).toBe('dev-1');
+      expect(localStorage.getItem('z-reader-theme')).toBe('{"preset":"dark"}');
+    });
+
+    it('ignores null storage keys and enumeration errors during logout cleanup', () => {
+      localStorage.setItem(offlineProgressKey('book-1', 'gen-1'), '{"cfi":"a"}');
+      const nullKeySpy = vi.spyOn(localStorage, 'key').mockReturnValueOnce(null);
+      expect(() => transitionOfflineProgress('gen-1', 'gen-2', 'logout')).not.toThrow();
+      expect(localStorage.getItem(offlineProgressKey('book-1', 'gen-1'))).toBe('{"cfi":"a"}');
+      nullKeySpy.mockRestore();
+
+      localStorage.setItem(EXPIRED_PROGRESS_KEY, JSON.stringify('gen-1'));
+      const throwingKeySpy = vi.spyOn(localStorage, 'key').mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+      expect(() => transitionOfflineProgress('gen-1', 'gen-2', 'logout')).not.toThrow();
+      expect(localStorage.getItem(EXPIRED_PROGRESS_KEY)).toBeNull();
+      expect(localStorage.getItem(offlineProgressKey('book-1', 'gen-1'))).toBe('{"cfi":"a"}');
+      throwingKeySpy.mockRestore();
     });
   });
 });

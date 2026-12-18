@@ -603,11 +603,12 @@ export function enhanceCodeBlocks(root: ParentNode): void {
 
     const header = ownerDoc.createElement('div');
     header.className = 'zr-code-header';
-    header.setAttribute('aria-hidden', 'true');
+    header.dataset.zrTtsIgnore = 'true';
     header.dataset.readerInteractive = 'true';
 
     const langBadge = ownerDoc.createElement('span');
     langBadge.className = 'zr-code-lang';
+    langBadge.setAttribute('aria-hidden', 'true');
     langBadge.textContent = detected.label;
 
     const copyBtn = ownerDoc.createElement('button');

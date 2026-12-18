@@ -1,14 +1,14 @@
 import type { TTSMark } from './types';
 
-export class LRUCache<T> {
-  private cache: Map<string, T> = new Map();
+export class LRUCache<T, K = string> {
+  private cache: Map<K, T> = new Map();
   private maxSize: number;
 
   constructor(maxSize = 10) {
     this.maxSize = maxSize;
   }
 
-  get(key: string): T | undefined {
+  get(key: K): T | undefined {
     const value = this.cache.get(key);
     if (value !== undefined) {
       this.cache.delete(key);
@@ -17,7 +17,7 @@ export class LRUCache<T> {
     return value;
   }
 
-  set(key: string, value: T): void {
+  set(key: K, value: T): void {
     if (this.cache.has(key)) {
       this.cache.delete(key);
     }
@@ -30,11 +30,11 @@ export class LRUCache<T> {
     }
   }
 
-  has(key: string): boolean {
+  has(key: K): boolean {
     return this.cache.has(key);
   }
 
-  delete(key: string, expected: T): void {
+  delete(key: K, expected: T): void {
     if (this.cache.get(key) === expected) {
       this.cache.delete(key);
     }

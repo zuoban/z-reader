@@ -339,6 +339,26 @@ describe('server-render reader APIs', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await expect(api.getBookManifest('book-fail')).resolves.toEqual(sampleManifest);
 
+    // Concurrent waiters with an active AbortSignal share the prefetch and clean up listeners
+    const pendingConcurrent = deferred<Response>();
+    globalThis.fetch = vi.fn().mockReturnValueOnce(pendingConcurrent.promise);
+    api.prefetchBookManifest('book-concurrent');
+    const activeController = new AbortController();
+    const firstWait = api.getBookManifest('book-concurrent', activeController.signal);
+    const secondWait = api.getBookManifest('book-concurrent');
+    pendingConcurrent.resolve(Response.json(sampleManifest));
+    await expect(Promise.all([firstWait, secondWait])).resolves.toEqual([sampleManifest, sampleManifest]);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+    // Failed prefetch awaited with an active AbortSignal removes its listener and rejects
+    const pendingReject = deferred<Response>();
+    globalThis.fetch = vi.fn().mockReturnValueOnce(pendingReject.promise);
+    api.prefetchBookManifest('book-reject-signal');
+    const rejectController = new AbortController();
+    const waitRejected = api.getBookManifest('book-reject-signal', rejectController.signal);
+    pendingReject.reject(new Error('prefetch failed'));
+    await expect(waitRejected).rejects.toThrow('prefetch failed');
+
     // Prefetch cache evicts the oldest entry when exceeding 24 cached manifests
     globalThis.fetch = mockFetch({ body: sampleManifest });
     for (let i = 0; i < 25; i += 1) {
@@ -359,7 +379,7 @@ describe('server-render reader APIs', () => {
     expect(sec.index).toBe(2);
     expect(globalThis.fetch).toHaveBeenLastCalledWith(
       expect.stringContaining('/api/books/book%2F1/sections/2'),
-      expect.objectContaining({ credentials: 'include' }),
+      expect.objectContaining({ credentials: 'include', cache: 'no-cache' }),
     );
 
     globalThis.fetch = mockFetch({
@@ -736,7 +756,9 @@ describe('api response errors and cancellation', () => {
     controller.abort(reason);
     globalThis.fetch = vi.fn().mockRejectedValue(reason);
 
-    await expect(api.getBook('book-1', controller.signal)).rejects.toThrow('请求超时');
+    await expect(api.getBook('book-1', controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/books/book-1',
       expect.objectContaining({ signal: expect.objectContaining({ aborted: true, reason }) }));
   });

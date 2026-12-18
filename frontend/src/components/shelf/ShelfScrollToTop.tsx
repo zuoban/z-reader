@@ -12,14 +12,15 @@ export function ShelfScrollToTop() {
   useEffect(() => {
     const updateScrollState = () => {
       const y = window.scrollY;
-      setVisible(y > SCROLL_SHOW_THRESHOLD_PX);
+      const nextVisible = y > SCROLL_SHOW_THRESHOLD_PX;
+      setVisible(nextVisible);
+      if (!nextVisible) return;
       const maxScroll = Math.max(
         document.documentElement.scrollHeight - window.innerHeight,
         0
       );
-      setScrollProgress(
-        maxScroll > 0 ? Math.min(Math.max(y / maxScroll, 0), 1) : 0
-      );
+      const progress = maxScroll > 0 ? Math.min(Math.max(y / maxScroll, 0), 1) : 0;
+      setScrollProgress(Math.round(progress * 100));
     };
 
     updateScrollState();
@@ -33,8 +34,8 @@ export function ShelfScrollToTop() {
 
   if (!visible) return null;
 
-  const progressPercent = Math.round(scrollProgress * 100);
-  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - scrollProgress);
+  const progressPercent = scrollProgress;
+  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - scrollProgress / 100);
 
   function handleScrollToTop() {
     const reducedMotion =

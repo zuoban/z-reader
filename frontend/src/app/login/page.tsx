@@ -61,7 +61,9 @@ export default function LoginPage() {
   if (isAuthenticated) {
     return (
       <AppScreen>
-        <LoadingState title="加载中..." />
+        <main id="main-content" tabIndex={-1} className="outline-none">
+          <LoadingState title="加载中..." />
+        </main>
       </AppScreen>
     );
   }
@@ -80,7 +82,7 @@ export default function LoginPage() {
           </div>
         </div>
       </header>
-      <main className="app-container auth-main">
+      <main id="main-content" tabIndex={-1} className="app-container auth-main outline-none">
         <form onSubmit={handleSubmit} className="auth-form-panel">
           <h1 className="font-heading text-3xl font-semibold leading-tight">解锁书库</h1>
           <PasswordInput

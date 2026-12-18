@@ -23,16 +23,32 @@ export function createAbortController(timeout: number = DEFAULT_TIMEOUT): {
   return { controller, timeoutId };
 }
 
-export function isAbortLikeError(error: unknown): boolean {
+export function isAbortError(error: unknown): boolean {
   // Fetch and DOM exceptions can originate from a different JavaScript realm.
   return typeof error === 'object' && error !== null && 'name' in error &&
-    (error.name === 'AbortError' || error.name === 'TimeoutError');
+    error.name === 'AbortError';
+}
+
+export function isAbortLikeError(error: unknown): boolean {
+  // Fetch and DOM exceptions can originate from a different JavaScript realm.
+  return isAbortError(error) ||
+    (typeof error === 'object' && error !== null && 'name' in error &&
+      error.name === 'TimeoutError');
 }
 
 export function normalizeRequestError(
   error: unknown,
   timeoutMessage = '请求超时，请稍后重试'
 ): Error {
+  if (isAbortError(error)) {
+    if (error instanceof Error) return error;
+    const msg =
+      typeof error === 'object' && error !== null && 'message' in error &&
+      typeof error.message === 'string' && error.message
+        ? error.message
+        : '请求已取消';
+    return Object.assign(new Error(msg), { name: 'AbortError' });
+  }
   if (isAbortLikeError(error)) return new Error(timeoutMessage);
   if (error instanceof Error) return error;
   return new Error('未知错误');

@@ -27,6 +27,18 @@ export interface UploadResult {
   failures: UploadFailure[];
 }
 
+function areBooksEqual(a: Book, b: Book): boolean {
+  if (a === b) return true;
+  const aObj = a as unknown as Record<string, unknown>;
+  const bObj = b as unknown as Record<string, unknown>;
+  const keys = Object.keys(aObj);
+  if (keys.length !== Object.keys(bObj).length) return false;
+  for (const key of keys) {
+    if (!Object.is(aObj[key], bObj[key])) return false;
+  }
+  return true;
+}
+
 function deriveCategories(items: Book[]): string[] {
   return Array.from(
     new Set(
@@ -285,7 +297,11 @@ export function useShelfData(
               changed = true;
               continue;
             }
-            if (updated !== book) changed = true;
+            if (areBooksEqual(book, updated)) {
+              next.push(book);
+              continue;
+            }
+            changed = true;
             next.push(updated);
           }
           return changed ? next : current;

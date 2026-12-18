@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { isAbortLikeError } from '@/lib/config';
+import { LRUCache } from '@/lib/tts/audio-cache';
 import {
   parseReaderLocator,
   type ParsedPagedLocator,
@@ -81,19 +82,50 @@ function waitUntil(check: () => boolean, timeoutMs: number): Promise<void> {
 function findChapterForSection(
   manifest: BookManifest,
   sectionIndex: number,
+  currentBlockIndex?: number,
+  anchors?: Record<string, number>,
 ): { label: string; href: string } {
-  let matched: TOCItem | null = null;
+  const best: {
+    before: TOCItem | null;
+    inSection: TOCItem | null;
+    anchorBlock: number;
+  } = {
+    before: null,
+    inSection: null,
+    anchorBlock: -1,
+  };
+
   const walk = (items: TOCItem[]) => {
     for (const item of items) {
-      if (typeof item.section === 'number' && item.section <= sectionIndex) {
-        matched = item;
+      if (typeof item.section === 'number') {
+        if (item.section < sectionIndex) {
+          best.before = item;
+        } else if (item.section === sectionIndex) {
+          if (currentBlockIndex === undefined) {
+            if (!best.inSection) {
+              best.inSection = item;
+            }
+          } else {
+            const block = item.anchor ? (anchors?.[item.anchor] ?? 0) : 0;
+            if (!best.inSection) {
+              best.inSection = item;
+              best.anchorBlock = block;
+            } else if (
+              block <= currentBlockIndex &&
+              (best.anchorBlock > currentBlockIndex || block >= best.anchorBlock)
+            ) {
+              best.inSection = item;
+              best.anchorBlock = block;
+            }
+          }
+        }
       }
       if (item.subitems?.length) walk(item.subitems);
     }
   };
   walk(manifest.toc ?? []);
-  if (matched) {
-    const found = matched as TOCItem;
+  const found = best.inSection ?? best.before;
+  if (found) {
     return { label: found.label, href: found.href };
   }
   const sec = manifest.sections[sectionIndex];
@@ -121,14 +153,44 @@ function findSectionForFraction(
   return { index: sections.length - 1, intraFraction: 1 };
 }
 
-function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
-  if (map.has(key)) map.delete(key);
-  map.set(key, value);
-  while (map.size > limit) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-    else break;
+let inertHTMLDoc: Document | null = null;
+function getInertHTMLDocument(): Document {
+  if (!inertHTMLDoc && typeof document !== 'undefined' && document.implementation?.createHTMLDocument) {
+    inertHTMLDoc = document.implementation.createHTMLDocument('');
   }
+  return inertHTMLDoc ?? document;
+}
+
+function parseDetachedSectionHTML(html: string): HTMLDivElement {
+  const div = getInertHTMLDocument().createElement('div');
+  div.innerHTML = html;
+  return div;
+}
+
+function toAbortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error && isAbortLikeError(signal.reason)) {
+    return signal.reason;
+  }
+  return new DOMException('请求已取消', 'AbortError');
+}
+
+function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(toAbortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(toAbortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export function useServerReader({
@@ -149,6 +211,7 @@ export function useServerReader({
   const [bookTitle, setBookTitle] = useState('');
   const [bookAuthor, setBookAuthor] = useState('');
   const [renderMode, setRenderMode] = useState<'reflow' | 'paged'>('reflow');
+  const [dir, setDir] = useState<'ltr' | 'rtl' | undefined>(undefined);
   const [percentage, setPercentage] = useState(progress?.percentage || 0);
   const [currentCFI, setCurrentCFI] = useState(progress?.cfi || '');
   const [currentChapter, setCurrentChapter] = useState('');
@@ -165,9 +228,9 @@ export function useServerReader({
   const manifestRef = useRef<BookManifest | null>(null);
   const reflowStageRef = useRef<ReflowReaderStage | null>(null);
   const pagedStageRef = useRef<PagedPDFStage | null>(null);
-  const sectionCacheRef = useRef<Map<number, RenderedSection>>(new Map());
+  const sectionCacheRef = useRef(new LRUCache<RenderedSection, number>(MAX_CACHED_SECTIONS));
   const sectionInFlightRef = useRef<Map<number, Promise<RenderedSection>>>(new Map());
-  const pdfTextCacheRef = useRef<Map<number, RenderedPDFPageText>>(new Map());
+  const pdfTextCacheRef = useRef(new LRUCache<RenderedPDFPageText, number>(MAX_CACHED_PDF_TEXTS));
   const navGenerationRef = useRef(0);
   const mountEpochRef = useRef(0);
 
@@ -234,18 +297,22 @@ export function useServerReader({
 
   const fetchSection = useCallback(
     async (index: number, signal?: AbortSignal): Promise<RenderedSection> => {
+      if (signal?.aborted) {
+        throw toAbortError(signal);
+      }
       const cached = sectionCacheRef.current.get(index);
       if (cached) return cached;
 
       const inFlight = sectionInFlightRef.current.get(index);
-      if (inFlight) return inFlight;
+      if (inFlight) return raceSignal(inFlight, signal);
 
       const epoch = mountEpochRef.current;
+      const sharedSignal = controllerRef.current?.signal ?? signal;
       const pending = api
-        .getBookSection(bookId, index, signal)
+        .getBookSection(bookId, index, sharedSignal)
         .then((section) => {
           if (epoch === mountEpochRef.current) {
-            setBoundedMap(sectionCacheRef.current, index, section, MAX_CACHED_SECTIONS);
+            sectionCacheRef.current.set(index, section);
           }
           return section;
         })
@@ -255,7 +322,7 @@ export function useServerReader({
           }
         });
       sectionInFlightRef.current.set(index, pending);
-      return pending;
+      return raceSignal(pending, signal);
     },
     [bookId],
   );
@@ -273,14 +340,18 @@ export function useServerReader({
   );
 
   const fetchPDFPageText = useCallback(
-    async (pageIndex: number): Promise<RenderedPDFPageText | null> => {
+    async (pageIndex: number, signal?: AbortSignal): Promise<RenderedPDFPageText | null> => {
       const cached = pdfTextCacheRef.current.get(pageIndex);
       if (cached) return cached;
       try {
         const epoch = mountEpochRef.current;
-        const text = await api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal);
+        const text = await api.getBookPDFPageText(
+          bookId,
+          pageIndex,
+          signal ?? controllerRef.current?.signal,
+        );
         if (epoch === mountEpochRef.current) {
-          setBoundedMap(pdfTextCacheRef.current, pageIndex, text, MAX_CACHED_PDF_TEXTS);
+          pdfTextCacheRef.current.set(pageIndex, text);
         }
         return text;
       } catch {
@@ -306,15 +377,14 @@ export function useServerReader({
 
       const clamped = clamp(sectionIndex, 0, manifest.sections.length - 1);
       const navGen = ++navGenerationRef.current;
-      // The request can be shared with prefetch or a newly opened sheet.
-      const section = await fetchSection(clamped, controllerRef.current?.signal);
+      // Pass caller signal while fetchSection isolates shared request cancellation.
+      const section = await fetchSection(clamped, signal);
       if (navGen !== navGenerationRef.current || signal?.aborted || reflowStageRef.current !== stage) {
         if (signal) throw new DOMException('跳转已取消', 'AbortError');
         return;
       }
       if (signal && opts.locator && opts.highlight) {
-        const detached = document.createElement('div');
-        detached.innerHTML = section.html || '';
+        const detached = parseDetachedSectionHTML(section.html || '');
         if (!resolveDomRangeFromLocator(detached, opts.locator)) {
           throw new Error('找不到匹配位置');
         }
@@ -420,11 +490,7 @@ export function useServerReader({
         }
       };
 
-      const parseDetachedSection = (html: string): HTMLDivElement => {
-        const div = document.createElement('div');
-        div.innerHTML = html;
-        return div;
-      };
+      const parseDetachedSection = parseDetachedSectionHTML;
 
       const getTTSSentences = (startCFI?: string): TTSSentenceSource => {
         const parsed = parseReaderLocator(startCFI);
@@ -473,7 +539,7 @@ export function useServerReader({
                   const sentence = nextAvailable();
                   if (sentence) return sentence;
                   // Keep the cursor on this section if loading it fails.
-                  const section = await fetchSection(index);
+                  const section = await fetchSection(index, controllerRef.current?.signal);
                   if (!closed) sentences = openSection(parseDetachedSection(section.html));
                 }
                 return end;
@@ -493,14 +559,15 @@ export function useServerReader({
         const parsed = parseReaderLocator(cfi);
         if (parsed?.kind !== 'reflow') return null;
 
-        for (let idx = parsed.section; idx >= 0; idx -= 1) {
+        const clampedStart = clamp(parsed.section, 0, Math.max(0, manifest.sections.length - 1));
+        for (let idx = clampedStart; idx >= 0; idx -= 1) {
           const secMeta = manifest.sections[idx];
           if (secMeta && !secMeta.linear) continue;
           const liveStage = reflowStageRef.current;
           const root =
             liveStage && liveStage.sectionIndex === idx
               ? liveStage.chapterBody
-              : parseDetachedSection((await fetchSection(idx)).html);
+              : parseDetachedSection((await fetchSection(idx, controllerRef.current?.signal)).html);
           let target = parsed;
           if (idx === parsed.section && !parsed.sourceOffsets && parsed.offset) {
             const range = resolveDomRangeFromLocator(root, parsed);
@@ -610,6 +677,7 @@ export function useServerReader({
 
         manifestRef.current = manifest;
         setRenderMode(manifest.mode);
+        setDir(manifest.dir);
         setToc(manifest.toc ?? []);
         setBookTitle(manifest.title || '');
         setBookAuthor(manifest.author || '');
@@ -727,7 +795,12 @@ export function useServerReader({
               });
             },
             onRelocate: (detail) => {
-              const ch = findChapterForSection(manifest, detail.sectionIndex);
+              const ch = findChapterForSection(
+                manifest,
+                detail.sectionIndex,
+                detail.blockIndex,
+                sectionCacheRef.current.get(detail.sectionIndex)?.anchors,
+              );
               setPercentage(detail.percentage);
               setCurrentCFI(detail.cfi);
               setCurrentChapter(ch.label);
@@ -863,6 +936,7 @@ export function useServerReader({
     bookTitle,
     bookAuthor,
     renderMode,
+    dir,
     isTtsSupported: renderMode === 'reflow',
     percentage,
     currentCFI,

@@ -87,21 +87,40 @@ export function CategoryManagerSheet({
   }, [open]);
 
   useEffect(() => {
-    if (!open || !editingCategory || deleteConfirmCategory || isBusy) return;
+    if (
+      !open ||
+      (!editingCategory && !(showFilter && filterQuery)) ||
+      deleteConfirmCategory ||
+      isBusy
+    ) {
+      return;
+    }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      const targetCategory = editingCategory;
-      setEditingCategory('');
-      setEditValue('');
-      focusRenameButton(targetCategory);
+      if (editingCategory) {
+        const targetCategory = editingCategory;
+        setEditingCategory('');
+        setEditValue('');
+        focusRenameButton(targetCategory);
+        return;
+      }
+      setFilterQuery('');
     }
 
     document.addEventListener('keydown', handleKeyDown, true);
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [deleteConfirmCategory, editingCategory, focusRenameButton, isBusy, open]);
+  }, [
+    deleteConfirmCategory,
+    editingCategory,
+    filterQuery,
+    focusRenameButton,
+    isBusy,
+    open,
+    showFilter,
+  ]);
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen && isBusy) return;

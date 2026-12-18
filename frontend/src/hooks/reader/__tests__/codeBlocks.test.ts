@@ -125,8 +125,10 @@ districts = 10</pre>
       expect(card?.dataset.zrCodeLang).toBe('shell');
 
       const header = card?.querySelector('.zr-code-header') as HTMLElement | null;
-      expect(header?.getAttribute('aria-hidden')).toBe('true');
+      expect(header?.getAttribute('aria-hidden')).toBeNull();
+      expect(header?.dataset.zrTtsIgnore).toBe('true');
       expect(header?.dataset.readerInteractive).toBe('true');
+      expect(header?.querySelector('.zr-code-lang')?.getAttribute('aria-hidden')).toBe('true');
       expect(header?.querySelector('.zr-code-lang')?.textContent).toBe('SHELL');
 
       const pre = card?.querySelector('pre') as HTMLElement | null;

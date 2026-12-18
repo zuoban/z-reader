@@ -11,7 +11,8 @@ flowchart LR
     proxy["外部反向代理\n公网 HTTPS、HSTS、压缩"]
     backend["Go + Gin\n静态 SPA、认证、书库、阅读进度、TTS"]
     database["bbolt\ndata.db + data.db.sessions"]
-    uploads["持久化文件\n上传图书、封面、TTS 缓存"]
+    uploads["持久化文件\n上传图书、封面"]
+    cache["本地缓存\ntts-cache + render-cache"]
     backups["已校验备份\n数据库、会话、上传文件"]
     tts["可选外部 TTS 服务"]
     monitoring["内网 Prometheus\n可选 /metrics"]
@@ -19,6 +20,7 @@ flowchart LR
     browser -->|"页面、静态资源、/api/*"| proxy --> backend
     backend --> database
     backend --> uploads
+    backend --> cache
     backend --> backups
     backend --> tts
     monitoring -.->|"/metrics，显式启用"| backend

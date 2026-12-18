@@ -9,7 +9,7 @@ Compose 部署使用以下持久化目录；升级、重建容器和清理镜像
 
 | 路径 | 内容 | 处理原则 |
 | --- | --- | --- |
-| `./data/` → `/app/data` | 主数据库、会话数据库和自动备份 | 不要用 `docker compose down -v` 或清理脚本删除 |
+| `./data/` → `/app/data` | 主数据库、会话数据库、自动备份、TTS 缓存（`tts-cache`）与渲染缓存（`render-cache`） | 不要用 `docker compose down -v` 或清理脚本删除 |
 | `./uploads/` → `/app/uploads` | 原始图书（EPUB、PDF、MOBI、AZW3）与提取/上传的封面及缩略图 | 与 `data/` 一起备份和恢复 |
 
 先确认 Compose 实际解析出的挂载和环境变量：

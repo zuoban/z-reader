@@ -3,7 +3,7 @@ FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS backend-builder
 
 WORKDIR /app/backend
 
-RUN apk add --no-cache git ca-certificates tzdata
+RUN apk add --no-cache ca-certificates
 
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -22,7 +22,7 @@ COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
 
 COPY frontend/ ./
-RUN npm run build
+RUN npm run build && rm -rf dist/.vite
 
 # Stage 3: Go runtime serving the API and static SPA
 FROM alpine:3.23 AS final

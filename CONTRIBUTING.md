@@ -47,7 +47,7 @@ make dev-frontend
 (
   cd backend
   go test ./...
-  go test ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
+  go test ./backup ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
   go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
 )
 
@@ -61,16 +61,19 @@ make dev-frontend
 )
 
 # 功能 E2E（与 CI 门禁一致：auth / 虚拟书架 / 阅读器 / 串联 / 搜索 / 批量 / a11y / 性能预算；首次需安装浏览器）
-npx playwright install chromium
-npm run test:e2e:ci
+(
+  cd frontend
+  npx playwright install chromium
+  npm run test:e2e:ci
 
-# 改了纸质 UI / 布局时：用 Docker 更新 Linux 基线（与 CI 一致）
-# npm run test:visual:update:linux
-# 本机 macOS 可选：npm run test:visual:update  （写入 darwin/）
+  # 改了纸质 UI / 布局时：用 Docker 更新 Linux 基线（与 CI 一致）
+  # npm run test:visual:update:linux
+  # 本机 macOS 可选：npm run test:visual:update  （写入 darwin/）
+)
 ```
 
-CI 在 push/PR 会跑后端测试、lint、unit、功能 E2E、**Linux 视觉回归**与前端 build。  
-视觉截图以 `tests/e2e/.../snapshots/linux/` 为准；请用 Docker 脚本更新，勿直接提交 macOS 截图当 Linux 基线。
+CI 在 PR 按改动路径运行后端测试、前端 lint/unit/build、reader smoke 与容器检查；发布标签及手动扩展检查还会运行功能 E2E、性能检查与 **Linux 视觉回归**。  
+视觉截图以 `frontend/tests/e2e/visual-regression.spec.ts-snapshots/linux/` 为准；请用 Docker 脚本更新，勿直接提交 macOS 截图当 Linux 基线。
 
 如果你的改动影响了 API、环境变量、部署方式或交互行为，请同步更新文档。
 

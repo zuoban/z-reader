@@ -111,7 +111,7 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 | `RENDER_CACHE_MAX_BYTES` | 服务端渲染缓存最大字节数（LRU 淘汰） | `536870912` |
 | `MAX_UPLOAD_BYTES` | 单个上传文件最大字节数 | `268435456` |
 | `MAX_REQUEST_BODY_BYTES` | 非文件请求体最大字节数 | `1048576` |
-| `ALLOWED_ORIGINS` | 允许访问后端的前端来源，逗号分隔 | `http://localhost:3000,http://localhost:8080` |
+| `ALLOWED_ORIGINS` | 允许访问后端的前端来源，逗号分隔 | 开发：`localhost`/本机 IP（`:3000`/`APP_PORT`）；`GIN_MODE=release`：`localhost`/`127.0.0.1`/私网 IP（`APP_PORT`） |
 | `ACCESS_PASSWORD` | 全局访问密码，留空即可直接访问 | 空 |
 | `TRUSTED_PROXIES` | 可信反向代理 IP/CIDR，用于转发来源、HTTPS 会话 Cookie 和客户端 IP 判断 | `127.0.0.1,::1` |
 | `FRONTEND_DIR` | Go 提供的 Vite 构建目录 | 空（仅 API），Docker 为 `/app/frontend` |
@@ -156,8 +156,8 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 # 后端测试
 cd backend && go test ./...
 
-# 后端核心模块覆盖率基线（handlers / middleware / services / storage）
-cd backend && go test ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
+# 后端核心模块覆盖率基线（backup / handlers / middleware / services / storage）
+cd backend && go test ./backup ./handlers ./middleware ./services ./storage -coverprofile=coverage.out
 cd backend && go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
 
 # 书库性能基准（固定 1,000 / 10,000 本数据集；约 1–2 分钟）
@@ -206,7 +206,7 @@ z-reader/
 ## CI
 
 - `CI`（`.github/workflows/ci.yml`）
-  - `main` 推送（含仅文档改动）运行前后端基础检查和容器冒烟。发布标签运行完整检查。对应检查在同一提交的 CI 运行中全部通过后，才会发布镜像。
+  - `main` 推送（含仅文档改动）运行前后端基础检查和容器冒烟；代码改动同时运行 `reader-smoke`。发布标签运行完整检查。对应检查在同一提交的 CI 运行中全部通过后，才会发布镜像。
   - **Backend**：`go test` / `go vet` / govulncheck，以及覆盖率和备份恢复检查。
   - **Frontend**：lint、build、Vitest unit、覆盖率、JS 预算、功能 E2E（含搜索／批量）、性能和 Linux 视觉回归。
   - **Docker**：验证 Compose 配置，构建并冒烟测试容器。发布时构建 `linux/amd64` 和 `linux/arm64` 镜像并推送到 GHCR，附带 SBOM 和 provenance attestation。
@@ -217,7 +217,7 @@ z-reader/
 - `CodeQL`（`.github/workflows/codeql.yml`）
   - 分析 Go 与 TypeScript/JavaScript 代码；在 PR、主分支变更及每周定时运行
 - `Dependabot`（`.github/dependabot.yml`）
-  - 每周检查 GitHub Actions、Docker、Go modules 与 npm 依赖更新。
+  - 每月检查 GitHub Actions、Docker、Go modules 与 npm 依赖更新。
 
 ## 参与贡献
 

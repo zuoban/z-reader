@@ -2,33 +2,52 @@
 .git
 .gitignore
 
-# Documentation
+# Documentation & observability
 *.md
 AGENTS.md
 CLAUDE.md
 README.md
+docs/
+observability/
 
 # Development files and local environment
 .serena
 .alma-snapshots
+.antigravitycli
+.claude
+.impeccable
+.playwright-mcp
+.pnpm-store
+.gocache
+.gomodcache
 **/.env*
 Makefile
 
-# Backend build artifacts
+# Backend build & test artifacts
 z-reader
+backend/coverage.out
+backend/data/
 backend/data.db
+*.db
 *.db.sessions
 data.db
 
-# Frontend build artifacts
+# Frontend build & test artifacts
 **/node_modules
 frontend/.next
+frontend/.tmp
 frontend/out
 frontend/dist
 frontend/coverage
 frontend/playwright-report
 frontend/test-results
+frontend/test-results-*
+frontend/blob-report
 frontend/performance-results
+frontend/tests
+frontend/design-system
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
 
 # Live and backup data
 data/

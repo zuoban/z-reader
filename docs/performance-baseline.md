@@ -67,13 +67,13 @@
 
 ```bash
 cd frontend
-rtk proxy npx playwright install chromium
-rtk npm run test:perf:production
+npx playwright install chromium
+npm run test:perf:production
 ```
 
 该命令构建 Go 和 Vite 静态产物，由 Go 在自动选择的端口提供页面和 API，并使用临时数据库、临时上传目录与测试访问密码，
 退出后清理服务器和测试数据。浏览器报告保存在 `frontend/performance-results/`，CI 独立运行
-`Production Performance` 并上传报告。测量时应避免并行执行其他压测、构建或浏览器测试。
+`Release E2E & Performance` 并上传报告。测量时应避免并行执行其他压测、构建或浏览器测试。
 
 | 场景 | 硬门槛 |
 | --- | ---: |

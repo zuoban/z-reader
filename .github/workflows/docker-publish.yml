@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency:
-      # Branches and stable tags can both write the latest alias.
+      # Stable tag releases update the latest alias serially.
       group: ghcr-publish
       queue: max
     permissions:
@@ -45,7 +45,8 @@ jobs:
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+          flavor: |
+            latest=auto
 
       - name: Verify the ref still points to the verified commit
         shell: bash

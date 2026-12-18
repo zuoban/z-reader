@@ -54,7 +54,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Compute affected scopes
         id: filter
@@ -109,7 +109,7 @@ jobs:
             if grep -Eq '^(frontend/|scripts/|\.github/workflows/ci\.yml$)' <<<"$files"; then
               frontend=true
             fi
-            if grep -Eq '^(docker/|Dockerfile$|\.dockerignore$|Caddyfile$|docker-compose\.yml$|\.env\.example$|\.github/workflows/(ci|docker-publish)\.yml$)' <<<"$files"; then
+            if grep -Eq '^(docker/|Dockerfile$|\.dockerignore$|docker-compose\.yml$|\.env\.example$|\.github/workflows/(ci|docker-publish)\.yml$)' <<<"$files"; then
               docker=true
             fi
           fi
@@ -229,13 +229,19 @@ jobs:
 
       - name: Cache Playwright browsers
         uses: actions/cache@v4
+        id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
 
       - name: Install Playwright Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
 
       - name: Run reader smoke tests against the real backend
         working-directory: frontend

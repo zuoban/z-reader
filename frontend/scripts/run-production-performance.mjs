@@ -8,21 +8,24 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = await mkdtemp(path.join(os.tmpdir(), 'z-reader-perf-'));
 const children = [];
+const bindAddress = '127.0.0.1';
 const port = await new Promise((resolve, reject) => {
   const server = createServer();
   server.on('error', reject);
-  server.listen(0, '127.0.0.1', () => {
+  server.listen(0, bindAddress, () => {
     const value = server.address().port;
     server.close(() => resolve(value));
   });
 });
-const baseURL = `http://127.0.0.1:${port}`;
+// Playwright's API client only sends Secure cookies over HTTP on localhost names.
+const baseURL = `http://localhost:${port}`;
 const env = {
   ...process.env,
   Z_READER_PERF_BASE_URL: baseURL,
   Z_READER_PERF_STORAGE_STATE: path.join(temp, 'library-state.json'),
   FRONTEND_DIR: path.join(root, 'dist'),
   ACCESS_PASSWORD: 'Production-perf-12345',
+  APP_HOST: bindAddress,
   APP_PORT: String(port),
   DB_PATH: path.join(temp, 'library.db'),
   UPLOAD_DIR: path.join(temp, 'uploads'),

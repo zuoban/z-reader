@@ -1,11 +1,10 @@
 const CACHE_NAME = 'z-reader-spa-dev';
 const BUILD_ASSETS = [];
 const STATIC_ASSETS = ['/', '/login', '/manifest.json', ...BUILD_ASSETS];
-const BUNDLE = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2?)$/;
+const BUNDLE = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2)$/;
 const CONTENT_TYPES = {
   js: /^(?:application|text)\/javascript$/,
   css: /^text\/css$/,
-  woff: /^(?:font\/woff|application\/font-woff)$/,
   woff2: /^font\/woff2$/,
   json: /^application\/(?:manifest\+)?json$/,
   svg: /^image\/svg\+xml$/,

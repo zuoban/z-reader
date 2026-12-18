@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,7 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var immutableBundle = regexp.MustCompile(`^assets/[\w.-]+-[\w-]{8}\.(?:js|css|woff2?)$`)
+var immutableBundle = regexp.MustCompile(`^assets/[\w.-]+-[\w-]{8}\.(?:js|css|woff2)$`)
 
 // Frontend serves the compiled SPA through Gin's NoRoute handler. Registered
 // endpoints retain their middleware, and missing API endpoints keep Gin's 404.
@@ -26,6 +27,8 @@ func Frontend(dist fs.FS) (gin.HandlerFunc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load frontend index.html: %w", err)
 	}
+	sum := sha256.Sum256(index)
+	indexETag := fmt.Sprintf(`"%x"`, sum[:16])
 
 	return func(c *gin.Context) {
 		r := c.Request
@@ -38,6 +41,7 @@ func Frontend(dist fs.FS) (gin.HandlerFunc, error) {
 
 		c.Header("Cache-Control", "no-cache")
 		if name == "index.html" || isFrontendRoute(r.URL.EscapedPath()) {
+			c.Header("ETag", indexETag)
 			http.ServeContent(c.Writer, r, "index.html", time.Time{}, bytes.NewReader(index))
 			return
 		}

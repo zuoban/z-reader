@@ -4,6 +4,22 @@ import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Manifest, type Plugin } from 'vite';
 
+function stripFontsourceWoff(): Plugin {
+  const fontsourceCss = /[\\/]node_modules[\\/]@fontsource[\\/].+\.css$/;
+  const woffSrc = /,\s*url\([^)]+\.woff\)\s*format\(['"]woff['"]\)/g;
+  return {
+    name: 'z-reader-strip-fontsource-woff',
+    enforce: 'pre',
+    apply: 'build',
+    transform(code, id) {
+      const filePath = id.split('?')[0];
+      if (!fontsourceCss.test(filePath)) return null;
+      const next = code.replace(woffSrc, '');
+      return next === code ? null : { code: next, map: null };
+    },
+  };
+}
+
 function offlineShell(): Plugin {
   return {
     name: 'z-reader-offline-shell',
@@ -66,7 +82,7 @@ export default defineConfig(({ mode }) => {
     ...loadEnv(mode, root, devPrefixes),
   };
   return {
-    plugins: [react(), offlineShell()],
+    plugins: [stripFontsourceWoff(), react(), offlineShell()],
     resolve: { alias: { '@': resolve(root, 'src') } },
     server: {
       host: '0.0.0.0',

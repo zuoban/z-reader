@@ -118,3 +118,38 @@ func TestFrontendFallbackNegotiation(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontendIndexETag(t *testing.T) {
+	site, err := Frontend(fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><title>Z Reader</title>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.NoRoute(site)
+
+	first := httptest.NewRecorder()
+	router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/", nil))
+	etag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || etag == "" {
+		t.Fatalf("GET / status=%d ETag=%q", first.Code, etag)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("If-None-Match", etag)
+	cached := httptest.NewRecorder()
+	router.ServeHTTP(cached, req)
+	if cached.Code != http.StatusNotModified {
+		t.Fatalf("conditional GET / status=%d, want 304", cached.Code)
+	}
+
+	notFoundReq := httptest.NewRequest(http.MethodGet, "/somewhere", nil)
+	notFoundReq.Header.Set("Accept", "text/html")
+	notFound := httptest.NewRecorder()
+	router.ServeHTTP(notFound, notFoundReq)
+	if notFound.Code != http.StatusNotFound || notFound.Header().Get("ETag") != "" {
+		t.Fatalf("404 route status=%d ETag=%q, want 404 with empty ETag",
+			notFound.Code, notFound.Header().Get("ETag"))
+	}
+}

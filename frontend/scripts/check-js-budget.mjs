@@ -246,8 +246,6 @@ function validateBudget(expected, measured) {
     if (!expected[group]) continue;
     for (const [route, actual] of Object.entries(measured[group])) {
       const budget = expected[group][route];
-      // Report the reader's size without requiring a threshold in existing budgets.
-      if (route === 'reader' && budget === undefined) continue;
       if (!Number.isFinite(budget?.maxBytes) || budget.maxBytes < 0) {
         failures.push(`Budget is missing a valid ${group}.${route}.maxBytes`);
       } else if (actual.bytes > budget.maxBytes) {

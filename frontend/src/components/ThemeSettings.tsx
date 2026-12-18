@@ -399,6 +399,14 @@ export function ThemeSettings({
   });
   const resetFeedbackTimeoutRef = useRef<number | null>(null);
   const settingsBodyRef = useRef<HTMLDivElement>(null);
+  const [activeTab, setActiveTab] = useState<SettingsSection>("appearance");
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (!isOpen && activeTab !== "appearance") {
+      setActiveTab("appearance");
+    }
+  }
   const [isResetFeedbackVisible, setIsResetFeedbackVisible] = useState(false);
   const appearancePanelLabelId = useId();
   const layoutPanelLabelId = useId();
@@ -406,10 +414,10 @@ export function ThemeSettings({
   const surface = getModernReaderSurface(uiScheme);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || activeTab !== "layout") return;
     void ensureReaderFontPack("editorial");
     void ensureReaderFontPack("classic");
-  }, [isOpen]);
+  }, [isOpen, activeTab]);
 
   useEffect(() => {
     return () => {
@@ -484,8 +492,11 @@ export function ThemeSettings({
       widthClassName="sm:w-[480px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
     >
       <Tabs
-        defaultValue="appearance"
-        onChange={() => {
+        value={activeTab}
+        onChange={(value) => {
+          if (value === "appearance" || value === "layout" || value === "advanced") {
+            setActiveTab(value);
+          }
           if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0;
         }}
         keepMounted={false}

@@ -15,17 +15,14 @@ import { useReaderSheets } from "@/hooks/useReaderSheets";
 import { useReaderTTSBridge } from "@/hooks/useReaderTTSBridge";
 import { useServerReader } from "@/hooks/useServerReader";
 import { ReaderJumpBackPill } from "@/components/reader/ReaderJumpBackPill";
-import { ReaderSearchSheet } from "@/components/reader/ReaderSearchSheet";
 import { ReaderStatusBar } from "@/components/reader/ReaderStatusBar";
 import {
   ReaderAuthLoading,
   ReaderErrorState,
 } from "@/components/reader/ReaderStateViews";
-import { ReaderTOCSheet } from "@/components/reader/ReaderTOCSheet";
 import { ReaderToolbar } from "@/components/reader/ReaderToolbar";
 import { ReaderTTSControlTrigger } from "@/components/reader/ReaderTTSControlTrigger";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
-import { ThemeSettings } from "@/components/ThemeSettings";
 import "../../styles/mantine-buttons.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
@@ -52,6 +49,27 @@ const ReaderTTSRuntime = lazyComponent(
   () =>
     import("@/components/reader/ReaderTTSRuntime").then(
       (module) => module.ReaderTTSRuntime,
+    ),
+);
+
+const ReaderSearchSheet = lazyComponent(
+  () =>
+    import("@/components/reader/ReaderSearchSheet").then(
+      (module) => module.ReaderSearchSheet,
+    ),
+);
+
+const ReaderTOCSheet = lazyComponent(
+  () =>
+    import("@/components/reader/ReaderTOCSheet").then(
+      (module) => module.ReaderTOCSheet,
+    ),
+);
+
+const ThemeSettings = lazyComponent(
+  () =>
+    import("@/components/ThemeSettings").then(
+      (module) => module.ThemeSettings,
     ),
 );
 
@@ -117,10 +135,6 @@ function Reader({ bookId }: { bookId: string }) {
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
   }, [checkAuth, isOffline, isRetryingAuth]);
-
-  useEffect(() => {
-    void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated && !isOffline) {
@@ -243,6 +257,14 @@ function Reader({ bookId }: { bookId: string }) {
     onImageOpen: imageZoom.handleImageOpen,
     onInternalJump: handleInternalJump,
   });
+
+  useEffect(() => {
+    if (isOffline || reader.loading) return;
+    void import("@/components/reader/ReaderTOCSheet").catch(() => {});
+    void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
+    void import("@/components/reader/ReaderSearchSheet").catch(() => {});
+    void import("@/components/ThemeSettings").catch(() => {});
+  }, [isOffline, reader.loading]);
 
   const {
     bookmarks,

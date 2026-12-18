@@ -96,7 +96,6 @@ async function main() {
     await generateIcon(fullBleedSvg, 192, join(rootDir, 'public/icons/icon-192.png'));
     await generateIcon(fullBleedSvg, 512, join(rootDir, 'public/icons/icon-512.png'));
     await generateIco(squircleSvg, [16, 24, 32, 48], join(rootDir, 'public/favicon.ico'));
-    await generateIco(squircleSvg, [16, 32, 48], join(rootDir, 'src/app/favicon.ico'));
     console.log('Icons generated successfully!');
   } catch (error) {
     console.error('Error generating icons:', error);

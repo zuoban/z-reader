@@ -48,6 +48,11 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
   expect(login?.fromServiceWorker()).toBe(true);
   await expect(page.getByRole('heading', { name: '解锁书库' })).toBeVisible();
 
+  const shelf = await page.goto('/shelf');
+  expect(shelf?.fromServiceWorker()).toBe(true);
+  await expect(page.getByRole('heading', { name: '此页面暂无法离线打开' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '刷新页面' })).toBeDisabled();
+
   await page.addInitScript(() => {
     if (location.pathname === '/read/production-smoke') {
       const count = Number(sessionStorage.getItem('test:reader-documents'));

@@ -94,7 +94,7 @@ self.addEventListener('fetch', event => {
 
   const path = url.pathname;
   if (request.mode === 'navigate') {
-    if (/^\/(?:index\.html|login|read(?:er)?\/[^/]+)?\/*$/i.test(path)) {
+    if (/^\/(?:index\.html|login|shelf|read(?:er)?\/[^/]+)?\/*$/i.test(path)) {
       event.respondWith(navigation(request));
     }
     return;

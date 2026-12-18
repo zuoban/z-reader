@@ -60,7 +60,7 @@ describe('shared cache boundaries', () => {
   it('leaves private, diagnostic and unknown URLs to the browser', () => {
     const { request } = worker();
     for (const path of [
-      '/api', '/api/books', '/API/auth', '/%61pi/books', '/shelf/', '/SHELF/1', '/s%68elf',
+      '/api', '/api/books', '/API/auth', '/%61pi/books', '/shelf/1', '/SHELF/1', '/s%68elf',
       '/debug/pprof', '/metrics', '/healthz', '/readyz', '/private', '/assets/unversioned.js',
       `/assets/nested${chunk}`, `https://other.test${chunk}`,
     ]) {
@@ -69,6 +69,7 @@ describe('shared cache boundaries', () => {
     }
     expect(request('/')).toBeUndefined();
     expect(request('/login')).toBeUndefined();
+    expect(request('/shelf')).toBeUndefined();
     expect(request(`${chunk}?key=secret`)).toBeUndefined();
     expect(request('/manifest.json?key=secret')).toBeUndefined();
     expect(request(chunk, { method: 'POST' })).toBeUndefined();
@@ -94,8 +95,12 @@ describe('shared cache boundaries', () => {
     network.mockResolvedValueOnce(online);
     const navigate = { mode: 'navigate' } as const;
     await expect(request('/login', navigate)).resolves.toBe(online);
+    network.mockResolvedValueOnce(online);
+    await expect(request('/shelf', navigate)).resolves.toBe(online);
     expect(caches.open).not.toHaveBeenCalled();
     const shell = publicResponse('text/html');
+    cache.match.mockResolvedValueOnce(shell);
+    await expect(request('/shelf', navigate)).resolves.toBe(shell);
     cache.match.mockResolvedValueOnce(shell);
     await expect(request('/read/1?layout=native', navigate)).resolves.toBe(shell);
     expect(cache.match).toHaveBeenCalledWith('/');

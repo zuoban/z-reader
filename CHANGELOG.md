@@ -13,6 +13,13 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 - Restored bookshelf search, sort, and reading status controls (previously
   removed in `0.5.1`), along with live category counts and manual metadata
   reparsing.
+- Original book downloads from the bookshelf card menu (`GET
+  /api/books/:id/file?download=1` with RFC 5987 UTF-8 `Content-Disposition`
+  headers).
+- Automatic first-page PNG cover extraction for uploaded and reparsed PDFs that
+  lack an embedded cover.
+- Multi-language TTS voice filtering and language-aware preview samples in
+  `VoiceSelector` alongside Chinese voices.
 
 ### Changed
 
@@ -46,6 +53,9 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   retry after load errors, shelf/reader keyboard & focus landmarks, `errors.Is`
   storage checks, stale temp file cleanup, and Prometheus metric family grouping
   plus alert/dashboard queries.
+- Fixed offline PWA navigation fallback in `sw.js` so `/shelf` resolves to the
+  cached shell while keeping `/login`, `/reader/*`, and `/read/*` offline
+  support intact.
 
 ### Security
 

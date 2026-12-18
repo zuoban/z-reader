@@ -1,6 +1,6 @@
 module z-reader/backend
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/gin-contrib/cors v1.7.11

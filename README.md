@@ -27,7 +27,7 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 
 | 组件 | 技术 |
 | --- | --- |
-| 后端 | Go 1.26.11+, Gin, bbolt |
+| 后端 | Go 1.26.12+, Gin, bbolt |
 | 前端 | Vite, React 19, Tailwind CSS 4, Mantine |
 | 阅读引擎 | 服务端按需渲染（`backend/bookrender` + 前端轻量 Shadow DOM / 分页渲染器） |
 
@@ -73,7 +73,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 环境要求：
 
-- Go 1.26.11+
+- Go 1.26.12+
 - Node.js 22.13+（用于前端开发、构建和测试）
 - npm
 

@@ -60,8 +60,10 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   global login rate limiter, stricter release CORS/`X-Forwarded-Proto`/CSP headers,
   bounded startup/shutdown sequencing, and PDFium WebAssembly memory limits
   with per-operation deadlines and active `Kill()` cancellation.
-- Upgraded backend Go dependencies (resolving `GO-2026-7051` in
-  `golang.org/x/net`) and pinned `govulncheck` in CI.
+- Updated Go to 1.26.12 and `golang.org/x/net` to 0.65.0. These updates address
+  excessive CPU and memory use in HTTP and multipart processing and incorrect
+  HTTPS proxy connection reuse (`GO-2026-7037`, `GO-2026-7039`, `GO-2026-7049`,
+  `GO-2026-7051` and `GO-2026-7052`).
 - Updated Vite to 8.3.8 to fix remote code execution in network-exposed
   development servers ([CVE-2026-140097](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)).
   Updated `semver` to 6.3.2 and 7.8.6 to fix a denial of service in version
@@ -72,7 +74,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 - Verify a current backup and keep both `/app/data` and `/app/uploads` mounted
   when upgrading to `ghcr.io/zuoban/z-reader:v0.6.0`. Refresh open browser tabs.
 - To generate covers for existing PDFs, reparse their metadata from the shelf.
-- If you run the development server, run `npm ci` in `frontend` and restart Vite.
+- For source builds, use Go 1.26.12 or later with the latest security patches.
+  If you run the development server, run `npm ci` in `frontend` and restart Vite.
 - For rollback, use the previous image and configuration. If data compatibility
   is uncertain, restore the verified backup to empty directories first. See the
   [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.6.0/docs/operations-runbook.md#升级与回滚).

@@ -103,6 +103,26 @@ func TestTTSQueueMetricsAndPrometheusOutput(t *testing.T) {
 	}
 }
 
+func TestDiskTTSCacheCreatesDirectoryAndHonorsByteLimit(t *testing.T) {
+	t.Setenv("TTS_CACHE_DIR", filepath.Join(t.TempDir(), "nested", "audio"))
+	t.Setenv("TTS_CACHE_MAX_BYTES", "4")
+	t.Setenv("TTS_CACHE_TTL_SECONDS", "3600")
+	config := loadTTSCacheConfig()
+
+	if err := writeDiskTTSCache(config, "chapter", []byte("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readDiskTTSCache(config, "chapter"); !ok || string(got) != "abcd" {
+		t.Fatalf("first write at byte limit: got %q, found %v", got, ok)
+	}
+	if err := writeDiskTTSCache(config, "chapter", []byte("abcde")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readDiskTTSCache(config, "chapter"); !ok || string(got) != "abcd" {
+		t.Fatalf("oversized replacement lost cached audio: got %q, found %v", got, ok)
+	}
+}
+
 func TestConcurrentDiskCacheWritesPublishCompleteAudio(t *testing.T) {
 	config := ttsCacheConfig{Dir: t.TempDir(), MaxBytes: 4096, MaxItems: 8, TTL: time.Hour}
 	const key = "audio"

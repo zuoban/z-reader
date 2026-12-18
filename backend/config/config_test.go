@@ -66,12 +66,35 @@ func TestLoadReadsUploadLimit(t *testing.T) {
 	}
 }
 
+func TestLoadInvalidLimitsAndDiagnostics(t *testing.T) {
+	t.Setenv("ALLOWED_ORIGINS", "https://reader.example.com")
+	t.Setenv("BACKUP_INTERVAL_HOURS", "12")
+	t.Setenv("MAX_UPLOAD_BYTES", "-1")
+	t.Setenv("MAX_REQUEST_BODY_BYTES", "0")
+	t.Setenv("PPROF_ENABLED", "enabled")
+	t.Setenv("METRICS_ENABLED", "yes")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxUploadBytes != 256<<20 || cfg.MaxRequestBodyBytes != 1<<20 {
+		t.Fatalf("invalid limits changed upload or request bounds: %d, %d",
+			cfg.MaxUploadBytes, cfg.MaxRequestBodyBytes)
+	}
+	if cfg.PprofEnabled || cfg.MetricsEnabled {
+		t.Fatal("malformed flags must not enable diagnostics")
+	}
+}
+
 func TestLoadBackupInterval(t *testing.T) {
 	for _, tt := range []struct {
 		value string
 		hours int
 	}{
 		{"", 12},
+		{"-1", 12},
+		{"12h", 12},
 		{"0", 0},
 		{"24", 24},
 	} {

@@ -23,18 +23,19 @@ import (
 )
 
 const (
-	pdfDefaultWidthPx    = 1200
-	pdfHighDPIWidthPx    = 2000
-	pdfCoverWidthPx      = 600
-	pdfMaxImageDimension = 2400
-	pdfMaxPages          = 20000
-	pdfDefaultPageWidth  = 612.0
-	pdfDefaultPageHeight = 792.0
-	pdfInstanceTimeout   = 30 * time.Second
-	pdfOperationTimeout  = 60 * time.Second
-	pdfMaxMemoryPages    = 8192
-	pdfPoolSize          = 4
-	pdfSearchBatchSize   = 16
+	pdfDefaultWidthPx        = 1200
+	pdfHighDPIWidthPx        = 2000
+	pdfCoverWidthPx          = 600
+	pdfMaxImageDimension     = 2400
+	pdfMaxPages              = 20000
+	pdfDefaultPageWidth      = 612.0
+	pdfDefaultPageHeight     = 792.0
+	pdfInstanceTimeout       = 30 * time.Second
+	pdfOperationTimeout      = 60 * time.Second
+	pdfCoverOperationTimeout = 15 * time.Second
+	pdfMaxMemoryPages        = 8192
+	pdfPoolSize              = 4
+	pdfSearchBatchSize       = 16
 )
 
 func isValidPDFDim(v float64) bool {
@@ -113,10 +114,17 @@ func (p *pdfRuntime) withDocument(
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
-	opCtx, cancelOp := context.WithTimeout(ctx, pdfOperationTimeout)
-	defer cancelOp()
+	return p.withDocumentTimeout(ctx, pdfOperationTimeout, r, size, fn)
+}
 
-	if err := contextCancellationErr(ctx, opCtx); err != nil {
+func (p *pdfRuntime) withDocumentTimeout(
+	ctx context.Context,
+	timeout time.Duration,
+	r io.ReaderAt,
+	size int64,
+	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
+) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	pool, release, err := p.borrowPool()
@@ -124,6 +132,9 @@ func (p *pdfRuntime) withDocument(
 		return err
 	}
 	defer release()
+
+	opCtx, cancelOp := context.WithTimeout(ctx, timeout)
+	defer cancelOp()
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
@@ -338,7 +349,7 @@ func (p *pdfRuntime) renderPageImage(
 	pageIndex int,
 	targetWidth int,
 ) ([]byte, error) {
-	return p.renderPageWithWidth(ctx, r, size, pageIndex, quantizePDFWidth(targetWidth))
+	return p.renderPageWithWidth(ctx, pdfOperationTimeout, r, size, pageIndex, quantizePDFWidth(targetWidth))
 }
 
 func (p *pdfRuntime) renderCover(
@@ -346,18 +357,19 @@ func (p *pdfRuntime) renderCover(
 	r io.ReaderAt,
 	size int64,
 ) ([]byte, error) {
-	return p.renderPageWithWidth(ctx, r, size, 0, pdfCoverWidthPx)
+	return p.renderPageWithWidth(ctx, pdfCoverOperationTimeout, r, size, 0, pdfCoverWidthPx)
 }
 
 func (p *pdfRuntime) renderPageWithWidth(
 	ctx context.Context,
+	timeout time.Duration,
 	r io.ReaderAt,
 	size int64,
 	pageIndex int,
 	widthPx int,
 ) ([]byte, error) {
 	var encoded []byte
-	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocumentTimeout(ctx, timeout, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
 			Document: doc.Document,
 		})

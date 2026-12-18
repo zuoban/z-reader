@@ -247,6 +247,7 @@ func TestExtractPDFMalformedInputsDoNotPanic(t *testing.T) {
 
 func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	const pdfUploadProcessTimeout = 2 * time.Minute
 
 	t.Run("valid PDF updates title and author asynchronously", func(t *testing.T) {
 		db := openHandlerTestDB(t)
@@ -273,7 +274,7 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			t.Fatalf("ProcessingState = %q, want pending", uploaded.ProcessingState)
 		}
 
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(pdfUploadProcessTimeout)
 		for time.Now().Before(deadline) {
 			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
 			if err != nil {
@@ -317,7 +318,7 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			t.Fatal(err)
 		}
 
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(pdfUploadProcessTimeout)
 		for time.Now().Before(deadline) {
 			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
 			if err != nil {
@@ -355,7 +356,7 @@ func TestBooksUploadProcessesPDFMetadataAndHandlesMalformedGracefully(t *testing
 			t.Fatal(err)
 		}
 
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(pdfUploadProcessTimeout)
 		for time.Now().Before(deadline) {
 			b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
 			if err != nil {

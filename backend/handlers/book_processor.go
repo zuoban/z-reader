@@ -18,7 +18,6 @@ const (
 	bookProcessingWorkers     = 2
 	bookProcessingQueueSize   = 32
 	bookRecoveryScanBatchSize = 64
-	pdfCoverExtractTimeout    = 15 * time.Second
 )
 
 type bookProcessingJob struct {
@@ -370,10 +369,8 @@ func (h *BooksHandler) extractPDFCover(ctx context.Context, file *os.File) ([]by
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	coverCtx, cancel := context.WithTimeout(ctx, pdfCoverExtractTimeout)
-	defer cancel()
 
-	data, err := h.renderEngine.RenderPDFCover(coverCtx, file, info.Size())
+	data, err := h.renderEngine.RenderPDFCover(ctx, file, info.Size())
 	if err != nil || len(data) == 0 {
 		if err != nil && ctx.Err() == nil {
 			logger.Warn("Failed to render first PDF page as cover", slog.Any("error", err))

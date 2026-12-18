@@ -1,11 +1,11 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@/test/render';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { TTSControls } from '@/components/TTSControls';
 import { ReaderTTSControlTrigger } from '@/components/reader/ReaderTTSControlTrigger';
 import {
   ReaderTTSRuntime,
-  type ReaderTTSRuntimeState,
+  type ReaderTTSBridgeSummary,
 } from '@/components/reader/ReaderTTSRuntime';
 import { useReaderControls } from '@/hooks/useReaderControls';
 import { useReaderSheets } from '@/hooks/useReaderSheets';
@@ -15,33 +15,37 @@ import type { ReaderViewHandle } from '@/lib/types';
 
 const uiScheme = PRESET_STYLES.light;
 
-function createRuntime(
-  overrides: Partial<ReaderTTSRuntimeState> = {},
-): ReaderTTSRuntimeState {
-  return {
-    state: 'stopped',
-    preparing: false,
-    settings: { rate: 1, voiceName: '', highlightMode: 'sentence' },
-    voices: [],
-    voicesLoading: false,
-    voicesError: null,
-    resumePromptVisible: false,
-    resumePromptMessage: '',
-    ttsStatus: { headline: '准备朗读', detail: '选择开始', tone: 'idle' },
-    sleepTimer: { mode: 'off', label: '关闭' },
-    updateSettings: vi.fn(),
-    start: vi.fn(async () => false),
-    pause: vi.fn(),
-    stop: vi.fn(),
-    next: vi.fn(async () => {}),
-    prev: vi.fn(async () => {}),
-    reloadVoices: vi.fn(async () => {}),
-    setSleepTimerForMinutes: vi.fn(),
-    clearSleepTimer: vi.fn(),
-    resume: vi.fn(async () => {}),
-    restoreCurrentHighlight: vi.fn(),
-    ...overrides,
-  };
+const DEFAULT_SUMMARY: ReaderTTSBridgeSummary = {
+  state: 'stopped',
+  preparing: false,
+  resumePromptVisible: false,
+  resumePromptMessage: '',
+};
+
+function MockTTSRuntime({
+  actionsRef,
+  onSyncSummary,
+  restoreCurrentHighlight,
+}: {
+  actionsRef: React.RefObject<import('@/components/reader/ReaderTTSRuntime').ReaderTTSBridgeActions | null>;
+  onSyncSummary: (summary: ReaderTTSBridgeSummary | null) => void;
+  restoreCurrentHighlight: () => void;
+}) {
+  useEffect(() => {
+    actionsRef.current = {
+      stop: vi.fn(),
+      resume: vi.fn(async () => {}),
+      pause: vi.fn(),
+      restoreCurrentHighlight,
+    };
+    onSyncSummary(DEFAULT_SUMMARY);
+    return () => {
+      actionsRef.current = null;
+      onSyncSummary(null);
+    };
+  }, [actionsRef, onSyncSummary, restoreCurrentHighlight]);
+
+  return null;
 }
 
 function ReaderTTSIntegrationHarness({
@@ -53,10 +57,9 @@ function ReaderTTSIntegrationHarness({
 }) {
   const pageRef = useRef<HTMLDivElement>(null);
   const [showStatusBarSlot, setShowStatusBarSlot] = useState(true);
+  const [mockRuntimeMounted, setMockRuntimeMounted] = useState(false);
   const sheets = useReaderSheets();
   const tts = useReaderTTSBridge({
-    uiScheme,
-    overlayContainer: null,
     hideHeader: vi.fn(),
     ttsOpen: sheets.ttsOpen,
     onTtsOpenChange: sheets.setTtsOpen,
@@ -76,10 +79,6 @@ function ReaderTTSIntegrationHarness({
     onOpenTOC: () => sheets.setTocOpen(true),
   });
 
-  const handleActivateRuntime = () => {
-    tts.handleSyncTTSRuntime(createRuntime({ restoreCurrentHighlight }));
-  };
-
   return (
     <div ref={pageRef} data-testid="reader-root">
       <div data-testid="state-summary">
@@ -91,7 +90,15 @@ function ReaderTTSIntegrationHarness({
         })}
       </div>
 
-      <button type="button" onClick={handleActivateRuntime}>
+      {mockRuntimeMounted && (
+        <MockTTSRuntime
+          actionsRef={tts.actionsRef}
+          onSyncSummary={tts.handleSyncSummary}
+          restoreCurrentHighlight={restoreCurrentHighlight}
+        />
+      )}
+
+      <button type="button" onClick={() => setMockRuntimeMounted(true)}>
         mount-runtime
       </button>
       <button type="button" onClick={sheets.closeSearch}>
@@ -137,8 +144,27 @@ function ReaderTTSIntegrationHarness({
         </div>
       )}
 
-      {tts.ttsRequested && tts.drawerProps && (
-        <TTSControls {...tts.drawerProps} />
+      {tts.ttsRequested && tts.runtimeReady && (
+        <TTSControls
+          expanded={tts.ttsOpen}
+          onExpandedChange={tts.handleTTSExpandedChange}
+          state={tts.ttsState}
+          settings={{ rate: 1, voiceName: '', highlightMode: 'sentence' }}
+          voices={[]}
+          onStart={vi.fn(async () => false)}
+          onStop={tts.stopTTS}
+          onNext={vi.fn(async () => {})}
+          onPrev={vi.fn(async () => {})}
+          onUpdateSettings={vi.fn()}
+          uiScheme={uiScheme}
+          resumePromptVisible={tts.resumePromptVisible}
+          resumePromptMessage={tts.resumePromptMessage}
+          ttsStatus={{ headline: '准备朗读', detail: '选择开始', tone: 'idle' }}
+          sleepTimer={{ mode: 'off', label: '关闭' }}
+          onSleepTimerMinutes={vi.fn()}
+          onClearSleepTimer={vi.fn()}
+          onResume={tts.resumeTTS}
+        />
       )}
     </div>
   );
@@ -270,8 +296,9 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 
-  it('mounts the real ReaderTTSRuntime without entering an infinite sync loop', async () => {
+  it('mounts the real ReaderTTSRuntime without entering an infinite sync loop or rerendering parent on internal status changes', async () => {
     const syncSpy = vi.fn();
+    const onParentRender = vi.fn();
     const hideHeader = vi.fn();
     vi.stubGlobal(
       'fetch',
@@ -288,19 +315,20 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
       const viewRef = useRef<ReaderViewHandle | null>(null);
       const [ttsOpen, setTtsOpen] = useState(false);
       const bridge = useReaderTTSBridge({
-        uiScheme,
-        overlayContainer,
         hideHeader,
         ttsOpen,
         onTtsOpenChange: setTtsOpen,
       });
-      const { handleSyncTTSRuntime } = bridge;
+      useEffect(() => {
+        onParentRender();
+      });
+      const { handleSyncSummary } = bridge;
       const handleSync = useCallback(
-        (runtime: ReaderTTSRuntimeState | null) => {
-          syncSpy(runtime);
-          handleSyncTTSRuntime(runtime);
+        (summary: ReaderTTSBridgeSummary | null) => {
+          syncSpy(summary);
+          handleSyncSummary(summary);
         },
-        [handleSyncTTSRuntime],
+        [handleSyncSummary],
       );
 
       return (
@@ -309,8 +337,12 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
             <ReaderTTSRuntime
               viewRef={viewRef}
               bookId="book-1"
-              onSync={handleSync}
-              controls={bridge.drawerProps}
+              expanded={bridge.ttsOpen}
+              onExpandedChange={bridge.handleTTSExpandedChange}
+              uiScheme={uiScheme}
+              overlayContainer={overlayContainer}
+              onSyncSummary={handleSync}
+              actionsRef={bridge.actionsRef}
             />
           )}
           <button type="button" onClick={bridge.requestTTS}>
@@ -331,7 +363,16 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
         expect(screen.getByTestId('runtime-ready')).toHaveTextContent('true');
       });
       expect(screen.getByTitle('开始')).toBeVisible();
-      expect(syncSpy.mock.calls.length).toBeLessThanOrEqual(5);
+      expect(syncSpy.mock.calls.length).toBeLessThanOrEqual(3);
+
+      const settledSyncCount = syncSpy.mock.calls.length;
+      const settledParentRenderCount = onParentRender.mock.calls.length;
+
+      // Updating sleep timer / settings changes ReaderTTSRuntime state without syncing or re-rendering the parent.
+      fireEvent.click(screen.getByRole('button', { name: '15分' }));
+      expect(screen.getByRole('button', { name: '15分' })).toHaveAttribute('aria-pressed', 'true');
+      expect(syncSpy).toHaveBeenCalledTimes(settledSyncCount);
+      expect(onParentRender).toHaveBeenCalledTimes(settledParentRenderCount);
     } finally {
       vi.unstubAllGlobals();
     }

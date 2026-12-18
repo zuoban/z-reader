@@ -1,23 +1,44 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { TTSControls } from '@/components/TTSControls';
+import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { useTTS } from '@/hooks/useTTS';
-import type { TTSControlsProps } from '@/components/TTSControls';
+import type { TTSState } from '@/lib/tts';
 import type { ReaderViewHandle } from '@/lib/types';
 
-export type ReaderTTSRuntimeState = Omit<ReturnType<typeof useTTS>, 'currentMark'>;
+export interface ReaderTTSBridgeSummary {
+  state: TTSState;
+  preparing: boolean;
+  resumePromptVisible: boolean;
+  resumePromptMessage: string;
+}
+
+export interface ReaderTTSBridgeActions {
+  stop: () => void;
+  resume: () => Promise<void>;
+  pause: () => void;
+  restoreCurrentHighlight: () => void;
+}
 
 export interface ReaderTTSRuntimeProps {
   viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId: string;
-  onSync: (runtime: ReaderTTSRuntimeState | null) => void;
-  controls: TTSControlsProps | null;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  uiScheme: ThemeColors;
+  overlayContainer: HTMLDivElement | null;
+  onSyncSummary: (summary: ReaderTTSBridgeSummary | null) => void;
+  actionsRef: React.RefObject<ReaderTTSBridgeActions | null>;
 }
 
 export function ReaderTTSRuntime({
   viewRef,
   bookId,
-  onSync,
-  controls,
+  expanded,
+  onExpandedChange,
+  uiScheme,
+  overlayContainer,
+  onSyncSummary,
+  actionsRef,
 }: ReaderTTSRuntimeProps) {
   const {
     state,
@@ -48,55 +69,66 @@ export function ReaderTTSRuntime({
   });
 
   useEffect(() => {
-    onSync({
-      state,
-      preparing,
-      settings,
-      updateSettings,
-      start,
+    actionsRef.current = {
       stop,
-      next,
-      prev,
       resume,
       pause,
-      voices,
-      voicesLoading,
-      voicesError,
-      reloadVoices,
-      ttsStatus,
-      sleepTimer,
-      setSleepTimerForMinutes,
-      clearSleepTimer,
+      restoreCurrentHighlight,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, pause, restoreCurrentHighlight, resume, stop]);
+
+  useEffect(() => {
+    onSyncSummary({
+      state,
+      preparing,
       resumePromptVisible,
       resumePromptMessage,
-      restoreCurrentHighlight,
     });
   }, [
-    onSync,
+    onSyncSummary,
     state,
     preparing,
-    settings,
-    updateSettings,
-    start,
-    stop,
-    next,
-    prev,
-    resume,
-    pause,
-    voices,
-    voicesLoading,
-    voicesError,
-    reloadVoices,
-    ttsStatus,
-    sleepTimer,
-    setSleepTimerForMinutes,
-    clearSleepTimer,
     resumePromptVisible,
     resumePromptMessage,
-    restoreCurrentHighlight,
   ]);
 
-  useEffect(() => () => onSync(null), [onSync]);
+  useEffect(() => () => onSyncSummary(null), [onSyncSummary]);
 
-  return controls ? <TTSControls {...controls} /> : null;
+  const handlePreviewStart = useCallback(() => {
+    if (state === 'playing' || preparing) {
+      pause();
+    }
+  }, [pause, preparing, state]);
+
+  return (
+    <TTSControls
+      expanded={expanded}
+      onExpandedChange={onExpandedChange}
+      state={state}
+      preparing={preparing}
+      onPreviewStart={handlePreviewStart}
+      settings={settings}
+      voices={voices}
+      voicesLoading={voicesLoading}
+      voicesError={voicesError}
+      onReloadVoices={reloadVoices}
+      onStart={start}
+      onStop={stop}
+      onNext={next}
+      onPrev={prev}
+      onUpdateSettings={updateSettings}
+      uiScheme={uiScheme}
+      resumePromptVisible={resumePromptVisible}
+      resumePromptMessage={resumePromptMessage}
+      ttsStatus={ttsStatus}
+      sleepTimer={sleepTimer}
+      onSleepTimerMinutes={setSleepTimerForMinutes}
+      onClearSleepTimer={clearSleepTimer}
+      onResume={resume}
+      overlayContainer={overlayContainer}
+    />
+  );
 }

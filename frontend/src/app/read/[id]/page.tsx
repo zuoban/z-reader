@@ -120,8 +120,6 @@ function Reader({ bookId }: { bookId: string }) {
   const sheets = useReaderSheets();
   const chrome = useReaderChrome();
   const tts = useReaderTTSBridge({
-    uiScheme,
-    overlayContainer,
     hideHeader: chrome.hideHeader,
     ttsOpen: sheets.ttsOpen,
     onTtsOpenChange: sheets.setTtsOpen,
@@ -424,8 +422,12 @@ function Reader({ bookId }: { bookId: string }) {
           <ReaderTTSRuntime
             viewRef={viewRef}
             bookId={bookId}
-            onSync={tts.handleSyncTTSRuntime}
-            controls={tts.drawerProps}
+            expanded={tts.ttsOpen}
+            onExpandedChange={tts.handleTTSExpandedChange}
+            uiScheme={uiScheme}
+            overlayContainer={overlayContainer}
+            onSyncSummary={tts.handleSyncSummary}
+            actionsRef={tts.actionsRef}
           />
         )}
         <ReaderToolbar

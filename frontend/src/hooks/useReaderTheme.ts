@@ -266,16 +266,28 @@ export function useReaderTheme() {
     void ensureReaderFontPack(theme.fontFamily);
   }, [theme.fontFamily]);
 
-  const getStylesheet = useCallback(() => {
-    const preset = PRESET_STYLES[theme.preset];
-    const isDark = theme.preset === "dark";
-    const fontStack = FONT_FAMILY_OPTIONS[theme.fontFamily].stack;
+  const {
+    preset: themePreset,
+    fontFamily,
+    lineHeight,
+    pagePaddingX,
+    pagePaddingY,
+    paragraphSpacing,
+    flow,
+    chineseIndent,
+    punctuationSqueeze,
+  } = theme;
+
+  const stylesheet = useMemo(() => {
+    const preset = PRESET_STYLES[themePreset];
+    const isDark = themePreset === "dark";
+    const fontStack = FONT_FAMILY_OPTIONS[fontFamily].stack;
 
     const selectionBg = withOpacity(preset.link, isDark ? 0.35 : 0.2);
     const selectionColor = isDark ? "#ffffff" : "inherit";
-    const codePalette = CODE_PALETTES[theme.preset];
+    const codePalette = CODE_PALETTES[themePreset];
 
-    const indentStyle = theme.chineseIndent
+    const indentStyle = chineseIndent
       ? `
         p {
           text-indent: 2em !important;
@@ -286,7 +298,7 @@ export function useReaderTheme() {
       `
       : "";
 
-    const punctuationStyle = theme.punctuationSqueeze
+    const punctuationStyle = punctuationSqueeze
       ? `
         html, body, p, div, span {
           text-spacing: trim-adjacent !important;
@@ -301,7 +313,7 @@ export function useReaderTheme() {
       `
       : "";
 
-    const headingWeight = theme.fontFamily === "humanist" ? 650 : 600;
+    const headingWeight = fontFamily === "humanist" ? 650 : 600;
     const scrollbarThumb = withOpacity(preset.fg, isDark ? 0.22 : 0.16);
     const scrollbarThumbHover = withOpacity(preset.fg, isDark ? 0.34 : 0.26);
     const hrColor = withOpacity(preset.fg, isDark ? 0.14 : 0.12);
@@ -309,30 +321,30 @@ export function useReaderTheme() {
     const fontFaces =
       fontPackVersion < 0 || typeof document === "undefined"
         ? ""
-        : getReaderFontFaces(document, BUNDLED_FONT_FAMILIES[theme.fontFamily]);
+        : getReaderFontFaces(document, BUNDLED_FONT_FAMILIES[fontFamily]);
 
     const bodyPaddingRules =
-      theme.flow === "scrolled"
+      flow === "scrolled"
         ? `
-        padding-top: ${theme.pagePaddingY}px !important;
-        padding-bottom: calc(${theme.pagePaddingY}px + 2.25rem) !important;
-        padding-inline: ${theme.pagePaddingX}px !important;
+        padding-top: ${pagePaddingY}px !important;
+        padding-bottom: calc(${pagePaddingY}px + 2.25rem) !important;
+        padding-inline: ${pagePaddingX}px !important;
       `
         : "";
     const mobileBodyPaddingRules =
-      theme.flow === "scrolled"
+      flow === "scrolled"
         ? `
       @media (max-width: 640px) {
         body, .zr-chapter-body {
-          padding-top: ${theme.pagePaddingY}px !important;
-          padding-bottom: calc(${theme.pagePaddingY}px + 2.5rem) !important;
-          padding-inline: ${Math.max(8, theme.pagePaddingX - 8)}px !important;
+          padding-top: ${pagePaddingY}px !important;
+          padding-bottom: calc(${pagePaddingY}px + 2.5rem) !important;
+          padding-inline: ${Math.max(8, pagePaddingX - 8)}px !important;
         }
       }
       `
         : "";
     const preWrapRules =
-      theme.flow === "paginated"
+      flow === "paginated"
         ? `
         white-space: pre-wrap !important;
         overflow-wrap: anywhere !important;
@@ -359,7 +371,7 @@ export function useReaderTheme() {
         background: ${preset.bg} !important;
         color: ${preset.fg} !important;
         font-size: var(--zr-reader-font-size, ${DEFAULT_READER_THEME.fontSize}px) !important;
-        line-height: ${theme.lineHeight} !important;
+        line-height: ${lineHeight} !important;
         ${bodyPaddingRules}
         font-family: ${fontStack} !important;
         box-sizing: border-box;
@@ -408,13 +420,13 @@ export function useReaderTheme() {
       h3 { font-size: 1.15em !important; }
       h4, h5, h6 { font-size: 1.05em !important; }
       p {
-        line-height: ${theme.lineHeight} !important;
-        margin: ${theme.paragraphSpacing}em 0 !important;
+        line-height: ${lineHeight} !important;
+        margin: ${paragraphSpacing}em 0 !important;
         text-align: justify;
         hyphens: auto;
       }
       li {
-        line-height: ${theme.lineHeight} !important;
+        line-height: ${lineHeight} !important;
         margin: 0.35em 0 !important;
       }
       ul, ol {
@@ -670,7 +682,20 @@ export function useReaderTheme() {
       ${indentStyle}
       ${punctuationStyle}
     `;
-  }, [theme, fontPackVersion]);
+  }, [
+    themePreset,
+    fontFamily,
+    lineHeight,
+    pagePaddingX,
+    pagePaddingY,
+    paragraphSpacing,
+    flow,
+    chineseIndent,
+    punctuationSqueeze,
+    fontPackVersion,
+  ]);
+
+  const getStylesheet = useCallback(() => stylesheet, [stylesheet]);
 
   return {
     theme,

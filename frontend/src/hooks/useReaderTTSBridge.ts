@@ -1,59 +1,71 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReaderTTSRuntimeState } from "@/components/reader/ReaderTTSRuntime";
-import type { TTSControlsProps } from "@/components/TTSControls";
-import type { ThemeColors } from "@/hooks/useReaderTheme";
+import type {
+  ReaderTTSBridgeActions,
+  ReaderTTSBridgeSummary,
+} from "@/components/reader/ReaderTTSRuntime";
 
 interface UseReaderTTSBridgeOptions {
-  uiScheme: ThemeColors;
-  overlayContainer: HTMLDivElement | null;
   hideHeader: () => void;
   ttsOpen: boolean;
   onTtsOpenChange: (open: boolean) => void;
 }
 
+function isSameSummary(
+  a: ReaderTTSBridgeSummary | null,
+  b: ReaderTTSBridgeSummary | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.state === b.state &&
+    a.preparing === b.preparing &&
+    a.resumePromptVisible === b.resumePromptVisible &&
+    a.resumePromptMessage === b.resumePromptMessage
+  );
+}
+
 export function useReaderTTSBridge({
-  uiScheme,
-  overlayContainer,
   hideHeader,
   ttsOpen,
   onTtsOpenChange,
 }: UseReaderTTSBridgeOptions) {
   const [ttsRequested, setTTSRequested] = useState(false);
-  const [ttsRuntime, setTtsRuntime] = useState<ReaderTTSRuntimeState | null>(null);
-  const ttsRuntimeRef = useRef<ReaderTTSRuntimeState | null>(null);
+  const [summary, setSummary] = useState<ReaderTTSBridgeSummary | null>(null);
+  const summaryRef = useRef<ReaderTTSBridgeSummary | null>(null);
+  const actionsRef = useRef<ReaderTTSBridgeActions | null>(null);
 
-  const handleSyncTTSRuntime = useCallback(
-    (runtime: ReaderTTSRuntimeState | null) => {
-      ttsRuntimeRef.current = runtime;
-      setTtsRuntime(runtime);
+  const handleSyncSummary = useCallback(
+    (next: ReaderTTSBridgeSummary | null) => {
+      summaryRef.current = next;
+      setSummary((prev) => (isSameSummary(prev, next) ? prev : next));
     },
     [],
   );
 
-  const ttsState = ttsRuntime?.state ?? "stopped";
-  const ttsPreparing = ttsRuntime?.preparing ?? false;
-  const resumePromptVisible = ttsRuntime?.resumePromptVisible ?? false;
-  const resumePromptMessage = ttsRuntime?.resumePromptMessage ?? "";
+  const ttsState = summary?.state ?? "stopped";
+  const resumePromptVisible = summary?.resumePromptVisible ?? false;
+  const resumePromptMessage = summary?.resumePromptMessage ?? "";
 
   const stopTTS = useCallback(() => {
-    ttsRuntimeRef.current?.stop();
+    actionsRef.current?.stop();
   }, []);
 
   const resumeTTS = useCallback(() => {
-    return ttsRuntimeRef.current?.resume();
+    return actionsRef.current?.resume();
   }, []);
 
   const toggleTTSPlayback = useCallback(() => {
-    const runtime = ttsRuntimeRef.current;
-    if (!runtime || runtime.preparing) return;
-    if (runtime.state === 'playing') runtime.pause();
-    else if (runtime.state === 'paused') void runtime.resume();
+    const current = summaryRef.current;
+    const actions = actionsRef.current;
+    if (!current || !actions || current.preparing) return;
+    if (current.state === "playing") actions.pause();
+    else if (current.state === "paused") void actions.resume();
   }, []);
 
   const prevTtsOpenRef = useRef(ttsOpen);
   useEffect(() => {
     if (prevTtsOpenRef.current && !ttsOpen) {
-      ttsRuntimeRef.current?.restoreCurrentHighlight();
+      actionsRef.current?.restoreCurrentHighlight();
     }
     prevTtsOpenRef.current = ttsOpen;
   }, [ttsOpen]);
@@ -79,53 +91,19 @@ export function useReaderTTSBridge({
     }
   }, [hideHeader, ttsState]);
 
-  const handlePreviewStart = useCallback(() => {
-    if (ttsState === "playing" || ttsPreparing) {
-      ttsRuntimeRef.current?.pause();
-    }
-  }, [ttsPreparing, ttsState]);
-
-  const drawerProps: TTSControlsProps | null = ttsRuntime
-    ? {
-        expanded: ttsOpen,
-        onExpandedChange: handleTTSExpandedChange,
-        state: ttsRuntime.state,
-        preparing: ttsRuntime.preparing,
-        onPreviewStart: handlePreviewStart,
-        settings: ttsRuntime.settings,
-        voices: ttsRuntime.voices,
-        voicesLoading: ttsRuntime.voicesLoading,
-        voicesError: ttsRuntime.voicesError,
-        onReloadVoices: ttsRuntime.reloadVoices,
-        onStart: ttsRuntime.start,
-        onStop: stopTTS,
-        onNext: ttsRuntime.next,
-        onPrev: ttsRuntime.prev,
-        onUpdateSettings: ttsRuntime.updateSettings,
-        uiScheme,
-        resumePromptVisible: ttsRuntime.resumePromptVisible,
-        resumePromptMessage: ttsRuntime.resumePromptMessage,
-        ttsStatus: ttsRuntime.ttsStatus,
-        sleepTimer: ttsRuntime.sleepTimer,
-        onSleepTimerMinutes: ttsRuntime.setSleepTimerForMinutes,
-        onClearSleepTimer: ttsRuntime.clearSleepTimer,
-        onResume: resumeTTS,
-        overlayContainer,
-      }
-    : null;
-
   return {
     ttsRequested,
-    runtimeReady: ttsRuntime !== null,
+    runtimeReady: summary !== null,
     ttsOpen,
     ttsState,
     resumePromptVisible,
     resumePromptMessage,
     requestTTS,
+    handleTTSExpandedChange,
     toggleTTSPlayback,
-    handleSyncTTSRuntime,
+    handleSyncSummary,
+    actionsRef,
     stopTTS,
     resumeTTS,
-    drawerProps,
   };
 }

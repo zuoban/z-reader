@@ -46,6 +46,7 @@ export function useReaderBookmarks({
       const items = await api.listBookmarks(context.bookId, context.signal);
       if (isCurrentBookmarkContext(context)) setBookmarks(items);
     } catch (err) {
+      if (loadedBookRef.current === context) loadedBookRef.current = null;
       if (isCurrentBookmarkContext(context)) console.error('Failed to load bookmarks:', err);
     }
   }, []);

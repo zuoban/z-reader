@@ -3,46 +3,46 @@
   "description": "First-screen JS and CSS budgets from the Vite entry and route chunks. maxBytes is ~10% headroom over the recorded baseline.",
   "firstScreenJs": {
     "home": {
-      "bytes": 281124,
+      "bytes": 280945,
       "files": 5,
-      "maxBytes": 309237
+      "maxBytes": 309040
     },
     "login": {
-      "bytes": 374298,
-      "files": 11,
-      "maxBytes": 411728
+      "bytes": 296661,
+      "files": 6,
+      "maxBytes": 326328
     },
     "shelf": {
-      "bytes": 585537,
-      "files": 15,
-      "maxBytes": 644091
+      "bytes": 584407,
+      "files": 13,
+      "maxBytes": 642848
     },
     "reader": {
-      "bytes": 555824,
+      "bytes": 555572,
       "files": 10,
-      "maxBytes": 611407
+      "maxBytes": 611130
     }
   },
   "firstScreenCss": {
     "home": {
-      "bytes": 77379,
+      "bytes": 77506,
       "files": 2,
-      "maxBytes": 85117
+      "maxBytes": 85257
     },
     "login": {
-      "bytes": 129999,
-      "files": 4,
-      "maxBytes": 142999
+      "bytes": 77506,
+      "files": 2,
+      "maxBytes": 85257
     },
     "shelf": {
-      "bytes": 137877,
-      "files": 4,
-      "maxBytes": 151665
+      "bytes": 137973,
+      "files": 3,
+      "maxBytes": 151771
     },
     "reader": {
-      "bytes": 261574,
-      "files": 4,
-      "maxBytes": 287732
+      "bytes": 261670,
+      "files": 3,
+      "maxBytes": 287837
     }
   },
   "webVitals": {

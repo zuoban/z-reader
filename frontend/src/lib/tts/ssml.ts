@@ -22,12 +22,30 @@ export function stripSSML(ssml: string): string {
     .trim();
 }
 
-function createParserErrorFreeDocument(source: string): XMLDocument | null {
+let domParser: DOMParser | null = null;
+let xmlSerializer: XMLSerializer | null = null;
+
+function getDOMParser(): DOMParser | null {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return null;
   }
+  return (domParser ??= new DOMParser());
+}
 
-  const doc = new DOMParser().parseFromString(source, 'application/xml');
+function getXMLSerializer(): XMLSerializer {
+  return (xmlSerializer ??= new XMLSerializer());
+}
+
+function createParserErrorFreeDocument(source: string): XMLDocument | null {
+  if (!source.trimStart().startsWith('<')) {
+    return null;
+  }
+  const parser = getDOMParser();
+  if (!parser) {
+    return null;
+  }
+
+  const doc = parser.parseFromString(source, 'application/xml');
   if (doc.querySelector('parsererror')) {
     return null;
   }
@@ -177,5 +195,5 @@ export function buildAzureSSML(content: string, settings: TTSSettings): string {
 
   enhanceProsodyBreaks(doc, prosody);
 
-  return new XMLSerializer().serializeToString(doc);
+  return getXMLSerializer().serializeToString(doc);
 }

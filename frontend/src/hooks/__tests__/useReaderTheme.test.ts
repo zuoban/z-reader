@@ -283,4 +283,31 @@ describe('reader font stylesheets', () => {
     expect(scrolledCss).toContain('overflow-x: auto !important;');
     scrolledHook.unmount();
   });
+
+  it('keeps getStylesheet stable and skips font-face rescanning on fontSize-only changes', () => {
+    const sheet = addStyles(`
+      @font-face {
+        font-family: 'Noto Serif SC'; font-weight: 400;
+        src: url('/_next/static/media/noto-stable.woff2') format('woff2');
+      }
+    `);
+    const getPropertyValueSpy = vi.spyOn(
+      (sheet.cssRules[0] as CSSFontFaceRule).style,
+      'getPropertyValue',
+    );
+
+    const { result } = renderHook(() => useReaderTheme());
+    const initialFn = result.current.getStylesheet;
+    const initialCss = initialFn();
+    expect(getPropertyValueSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.setTheme({ fontSize: 24, maxInlineSize: 960, gap: 3, animated: false });
+    });
+
+    expect(result.current.theme.fontSize).toBe(24);
+    expect(result.current.getStylesheet).toBe(initialFn);
+    expect(result.current.getStylesheet()).toBe(initialCss);
+    expect(getPropertyValueSpy).toHaveBeenCalledTimes(1);
+  });
 });

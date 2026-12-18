@@ -50,6 +50,11 @@
     height: var(--entry-control-size);
   }
 
+  .entry-action:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
   .entry-action:disabled {
     @apply cursor-not-allowed bg-secondary text-muted-foreground;
     transform: none;
@@ -90,7 +95,6 @@
     padding-inline-end: calc(var(--entry-control-size) + 0.5rem);
   }
 
-  .entry-password-section,
   .entry-password-toggle {
     width: var(--entry-control-size);
   }

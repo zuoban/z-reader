@@ -301,4 +301,35 @@ describe('useReaderBookmarks', () => {
     expect(result.current.isSavingBookmark).toBe(false);
     expect(result.current.bookmarks).toEqual([bookmark('first')]);
   });
+
+  it('allows retrying bookmark load when deferLoad toggles back to false after an initial failure', async () => {
+    const existing = bookmark('first');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const list = vi.mocked(api.listBookmarks)
+      .mockRejectedValueOnce(new Error('temporary outage'))
+      .mockResolvedValueOnce([existing]);
+
+    try {
+      const { result, rerender } = renderHook(
+        (deferLoad: boolean) => useReaderBookmarks({
+          ...options,
+          bookId: 'first',
+          isAuthenticated: true,
+          deferLoad,
+        }),
+        { initialProps: false },
+      );
+
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      expect(result.current.bookmarks).toEqual([]);
+
+      rerender(true);
+      rerender(false);
+
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.bookmarks).toEqual([existing]));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

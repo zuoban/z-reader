@@ -152,6 +152,7 @@ export function VirtualBookGrid<T>({
       measureChrome();
     });
     ro.observe(node);
+    if (node.parentElement) ro.observe(node.parentElement);
     window.addEventListener('resize', measureChrome, { passive: true });
     return () => {
       ro.disconnect();
@@ -332,7 +333,7 @@ export function VirtualBookGrid<T>({
       isSentinelIntersectingRef.current = false;
       observer.disconnect();
     };
-  }, [endReachedOffsetRows, estimatedRowHeight, onEndReached, requestLoadMore, rowCount]);
+  }, [endReachedOffsetRows, estimatedRowHeight, onEndReached, requestLoadMore]);
 
   // Short first pages / fast networks: if the sentinel is still on-screen after a
   // page arrives, keep loading until the viewport is filled or pages run out.

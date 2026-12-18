@@ -8,13 +8,28 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-18
+
 ### Security
 
-- Protect password checks with salted Argon2id and always mark session cookies
-  `Secure`. Use HTTPS to sign in from another device, including on a LAN.
-- Reject oversized Kindle resource and navigation indexes in MOBI and AZW3 books.
-- Keep literal book text out of speech markup on retries and preview local
-  covers as decoded pixels.
+- Verify the library password with salted Argon2id and always mark session
+  cookies `Secure`.
+- Reject oversized resource and navigation indexes in MOBI and AZW3 books
+  before converting them to prevent integer overflow.
+- Decode local cover images before displaying a preview in the book editor
+  to prevent script injection.
+- Treat book text as plain text when retrying read-aloud requests so it cannot
+  change the speech markup.
+
+### Upgrade notes
+
+- If you set `ACCESS_PASSWORD`, use HTTPS to sign in from another device,
+  including on a LAN. On the host, use `http://localhost:8080` or HTTPS.
+- Verify a current backup, keep `/app/data` and `/app/uploads` mounted, and
+  upgrade to `ghcr.io/zuoban/z-reader:v0.6.1`. Refresh open browser tabs.
+- To roll back, restore the previous image and configuration. If data
+  compatibility is uncertain, restore the verified backup to empty directories
+  first. See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.6.1/docs/operations-runbook.md#升级与回滚).
 
 ## [0.6.0] - 2026-12-18
 
@@ -507,7 +522,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/zuoban/z-reader/releases/tag/v0.6.1
 [0.6.0]: https://github.com/zuoban/z-reader/releases/tag/v0.6.0
 [0.5.1]: https://github.com/zuoban/z-reader/releases/tag/v0.5.1
 [0.4.0]: https://github.com/zuoban/z-reader/releases/tag/v0.4.0

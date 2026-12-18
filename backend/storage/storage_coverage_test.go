@@ -452,6 +452,43 @@ func TestCreateProgressAndGetProgressForBook(t *testing.T) {
 		t.Fatalf("expected ErrProgressConflict on duplicate CreateProgress, got %v", err)
 	}
 
+	// Same-device identical checkpoint retries remain idempotent across reloads
+	idempotentCreate := &models.Progress{
+		BookID:     book.ID,
+		CFI:        first.CFI,
+		Percentage: first.Percentage,
+		DeviceID:   first.DeviceID,
+	}
+	if err := db.CreateProgress(idempotentCreate, owner); err != nil {
+		t.Fatalf("expected idempotent CreateProgress retry to succeed, got %v", err)
+	}
+	if !idempotentCreate.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatalf("expected idempotent retry to preserve UpdatedAt %v, got %v", first.UpdatedAt, idempotentCreate.UpdatedAt)
+	}
+
+	staleVersion := now.Add(-time.Minute)
+	idempotentUpdate := &models.Progress{
+		BookID:     book.ID,
+		CFI:        first.CFI,
+		Percentage: first.Percentage,
+		DeviceID:   first.DeviceID,
+	}
+	if err := db.SaveProgressIfCurrent(idempotentUpdate, owner, &staleVersion); err != nil {
+		t.Fatalf("expected idempotent SaveProgressIfCurrent retry to succeed, got %v", err)
+	}
+	if !idempotentUpdate.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatalf("expected idempotent update to preserve UpdatedAt %v, got %v", first.UpdatedAt, idempotentUpdate.UpdatedAt)
+	}
+
+	if err := db.SaveProgressIfCurrent(&models.Progress{
+		BookID:     book.ID,
+		CFI:        first.CFI,
+		Percentage: first.Percentage,
+		DeviceID:   "dev-2",
+	}, owner, &staleVersion); err != ErrProgressConflict {
+		t.Fatalf("expected ErrProgressConflict for different device with identical progress, got %v", err)
+	}
+
 	// GetProgressForBook returns saved progress
 	got, err := db.GetProgressForBook(book.ID, owner)
 	if err != nil {

@@ -86,10 +86,23 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			}
 			previous = &value
 		}
+		sameDeviceCheckpoint := previous != nil &&
+			previous.DeviceID != "" &&
+			previous.DeviceID == progress.DeviceID &&
+			previous.CFI == progress.CFI &&
+			previous.Percentage == progress.Percentage
 		if createOnly && previous != nil {
+			if sameDeviceCheckpoint {
+				*progress = *previous
+				return nil
+			}
 			return ErrProgressConflict
 		}
 		if expectedUpdatedAt != nil && (previous == nil || !previous.UpdatedAt.Equal(*expectedUpdatedAt)) {
+			if sameDeviceCheckpoint {
+				*progress = *previous
+				return nil
+			}
 			return ErrProgressConflict
 		}
 

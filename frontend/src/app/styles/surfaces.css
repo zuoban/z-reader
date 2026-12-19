@@ -95,11 +95,18 @@
   .app-primary-link {
     @apply text-primary-foreground;
     background: var(--primary);
+    box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--primary) 82%, transparent);
   }
 
   .app-primary-link:enabled:hover,
   a.app-primary-link:hover {
     background: var(--primary-hover);
+    box-shadow: 0 12px 26px -13px color-mix(in srgb, var(--primary) 88%, transparent);
+  }
+
+  .app-primary-link:focus-visible {
+    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ring),
+      0 10px 22px -14px color-mix(in srgb, var(--primary) 82%, transparent);
   }
 
   .app-secondary-link {

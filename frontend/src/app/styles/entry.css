@@ -5,10 +5,15 @@
   .entry-screen {
     --entry-control-size: var(--control-touch-size);
     padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+    background:
+      radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--bookmark) 8%, transparent), transparent 19rem),
+      var(--background);
   }
 
   .entry-sticky-header {
-    @apply sticky top-0 z-40 border-b border-border bg-background;
+    @apply sticky top-0 z-40 border-b border-border;
+    background: color-mix(in srgb, var(--background) 84%, transparent);
+    backdrop-filter: blur(16px) saturate(115%);
   }
 
   .entry-header-row {
@@ -115,15 +120,47 @@
   .auth-main {
     position: relative;
     isolation: isolate;
-    background: linear-gradient(var(--background), var(--wash) 55%);
+    background:
+      radial-gradient(circle at 84% 8%, color-mix(in srgb, var(--bookmark) 7%, transparent), transparent 18rem),
+      linear-gradient(var(--background), var(--wash) 55%);
+    overflow: hidden;
+  }
+
+  .landing-hero::after,
+  .auth-main::after {
+    content: "";
+    position: absolute;
+    z-index: 0;
+    width: min(42rem, 74vw);
+    height: min(18rem, 36vw);
+    background: url("/src/app/plum.webp") top right / contain no-repeat;
+    opacity: 0.18;
+    pointer-events: none;
+  }
+
+  .landing-hero::after {
+    top: -1.5rem;
+    right: -2rem;
+  }
+
+  .auth-main::after {
+    bottom: -1rem;
+    left: -7rem;
+    transform: rotate(12deg);
+  }
+
+  .dark .landing-hero::after,
+  .dark .auth-main::after {
+    opacity: 0.24;
+    filter: saturate(0.82) brightness(0.86);
   }
 
   .landing-layout {
-    @apply grid justify-items-center pb-10 pt-9 sm:pt-12;
+    @apply relative z-10 grid justify-items-center pb-10 pt-9 sm:pt-12;
   }
 
   .landing-intro {
-    @apply relative flex min-w-0 flex-col items-center text-center;
+    @apply relative z-10 flex min-w-0 flex-col items-center text-center;
     padding-bottom: clamp(10rem, 31vw, 17rem);
   }
 
@@ -170,11 +207,13 @@
     --secondary: color-mix(in srgb, var(--paper-fg) 6%, var(--paper-bg));
     --gutter: clamp(1rem, 3.1vw, 2.5rem);
     position: relative;
+    isolation: isolate;
     width: 100%;
     max-width: 37rem;
     border-radius: 4px 14px 14px 4px;
     background: var(--paper-bg);
     color: var(--paper-fg);
+    border: 1px solid var(--paper-border);
     box-shadow: 0 2px 3px var(--paper-border), 0 7px 1px -3px var(--paper-bg),
       0 8px 2px -3px var(--paper-border), 0 20px 46px -14px rgb(12 28 26 / 25%);
     transition: background-color var(--paper-duration-base), color var(--paper-duration-base);
@@ -251,6 +290,37 @@
     overflow: hidden;
   }
 
+  .reader-desk-reading-grid {
+    display: grid;
+    grid-template-columns: clamp(4rem, 18%, 5.5rem) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(0.75rem, 2.4vw, 1.25rem);
+  }
+
+  .reader-desk-plate {
+    aspect-ratio: 1 / 1.64;
+    border-inline-end: 1px solid var(--paper-border);
+    background-image: url("/src/app/chapters.webp");
+    background-repeat: no-repeat;
+    background-size: 300% 100%;
+    background-position: center;
+    opacity: 0.74;
+    mask-image: linear-gradient(black 86%, transparent);
+  }
+
+  .reader-desk-plate[data-position="left"] {
+    background-position: left center;
+  }
+
+  .reader-desk-plate[data-position="right"] {
+    background-position: right center;
+  }
+
+  .reader-desk[data-paper="dark"] .reader-desk-plate {
+    filter: invert(1) sepia(0.15);
+    opacity: 0.56;
+  }
+
   .reader-desk-chapter {
     @apply font-display text-xl font-semibold leading-snug sm:text-2xl lg:text-[1.65rem];
   }
@@ -292,7 +362,7 @@
   }
 
   .auth-form-panel {
-    @apply grid w-full max-w-sm gap-7;
+    @apply relative z-10 grid w-full max-w-sm gap-7;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -313,6 +383,15 @@
     .entry-action:is(:hover, :focus-visible) > svg {
       transform: translateX(3px);
     }
+
+    .landing-hero::after {
+      animation: inkDrift 18s ease-in-out infinite alternate;
+      transform-origin: 82% 12%;
+    }
+
+    .reader-desk-plate {
+      animation: plateReveal 460ms var(--paper-ease-soft) both;
+    }
   }
 
   @keyframes openLeaf {
@@ -324,5 +403,14 @@
 
   @keyframes placeBookmark {
     from { transform: scaleY(0); }
+  }
+
+  @keyframes inkDrift {
+    from { transform: translate3d(0, -2px, 0) rotate(-0.6deg); }
+    to { transform: translate3d(-5px, 3px, 0) rotate(0.5deg); }
+  }
+
+  @keyframes plateReveal {
+    from { opacity: 0; transform: translateY(4px) scale(0.97); }
   }
 }

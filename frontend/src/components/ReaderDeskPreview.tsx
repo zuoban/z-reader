@@ -9,6 +9,7 @@ interface PreviewBook {
   chapter: string;
   progress: number;
   remaining: string;
+  platePosition: 'left' | 'center' | 'right';
   paragraphs: readonly [string, string];
 }
 
@@ -20,6 +21,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第十四回 · 心猿归正',
     progress: 54,
     remaining: '约剩 12 分钟',
+    platePosition: 'left',
     paragraphs: [
       '三藏闻言，满心欢喜，道：「徒弟呀，你姓什么？」猴王道：「我姓孙。」三藏道：「我与你起个法名，却好呼唤。」',
       '猴王道：「不劳师父费心，我已有了法名，叫做孙悟空。」三藏欢喜道：「正合我们的宗派，再与你起个混名，称为行者，好么？」',
@@ -32,6 +34,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第十回 · 风雪山神庙',
     progress: 28,
     remaining: '约剩 18 分钟',
+    platePosition: 'center',
     paragraphs: [
       '正是严冬天气，彤云密布，朔风渐起，却早纷纷扬扬卷下一天大雪来。林冲和差拨两个在路上，又没买酒吃处，早来到草料场外。',
       '看时，一周遭有些黄土墙，两扇大门。推开看里面时，七八间草屋做着仓廒，四下里都是马草堆，中间两座草厅。',
@@ -44,6 +47,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     chapter: '第三十八回 · 隆中决策',
     progress: 76,
     remaining: '约剩 8 分钟',
+    platePosition: 'right',
     paragraphs: [
       '玄德见孔明身长八尺，面如冠玉，头戴纶巾，身披鹤氅，飘飘然有神仙之概。玄德下拜曰：「汉室末胄，久闻先生大名，如雷贯耳。」',
       '孔明答礼曰：「南阳野人，疏懒性成，屡蒙将军枉临，不胜愧赧。」二人叙礼毕，分宾主而坐，童子献茶。',
@@ -98,23 +102,31 @@ export function ReaderDeskPreview() {
         ))}
       </div>
       <div className="reader-desk-page">
-        {/* Share one grid cell so the longest passage sets the height at each text size. */}
-        <div className="grid">
-          {PREVIEW_BOOKS.map((book) => (
-            <div
-              key={book.id}
-              aria-hidden={book.id !== activeBookId}
-              className="reader-desk-leaf col-start-1 row-start-1 min-w-0 aria-hidden:invisible"
-            >
-              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                <h2 className="reader-desk-chapter">{book.chapter}</h2>
-                <p className="text-sm text-[var(--paper-muted)]">{book.author}</p>
+        <div className="reader-desk-reading-grid">
+          <div
+            key={activeBook.id}
+            aria-hidden="true"
+            className="reader-desk-plate"
+            data-position={activeBook.platePosition}
+          />
+          {/* Share one grid cell so the longest passage sets the height at each text size. */}
+          <div className="grid min-w-0">
+            {PREVIEW_BOOKS.map((book) => (
+              <div
+                key={book.id}
+                aria-hidden={book.id !== activeBookId}
+                className="reader-desk-leaf col-start-1 row-start-1 min-w-0 aria-hidden:invisible"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                  <h2 className="reader-desk-chapter">{book.chapter}</h2>
+                  <p className="text-sm text-[var(--paper-muted)]">{book.author}</p>
+                </div>
+                <div className="reader-desk-excerpt">
+                  {book.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+                </div>
               </div>
-              <div className="reader-desk-excerpt">
-                {book.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
 
         <div className="reader-desk-page-footer">

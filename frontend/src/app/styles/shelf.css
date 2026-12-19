@@ -61,6 +61,24 @@
     mask-composite: intersect;
   }
 
+  .shelf-main:not([data-empty]) .shelf-masthead::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: -1.5rem;
+    right: 2rem;
+    width: 18rem;
+    height: 8rem;
+    background: url("/src/app/plum.webp") top right / contain no-repeat;
+    opacity: 0.1;
+    pointer-events: none;
+  }
+
+  .dark .shelf-main:not([data-empty]) .shelf-masthead::after {
+    opacity: 0.2;
+    filter: saturate(0.78) brightness(0.78);
+  }
+
   .shelf-main[data-batch-active="true"] {
     --shelf-batch-clearance: 8.75rem;
     padding-bottom: calc(var(--shelf-batch-clearance) + env(safe-area-inset-bottom, 0px));
@@ -305,6 +323,10 @@
   }
 
   @media (width < 40rem) {
+    .shelf-main:not([data-empty]) .shelf-masthead::after {
+      display: none;
+    }
+
     .shelf-category-strip[data-prev-categories]:not(:has(:focus-visible))::before {
       content: "";
       position: absolute;
@@ -338,7 +360,8 @@
   }
 
   .shelf-header {
-    background: var(--background);
+    background: color-mix(in srgb, var(--background) 86%, transparent);
+    backdrop-filter: blur(16px) saturate(115%);
   }
 
   .shelf-book-card {

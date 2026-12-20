@@ -154,15 +154,30 @@
   }
 
   .reader-chrome-surface {
-    background: var(--reader-chrome-bg);
-    border-color: color-mix(in srgb, var(--reader-chrome-rule) 56%, transparent);
+    background: color-mix(in srgb, var(--reader-chrome-bg) 91%, transparent);
+    border-color: color-mix(in srgb, var(--reader-chrome-rule) 62%, transparent);
     color: var(--reader-chrome-ink);
-    box-shadow: none;
+    box-shadow: 0 1px 0 rgb(255 255 255 / 10%) inset,
+      0 8px 24px -22px rgb(0 0 0 / 60%);
+    backdrop-filter: blur(18px) saturate(120%);
   }
 
   .reader-toolbar-title {
     @apply font-serif;
     color: var(--reader-chrome-ink);
+  }
+
+  .reader-toolbar-title::before {
+    content: "";
+    display: inline-block;
+    width: 0.4rem;
+    height: 0.4rem;
+    margin-inline-end: 0.5rem;
+    border-radius: 999px;
+    background: var(--reader-chrome-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--reader-chrome-accent) 12%, transparent);
+    vertical-align: 0.08em;
+    opacity: 0.78;
   }
 
   .reader-chrome .reader-chrome-btn[data-bookmarked="true"] {
@@ -945,9 +960,13 @@
 
   .reader-status-pill {
     @apply relative inline-flex h-9 items-center rounded-full border;
-    background: var(--reader-status-bg);
-    border-color: var(--reader-status-rule);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft);
+    background: color-mix(in srgb, var(--reader-status-bg) 91%, transparent);
+    border-color: color-mix(in srgb, var(--reader-status-rule) 72%, transparent);
+    box-shadow: 0 5px 18px -14px rgb(0 0 0 / 70%), 0 1px 0 rgb(255 255 255 / 12%) inset;
+    backdrop-filter: blur(16px) saturate(120%);
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      border-color var(--paper-duration-fast) var(--paper-ease-soft),
+      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-status-pill:hover,
@@ -1006,11 +1025,14 @@
 
   .reader-status-bar {
     @apply pointer-events-auto flex size-full cursor-pointer appearance-none items-center justify-center border-t p-0 text-left text-xs;
-    background: var(--reader-status-bg);
-    border-color: color-mix(in srgb, var(--reader-status-rule) 58%, transparent);
+    background: color-mix(in srgb, var(--reader-status-bg) 94%, transparent);
+    border-color: color-mix(in srgb, var(--reader-status-rule) 64%, transparent);
     color: var(--reader-status-muted);
+    box-shadow: 0 -8px 24px -24px rgb(0 0 0 / 55%);
+    backdrop-filter: blur(16px) saturate(115%);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft);
+      border-color var(--paper-duration-fast) var(--paper-ease-soft),
+      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-progress-sync {
@@ -1062,7 +1084,7 @@
   }
 
   .reader-status-progress-fill {
-    background: var(--reader-status-accent);
+    background: linear-gradient(90deg, var(--reader-status-accent), color-mix(in srgb, var(--reader-status-accent) 72%, var(--reader-status-fg)));
   }
 
   @media (prefers-reduced-motion: no-preference) {

@@ -57,6 +57,7 @@ type Engine struct {
 	resourcePackages [16]atomic.Pointer[epubPackageKey]
 	epubStyles       stylesheetMemo
 	epubResources    epubResourceMemo
+	epubPackages     epubPackageMemo
 	mobiText         mobiSectionMemo
 	mobiResources    mobiResourceMemo
 	searchBlocks     searchBlocksMemo
@@ -86,6 +87,7 @@ func (e *Engine) Close() error {
 	e.mobiText.purge("")
 	e.mobiResources.purge("")
 	e.epubResources.purge("")
+	e.epubPackages.purge("")
 	e.searchBlocks.purge("")
 	e.validatedCache.purge("")
 	e.cache.Close()
@@ -102,6 +104,7 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.mobiText.purge(bookID)
 	e.mobiResources.purge(bookID)
 	e.epubResources.purge(bookID)
+	e.epubPackages.purge(bookID)
 	e.searchBlocks.purge(bookID)
 	e.validatedCache.purge(bookID)
 	if e.cache == nil {
@@ -118,6 +121,7 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.mobiText.purge(id)
 		e.mobiResources.purge(id)
 		e.epubResources.purge(id)
+		e.epubPackages.purge(id)
 		e.searchBlocks.purge(id)
 		e.validatedCache.purge(id)
 	}
@@ -380,10 +384,12 @@ func (e *Engine) buildAndCacheManifest(
 	var manifest *BookManifest
 	switch format {
 	case "epub":
-		eb, err := openEPUBBook(file, info.Size())
+		eb, pkgCache, err := openEPUBBookWithCache(file, info.Size(), cacheKey, book.ID, info)
 		if err != nil {
 			return nil, err
 		}
+		e.epubPackages.put(pkgCache)
+		e.epubResources.put(pkgCache.index)
 		manifest = eb.buildManifest(book.ID, book.ContentHash, book.Title, book.Author)
 	case "mobi", "azw3":
 		mb, err := openMOBIContainer(file, info.Size())
@@ -492,9 +498,17 @@ func (e *Engine) renderAndCacheSection(book *models.Book, file *os.File, cacheKe
 	var payload *SectionCachePayload
 	switch format {
 	case "epub":
-		eb, err := openEPUBBook(file, info.Size())
-		if err != nil {
-			return nil, nil, err
+		var eb *epubBook
+		if pkgCache := e.epubPackages.get(cacheKey, info); pkgCache != nil {
+			eb = pkgCache.asEPUBBook(file, info.Size())
+		} else {
+			var pkgCache *epubPackageCache
+			eb, pkgCache, err = openEPUBBookWithCache(file, info.Size(), cacheKey, book.ID, info)
+			if err != nil {
+				return nil, nil, err
+			}
+			e.epubPackages.put(pkgCache)
+			e.epubResources.put(pkgCache.index)
 		}
 		payload, err = eb.renderSection(book.ID, versionTag, sectionIndex, &e.epubStyles)
 		if err != nil {
@@ -807,6 +821,48 @@ func (e *Engine) GetPDFPageImage(
 		return nil, "", err
 	}
 	return data, etag, nil
+}
+
+// PreparePDFUpload ensures manifest.json is cached and optionally renders page 0
+// cover in the same PDFium OpenDocument session to avoid opening the PDF twice.
+func (e *Engine) PreparePDFUpload(
+	ctx context.Context, book *models.Book, file *os.File, needCover bool,
+) (*BookManifest, []byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	cacheKey, info, err := e.cacheKeyForBook(book, file)
+	if err != nil {
+		return nil, nil, err
+	}
+	var cached BookManifest
+	if e.cache.readJSON(cacheKey, "manifest.json", &cached, true, func() bool {
+		return cached.BookID == book.ID && cached.ContentHash == book.ContentHash &&
+			cached.Format == "pdf" && len(cached.Sections) > 0
+	}) {
+		cached.Title = book.Title
+		cached.Author = book.Author
+		if !needCover {
+			return &cached, nil, nil
+		}
+		cover, coverErr := e.RenderPDFCover(ctx, file, info.Size())
+		return &cached, cover, coverErr
+	}
+	if !needCover {
+		manifest, err := e.GetManifestContext(ctx, book, file)
+		return manifest, nil, err
+	}
+	manifest, cover, coverErr := e.pdf.buildManifestAndCover(
+		ctx, file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author,
+	)
+	if manifest == nil {
+		return nil, nil, coverErr
+	}
+	_ = e.cache.WriteJSON(cacheKey, "manifest.json", manifest)
+	return manifest, cover, coverErr
 }
 
 // RenderPDFCover renders the first page of a PDF at cover resolution without persisting to render cache.
@@ -1311,10 +1367,17 @@ func (e *Engine) SearchContentWithManifest(
 							switch format {
 							case "epub":
 								if openedEPUB == nil {
-									openedEPUB, secErr = openEPUBBook(file, info.Size())
-									if secErr != nil {
-										searchErr = secErr
-										return
+									if pkgCache := e.epubPackages.get(cacheKey, info); pkgCache != nil {
+										openedEPUB = pkgCache.asEPUBBook(file, info.Size())
+									} else {
+										var pkgCache *epubPackageCache
+										openedEPUB, pkgCache, secErr = openEPUBBookWithCache(file, info.Size(), cacheKey, book.ID, info)
+										if secErr != nil {
+											searchErr = secErr
+											return
+										}
+										e.epubPackages.put(pkgCache)
+										e.epubResources.put(pkgCache.index)
 									}
 								}
 								raw, err := openedEPUB.readSectionHTML(i)

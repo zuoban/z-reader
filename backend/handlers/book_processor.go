@@ -321,15 +321,26 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 	startedAt := time.Now()
 	format := normalizeBookFormat(book.Format, book.Filename)
 	metadata, coverData, contentType, err := extractBookPreview(file, format)
-	if err == nil && format == "pdf" && len(coverData) == 0 && book.CoverPath == "" && !book.CoverMissing &&
-		(h.processor == nil || !h.processor.isClosed()) {
-		coverData, contentType = h.extractPDFCover(h.processorContext(), file)
-	}
-	if err == nil && h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" &&
-		(h.processor == nil || !h.processor.isClosed()) {
-		bookCopy := *book
-		bookCopy.Format = format
-		_, _ = h.renderEngine.GetManifest(&bookCopy, file)
+	if err == nil && (h.processor == nil || !h.processor.isClosed()) {
+		procCtx := h.processorContext()
+		needPDFCover := format == "pdf" && len(coverData) == 0 && book.CoverPath == "" && !book.CoverMissing
+		if h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" {
+			bookCopy := *book
+			bookCopy.Format = format
+			if format == "pdf" {
+				_, pdfCover, coverErr := h.renderEngine.PreparePDFUpload(procCtx, &bookCopy, file, needPDFCover)
+				if needPDFCover && len(pdfCover) > 0 {
+					coverData = pdfCover
+					contentType = "image/png"
+				} else if needPDFCover && coverErr != nil && procCtx.Err() == nil {
+					logger.Warn("Failed to render first PDF page as cover", slog.Any("error", coverErr))
+				}
+			} else {
+				_, _ = h.renderEngine.GetManifestContext(procCtx, &bookCopy, file)
+			}
+		} else if needPDFCover {
+			coverData, contentType = h.extractPDFCover(procCtx, file)
+		}
 	}
 	telemetry.Observe("book_preview", time.Since(startedAt), 1)
 	if err != nil {

@@ -16,6 +16,9 @@ import (
 
 const (
 	maxMemoizedEPUBResourceBooks     = 8
+	maxMemoizedEPUBPackageBooks      = 8
+	maxMemoizedEPUBCSSPerBook        = 64
+	maxMemoizedEPUBCSSBytesPerBook   = 1024 * 1024
 	maxMemoizedMOBIResourceBooks     = 8
 	maxMemoizedSearchEntries         = 2048
 	maxMemoizedSearchBytes           = 16 * 1024 * 1024
@@ -49,6 +52,7 @@ type epubZipResourceEntry struct {
 	uncompressedSize uint64
 	crc32            uint32
 	hasDataOffset    bool
+	isTextOnly       bool
 }
 
 type epubResourceIndex struct {
@@ -100,6 +104,15 @@ func isSkippableResourceExt(name string) bool {
 	}
 }
 
+func isTextCSSExt(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".xhtml", ".html", ".htm", ".css":
+		return true
+	default:
+		return false
+	}
+}
+
 func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.Reader) *epubResourceIndex {
 	ordered := make([]epubZipResourceEntry, 0, min(len(zr.File), 64))
 	exact := make(map[string]int, min(len(zr.File), 64))
@@ -118,12 +131,15 @@ func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.R
 			uncompressedSize: zf.UncompressedSize64,
 			crc32:            zf.CRC32,
 		}
-		if (zf.Method == zip.Store || zf.Method == zip.Deflate) &&
-			zf.UncompressedSize64 <= uint64(maxResourceBytes) &&
-			!isSkippableResourceExt(cleaned) {
-			if offset, err := zf.DataOffset(); err == nil && offset >= 0 {
-				entry.dataOffset = offset
-				entry.hasDataOffset = true
+		if zf.Method == zip.Store || zf.Method == zip.Deflate {
+			isRes := !isSkippableResourceExt(cleaned) && zf.UncompressedSize64 <= uint64(maxResourceBytes)
+			isText := !isRes && isTextCSSExt(cleaned) && zf.UncompressedSize64 <= uint64(maxEPUBTextEntryBytes)
+			if isRes || isText {
+				if offset, err := zf.DataOffset(); err == nil && offset >= 0 {
+					entry.dataOffset = offset
+					entry.hasDataOffset = true
+					entry.isTextOnly = isText
+				}
 			}
 		}
 		pos := len(ordered)
@@ -139,35 +155,21 @@ func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.R
 	}
 }
 
-func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*ResourceData, bool, error) {
-	cleaned := cleanZipPath(relPath)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return nil, true, ErrResourceNotFound
-	}
-	entry, ok := idx.lookup(cleaned)
-	if !ok {
-		return nil, true, ErrResourceNotFound
-	}
-	if !entry.hasDataOffset {
-		// Defer non-indexed entries (rare extensions or non-Store/Deflate methods) to zip.NewReader.
-		return nil, false, nil
-	}
-	if entry.uncompressedSize > uint64(maxResourceBytes) {
-		return nil, true, ErrResourceNotFound
-	}
-	if entry.compressedSize > uint64(maxEPUBExpandedBytes) || entry.dataOffset < 0 {
-		return nil, false, nil
+func (idx *epubResourceIndex) readRawZipEntry(file *os.File, entry epubZipResourceEntry, maxBytes int64) ([]byte, bool) {
+	if !entry.hasDataOffset || entry.uncompressedSize > uint64(maxBytes) ||
+		entry.compressedSize > uint64(maxEPUBExpandedBytes) || entry.dataOffset < 0 {
+		return nil, false
 	}
 	section := io.NewSectionReader(file, entry.dataOffset, int64(entry.compressedSize))
 	var data []byte
 	switch entry.method {
 	case zip.Store:
 		if entry.compressedSize != entry.uncompressedSize {
-			return nil, false, nil
+			return nil, false
 		}
 		data = make([]byte, int(entry.uncompressedSize))
 		if _, err := io.ReadFull(section, data); err != nil {
-			return nil, false, nil
+			return nil, false
 		}
 	case zip.Deflate:
 		rc := acquireFlateReader(section)
@@ -176,7 +178,7 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 			releaseFlateReader(rc, reusable)
 		}()
 		var err error
-		if entry.uncompressedSize <= 1<<20 {
+		if entry.uncompressedSize <= 1<<20 && entry.uncompressedSize < uint64(maxBytes) {
 			buf := make([]byte, int(entry.uncompressedSize)+1)
 			used := 0
 			for used < len(buf) {
@@ -188,23 +190,59 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 					break
 				}
 				if readErr != nil {
-					return nil, false, nil
+					return nil, false
 				}
 			}
 			if data == nil {
-				return nil, false, nil
+				return nil, false
 			}
 		} else {
-			data, err = io.ReadAll(io.LimitReader(rc, maxResourceBytes+1))
-			if err != nil || int64(len(data)) > maxResourceBytes {
-				return nil, false, nil
+			data, err = io.ReadAll(io.LimitReader(rc, maxBytes+1))
+			if err != nil || int64(len(data)) > maxBytes {
+				return nil, false
 			}
 			reusable = true
 		}
 	default:
-		return nil, false, nil
+		return nil, false
 	}
 	if entry.crc32 != 0 && crc32.ChecksumIEEE(data) != entry.crc32 {
+		return nil, false
+	}
+	return data, true
+}
+
+func (idx *epubResourceIndex) readRawByPath(file *os.File, relPath string, maxBytes int64) (data []byte, found, ok bool) {
+	cleaned := cleanZipPath(relPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return nil, false, false
+	}
+	entry, exists := idx.lookup(cleaned)
+	if !exists {
+		return nil, false, false
+	}
+	raw, readOK := idx.readRawZipEntry(file, entry, maxBytes)
+	return raw, true, readOK
+}
+
+func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*ResourceData, bool, error) {
+	cleaned := cleanZipPath(relPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return nil, true, ErrResourceNotFound
+	}
+	entry, ok := idx.lookup(cleaned)
+	if !ok {
+		return nil, true, ErrResourceNotFound
+	}
+	if !entry.hasDataOffset || entry.isTextOnly {
+		// Defer non-indexed entries (text/CSS/rare extensions or non-Store/Deflate methods) to zip.NewReader.
+		return nil, false, nil
+	}
+	if entry.uncompressedSize > uint64(maxResourceBytes) {
+		return nil, true, ErrResourceNotFound
+	}
+	data, readOK := idx.readRawZipEntry(file, entry, maxResourceBytes)
+	if !readOK {
 		return nil, false, nil
 	}
 	contentType := detectSafeResourceType(cleaned, data)
@@ -569,6 +607,175 @@ func (m *validatedCacheMemo) purge(bookID string) {
 	for el := m.order.Front(); el != nil; {
 		next := el.Next()
 		entry := el.Value.(*validatedCacheEntry)
+		if entry.bookID == bookID {
+			m.order.Remove(el)
+			delete(m.entries, entry.key)
+		}
+		el = next
+	}
+}
+
+type epubCleanCSSKey struct {
+	versionTag   string
+	resolvedPath string
+	depth        int
+}
+
+type epubCleanCSSVal struct {
+	css     string
+	imports []string
+	bytes   int
+}
+
+type epubPackageCache struct {
+	key            string
+	bookID         string
+	info           os.FileInfo
+	opfDir         string
+	pkg            *epubOPF
+	itemsByID      map[string]epubManifestItem
+	spinePaths     []string
+	spineLinear    []bool
+	spineByPath    map[string]int
+	spineByPathLow map[string]int
+	index          *epubResourceIndex
+
+	cssMu         sync.Mutex
+	cleanCSS      map[epubCleanCSSKey]epubCleanCSSVal
+	cleanCSSBytes int
+}
+
+func (c *epubPackageCache) matches(info os.FileInfo) bool {
+	return os.SameFile(c.info, info) &&
+		c.info.Size() == info.Size() &&
+		c.info.ModTime().Equal(info.ModTime())
+}
+
+func (c *epubPackageCache) asEPUBBook(file *os.File, fileSize int64) *epubBook {
+	return &epubBook{
+		file:           file,
+		fileSize:       fileSize,
+		resIndex:       c.index,
+		pkgCache:       c,
+		opfDir:         c.opfDir,
+		pkg:            c.pkg,
+		itemsByID:      c.itemsByID,
+		spinePaths:     c.spinePaths,
+		spineLinear:    c.spineLinear,
+		spineByPath:    c.spineByPath,
+		spineByPathLow: c.spineByPathLow,
+	}
+}
+
+func (c *epubPackageCache) getCleanCSS(versionTag, resolvedPath string, depth int, visited map[string]bool) (string, bool) {
+	key := epubCleanCSSKey{versionTag: versionTag, resolvedPath: resolvedPath, depth: depth}
+	c.cssMu.Lock()
+	val, ok := c.cleanCSS[key]
+	c.cssMu.Unlock()
+	if !ok {
+		return "", false
+	}
+	for _, imp := range val.imports {
+		if visited[imp] {
+			return "", false
+		}
+	}
+	for _, imp := range val.imports {
+		visited[imp] = true
+	}
+	return val.css, true
+}
+
+func (c *epubPackageCache) putCleanCSS(versionTag, resolvedPath string, depth int, css string, imports []string) {
+	size := len(css) + len(resolvedPath) + 32
+	for _, imp := range imports {
+		size += len(imp)
+	}
+	if size > maxMemoizedEPUBCSSBytesPerBook {
+		return
+	}
+	key := epubCleanCSSKey{versionTag: versionTag, resolvedPath: resolvedPath, depth: depth}
+	c.cssMu.Lock()
+	defer c.cssMu.Unlock()
+	if c.cleanCSS == nil {
+		c.cleanCSS = make(map[epubCleanCSSKey]epubCleanCSSVal)
+	}
+	if prev, exists := c.cleanCSS[key]; exists {
+		c.cleanCSSBytes -= prev.bytes
+		c.cleanCSS[key] = epubCleanCSSVal{css: css, imports: imports, bytes: size}
+		c.cleanCSSBytes += size
+		return
+	}
+	if len(c.cleanCSS) >= maxMemoizedEPUBCSSPerBook || c.cleanCSSBytes+size > maxMemoizedEPUBCSSBytesPerBook {
+		return
+	}
+	c.cleanCSS[key] = epubCleanCSSVal{css: css, imports: imports, bytes: size}
+	c.cleanCSSBytes += size
+}
+
+type epubPackageMemo struct {
+	mu      sync.Mutex
+	order   list.List
+	entries map[string]*list.Element
+}
+
+func (m *epubPackageMemo) get(cacheKey string, info os.FileInfo) *epubPackageCache {
+	if info == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	el, ok := m.entries[cacheKey]
+	if !ok {
+		return nil
+	}
+	entry := el.Value.(*epubPackageCache)
+	if !entry.matches(info) {
+		m.order.Remove(el)
+		delete(m.entries, cacheKey)
+		return nil
+	}
+	m.order.MoveToFront(el)
+	return entry
+}
+
+func (m *epubPackageMemo) put(entry *epubPackageCache) {
+	if entry == nil || entry.info == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil {
+		m.entries = make(map[string]*list.Element, maxMemoizedEPUBPackageBooks)
+	}
+	if el, ok := m.entries[entry.key]; ok {
+		el.Value = entry
+		m.order.MoveToFront(el)
+		return
+	}
+	el := m.order.PushFront(entry)
+	m.entries[entry.key] = el
+	for len(m.entries) > maxMemoizedEPUBPackageBooks {
+		oldest := m.order.Back()
+		if oldest == nil {
+			break
+		}
+		evicted := m.order.Remove(oldest).(*epubPackageCache)
+		delete(m.entries, evicted.key)
+	}
+}
+
+func (m *epubPackageMemo) purge(bookID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bookID == "" {
+		m.entries = nil
+		m.order.Init()
+		return
+	}
+	for el := m.order.Front(); el != nil; {
+		next := el.Next()
+		entry := el.Value.(*epubPackageCache)
 		if entry.bookID == bookID {
 			m.order.Remove(el)
 			delete(m.entries, entry.key)

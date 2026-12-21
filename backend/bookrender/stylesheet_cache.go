@@ -2,6 +2,7 @@ package bookrender
 
 import (
 	"crypto/sha256"
+	"maps"
 	"sync/atomic"
 )
 
@@ -21,6 +22,36 @@ type stylesheetMemo struct {
 func (m *stylesheetMemo) sanitizeLinked(
 	raw, basePath string, opts SanitizeOptions, visited map[string]bool, depth int,
 ) string {
+	if opts.epubCSSCache != nil && opts.epubVersionTag != "" && basePath != "" &&
+		raw != "" && len(raw) <= maxMemoizedStylesheetBytes {
+		if cached, ok := opts.epubCSSCache.getCleanCSS(opts.epubVersionTag, basePath, depth, visited); ok {
+			return cached
+		}
+		before := maps.Clone(visited)
+		canCache := true
+		load := opts.LoadStylesheet
+		if load != nil {
+			opts.LoadStylesheet = func(base, href string) (string, string, bool) {
+				cssText, resolvedBase, ok := load(base, href)
+				if ok && before[resolvedBase] {
+					canCache = false
+				}
+				return cssText, resolvedBase, ok
+			}
+		}
+		css := SanitizeStylesheet(raw, basePath, opts, visited, depth)
+		if canCache && len(css) <= maxMemoizedStylesheetBytes {
+			var imports []string
+			for k, v := range visited {
+				if v && !before[k] {
+					imports = append(imports, k)
+				}
+			}
+			opts.epubCSSCache.putCleanCSS(opts.epubVersionTag, basePath, depth, css, imports)
+		}
+		return css
+	}
+
 	if m == nil || opts.LoadStylesheet == nil || opts.ResolveResource == nil ||
 		raw == "" || len(raw) > maxMemoizedStylesheetBytes {
 		return SanitizeStylesheet(raw, basePath, opts, visited, depth)

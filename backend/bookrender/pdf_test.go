@@ -637,3 +637,39 @@ func TestPDFRenderCover(t *testing.T) {
 		t.Fatal("expected error for nil PDF reader with nil context")
 	}
 }
+
+func TestPreparePDFUpload(t *testing.T) {
+	pdfPath := buildTestTwoPagePDF(t)
+	file, err := os.Open(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	engine := NewEngine(t.TempDir(), 16*1024*1024)
+	defer engine.Close()
+	book := &models.Book{ID: "pdf-upload", Format: "pdf", Title: "Upload Test", ContentHash: "ph1"}
+
+	manifest, cover, err := engine.PreparePDFUpload(t.Context(), book, file, true)
+	if err != nil {
+		t.Fatalf("PreparePDFUpload: %v", err)
+	}
+	if manifest == nil || len(manifest.Sections) != 2 {
+		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(cover)); err != nil {
+		t.Fatalf("expected valid PNG cover, got err: %v", err)
+	}
+
+	// Second call hits cached manifest and still skips cover work when needCover=false.
+	cached, cover2, err := engine.PreparePDFUpload(t.Context(), book, file, false)
+	if err != nil || cached == nil || len(cached.Sections) != 2 || cover2 != nil {
+		t.Fatalf("cached PreparePDFUpload(needCover=false) = (%v, %d, %v)", cached, len(cover2), err)
+	}
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := engine.PreparePDFUpload(canceledCtx, book, file, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}

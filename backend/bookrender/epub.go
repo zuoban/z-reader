@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -77,6 +78,10 @@ type epubArchive struct {
 
 type epubBook struct {
 	lookup         func(string) *zip.File
+	file           *os.File
+	fileSize       int64
+	resIndex       *epubResourceIndex
+	pkgCache       *epubPackageCache
 	opfDir         string
 	pkg            *epubOPF
 	itemsByID      map[string]epubManifestItem
@@ -92,6 +97,36 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 		return nil, err
 	}
 	return archive.parsePackage()
+}
+
+func openEPUBBookWithCache(file *os.File, size int64, cacheKey, bookID string, info os.FileInfo) (*epubBook, *epubPackageCache, error) {
+	archive, zr, err := openEPUBArchiveWithZip(file, size)
+	if err != nil {
+		return nil, nil, err
+	}
+	book, err := archive.parsePackage()
+	if err != nil {
+		return nil, nil, err
+	}
+	resIndex := buildEPUBResourceIndex(cacheKey, bookID, info, zr)
+	pkgCache := &epubPackageCache{
+		key:            cacheKey,
+		bookID:         bookID,
+		info:           info,
+		opfDir:         book.opfDir,
+		pkg:            book.pkg,
+		itemsByID:      book.itemsByID,
+		spinePaths:     book.spinePaths,
+		spineLinear:    book.spineLinear,
+		spineByPath:    book.spineByPath,
+		spineByPathLow: book.spineByPathLow,
+		index:          resIndex,
+	}
+	book.file = file
+	book.fileSize = size
+	book.resIndex = resIndex
+	book.pkgCache = pkgCache
+	return book, pkgCache, nil
 }
 
 func openEPUBArchive(r io.ReaderAt, size int64) (epubArchive, error) {
@@ -498,7 +533,22 @@ func (b *epubBook) readSectionHTML(sectionIndex int) (string, error) {
 	if sectionIndex < 0 || sectionIndex >= len(b.spinePaths) {
 		return "", ErrSectionNotFound
 	}
-	entry := b.lookup(b.spinePaths[sectionIndex])
+	sectionPath := b.spinePaths[sectionIndex]
+	if b.resIndex != nil && b.file != nil {
+		raw, found, ok := b.resIndex.readRawByPath(b.file, sectionPath, maxEPUBTextEntryBytes)
+		if !found {
+			return "", ErrSectionNotFound
+		}
+		if ok {
+			return string(raw), nil
+		}
+		fallback, err := openEPUBBook(b.file, b.fileSize)
+		if err != nil {
+			return "", fmt.Errorf("read epub section %d: %w", sectionIndex, err)
+		}
+		return fallback.readSectionHTML(sectionIndex)
+	}
+	entry := b.lookup(sectionPath)
 	if entry == nil {
 		return "", ErrSectionNotFound
 	}
@@ -514,16 +564,37 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, st
 	if err != nil {
 		return nil, err
 	}
+	var fallbackLookup func(string) *zip.File
+	lookupEntry := func(p string) *zip.File {
+		if b.lookup != nil {
+			return b.lookup(p)
+		}
+		if fallbackLookup == nil && b.file != nil {
+			if fb, fbErr := openEPUBBook(b.file, b.fileSize); fbErr == nil {
+				fallbackLookup = fb.lookup
+			}
+		}
+		if fallbackLookup != nil {
+			return fallbackLookup(p)
+		}
+		return nil
+	}
 	sectionPath := b.spinePaths[sectionIndex]
 	opts := SanitizeOptions{
 		DocumentPath:   sectionPath,
 		stylesheetMemo: styles,
+		epubCSSCache:   b.pkgCache,
+		epubVersionTag: versionTag,
 		ResolveResource: func(basePath, rawRef string) string {
 			resolved, ok := epubzip.ResolvePath(epubzip.Dir(basePath), rawRef)
 			if !ok {
 				return ""
 			}
-			if b.lookup(resolved) == nil {
+			if b.resIndex != nil {
+				if _, exists := b.resIndex.lookup(resolved); !exists {
+					return ""
+				}
+			} else if lookupEntry(resolved) == nil {
 				return ""
 			}
 			return buildResourceURL(bookID, resolved, versionTag)
@@ -548,7 +619,16 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, st
 			if !ok {
 				return "", "", false
 			}
-			cssEntry := b.lookup(resolved)
+			if b.resIndex != nil && b.file != nil {
+				data, found, readOK := b.resIndex.readRawByPath(b.file, resolved, maxEPUBTextEntryBytes)
+				if !found {
+					return "", "", false
+				}
+				if readOK {
+					return string(data), resolved, true
+				}
+			}
+			cssEntry := lookupEntry(resolved)
 			if cssEntry == nil {
 				return "", "", false
 			}

@@ -22,6 +22,8 @@ type SanitizeOptions struct {
 	ResolveHref     func(basePath, rawHref string) string
 	LoadStylesheet  func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
 	stylesheetMemo  *stylesheetMemo
+	epubCSSCache    *epubPackageCache
+	epubVersionTag  string
 }
 
 var (

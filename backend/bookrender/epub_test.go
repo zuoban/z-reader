@@ -402,3 +402,93 @@ func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	}
 	checkCachedSearch()
 }
+
+func TestEPUBPackageAndCSSMemoWithImports(t *testing.T) {
+	dir := t.TempDir()
+	epubPath := filepath.Join(dir, "imports.epub")
+	out, err := os.Create(epubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(out)
+	entries := []struct{ name, body string }{
+		{"mimetype", "application/epub+zip"},
+		{"META-INF/container.xml", `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`},
+		{"OEBPS/content.opf", `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Import Test</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/><item id="a" href="a.css" media-type="text/css"/><item id="b" href="b.css" media-type="text/css"/><item id="c" href="c.css" media-type="text/css"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`},
+		{"OEBPS/a.css", `@import "b.css"; @import "c.css"; .from-a { font-weight: bold; }`},
+		{"OEBPS/b.css", `.from-b { font-style: italic; }`},
+		{"OEBPS/c.css", `@import "b.css"; .from-c { text-align: center; }`},
+		{"OEBPS/ch1.xhtml", `<html><head><link rel="stylesheet" href="a.css"/></head><body><p class="from-a from-b from-c">One</p></body></html>`},
+		{"OEBPS/ch2.xhtml", `<html><head><link rel="stylesheet" href="a.css"/></head><body><p class="from-a from-b from-c">Two</p></body></html>`},
+	}
+	for _, entry := range entries {
+		w, err := zw.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(entry.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := os.Open(epubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := NewEngine(filepath.Join(dir, "cache"), 16*1024*1024)
+	defer engine.Close()
+	book := &models.Book{ID: "epub-import", Format: "epub", Title: "Import Test", ContentHash: "h1"}
+
+	if _, err := engine.GetManifest(book, file); err != nil {
+		t.Fatalf("GetManifest: %v", err)
+	}
+	cacheKey := bookCacheKey(book.ID, book.ContentHash, info.Size(), info.ModTime())
+	pkgCache := engine.epubPackages.get(cacheKey, info)
+	if pkgCache == nil {
+		t.Fatal("expected epubPackages memo to be populated by GetManifest")
+	}
+
+	sec0, err := engine.GetSection(book, file, 0)
+	if err != nil {
+		t.Fatalf("GetSection(0): %v", err)
+	}
+	sec1, err := engine.GetSection(book, file, 1)
+	if err != nil {
+		t.Fatalf("GetSection(1): %v", err)
+	}
+	if sec0.CSS != sec1.CSS {
+		t.Fatalf("CSS mismatch between chapters:\nch0: %q\nch1: %q", sec0.CSS, sec1.CSS)
+	}
+	if strings.Count(sec0.CSS, "from-b") != 1 {
+		t.Fatalf("expected diamond @import b.css exactly once, got CSS: %q", sec0.CSS)
+	}
+	if !strings.Contains(sec0.CSS, "from-a") || !strings.Contains(sec0.CSS, "from-c") {
+		t.Fatalf("expected rules from a.css and c.css, got CSS: %q", sec0.CSS)
+	}
+
+	pkgCache.cssMu.Lock()
+	cachedCount := len(pkgCache.cleanCSS)
+	pkgCache.cssMu.Unlock()
+	if cachedCount == 0 {
+		t.Fatal("expected sanitized @import CSS to be cached per book")
+	}
+
+	if err := engine.PurgeBook(book.ID); err != nil {
+		t.Fatalf("PurgeBook: %v", err)
+	}
+	if engine.epubPackages.get(cacheKey, info) != nil {
+		t.Fatal("expected PurgeBook to evict epubPackages entry")
+	}
+}

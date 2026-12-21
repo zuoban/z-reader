@@ -89,6 +89,7 @@ export class ReflowReaderStage {
   private unbindControls: (() => void) | undefined;
   private unbindImages: (() => void) | undefined;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
+  private sectionTransitionTimer: number | null = null;
   private activeHighlightRange: Range | null = null;
 
   constructor(container: HTMLElement, callbacks: ReflowStageCallbacks) {
@@ -392,6 +393,8 @@ export class ReflowReaderStage {
         ${isPaginated ? `padding: ${padTop}px ${padX}px ${padBottom}px;` : 'padding: 0;'}
         overflow-x: hidden;
         overflow-y: ${isPaginated ? 'hidden' : 'auto'};
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
         -webkit-overflow-scrolling: touch;
       }
       .zr-frame {
@@ -402,17 +405,35 @@ export class ReflowReaderStage {
         height: ${isPaginated ? `${contentH}px` : 'auto'};
         overflow: ${isPaginated ? 'hidden' : 'visible'};
         box-sizing: border-box;
+        isolation: isolate;
+      }
+
+      @keyframes zr-section-enter {
+        from {
+          opacity: 0.72;
+          transform: translateY(0.65rem);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .zr-frame[data-zr-section-transition="enter"] {
+        animation: zr-section-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .zr-track {
         position: relative;
         width: ${isPaginated ? `${contentW}px` : '100%'};
         height: ${isPaginated ? `${contentH}px` : 'auto'};
         will-change: ${isPaginated ? 'transform' : 'auto'};
+        backface-visibility: hidden;
       }
       .zr-chapter-body {
         position: relative;
         outline: none;
         box-sizing: border-box;
+        scroll-margin-block: ${padTop}px;
         ${
           isPaginated
             ? `
@@ -465,20 +486,41 @@ export class ReflowReaderStage {
         padding: 16px ${this.theme.pagePaddingX}px 40px;
         border-top: 1px solid ${borderCol};
         margin-top: 24px;
+        border-radius: 1rem 1rem 0 0;
+        background: ${withOpacity(preset.fg, isDark ? 0.035 : 0.018)};
+        box-shadow: 0 -12px 28px -28px ${withOpacity(preset.fg, isDark ? 0.9 : 0.55)};
       }
       .zr-chapter-nav-btn {
         appearance: none;
         background: transparent;
         color: ${preset.fg};
         border: 1px solid ${borderCol};
-        border-radius: 8px;
+        border-radius: 999px;
+        min-height: 40px;
         padding: 8px 16px;
         font-size: 13px;
         cursor: pointer;
-        transition: background-color 150ms ease;
+        transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
       }
       .zr-chapter-nav-btn:hover:not(:disabled) {
         background: ${hoverBg};
+        border-color: ${withOpacity(preset.fg, isDark ? 0.32 : 0.24)};
+        transform: translateY(-1px);
+      }
+      .zr-chapter-nav-btn:focus-visible {
+        outline: 2px solid ${preset.link};
+        outline-offset: 3px;
+      }
+      .zr-chapter-nav-btn:active:not(:disabled) {
+        transform: translateY(0) scale(0.98);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .zr-frame[data-zr-section-transition="enter"] {
+          animation: none;
+        }
+        .zr-chapter-nav-btn {
+          transition: background-color 150ms ease, border-color 150ms ease;
+        }
       }
       .zr-chapter-nav-btn:disabled {
         opacity: 0.35;
@@ -617,6 +659,14 @@ export class ReflowReaderStage {
     }
     this.chapterBlocks = undefined;
     this.blocksByID = undefined;
+    this.frameEl.dataset.zrSectionTransition = 'enter';
+    if (this.sectionTransitionTimer !== null) {
+      window.clearTimeout(this.sectionTransitionTimer);
+    }
+    this.sectionTransitionTimer = window.setTimeout(() => {
+      delete this.frameEl.dataset.zrSectionTransition;
+      this.sectionTransitionTimer = null;
+    }, 280);
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
     enhanceCodeBlocks(this.chapterBody);
@@ -1014,6 +1064,10 @@ export class ReflowReaderStage {
     this.nativeScrollTables.disable();
     this.cancelScheduledRelayout();
     this.cancelScrollRelocate();
+    if (this.sectionTransitionTimer !== null) {
+      window.clearTimeout(this.sectionTransitionTimer);
+      this.sectionTransitionTimer = null;
+    }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (typeof document !== 'undefined' && document.fonts?.removeEventListener) {

@@ -375,6 +375,8 @@ export function useReaderTheme() {
         ${bodyPaddingRules}
         font-family: ${fontStack} !important;
         box-sizing: border-box;
+        letter-spacing: ${fontFamily === "humanist" ? "0" : "0.012em"};
+        font-kerning: normal;
         text-rendering: optimizeLegibility;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
@@ -409,11 +411,19 @@ export function useReaderTheme() {
         font-family: ${fontStack} !important;
         font-weight: ${headingWeight} !important;
         line-height: 1.28 !important;
-        letter-spacing: -0.015em;
+        letter-spacing: -0.02em;
         margin: 1.35em 0 0.55em !important;
         text-wrap: balance;
         break-after: avoid;
         page-break-after: avoid;
+        orphans: 3;
+        widows: 3;
+      }
+      h1:first-child, h2:first-child, h3:first-child {
+        margin-top: 0.15em !important;
+      }
+      h1 + p, h2 + p, h3 + p {
+        margin-top: 0.85em !important;
       }
       h1 { font-size: 1.55em !important; }
       h2 { font-size: 1.32em !important; }
@@ -423,7 +433,12 @@ export function useReaderTheme() {
         line-height: ${lineHeight} !important;
         margin: ${paragraphSpacing}em 0 !important;
         text-align: justify;
+        text-justify: inter-character;
+        text-wrap: pretty;
+        hanging-punctuation: allow-end;
         hyphens: auto;
+        orphans: 3;
+        widows: 3;
       }
       li {
         line-height: ${lineHeight} !important;
@@ -440,6 +455,7 @@ export function useReaderTheme() {
         border-start-end-radius: 0.65rem;
         border-end-end-radius: 0.65rem;
         background: ${withOpacity(preset.link, isDark ? 0.08 : 0.06)};
+        box-shadow: 0 8px 24px -24px ${withOpacity(preset.fg, isDark ? 0.75 : 0.45)};
         color: ${withOpacity(preset.fg, 0.92)} !important;
         break-inside: avoid;
         page-break-inside: avoid;
@@ -463,6 +479,7 @@ export function useReaderTheme() {
       }
       a:hover {
         text-decoration-color: ${preset.link};
+        text-decoration-thickness: 2px;
       }
       a:focus-visible {
         outline: 2px solid ${preset.link};

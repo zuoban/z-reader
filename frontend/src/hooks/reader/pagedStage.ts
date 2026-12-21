@@ -85,12 +85,12 @@ export class PagedPDFStage {
     this.zoomBarEl.setAttribute('role', 'toolbar');
     this.zoomBarEl.setAttribute('aria-label', '页面缩放');
     this.zoomBarEl.className =
-      'fixed bottom-[max(3rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
+      'zr-pdf-zoom-bar fixed bottom-[max(3rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground';
 
     this.zoomOutBtn = document.createElement('button');
     this.zoomOutBtn.type = 'button';
     this.zoomOutBtn.setAttribute('aria-label', '缩小页面');
-    this.zoomOutBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+    this.zoomOutBtn.className = 'zr-pdf-zoom-btn px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
     this.zoomOutBtn.textContent = '−';
     this.zoomOutBtn.addEventListener('click', () => this.stepZoom(-1));
 
@@ -101,7 +101,7 @@ export class PagedPDFStage {
     this.zoomInBtn = document.createElement('button');
     this.zoomInBtn.type = 'button';
     this.zoomInBtn.setAttribute('aria-label', '放大页面');
-    this.zoomInBtn.className = 'px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+    this.zoomInBtn.className = 'zr-pdf-zoom-btn px-1.5 py-0.5 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
     this.zoomInBtn.textContent = '+';
     this.zoomInBtn.addEventListener('click', () => this.stepZoom(1));
 
@@ -112,8 +112,10 @@ export class PagedPDFStage {
 
     this.textModeBtn = document.createElement('button');
     this.textModeBtn.type = 'button';
-    this.textModeBtn.className = 'cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
+    this.textModeBtn.className = 'zr-pdf-text-mode cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
     this.textModeBtn.textContent = '文本重排';
+    this.textModeBtn.title = '切换文本重排';
+    this.textModeBtn.setAttribute('aria-label', '切换文本重排');
     this.textModeBtn.setAttribute('aria-pressed', 'false');
     this.textModeBtn.addEventListener('click', () => {
       this.textMode = !this.textMode;
@@ -482,6 +484,7 @@ export class PagedPDFStage {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'zr-pdf-retry absolute inset-0 z-10 m-auto size-fit rounded border bg-white px-3 py-2 text-sm text-neutral-800';
+      retry.title = '重新加载页面';
       retry.dataset.readerInteractive = 'true';
       retry.textContent = `第 ${pageIdx + 1} 页加载失败，点击重试`;
       retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx, src));
@@ -645,6 +648,7 @@ export class PagedPDFStage {
     if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
     this.scrollTimer = null;
     this.hasNavigated = true;
+    const previousPage = this.currentPageIndex;
     const clamped = clamp(pageIndex, 0, this.manifest.sections.length - 1);
     this.currentPageIndex = clamped;
     this.highlightTarget = highlight ?? null;
@@ -655,6 +659,12 @@ export class PagedPDFStage {
       this.mountedPages.clear();
       const sec = this.manifest.sections[clamped];
       const slot = this.createPageSlot(clamped, sec?.width || 612, sec?.height || 792);
+      slot.dataset.zrPageTransition = 'enter';
+      slot.dataset.zrPageDirection = clamped > previousPage
+        ? 'next'
+        : clamped < previousPage
+          ? 'prev'
+          : 'same';
       this.pageSlots.set(clamped, slot);
       this.pagesWrapperEl.replaceChildren(slot);
       this.scrollEl.scrollTop = 0;

@@ -531,4 +531,106 @@ describe('useReaderImageZoom', () => {
     surface.dispatchEvent(wheelEvent);
     expect(wheelEvent.defaultPrevented).toBe(false);
   });
+
+  it('flushes and cancels scheduled animation-frame drag updates', () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const { result, unmount } = renderZoomHook();
+    act(() => {
+      result.current.handleImageOpen({ src: 'https://example.com/drag.png', alt: 'drag' });
+      result.current.handleImageZoomIn();
+    });
+    act(() => {
+      result.current.handleImagePointerDown({
+        pointerId: 1,
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        currentTarget: { setPointerCapture: vi.fn(), hasPointerCapture: vi.fn(() => false), releasePointerCapture: vi.fn() },
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerMove({
+        pointerId: 1,
+        clientX: 130,
+        clientY: 120,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+    });
+    expect(rafCallbacks.length).toBe(1);
+    act(() => {
+      rafCallbacks.shift()!(16);
+    });
+    expect(result.current.imageZoom.x).not.toBe(0);
+
+    // Queue another frame and flush via pointerEnd (also exercises cancelAnimationFrame + pending commit).
+    act(() => {
+      result.current.handleImagePointerMove({
+        pointerId: 1,
+        clientX: 160,
+        clientY: 140,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerEnd({
+        pointerId: 1,
+        clientX: 160,
+        clientY: 140,
+        stopPropagation: vi.fn(),
+        currentTarget: { hasPointerCapture: vi.fn(() => true), releasePointerCapture: vi.fn() },
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+    });
+    expect(cancelSpy).toHaveBeenCalled();
+    // Queue one more frame and unmount before it runs.
+    act(() => {
+      result.current.handleImagePointerDown({
+        pointerId: 2,
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        currentTarget: { setPointerCapture: vi.fn(), hasPointerCapture: vi.fn(() => false), releasePointerCapture: vi.fn() },
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerMove({
+        pointerId: 2,
+        clientX: 100,
+        clientY: 130,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerEnd({
+        pointerId: 2,
+        clientX: 100,
+        clientY: 130,
+        stopPropagation: vi.fn(),
+        currentTarget: { hasPointerCapture: vi.fn(() => false), releasePointerCapture: vi.fn() },
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerDown({
+        pointerId: 3,
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        currentTarget: { setPointerCapture: vi.fn(), hasPointerCapture: vi.fn(() => false), releasePointerCapture: vi.fn() },
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+      result.current.handleImagePointerMove({
+        pointerId: 3,
+        clientX: 110,
+        clientY: 110,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as React.PointerEvent<HTMLDivElement>);
+    });
+    unmount();
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
 });

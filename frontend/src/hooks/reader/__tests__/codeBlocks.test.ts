@@ -260,4 +260,18 @@ districts = 10</pre>
       expect(joined).not.toContain('第一行第二行');
     });
   });
+
+  it('returns false when execCommand throws during copy fallback', async () => {
+    const execSpy = vi.spyOn(document, 'execCommand').mockImplementation(() => {
+      throw new Error('copy denied');
+    });
+    expect(await copyTextWithFallback('console.log(1)')).toBe(false);
+    execSpy.mockRestore();
+
+    // Token spanning across inline element boundary hits partial-span continuation branch.
+    const root = document.createElement('div');
+    root.innerHTML = '<pre><code>"hello <b>world</b>"</code></pre>';
+    enhanceCodeBlocks(root);
+    expect(root.querySelector('pre')?.textContent).toBe('"hello world"');
+  });
 });

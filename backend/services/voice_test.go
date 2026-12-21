@@ -366,3 +366,29 @@ func TestGetVoiceListAzureAndCustomProviders(t *testing.T) {
 		}
 	})
 }
+
+func TestGetVoiceListReadOnlyAndJSONContext(t *testing.T) {
+	resetVoiceState(t)
+	var requests atomic.Int32
+	installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return ttsResponse(http.StatusOK, `[{"ShortName":"zh-CN-XiaoxiaoNeural","Locale":"zh-CN","StyleList":["calm"]}]`), nil
+	})
+
+	voices, err := GetVoiceListReadOnlyContext(context.Background())
+	if err != nil || len(voices) != 1 || voices[0].ShortName != "zh-CN-XiaoxiaoNeural" {
+		t.Fatalf("GetVoiceListReadOnlyContext: %+v err=%v", voices, err)
+	}
+	raw, etag, jsonVoices, err := GetVoiceListJSONContext(context.Background())
+	if err != nil || len(raw) == 0 || etag == "" || len(jsonVoices) != 1 {
+		t.Fatalf("GetVoiceListJSONContext: raw=%d etag=%q voices=%d err=%v", len(raw), etag, len(jsonVoices), err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("expected cached reuse (1 request), got %d", requests.Load())
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, _, err := GetVoiceListJSONContext(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}

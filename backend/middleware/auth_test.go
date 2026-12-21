@@ -60,3 +60,39 @@ func TestAccessMiddleware(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestBodyLimitEdgeCases(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/upload", RequestBodyLimit(16, "/upload"), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	router.POST("/json", RequestBodyLimit(16, "/upload"), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("multipart upload route status = %d, want 200", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/json", nil)
+	req.Body = nil
+	req.ContentLength = 64
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nil body status = %d, want 200", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/json", http.NoBody)
+	req.ContentLength = 64
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized status = %d, want 413", rec.Code)
+	}
+}

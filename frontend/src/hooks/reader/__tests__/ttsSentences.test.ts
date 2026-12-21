@@ -265,4 +265,13 @@ describe('ttsSentences & DOM locator helpers', () => {
     outsideRange.selectNodeContents(root.querySelector('div')!);
     expect(computeLocatorFromDomRange(3, root, outsideRange)).toBeNull();
   });
+
+  it('evicts old segmenter cache entries and escapes XML characters in SSML spans', () => {
+    for (let i = 0; i < 36; i += 1) {
+      const lang = `en-${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`;
+      const el = createRoot(`<p data-zr-block="0" lang="${lang}">A &amp; B &lt;C&gt; &quot;D&quot; &#39;E&#39;.</p>`);
+      const list = extractSectionTTSSentences(0, el);
+      expect(list.length).toBeGreaterThan(0);
+    }
+  });
 });

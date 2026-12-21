@@ -369,6 +369,29 @@ describe('server-render reader APIs', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(25);
     await expect(api.getBookManifest('book-cap-0')).resolves.toEqual(sampleManifest);
     expect(globalThis.fetch).toHaveBeenCalledTimes(26);
+
+    // A rejected prefetch does not evict a newer replacement entry for the same book
+    const oldPending = deferred<Response>();
+    const newPending = deferred<Response>();
+    globalThis.fetch = vi.fn()
+      .mockReturnValueOnce(oldPending.promise)
+      .mockReturnValueOnce(Response.json({ id: 'book-replace', title: 'Updated', author: 'A' }))
+      .mockReturnValueOnce(newPending.promise);
+    api.prefetchBookManifest('book-replace');
+    await api.updateBook('book-replace', { title: 'Updated' });
+    api.prefetchBookManifest('book-replace');
+    oldPending.reject(new Error('stale'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    newPending.resolve(Response.json(sampleManifest));
+    await expect(api.getBookManifest('book-replace')).resolves.toEqual(sampleManifest);
+    // Duplicate replacement test + query search route coverage
+    globalThis.fetch = mockFetch({ body: { books: [], next_cursor: null, has_more: false } });
+    await api.listBooksPage(undefined, 20, 'recent_read', { query: 'dune' });
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      '/api/books/search?limit=20&sort=recent_read&q=dune',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('fetches rendered sections, PDF page text, and quantized PDF image URLs', async () => {

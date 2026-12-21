@@ -176,7 +176,7 @@ export function useProgress({
   const queueSyncRef = useRef<QueueSync | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleAutoSaveRef = useRef<() => void>(() => {});
+  const scheduleAutoSaveRef = useRef<(() => void) | null>(null);
   const applyLoadedProgress = useCallback((data: {
     cfi: string;
     percentage: number;
@@ -433,7 +433,7 @@ export function useProgress({
           );
         }
       } else if (pendingSaveRef.current) {
-        scheduleAutoSaveRef.current();
+        scheduleAutoSaveRef.current?.();
       }
     }
   }, [applyLoadedProgress, bookId, generation, hasMeaningfulChange, offlineQueueKey,
@@ -721,7 +721,7 @@ export function useProgress({
       };
     }
     pendingSaveRef.current = pending;
-    scheduleAutoSaveRef.current();
+    scheduleAutoSaveRef.current?.();
   }
 
   function saveNow() {

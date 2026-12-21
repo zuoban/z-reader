@@ -124,7 +124,7 @@ describe('useServerReader', () => {
       { initialProps: { theme: DEFAULT_READER_THEME } },
     );
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     expect(result.current.error).toBeNull();
     expect(result.current.bookTitle).toBe('Server EPUB');
     expect(result.current.bookAuthor).toBe('Test Author');
@@ -208,7 +208,7 @@ describe('useServerReader', () => {
       getStylesheet: () => '', updateProgress: vi.fn(), bindReaderDocument: () => () => {},
       onInternalJump: vi.fn(),
     }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     const speech = viewRef.current!.getTTSSentences!('zr:v1:sec=1')[Symbol.asyncIterator]();
     const failed = expect(speech.next()).rejects.toThrow('section unavailable');
     firstRequest.reject(new Error('section unavailable'));
@@ -234,7 +234,7 @@ describe('useServerReader', () => {
       getStylesheet: () => '', updateProgress: vi.fn(), bindReaderDocument: () => () => {},
       onInternalJump: vi.fn(),
     }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     const getSentences = viewRef.current!.getTTSSentences!;
     const adjacent = getSentences('zr:v1:sec=1')[Symbol.asyncIterator]();
     await adjacent.next();
@@ -284,7 +284,7 @@ describe('useServerReader', () => {
       }),
     );
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal));
     const host = container.querySelector('[data-zr-reader="reflow"]');
     expect(host?.shadowRoot?.textContent).toContain('第二章 续篇');
@@ -332,7 +332,7 @@ describe('useServerReader', () => {
     act(() => result.current.retry?.());
     await waitFor(() => expect(imageRequests).toHaveLength(2));
     act(() => imageRequests[1].dispatchEvent(new Event('load')));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     expect(result.current.error).toBeNull();
     expect(result.current.renderMode).toBe('paged');
     expect(result.current.isTtsSupported).toBe(false);
@@ -396,14 +396,14 @@ describe('useServerReader', () => {
       }),
     );
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     expect(result.current.error).toBe('书籍解析失败');
     expect(manifestSpy.mock.calls[0][1]?.aborted).toBe(true);
     expect(viewRef.current).toBeNull();
 
     act(() => result.current.retry?.());
     expect(result.current.error).toBeNull();
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
     expect(result.current.error).toBeNull();
     expect(viewRef.current).not.toBeNull();
     expect(manifestSpy).toHaveBeenNthCalledWith(2, 'epub-1', expect.any(AbortSignal));

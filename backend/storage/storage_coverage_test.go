@@ -700,3 +700,47 @@ func TestUploadSnapshotsRetentionAndCleanup(t *testing.T) {
 		t.Fatalf("expected errFile to be cleaned up after error return, stat err=%v", err)
 	}
 }
+
+func TestGetBookLibrarySummaryAndResume(t *testing.T) {
+	db := openCoverageDB(t)
+	const owner = "user-summary"
+
+	summary, resume, err := db.GetBookLibrarySummaryAndResume(owner)
+	if err != nil || summary.Total != 0 || resume != nil {
+		t.Fatalf("empty summary/resume = (%+v, %+v, %v)", summary, resume, err)
+	}
+
+	cat := "Fiction"
+	b1 := makeCoverageBook("s1", owner, "Book One")
+	b1.Category = &cat
+	if err := db.CreateBook(b1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateProgress(&models.Progress{
+		BookID:     b1.ID,
+		UserID:     owner,
+		CFI:        "zr:v1:sec=0",
+		Percentage: 42,
+		UpdatedAt:  time.Now(),
+	}, owner); err != nil {
+		t.Fatal(err)
+	}
+	// Non-category UpdateBook hits the skip-rewrite fast path when summary key exists.
+	if _, err := db.UpdateBook(b1.ID, owner, func(b *models.Book) bool {
+		b.Title = "Book One Revised"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	summary, resume, err = db.GetBookLibrarySummaryAndResume(owner)
+	if err != nil {
+		t.Fatalf("GetBookLibrarySummaryAndResume: %v", err)
+	}
+	if summary.Total != 1 || summary.Categories[cat] != 1 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if resume == nil || resume.ID != b1.ID || resume.Title != "Book One Revised" {
+		t.Fatalf("unexpected resume book: %+v", resume)
+	}
+}

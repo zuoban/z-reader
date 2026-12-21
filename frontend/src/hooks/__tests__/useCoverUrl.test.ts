@@ -613,4 +613,82 @@ describe('useCoverUrl hook', () => {
     expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:cover-1');
     expect(getCoverCacheSizeForTests()).toBe(0);
   });
+
+  it('tracks multiple active consumers and skips caching if already populated mid-flight', async () => {
+    const resolvers: Array<(blob: Blob | null) => void> = [];
+    vi.mocked(api.fetchCover).mockImplementation(
+      () => new Promise<Blob | null>((resolve) => {
+        resolvers.push(resolve);
+      }),
+    );
+
+    const first = render(React.createElement(CoverProbe, { bookId: 'shared', coverVersion: 'v1', size: 'thumb' }));
+    const second = render(React.createElement(CoverProbe, { bookId: 'shared', coverVersion: 'v1', size: 'thumb' }));
+    act(() => {
+      const observer = observers[0];
+      observer.callback(
+        observer.elements.map((target) => ({ isIntersecting: true, target } as IntersectionObserverEntry)),
+        observer as unknown as IntersectionObserver,
+      );
+    });
+    expect(resolvers).toHaveLength(2);
+    await act(async () => {
+      resolvers[0](new Blob(['a']));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolvers[1](new Blob(['b']));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(first.getAllByTestId('cover-probe')).toHaveLength(2);
+    expect(first.getAllByTestId('cover-probe')[0]).toHaveTextContent('blob:cover-1');
+    expect(first.getAllByTestId('cover-probe')[1]).toHaveTextContent('blob:cover-1');
+    // Second concurrent coverVersion for same book/size keeps sibling indexed until replaced
+    const v2 = render(React.createElement(CoverProbe, { bookId: 'shared', coverVersion: 'v2', size: 'thumb' }));
+    act(() => {
+      const observer = observers[0];
+      const latest = observer.elements[observer.elements.length - 1];
+      observer.callback(
+        [{ isIntersecting: true, target: latest } as IntersectionObserverEntry],
+        observer as unknown as IntersectionObserver,
+      );
+    });
+    await act(async () => {
+      resolvers[2]?.(new Blob(['c']));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    v2.unmount();
+    first.unmount();
+    second.unmount();
+  });
+
+  it('skips observing when IntersectionObserver is unavailable and evicts missing covers past cap', async () => {
+    const origIO = globalThis.IntersectionObserver;
+    // @ts-expect-error testing missing browser API fallback
+    globalThis.IntersectionObserver = undefined;
+    const noIO = render(React.createElement(CoverProbe, { bookId: 'no-io', size: 'thumb' }));
+    expect(noIO.getByTestId('cover-probe')).toHaveTextContent('empty');
+    noIO.unmount();
+    globalThis.IntersectionObserver = origIO;
+
+    vi.mocked(api.fetchCover).mockResolvedValue(null);
+    for (let i = 0; i < 502; i += 1) {
+      const node = render(React.createElement(CoverProbe, { bookId: `miss-${i}`, size: 'thumb' }));
+      await act(async () => {
+        const observer = observers[observers.length - 1];
+        const target = observer.elements[observer.elements.length - 1];
+        observer.callback(
+          [{ isIntersecting: true, target } as IntersectionObserverEntry],
+          observer as unknown as IntersectionObserver,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      node.unmount();
+    }
+    expect(getCoverCacheSizeForTests()).toBe(0);
+  });
 });

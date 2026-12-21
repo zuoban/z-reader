@@ -88,6 +88,25 @@ describe('reader-locator', () => {
       section: 4,
     });
 
+    // Percent-encoded / plus queries fall back to URLSearchParams cleanly
+    expect(parseReaderLocator('zr:v1:sec=%32&blk=1&off=0&src=1')).toEqual({
+      kind: 'reflow',
+      section: 2,
+      block: 1,
+      offset: 0,
+      sourceOffsets: true,
+    });
+
+    // Duplicate params preserve first occurrence; bare tokens without '=' are ignored
+    expect(parseReaderLocator('zr:v1:sec=1&sec=2&page=3&page=4&blk=5&blk=6&off=7&off=8&eblk=9&eblk=10&eoff=11&eoff=12&bare')).toEqual({
+      kind: 'reflow',
+      section: 1,
+      block: 5,
+      offset: 7,
+      endBlock: 9,
+      endOffset: 11,
+    });
+
     expect(parseReaderLocator('zr:v1:page=7&blk=2&off=1&eoff=5')).toEqual({
       kind: 'paged',
       page: 7,

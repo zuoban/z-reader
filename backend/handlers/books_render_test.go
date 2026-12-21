@@ -447,3 +447,419 @@ func TestRenderTagsSeparateEditions(t *testing.T) {
 		}
 	}
 }
+
+func TestRespondOpenUploadErrorAndRenderErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"nil", nil, http.StatusOK},
+		{"not exist", os.ErrNotExist, http.StatusNotFound},
+		{"forbidden", os.ErrPermission, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			respondOpenUploadError(ctx, tc.err)
+			if tc.err != nil && rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+}
+
+func TestHandlersRenderHashed304SummaryAndPDFPreview(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	uploadDir := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "render-cache")
+	db := openHandlerTestDB(t)
+	handler := newBooksHandler(t, &config.Config{
+		UploadDir:      uploadDir,
+		RenderCacheDir: cacheDir,
+		AccessPassword: "secret",
+	}, db)
+
+	epubBytes := buildRenderHandlerTestEPUB(t)
+	epubName := "hashed.epub"
+	if err := os.WriteFile(filepath.Join(uploadDir, epubName), epubBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	epubBook := &models.Book{
+		ID:              "h-epub",
+		UserID:          storage.PersonalLibrary,
+		Title:           "Hashed EPUB",
+		Author:          "Author",
+		Filename:        epubName,
+		Format:          "epub",
+		Size:            int64(len(epubBytes)),
+		ContentHash:     "epub-hash-0123456789",
+		ProcessingState: models.BookProcessingReady,
+		CreatedAt:       time.Now(),
+	}
+	if err := db.CreateBook(epubBook); err != nil {
+		t.Fatal(err)
+	}
+
+	// Manifest: 200 -> ETag -> 304 with private, no-cache.
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/manifest", nil)
+	handler.GetManifest(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetManifest status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want private, no-cache", got)
+	}
+	manifestETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/manifest", nil)
+	ctx.Request.Header.Set("If-None-Match", manifestETag)
+	handler.GetManifest(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("GetManifest 304 status = %d", rec.Code)
+	}
+
+	// Section: 200 -> 304.
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "index", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/sections/0", nil)
+	handler.GetSection(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetSection status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	secETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "index", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/sections/0", nil)
+	ctx.Request.Header.Set("If-None-Match", secETag)
+	handler.GetSection(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("GetSection 304 status = %d", rec.Code)
+	}
+
+	// Missing upload returns 404 via openBookForRender / openBookUpload.
+	missingBook := *epubBook
+	missingBook.ID = "h-missing"
+	missingBook.Filename = "does-not-exist.epub"
+	missingBook.ContentHash = ""
+	if err := db.CreateBook(&missingBook); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: missingBook.ID}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+missingBook.ID+"/manifest", nil)
+	handler.GetManifest(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing GetManifest status = %d, want 404", rec.Code)
+	}
+
+	// Summary endpoint hits GetBookLibrarySummaryAndResume.
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/summary", nil)
+	handler.Summary(ctx)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":2`) {
+		t.Fatalf("Summary status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Cover 304 short-circuit keeps private, no-cache.
+	coverName := "cover-304.png"
+	if err := os.WriteFile(filepath.Join(uploadDir, coverName), buildRenderHandlerTestPNG(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	epubBook.CoverPath = coverName
+	if _, err := db.UpdateBook(epubBook.ID, storage.PersonalLibrary, func(b *models.Book) bool {
+		b.CoverPath = coverName
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/cover", nil)
+	handler.GetCover(ctx)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("GetCover status = %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	coverETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/cover", nil)
+	ctx.Request.Header.Set("If-None-Match", coverETag)
+	handler.GetCover(ctx)
+	if rec.Code != http.StatusNotModified || rec.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("GetCover 304 status = %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	// Background PDF preview with RenderCacheDir exercises PreparePDFUpload single session.
+	pdfBytes := buildRenderHandlerTestPDF(t)
+	pdfName := "preview.pdf"
+	if err := os.WriteFile(filepath.Join(uploadDir, pdfName), pdfBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pdfBook := &models.Book{
+		ID:              "h-pdf",
+		UserID:          storage.PersonalLibrary,
+		Title:           "Preview PDF",
+		Filename:        pdfName,
+		Format:          "pdf",
+		Size:            int64(len(pdfBytes)),
+		ContentHash:     "pdf-hash-0123456789",
+		ProcessingState: models.BookProcessingPending,
+		CreatedAt:       time.Now(),
+	}
+	if err := db.CreateBook(pdfBook); err != nil {
+		t.Fatal(err)
+	}
+	handler.processBookPreview(bookProcessingJob{
+		bookID:       pdfBook.ID,
+		userID:       pdfBook.UserID,
+		initialTitle: pdfBook.Title,
+	})
+	updated, err := db.GetBookForUser(pdfBook.ID, pdfBook.UserID)
+	if err != nil || updated == nil || updated.ProcessingState != models.BookProcessingReady || updated.CoverPath == "" {
+		t.Fatalf("expected PDF preview ready with cover, got %+v err=%v", updated, err)
+	}
+
+	// TTS unfiltered VoiceList ETag 304.
+	tts := NewTTSHandler()
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/voices", nil)
+	tts.VoiceList(ctx)
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") == "" {
+		t.Fatalf("VoiceList status = %d etag=%q", rec.Code, rec.Header().Get("ETag"))
+	}
+	voicesETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/voices", nil)
+	ctx.Request.Header.Set("If-None-Match", voicesETag)
+	tts.VoiceList(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("VoiceList 304 status = %d", rec.Code)
+	}
+
+	// Resource: 200 -> 304 -> 404.
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "filepath", Value: "/OEBPS/pic.png"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/resources/OEBPS/pic.png", nil)
+	handler.GetResource(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetResource status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	resETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "filepath", Value: "/OEBPS/pic.png"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/resources/OEBPS/pic.png", nil)
+	ctx.Request.Header.Set("If-None-Match", resETag)
+	handler.GetResource(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("GetResource 304 status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "filepath", Value: "/OEBPS/missing.png"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/resources/OEBPS/missing.png", nil)
+	handler.GetResource(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GetResource missing status = %d", rec.Code)
+	}
+
+	// PDF page image & text: 200 -> 304 (exercises openPDFPageSource hash fast path).
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/0/image?w=400", nil)
+	handler.GetPDFPageImage(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetPDFPageImage status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	imgETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/0/image?w=400", nil)
+	ctx.Request.Header.Set("If-None-Match", imgETag)
+	handler.GetPDFPageImage(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("GetPDFPageImage 304 status = %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/0/text", nil)
+	handler.GetPDFPageText(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetPDFPageText status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	txtETag := rec.Header().Get("ETag")
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/0/text", nil)
+	ctx.Request.Header.Set("If-None-Match", txtETag)
+	handler.GetPDFPageText(ctx)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("GetPDFPageText 304 status = %d", rec.Code)
+	}
+
+	// Upload rejects unsupported extension and deduplicates matching EPUB.
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = newMultipartUploadRequest(t, "bad.txt", []byte("hello"))
+	handler.Upload(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported Upload status = %d, want 400", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = newMultipartUploadRequest(t, "fresh.epub", epubBytes)
+	handler.Upload(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid EPUB Upload status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Request = newMultipartUploadRequest(t, "dup.epub", epubBytes)
+	handler.Upload(ctx)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate EPUB Upload status = %d, want 409", rec.Code)
+	}
+
+	// Render & cover error branches (invalid path, missing file, symlink, bad index, missing book, no-hash PDF).
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	handler.serveCover(ctx, "../escape.png")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("invalid serveCover status = %d, want 403", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	handler.serveCover(ctx, "nonexistent-cover.png")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing serveCover status = %d, want 404", rec.Code)
+	}
+	symName := "sym-cover.png"
+	if err := os.Symlink(filepath.Join(uploadDir, coverName), filepath.Join(uploadDir, symName)); err == nil {
+		rec = httptest.NewRecorder()
+		ctx, _ = gin.CreateTestContext(rec)
+		handler.serveCover(ctx, symName)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("symlink serveCover status = %d, want 403", rec.Code)
+		}
+	}
+	// Missing book & bad section/page indexes.
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: "no-such-book"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/no-such-book/manifest", nil)
+	handler.GetManifest(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing book GetManifest status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "index", Value: "bad"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/sections/bad", nil)
+	handler.GetSection(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad index GetSection status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "index", Value: "99"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/sections/99", nil)
+	handler.GetSection(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("out-of-range GetSection status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: missingBook.ID}, {Key: "index", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+missingBook.ID+"/sections/0", nil)
+	handler.GetSection(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing file GetSection status = %d", rec.Code)
+	}
+	noHashPDF := *pdfBook
+	noHashPDF.ID = "h-pdf-nohash"
+	noHashPDF.ContentHash = ""
+	noHashPDF.Filename = "missing.pdf"
+	if err := db.CreateBook(&noHashPDF); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: noHashPDF.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+noHashPDF.ID+"/pages/0/image", nil)
+	handler.GetPDFPageImage(ctx)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing no-hash PDF image status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "bad"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/bad/image", nil)
+	handler.GetPDFPageImage(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad page GetPDFPageImage status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: pdfBook.ID}, {Key: "page", Value: "bad"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+pdfBook.ID+"/pages/bad/text", nil)
+	handler.GetPDFPageText(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad page GetPDFPageText status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: epubBook.ID}, {Key: "page", Value: "0"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+epubBook.ID+"/pages/0/text", nil)
+	handler.GetPDFPageText(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("non-PDF GetPDFPageText status = %d", rec.Code)
+	}
+}
+
+func TestPDFLexerArrayCommentAndIndirectWindows(t *testing.T) {
+	arr := []byte("[(str) % comment\r\n <4142> << /K 1 >> [2 3]] tail")
+	end := skipPDFArray(arr, 0, len(arr))
+	if end >= len(arr) || arr[end-1] != ']' {
+		t.Fatalf("skipPDFArray end = %d (%q)", end, arr)
+	}
+	for _, broken := range [][]byte{[]byte("[(unterminated"), []byte("[<< /A 1"), []byte("[<41")} {
+		_ = skipPDFArray(broken, 0, len(broken))
+	}
+	for _, cmt := range [][]byte{[]byte("% a\r\nb"), []byte("% a\rb"), []byte("% a\nb"), []byte("% eof")} {
+		if next := skipPDFComment(cmt, 0); next <= 0 || next > len(cmt) {
+			t.Fatalf("skipPDFComment(%q) = %d", cmt, next)
+		}
+	}
+	head := []byte("10 0 obj\n(Head Title)\nendobj\n")
+	tail := []byte("11 0 obj\n(Tail Title)\nendobj\n")
+	if raw, ok := findIndirectStringInWindows(pdfIndirectRef{objNum: 10, genNum: 0}, tail, head); !ok || string(raw) != "Head Title" {
+		t.Fatalf("findIndirectStringInWindows head = %q ok=%v", raw, ok)
+	}
+	if raw, ok := findIndirectStringInWindows(pdfIndirectRef{objNum: 11, genNum: 0}, tail, head); !ok || string(raw) != "Tail Title" {
+		t.Fatalf("findIndirectStringInWindows tail = %q ok=%v", raw, ok)
+	}
+	if _, ok := findIndirectStringInWindows(pdfIndirectRef{objNum: 99, genNum: 0}, tail, nil); ok {
+		t.Fatal("expected miss for missing indirect object")
+	}
+}

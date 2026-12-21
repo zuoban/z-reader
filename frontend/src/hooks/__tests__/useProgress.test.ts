@@ -1231,4 +1231,34 @@ describe('useProgress', () => {
     });
     expect(api.saveProgress).not.toHaveBeenCalled();
   });
+
+  it('cancels a pending debounce timer when saveNow is called', async () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(
+      ({ interval }: { interval: number }) =>
+        useProgress({
+          bookId: 'book-debounce-cancel',
+          autoSaveInterval: interval,
+          remoteSyncEnabled: true,
+        }),
+      { initialProps: { interval: 5000 } },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.updateProgress('epubcfi(/6/2)', 15);
+      result.current.updateProgress('epubcfi(/6/3)', 20);
+    });
+    rerender({ interval: 6000 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    act(() => {
+      result.current.updateProgress('epubcfi(/6/4)', 25);
+      result.current.saveNow();
+    });
+    expect(api.saveProgress).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });

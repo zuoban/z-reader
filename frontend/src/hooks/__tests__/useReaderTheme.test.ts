@@ -301,4 +301,9 @@ describe('reader font stylesheets', () => {
     expect(result.current.getStylesheet()).toBe(initialCss);
     expect(getPropertyValueSpy).toHaveBeenCalledTimes(0);
   });
+
+  it('skips loading font packs when loadFontPack is false', () => {
+    const { result } = renderHook(() => useReaderTheme({ loadFontPack: false }));
+    expect(result.current.theme.fontFamily).toBeDefined();
+  });
 });

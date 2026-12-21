@@ -211,7 +211,7 @@ func (worker *legacyHashBackfill) batch(ctx context.Context, userID *string, cur
 		if !force && worker.isMissingDeferred(book.ID, now) {
 			continue
 		}
-		file, _, err := openUploadFile(worker.handler.cfg.UploadDir, book.Filename)
+		file, _, err := worker.handler.openUploadFile(book.Filename)
 		if err == nil {
 			var hash string
 			hash, err = hashBook(&legacyHashReader{ctx: ctx, stop: worker.stop, r: file})

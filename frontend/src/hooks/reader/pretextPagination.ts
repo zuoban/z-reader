@@ -63,6 +63,11 @@ export function createPretextPagination(
     });
 
     async function calculate() {
+      const hasNonAutoWrap = blocks.some((block) => {
+        const tw = window.getComputedStyle(block).textWrapStyle;
+        return Boolean(tw && tw !== 'auto');
+      });
+      if (hasNonAutoWrap) return;
       const [pretext, richInline] = await Promise.all([
         import('@chenglou/pretext'),
         blocks.some((block) => block.childElementCount)

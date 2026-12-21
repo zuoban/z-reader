@@ -160,6 +160,15 @@
     }
   }
 
+  .zr-pdf-text-span {
+    position: absolute;
+    transform-origin: 0% 0%;
+    color: transparent;
+    white-space: pre;
+    line-height: 1;
+    user-select: text;
+  }
+
   .zr-pdf-image-highlight {
     background: rgb(128 128 128 / 28%);
     outline: 1px solid #777;

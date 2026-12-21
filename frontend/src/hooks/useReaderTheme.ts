@@ -239,7 +239,8 @@ function setTheme(patch: Partial<ReaderTheme>) {
   }));
 }
 
-export function useReaderTheme() {
+export function useReaderTheme(options: { loadFontPack?: boolean } = {}) {
+  const { loadFontPack = true } = options;
   const settings = useSyncExternalStore(
     subscribeThemeSettings,
     getThemeSettings,
@@ -248,8 +249,9 @@ export function useReaderTheme() {
   const theme = useMemo(() => normalizeReaderTheme(settings), [settings]);
 
   useEffect(() => {
+    if (!loadFontPack) return;
     void ensureReaderFontPack(theme.fontFamily);
-  }, [theme.fontFamily]);
+  }, [loadFontPack, theme.fontFamily]);
 
   const {
     preset: themePreset,

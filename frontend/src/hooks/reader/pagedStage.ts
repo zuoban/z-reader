@@ -56,6 +56,7 @@ export class PagedPDFStage {
   private pageSlots = new Map<number, HTMLDivElement>();
   private mountedPages = new Set<number>();
   private loadedTexts = new Map<number, RenderedPDFPageText>();
+  private pendingTextFetches = new Map<number, { promise: Promise<RenderedPDFPageText | null>; signal?: AbortSignal }>();
   private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
   private intersectionObserver: IntersectionObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -485,13 +486,16 @@ export class PagedPDFStage {
     if (cachedText !== undefined) {
       if (cachedText) this.renderTextLayer(textLayer, pageIdx, cachedText);
     } else {
-      void this.callbacks.fetchPageText(pageIdx).then((pageText) => {
+      const existing = this.pendingTextFetches.get(pageIdx);
+      const pending = existing && !existing.signal?.aborted
+        ? existing.promise
+        : this.startPageTextFetch(pageIdx);
+      void pending.then((pageText) => {
         if (this.destroyed || !pageText || this.pageSlots.get(pageIdx) !== slot ||
             textLayer.parentElement !== slot) return;
-        this.cachePageText(pageIdx, pageText);
         this.renderTextLayer(textLayer, pageIdx, pageText);
         this.reportLoadedPage(pageIdx);
-      }).catch(() => {});
+      });
     }
 
     // Warm next page image silently once per URL.
@@ -576,27 +580,44 @@ export class PagedPDFStage {
 
     for (const span of pageText.spans) {
       const el = document.createElement('span');
+      el.className = highlightedBlock !== undefined && span.index === highlightedBlock
+        ? 'zr-pdf-text-span zr-pdf-image-highlight'
+        : 'zr-pdf-text-span';
       el.dataset.zrBlock = String(span.index);
       el.textContent = span.text;
-      el.style.position = 'absolute';
       el.style.left = `${span.left * 100}%`;
       el.style.top = `${span.top * 100}%`;
       el.style.width = `${Math.max(span.width * 100, 1)}%`;
       el.style.height = `${Math.max(span.height * 100, 1)}%`;
-      el.style.transformOrigin = '0% 0%';
       if (containerH > 0) {
         el.style.fontSize = `${Math.max(1, span.height * containerH)}px`;
-      }
-      el.style.color = 'transparent';
-      el.style.whiteSpace = 'pre';
-      el.style.lineHeight = '1';
-      el.style.userSelect = 'text';
-      if (highlightedBlock !== undefined && span.index === highlightedBlock) {
-        el.classList.add('zr-pdf-image-highlight');
       }
       fragment.append(el);
     }
     container.replaceChildren(fragment);
+  }
+
+  private startPageTextFetch(
+    pageIndex: number,
+    signal?: AbortSignal,
+  ): Promise<RenderedPDFPageText | null> {
+    const existing = this.pendingTextFetches.get(pageIndex);
+    if (existing && !existing.signal?.aborted) return existing.promise;
+    const promise = this.callbacks.fetchPageText(pageIndex, signal)
+      .then((pageText) => {
+        if (pageText && !this.destroyed) {
+          this.cachePageText(pageIndex, pageText);
+        }
+        return pageText;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (this.pendingTextFetches.get(pageIndex)?.promise === promise) {
+          this.pendingTextFetches.delete(pageIndex);
+        }
+      });
+    this.pendingTextFetches.set(pageIndex, { promise, signal });
+    return promise;
   }
 
   async goToReadyPage(
@@ -614,9 +635,12 @@ export class PagedPDFStage {
     try {
       requestSignal.throwIfAborted();
       const highlightBlock = requireHighlight ? highlight?.block : undefined;
-      const pageText = this.textMode || highlightBlock !== undefined
-        ? this.loadedTexts.get(clamped) ?? await this.callbacks.fetchPageText(clamped, requestSignal)
-        : null;
+      let pageText: RenderedPDFPageText | null = null;
+      if (this.textMode || highlightBlock !== undefined) {
+        pageText = this.loadedTexts.get(clamped) ?? await this.callbacks.fetchPageText(clamped, requestSignal);
+      } else if (!this.loadedTexts.has(clamped)) {
+        void this.startPageTextFetch(clamped, requestSignal);
+      }
       requestSignal.throwIfAborted();
       if (highlightBlock !== undefined && !pageText?.spans.some((span) => span.index === highlightBlock)) {
         throw new Error('无法加载 PDF 匹配位置');

@@ -29,6 +29,7 @@ import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
 import { isAbortLikeError } from "@/lib/config";
 import { PRESET_STYLES, type ReaderThemePreset } from "@/lib/reader-theme-presets";
+import { ensureReaderFontPack } from "@/lib/reader-font-packs";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
 import type { ReaderViewHandle } from "@/lib/types";
 
@@ -102,7 +103,9 @@ function Reader({ bookId }: { bookId: string }) {
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
-  const { theme, setTheme, getStylesheet, uiScheme } = useReaderTheme();
+  const { theme, setTheme, getStylesheet, uiScheme } = useReaderTheme({
+    loadFontPack: false,
+  });
 
   const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(
     null,
@@ -256,6 +259,17 @@ function Reader({ bookId }: { bookId: string }) {
     onImageOpen: imageZoom.handleImageOpen,
     onInternalJump: handleInternalJump,
   });
+
+  const shouldLoadFontPack =
+    isAuthenticated &&
+    !isOffline &&
+    !reader.error &&
+    (reader.renderMode !== "paged" || sheets.themeSettingsOpen);
+  useEffect(() => {
+    if (shouldLoadFontPack) {
+      void ensureReaderFontPack(theme.fontFamily);
+    }
+  }, [shouldLoadFontPack, theme.fontFamily]);
 
   useEffect(() => {
     if (isOffline || reader.loading) return;

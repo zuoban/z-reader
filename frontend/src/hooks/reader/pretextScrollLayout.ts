@@ -85,6 +85,11 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
       }
       const candidates = paragraphs;
       if (!candidates.length) return;
+      const hasAutoWrap = candidates.some((paragraph) => {
+        const tw = window.getComputedStyle(paragraph).textWrapStyle;
+        return !tw || tw === 'auto';
+      });
+      if (!hasAutoWrap) return;
       const [pretext, richInline] = await Promise.all([
         import('@chenglou/pretext'),
         candidates.some((paragraph) => paragraph.childElementCount)
@@ -98,9 +103,23 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
         fontsChanged = false;
       }
 
-      const elements = Array.from(chapter.querySelectorAll('*')).filter(
-        (el) => !el.classList.contains('zr-tok') && !el.closest('pre, code'),
-      );
+      const elements: Element[] = [];
+      const stack: Element[] = [];
+      for (let i = chapter.children.length - 1; i >= 0; i -= 1) {
+        stack.push(chapter.children[i]);
+      }
+      while (stack.length) {
+        const el = stack.pop()!;
+        const tag = el.tagName;
+        if (tag === 'PRE' || tag === 'CODE') continue;
+        if (!el.classList.contains('zr-tok')) {
+          elements.push(el);
+        }
+        const children = el.children;
+        for (let i = children.length - 1; i >= 0; i -= 1) {
+          stack.push(children[i]);
+        }
+      }
       let nextElement = 0;
       let next = 0;
       const measurements: Array<{ paragraph: HTMLElement; style: CSSStyleDeclaration; width: number }> = [];

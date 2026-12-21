@@ -66,19 +66,6 @@ export interface UseServerReaderOptions {
   onInternalJump?: () => void;
 }
 
-function waitUntil(check: () => boolean, timeoutMs: number): Promise<void> {
-  if (check()) return Promise.resolve();
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const timer = window.setInterval(() => {
-      if (check() || Date.now() - started >= timeoutMs) {
-        window.clearInterval(timer);
-        resolve();
-      }
-    }, 25);
-  });
-}
-
 function findChapterForSection(
   manifest: BookManifest,
   sectionIndex: number,
@@ -236,6 +223,7 @@ export function useServerReader({
 
   const progressRef = useRef(progress);
   const progressLoadingRef = useRef(progressLoading);
+  const progressWaitersRef = useRef<Set<() => void>>(new Set());
   const themeRef = useRef(theme);
   const getStylesheetRef = useRef(getStylesheet);
   const updateProgressRef = useRef(updateProgress);
@@ -260,6 +248,11 @@ export function useServerReader({
   useEffect(() => {
     progressRef.current = progress;
     progressLoadingRef.current = progressLoading;
+    if (!progressLoading && progressWaitersRef.current.size > 0) {
+      const waiters = Array.from(progressWaitersRef.current);
+      progressWaitersRef.current.clear();
+      for (const resolve of waiters) resolve();
+    }
     themeRef.current = theme;
     getStylesheetRef.current = getStylesheet;
     updateProgressRef.current = updateProgress;
@@ -682,9 +675,28 @@ export function useServerReader({
         setBookTitle(manifest.title || '');
         setBookAuthor(manifest.author || '');
 
+        const stagePromise = manifest.mode === 'paged'
+          ? import('./reader/pagedStage')
+          : import('./reader/reflowStage');
+        void stagePromise.catch(() => {});
+
         if (progressLoadingRef.current) {
           setLoadingDetail('同步阅读进度（最多约 0.4 秒）');
-          await waitUntil(() => signal.aborted || !progressLoadingRef.current, 400);
+          await new Promise<void>((resolve) => {
+            if (signal.aborted || !progressLoadingRef.current) {
+              resolve();
+              return;
+            }
+            const finish = () => {
+              window.clearTimeout(timer);
+              signal.removeEventListener('abort', finish);
+              progressWaitersRef.current.delete(finish);
+              resolve();
+            };
+            const timer = window.setTimeout(finish, 400);
+            progressWaitersRef.current.add(finish);
+            signal.addEventListener('abort', finish, { once: true });
+          });
         }
         if (signal.aborted || !containerRef.current) return;
 
@@ -699,7 +711,7 @@ export function useServerReader({
           setLoadingMsg('渲染当前页面…');
           setLoadingDetail('服务端按页生成高清图像与文本层');
 
-          const { PagedPDFStage: PagedStage } = await import('./reader/pagedStage');
+          const { PagedPDFStage: PagedStage } = (await stagePromise) as typeof import('./reader/pagedStage');
           if (signal.aborted || !containerRef.current) return;
 
           const stage = new PagedStage(containerRef.current, {
@@ -775,7 +787,7 @@ export function useServerReader({
 
           const [firstSection, { ReflowReaderStage: ReflowStage }] = await Promise.all([
             fetchSection(initialSection, signal),
-            import('./reader/reflowStage'),
+            stagePromise as Promise<typeof import('./reader/reflowStage')>,
           ]);
           if (signal.aborted || !containerRef.current) return;
 

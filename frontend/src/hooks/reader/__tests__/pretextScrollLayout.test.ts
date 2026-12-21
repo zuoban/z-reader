@@ -191,4 +191,35 @@ describe('Pretext scroll layout', () => {
     expect(idleCallbacks.size).toBe(0);
     expect(chapter.querySelector('p')?.getAttribute('style')).toBeNull();
   });
+
+  it('skips loading Pretext when all eligible paragraphs use non-auto text-wrap', async () => {
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => ({
+      display: element.matches('a, strong') ? 'inline' : 'block',
+      cssFloat: 'none',
+      position: 'static',
+      verticalAlign: 'baseline',
+      direction: 'ltr',
+      writingMode: 'horizontal-tb',
+      whiteSpace: 'normal',
+      textTransform: 'none',
+      textWrapStyle: 'pretty',
+      paddingLeft: '0px',
+      paddingRight: '0px',
+      lineHeight: '24px',
+      fontStyle: 'normal',
+      fontWeight: '400',
+      fontSize,
+      fontFamily: 'serif',
+      letterSpacing: 'normal',
+      textIndent: '0px',
+    }) as CSSStyleDeclaration);
+
+    createPretextScrollLayout(chapter)?.attach();
+    await startIdleLayout();
+
+    expect(prepare).not.toHaveBeenCalled();
+    expect(prepareRichInline).not.toHaveBeenCalled();
+    expect(idleCallbacks.size).toBe(0);
+    expect(chapter.querySelector('p')?.getAttribute('style')).toBeNull();
+  });
 });

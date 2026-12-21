@@ -912,7 +912,7 @@ export class ReflowReaderStage {
     );
   }
 
-  private findPageForRange(range: Range): number {
+  private findPageForRange(range: Range, cachedBodyRect?: DOMRect): number {
     const rect = this.getRangePrimaryRect(range);
     if (!rect) {
       const startEl =
@@ -921,7 +921,7 @@ export class ReflowReaderStage {
           : range.startContainer.parentElement;
       return startEl ? this.findPageForElement(startEl) : 0;
     }
-    const bodyRect = this.chapterBody.getBoundingClientRect();
+    const bodyRect = cachedBodyRect ?? this.chapterBody.getBoundingClientRect();
     const inlineOffset = this.isRTL() ? bodyRect.right - rect.right : rect.left - bodyRect.left;
     return clamp(
       Math.floor((inlineOffset + 2) / this.stridePx),
@@ -984,6 +984,27 @@ export class ReflowReaderStage {
             hi = mid - 1;
           }
         }
+      } else if (isPaginated && blocks.length > 16) {
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          let probe = mid;
+          let rect = blocks[probe].getBoundingClientRect();
+          while ((rect.height <= 0 || rect.width <= 0) && probe < hi) {
+            probe += 1;
+            rect = blocks[probe].getBoundingClientRect();
+          }
+          if (rect.height <= 0 || rect.width <= 0) {
+            hi = mid - 1;
+            continue;
+          }
+          const trailingOffset = isRTL ? bodyRight - rect.left : rect.right - bodyLeft;
+          if (trailingOffset <= pageStart + 2) {
+            lo = probe + 1;
+          } else {
+            candidate = probe;
+            hi = mid - 1;
+          }
+        }
       } else {
         candidate = 0;
       }
@@ -993,14 +1014,16 @@ export class ReflowReaderStage {
         let skipWrapper = false;
         for (let i = candidate; i < blocks.length; i += 1) {
           const el = blocks[i];
-          const wrapper = this.nativeScrollTables.getActiveWrapper(el);
-          if (wrapper !== checkedWrapper) {
-            checkedWrapper = wrapper;
-            const rect = wrapper?.getBoundingClientRect();
-            skipWrapper = Boolean(rect && (rect.bottom <= stageRect.top + 8 ||
-              rect.top >= stageRect.bottom - 8));
+          if (!isPaginated) {
+            const wrapper = this.nativeScrollTables.getActiveWrapper(el);
+            if (wrapper !== checkedWrapper) {
+              checkedWrapper = wrapper;
+              const rect = wrapper?.getBoundingClientRect();
+              skipWrapper = Boolean(rect && (rect.bottom <= stageRect.top + 8 ||
+                rect.top >= stageRect.bottom - 8));
+            }
+            if (skipWrapper) continue;
           }
-          if (skipWrapper) continue;
           const rect = el.getBoundingClientRect();
           if (rect.height <= 0) continue;
           const visible = isPaginated
@@ -1038,8 +1061,8 @@ export class ReflowReaderStage {
     const range = document.createRange();
     range.selectNodeContents(element);
     range.collapse(true);
-    if (this.theme.flow !== 'paginated' || this.pageIndex === 0 ||
-        this.findPageForRange(range) >= this.pageIndex) return range;
+    const bodyRect = this.chapterBody.getBoundingClientRect();
+    if (this.findPageForRange(range, bodyRect) >= this.pageIndex) return range;
 
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -1049,12 +1072,12 @@ export class ReflowReaderStage {
       let high = text.length - 1;
       range.setStart(text, high);
       range.setEnd(text, high + 1);
-      if (this.findPageForRange(range) < this.pageIndex) continue;
+      if (this.findPageForRange(range, bodyRect) < this.pageIndex) continue;
       while (low < high) {
         const mid = Math.floor((low + high) / 2);
         range.setStart(text, mid);
         range.setEnd(text, mid + 1);
-        if (this.findPageForRange(range) < this.pageIndex) low = mid + 1;
+        if (this.findPageForRange(range, bodyRect) < this.pageIndex) low = mid + 1;
         else high = mid;
       }
       if (/[\uDC00-\uDFFF]/u.test(text.data.charAt(low)) && low > 0) low -= 1;

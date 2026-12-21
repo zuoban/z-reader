@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ interface ReaderStatusBarProps {
   compactTrailingAction?: ReactNode;
 }
 
-export function ReaderStatusBar({
+export const ReaderStatusBar = memo(function ReaderStatusBar({
   percentage,
   currentChapter,
   currentPageLabel,
@@ -219,4 +219,4 @@ export function ReaderStatusBar({
       </div>
     </div>
   );
-}
+});

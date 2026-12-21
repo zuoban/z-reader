@@ -1,14 +1,31 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ActionIcon, Menu } from '@mantine/core';
+import { useEffect } from 'react';
+import { ActionIcon } from '@mantine/core';
 import { Download, Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
+import { useLazyShelfMenu } from '@/components/shelf/loadShelfMenu';
 import { cn } from '@/lib/utils';
+
+const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function formatUploadedAt(dateString: string): string {
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '未知';
+  return BOOK_DATE_TIME_FORMATTER.format(date);
+}
 
 interface BookCardDropdownProps {
   bookTitle?: string;
   categoryLabel?: string;
   formatLabel: string;
   sizeLabel: string;
-  uploadedAtLabel: string;
+  uploadedAtLabel?: string;
+  uploadedAt?: string;
   downloadUrl?: string;
   downloadFilename?: string;
   isDeleting: boolean;
@@ -38,6 +55,7 @@ export function BookCardDropdown({
   formatLabel,
   sizeLabel,
   uploadedAtLabel,
+  uploadedAt,
   downloadUrl,
   downloadFilename,
   isDeleting,
@@ -49,19 +67,20 @@ export function BookCardDropdown({
   triggerClassName,
   triggerVariant = 'ghost',
 }: BookCardDropdownProps) {
-  const [menuMounted, setMenuMounted] = useState(false);
-  const [opened, setOpened] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const {
+    MenuComponent,
+    opened,
+    setOpened,
+    triggerRef,
+    openLazyMenu: openMenu,
+    handleLazyKeyDown,
+    preloadShelfMenu,
+  } = useLazyShelfMenu();
   const isBusy = isDeleting || isReparsing;
   const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
   const currentCategoryText = categoryLabel || '未分类';
-
-  useEffect(() => {
-    if (!menuMounted || !opened) return;
-    if (document.activeElement === document.body) {
-      triggerRef.current?.focus({ preventScroll: true });
-    }
-  }, [menuMounted, opened]);
+  const displayUploadedAt =
+    opened ? (uploadedAtLabel ?? (uploadedAt ? formatUploadedAt(uploadedAt) : '未知')) : '';
 
   useEffect(() => {
     if (!opened) return;
@@ -74,7 +93,7 @@ export function BookCardDropdown({
     };
     window.addEventListener('keydown', handleWindowKeyDown, true);
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
-  }, [opened]);
+  }, [opened, setOpened, triggerRef]);
   const triggerClasses = cn(
     'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
     triggerVariant === 'overlay'
@@ -92,23 +111,15 @@ export function BookCardDropdown({
     <MoreVertical className="size-4" strokeWidth={1.5} aria-hidden="true" />
   );
 
-  if (!menuMounted) {
-    const openLazyMenu = () => {
-      if (isBusy) return;
-      setMenuMounted(true);
-      setOpened(true);
-    };
+  const openLazyMenu = () => {
+    if (isBusy) return;
+    openMenu();
+  };
 
-    const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        event.stopPropagation();
-        openLazyMenu();
-      }
-    };
-
+  if (!MenuComponent) {
     return (
       <ActionIcon
+        ref={triggerRef}
         variant="subtle"
         color="gray"
         size="sm"
@@ -120,16 +131,23 @@ export function BookCardDropdown({
         aria-expanded={false}
         title="更多操作"
         className={triggerClasses}
+        onPointerEnter={preloadShelfMenu}
+        onFocus={preloadShelfMenu}
         onClick={(e) => {
           e.stopPropagation();
           openLazyMenu();
         }}
-        onKeyDown={handleKeyDown}
+        onKeyDown={(event) => {
+          if (isBusy) return;
+          handleLazyKeyDown(event);
+        }}
       >
         {triggerIcon}
       </ActionIcon>
     );
   }
+
+  const Menu = MenuComponent;
 
   return (
     <Menu
@@ -159,6 +177,9 @@ export function BookCardDropdown({
           title="更多操作"
           className={triggerClasses}
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(event) => {
+            if (!isBusy && !opened) handleLazyKeyDown(event);
+          }}
         >
           {triggerIcon}
         </ActionIcon>
@@ -192,7 +213,7 @@ export function BookCardDropdown({
             className="mt-2.5 space-y-1.5 text-xs leading-4"
           >
             <DetailRow label="大小" value={sizeLabel || '未知'} />
-            <DetailRow label="上传日期" value={uploadedAtLabel} />
+            <DetailRow label="上传日期" value={displayUploadedAt} />
           </dl>
         </div>
 

@@ -19,8 +19,8 @@ import type {
   TTSSentence,
   TTSSentenceSource,
 } from '@/lib/types';
-import { PagedPDFStage } from './reader/pagedStage';
-import { ReflowReaderStage, type ReflowSectionMountOptions } from './reader/reflowStage';
+import type { PagedPDFStage } from './reader/pagedStage';
+import type { ReflowReaderStage, ReflowSectionMountOptions } from './reader/reflowStage';
 import { MAX_BOOK_SEARCH_RESULTS, searchBookContent } from './reader/search';
 import {
   computeLocatorFromDomRange,
@@ -699,7 +699,10 @@ export function useServerReader({
           setLoadingMsg('渲染当前页面…');
           setLoadingDetail('服务端按页生成高清图像与文本层');
 
-          const stage = new PagedPDFStage(containerRef.current, {
+          const { PagedPDFStage: PagedStage } = await import('./reader/pagedStage');
+          if (signal.aborted || !containerRef.current) return;
+
+          const stage = new PagedStage(containerRef.current, {
             bookId,
             manifest,
             theme: themeRef.current,
@@ -770,10 +773,13 @@ export function useServerReader({
             mountOpts = { intraFraction: loc.intraFraction };
           }
 
-          const firstSection = await fetchSection(initialSection, signal);
+          const [firstSection, { ReflowReaderStage: ReflowStage }] = await Promise.all([
+            fetchSection(initialSection, signal),
+            import('./reader/reflowStage'),
+          ]);
           if (signal.aborted || !containerRef.current) return;
 
-          const stage = new ReflowReaderStage(containerRef.current, {
+          const stage = new ReflowStage(containerRef.current, {
             manifest,
             theme: themeRef.current,
             stylesheet: getStylesheetRef.current(),

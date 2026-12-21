@@ -1,4 +1,5 @@
 import {
+  memo,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -56,7 +57,7 @@ interface ReaderToolbarProps {
   onOpenSearch?: () => void;
 }
 
-export function ReaderToolbar({
+export const ReaderToolbar = memo(function ReaderToolbar({
   visible,
   bookTitle,
   bookAuthor,
@@ -499,4 +500,4 @@ export function ReaderToolbar({
       </div>
     </header>
   );
-}
+});

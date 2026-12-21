@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -82,23 +81,51 @@ function writeRecentSearches(key: string, items: string[]) {
   }
 }
 
-function groupResultsBySection(
-  results: BookSearchResultItem[],
-): SearchResultGroup[] {
-  const groups: SearchResultGroup[] = [];
-  for (let index = 0; index < results.length; index += 1) {
-    const item = results[index];
-    const lastGroup = groups[groups.length - 1];
+interface SearchResultsState {
+  results: BookSearchResultItem[];
+  groupedResults: SearchResultGroup[];
+}
+
+const EMPTY_SEARCH_RESULTS: SearchResultsState = {
+  results: [],
+  groupedResults: [],
+};
+
+function appendSearchResults(
+  prev: SearchResultsState,
+  batch: BookSearchResultItem[],
+): SearchResultsState {
+  if (batch.length === 0) return prev;
+  const startIndex = prev.results.length;
+  const results = prev.results.concat(batch);
+  const groupedResults = prev.groupedResults.slice();
+  let lastGroup = groupedResults[groupedResults.length - 1];
+  let lastGroupCloned = false;
+
+  for (let i = 0; i < batch.length; i += 1) {
+    const item = batch[i];
+    const entry = { item, index: startIndex + i };
     if (lastGroup && lastGroup.sectionLabel === item.sectionLabel) {
-      lastGroup.items.push({ item, index });
+      if (!lastGroupCloned) {
+        lastGroup = {
+          sectionLabel: lastGroup.sectionLabel,
+          items: lastGroup.items.slice(),
+        };
+        groupedResults[groupedResults.length - 1] = lastGroup;
+        lastGroupCloned = true;
+      }
+      lastGroup.items.push(entry);
     } else {
-      groups.push({
+      lastGroup = {
         sectionLabel: item.sectionLabel,
-        items: [{ item, index }],
-      });
+        items: [entry],
+      };
+      groupedResults.push(lastGroup);
+      lastGroupCloned = true;
     }
   }
-  return groups;
+
+  return { results, groupedResults };
 }
 
 export function ReaderSearchSheet({
@@ -114,7 +141,8 @@ export function ReaderSearchSheet({
   const surface = getModernReaderSurface(uiScheme);
 
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<BookSearchResultItem[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchResultsState>(EMPTY_SEARCH_RESULTS);
+  const { results, groupedResults } = searchResults;
   const [isSearching, setIsSearching] = useState(false);
   const [progress, setProgress] = useState(0);
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -148,11 +176,6 @@ export function ReaderSearchSheet({
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
-  const groupedResults = useMemo(
-    () => groupResultsBySection(results),
-    [results],
-  );
-
   const { jump, pending, retry, reset } = useReaderSheetJump(open, onSelectResult);
 
   const handleClose = useCallback(() => {
@@ -171,7 +194,7 @@ export function ReaderSearchSheet({
     abortActiveSearch();
     onClearSearch();
     setIsSearching(false);
-    setResults([]);
+    setSearchResults(EMPTY_SEARCH_RESULTS);
     setProgress(0);
     setSubmittedQuery("");
     setSearchStopped(false);
@@ -227,7 +250,7 @@ export function ReaderSearchSheet({
       setIsSearching(true);
       setSubmittedQuery(trimmed);
       setSearchStopped(false);
-      setResults([]);
+      setSearchResults(EMPTY_SEARCH_RESULTS);
       setProgress(0);
       setTruncated(false);
       setUnsupported(false);
@@ -244,7 +267,7 @@ export function ReaderSearchSheet({
             },
             onResults: (batch) => {
               if (!isCurrent()) return;
-              setResults((prev) => [...prev, ...batch]);
+              setSearchResults((prev) => appendSearchResults(prev, batch));
             },
           },
           controller.signal,

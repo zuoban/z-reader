@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { Menu } from '@mantine/core';
 import { ArrowRight, ArrowUpDown, BookOpen, Check, ChevronDown, LayoutGrid, List, Search, X } from 'lucide-react';
 import { getFallbackCoverPalette } from './constants';
+import { useLazyShelfMenu } from './loadShelfMenu';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
 import type { Book, BookSort, ResumeBook } from '@/lib/api';
@@ -134,6 +134,15 @@ export function ShelfFindControls({
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const {
+    MenuComponent: SortMenu,
+    opened: sortMenuOpened,
+    setOpened: setSortMenuOpened,
+    triggerRef: sortTriggerRef,
+    openLazyMenu: openSortMenu,
+    handleLazyKeyDown: handleSortKeyDown,
+    preloadShelfMenu,
+  } = useLazyShelfMenu();
   const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
 
   useEffect(() => {
@@ -222,50 +231,81 @@ export function ShelfFindControls({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <Menu
-          position="bottom-end"
-          offset={6}
-          width={160}
-          radius="lg"
-          shadow="md"
-          zIndex={60}
-          withinPortal
-          classNames={{ item: 'shelf-settings-item' }}
-        >
-          <Menu.Target>
-            <button
-              type="button"
-              disabled={disabled}
-              aria-label={`书库排序：${activeSortLabel}`}
-              title="书库排序"
-              className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
-            >
-              <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
-              <span>{activeSortLabel}</span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </Menu.Target>
-          <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
-            {SORT_OPTIONS.map(({ value, label }) => {
-              const isSelected = sort === value;
-              return (
-                <Menu.Item
-                  key={value}
-                  aria-current={isSelected ? 'true' : undefined}
-                  onClick={() => onSortChange(value)}
-                  rightSection={
-                    isSelected ? (
-                      <Check className="size-3.5 text-primary" strokeWidth={2.2} aria-hidden="true" />
-                    ) : null
-                  }
-                  className={cn(isSelected && 'bg-accent text-accent-foreground')}
-                >
-                  {label}
-                </Menu.Item>
-              );
-            })}
-          </Menu.Dropdown>
-        </Menu>
+        {SortMenu ? (
+          <SortMenu
+            opened={sortMenuOpened}
+            onChange={setSortMenuOpened}
+            position="bottom-end"
+            offset={6}
+            width={160}
+            radius="lg"
+            shadow="md"
+            zIndex={60}
+            withinPortal
+            classNames={{ item: 'shelf-settings-item' }}
+          >
+            <SortMenu.Target>
+              <button
+                ref={sortTriggerRef}
+                type="button"
+                disabled={disabled}
+                aria-label={`书库排序：${activeSortLabel}`}
+                title="书库排序"
+                className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
+                onKeyDown={(event) => {
+                  if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
+                }}
+              >
+                <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
+                <span>{activeSortLabel}</span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </SortMenu.Target>
+            <SortMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+              {SORT_OPTIONS.map(({ value, label }) => {
+                const isSelected = sort === value;
+                return (
+                  <SortMenu.Item
+                    key={value}
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => onSortChange(value)}
+                    rightSection={
+                      isSelected ? (
+                        <Check className="size-3.5 text-primary" strokeWidth={2.2} aria-hidden="true" />
+                      ) : null
+                    }
+                    className={cn(isSelected && 'bg-accent text-accent-foreground')}
+                  >
+                    {label}
+                  </SortMenu.Item>
+                );
+              })}
+            </SortMenu.Dropdown>
+          </SortMenu>
+        ) : (
+          <button
+            ref={sortTriggerRef}
+            type="button"
+            disabled={disabled}
+            aria-label={`书库排序：${activeSortLabel}`}
+            aria-haspopup="menu"
+            aria-expanded={false}
+            title="书库排序"
+            className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
+            onPointerEnter={preloadShelfMenu}
+            onFocus={preloadShelfMenu}
+            onClick={() => {
+              if (!disabled) openSortMenu();
+            }}
+            onKeyDown={(event) => {
+              if (!disabled) handleSortKeyDown(event);
+            }}
+          >
+            <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
+            <span>{activeSortLabel}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
 
         <div
           role="group"

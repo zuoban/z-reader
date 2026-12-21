@@ -1,6 +1,33 @@
 const SSML_NAMESPACE = 'http://www.w3.org/2001/10/synthesis';
 const PRONUNCIATION_ELEMENTS = new Set(['break', 'bookmark', 'mark', 'phoneme', 'say-as', 'sub']);
 const SENTENCE_ELEMENTS = new Set(['s', 'p']);
+const NORMALIZE_INVISIBLE_RE = /[\u00a0\u200b-\u200d\ufeff]/g;
+const NORMALIZE_SPACE_RE = /[ \t]+/g;
+const NORMALIZE_NEWLINE_RE = /\s*\r?\n\s*/g;
+const NORMALIZE_MULTI_NEWLINE_RE = /\n{3,}/g;
+const PROTECTED_PUNCTUATION_PATTERNS = [
+  /(?:https?:\/\/|www\.)[^\s<>]+/giu,
+  /\b[\p{L}\d_-]+(?:\.[\p{L}\d_-]+)*\.[\p{L}]{2,}(?:\/[^\s<>]*)?/giu,
+  /\b(?:v?\d+)(?:[.,:]\d+)+\b/giu,
+  /(?<![\p{L}\p{N}])\.\d+(?:[.,:]\d+)*\b/giu,
+  /\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|no|fig|inc|ltd)\./giu,
+  /\b(?:[a-z]\.){2,}/giu,
+] as const;
+const URL_TRAILING_PUNCT_RE = /[，。；：！？,;!?]+$|(?<!\.)\.$/gu;
+const PAUSE_TOKEN_RE = /[，,、；;：:]|[。.!！？?…]+|\n+/gu;
+const PAUSE_COMMA_RE = /^[，,、]$/u;
+const PAUSE_SEMI_RE = /^[；;]$/u;
+const PAUSE_COLON_RE = /^[：:]$/u;
+const PAUSE_ELLIPSIS_RE = /^[.…]{2,}$/u;
+const LEADING_PAUSE_RE = /^[\s”’"'）)\]}»]*[，,、；;：:。.!！？?…\n]/u;
+const SPEECH_CHAR_RE = /[\p{L}\p{N}]/u;
+const COMBINING_MARKS_RE = /\p{M}/gu;
+const NON_LETTER_RE = /[^\p{L}]/gu;
+const VOWEL_GROUP_RE = /[aeiouy]+/g;
+const CONSONANT_LE_RE = /[bcdfghjklmnpqrstvwxz]le$/;
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const WORD_TOKEN_RE = /[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu;
+const DIGIT_RE = /\p{N}/gu;
 
 interface Pause {
   end: number;
@@ -9,29 +36,26 @@ interface Pause {
 
 function normalizeText(text: string): string {
   return text
-    .replace(/[\u00a0\u200b-\u200d\ufeff]/g, ' ')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\s*\r?\n\s*/g, '\n')
-    .replace(/\n{3,}/g, '\n\n');
+    .replace(NORMALIZE_INVISIBLE_RE, ' ')
+    .replace(NORMALIZE_SPACE_RE, ' ')
+    .replace(NORMALIZE_NEWLINE_RE, '\n')
+    .replace(NORMALIZE_MULTI_NEWLINE_RE, '\n\n');
 }
 
 /** Periods and separators inside these tokens carry meaning rather than a pause. */
-function protectedPunctuation(text: string): Set<number> {
-  const protectedIndices = new Set<number>();
-  const patterns = [
-    /(?:https?:\/\/|www\.)[^\s<>]+/giu,
-    /\b[\p{L}\d_-]+(?:\.[\p{L}\d_-]+)*\.[\p{L}]{2,}(?:\/[^\s<>]*)?/giu,
-    /\b(?:v?\d+)(?:[.,:]\d+)+\b/giu,
-    /(?<![\p{L}\p{N}])\.\d+(?:[.,:]\d+)*\b/giu,
-    /\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|no|fig|inc|ltd)\./giu,
-    /\b(?:[a-z]\.){2,}/giu,
-  ];
-  for (const pattern of patterns) {
+function protectedPunctuation(text: string): Set<number> | null {
+  if (text.indexOf('.') === -1 && text.indexOf(':') === -1 && text.indexOf(',') === -1) {
+    return null;
+  }
+  let protectedIndices: Set<number> | null = null;
+  for (let i = 0; i < PROTECTED_PUNCTUATION_PATTERNS.length; i += 1) {
+    const pattern = PROTECTED_PUNCTUATION_PATTERNS[i];
+    const trimUrlPunct = i === 0 || i === 1;
     for (const match of text.matchAll(pattern)) {
-      // A URL's trailing punctuation still belongs to the surrounding sentence.
-      const token = match[0].replace(/[，。；：！？,;!?]+$|(?<!\.)\.$/gu, '');
-      const length = pattern === patterns[0] || pattern === patterns[1]
-        ? token.length : match[0].length;
+      const length = trimUrlPunct
+        ? match[0].replace(URL_TRAILING_PUNCT_RE, '').length
+        : match[0].length;
+      if (!protectedIndices) protectedIndices = new Set<number>();
       for (let index = match.index; index < match.index + length; index += 1) {
         protectedIndices.add(index);
       }
@@ -41,17 +65,19 @@ function protectedPunctuation(text: string): Set<number> {
 }
 
 function pausesInText(text: string): Pause[] {
-  const protectedIndices = protectedPunctuation(text);
   const pauses: Pause[] = [];
-  const punctuation = /[，,、；;：:]|[。.!！？?…]+|\n+/gu;
-  for (const match of text.matchAll(punctuation)) {
-    if (protectedIndices.has(match.index)) continue;
+  let protectedIndices: Set<number> | null | undefined;
+  for (const match of text.matchAll(PAUSE_TOKEN_RE)) {
+    if (protectedIndices === undefined) {
+      protectedIndices = protectedPunctuation(text);
+    }
+    if (protectedIndices?.has(match.index)) continue;
     const token = match[0];
-    const seconds = /^[，,、]$/u.test(token) ? 0.12
-      : /^[；;]$/u.test(token) ? 0.22
-        : /^[：:]$/u.test(token) ? 0.18
+    const seconds = PAUSE_COMMA_RE.test(token) ? 0.12
+      : PAUSE_SEMI_RE.test(token) ? 0.22
+        : PAUSE_COLON_RE.test(token) ? 0.18
           : token.includes('\n') ? 0.36
-            : /^[.…]{2,}$/u.test(token) || token.includes('…') ? 0.26 : 0.32;
+            : PAUSE_ELLIPSIS_RE.test(token) || token.includes('…') ? 0.26 : 0.32;
     pauses.push({ end: match.index + token.length, seconds });
   }
   return pauses;
@@ -60,8 +86,8 @@ function pausesInText(text: string): Pause[] {
 function followingSignal(node: Node): 'speech' | 'pause' | null {
   if (node.nodeType === 3) {
     const text = node.textContent || '';
-    if (/^[\s”’"'）)\]}»]*[，,、；;：:。.!！？?…\n]/u.test(text)) return 'pause';
-    return /[\p{L}\p{N}]/u.test(text) ? 'speech' : null;
+    if (LEADING_PAUSE_RE.test(text)) return 'pause';
+    return SPEECH_CHAR_RE.test(text) ? 'speech' : null;
   }
   if (node.nodeType !== 1) return null;
   const name = (node as Element).localName.toLowerCase();
@@ -145,10 +171,10 @@ export function enhanceProsodyBreaks(doc: XMLDocument, root: Element): void {
       const entry = context.entries[entryIndex];
       const following = context.text.slice(pause.end);
       // A nearby pause or the end of a sentence already provides this boundary.
-      const speechAfter = /[\p{L}\p{N}]/u.test(following);
-      const startsWithPause = /^[\s”’"'）)\]}»]*[，,、；;：:。.!！？?…\n]/u.test(following);
+      const speechAfter = SPEECH_CHAR_RE.test(following);
+      const startsWithPause = LEADING_PAUSE_RE.test(following);
       if (startsWithPause || (!speechAfter && !hasFollowingSpeech(entry.node, root))) continue;
-      if (!entry.text.trim() && !/[\p{L}\p{N}]/u.test(context.text.slice(0, pause.end))) continue;
+      if (!entry.text.trim() && !SPEECH_CHAR_RE.test(context.text.slice(0, pause.end))) continue;
       entry.pauses.push({ ...pause, end: pause.end - entry.start });
     }
     for (const entry of context.entries) {
@@ -175,10 +201,10 @@ export function enhanceProsodyBreaks(doc: XMLDocument, root: Element): void {
  * This is a timing heuristic, not a pronunciation dictionary or alignment model.
  */
 function estimateWordSeconds(word: string): number {
-  const letters = word.normalize('NFD').replace(/\p{M}/gu, '')
-    .toLowerCase().replace(/[^\p{L}]/gu, '');
-  let syllables = letters.match(/[aeiouy]+/g)?.length || 1;
-  if (syllables > 1 && letters.endsWith('e') && !/[bcdfghjklmnpqrstvwxz]le$/.test(letters)) {
+  const letters = word.normalize('NFD').replace(COMBINING_MARKS_RE, '')
+    .toLowerCase().replace(NON_LETTER_RE, '');
+  let syllables = letters.match(VOWEL_GROUP_RE)?.length || 1;
+  if (syllables > 1 && letters.endsWith('e') && !CONSONANT_LE_RE.test(letters)) {
     syllables -= 1;
   }
   return 0.24 + 0.16 * Math.max(1, syllables, letters.length / 6);
@@ -191,11 +217,10 @@ export function speechSpeed(rate: number): number {
 /** Approximate speech time for either a whole sentence or a single highlight token. */
 export function estimateSpokenSeconds(text: string, rate = 0): number {
   const normalized = normalizeText(text);
-  const cjkPattern = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-  const cjk = normalized.match(cjkPattern)?.length || 0;
-  const remaining = normalized.replace(cjkPattern, ' ');
-  const words = remaining.match(/[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu) || [];
-  const digits = remaining.match(/\p{N}/gu)?.length || 0;
+  const cjk = normalized.match(CJK_SCRIPT_RE)?.length || 0;
+  const remaining = normalized.replace(CJK_SCRIPT_RE, ' ');
+  const words = remaining.match(WORD_TOKEN_RE) || [];
+  const digits = remaining.match(DIGIT_RE)?.length || 0;
   if (cjk + words.length + digits === 0) return 0;
 
   const wordSeconds = words.reduce((seconds, word) => seconds + estimateWordSeconds(word), 0);

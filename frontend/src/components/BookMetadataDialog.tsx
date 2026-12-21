@@ -1,6 +1,7 @@
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, RefObject } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';
+import '@mantine/core/styles/Input.layer.css';
 import { toast } from 'sonner';
 import { ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';

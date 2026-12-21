@@ -88,13 +88,13 @@ describe('BookCard', () => {
     expect(onRead).not.toHaveBeenCalled();
   });
 
-  it('opens the book actions popover with metadata and current category', () => {
+  it('opens the book actions popover with metadata and current category', async () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
+    expect(await screen.findByRole('menuitem', { name: '编辑信息' })).toBeInTheDocument();
     expect(screen.getByLabelText('书籍信息')).toBeInTheDocument();
     expect(screen.getByText('100 B')).toBeInTheDocument();
     expect(screen.queryByText('上次阅读')).not.toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: '编辑信息' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /设置分类/ })).toHaveTextContent('未分类');
     const downloadItem = screen.getByRole('menuitem', { name: '下载原书' });
     expect(downloadItem).toHaveAttribute('href', '/api/books/book-1/file?download=1');
@@ -105,7 +105,7 @@ describe('BookCard', () => {
   it('opens the metadata edit dialog from the book actions menu', async () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '编辑信息' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '编辑信息' }));
     await act(() => vi.dynamicImportSettled());
 
     const dialog = await screen.findByRole('dialog', { name: '编辑书籍信息' });
@@ -124,7 +124,7 @@ describe('BookCard', () => {
 
     const { rerender, onRead } = renderCard({ onDelete });
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除图书' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除图书' }));
     await act(() => vi.dynamicImportSettled());
 
     const confirmButton = await screen.findByRole('button', { name: '确认删除' });
@@ -264,7 +264,7 @@ describe('BookCard', () => {
     const trigger = screen.getByRole('button', { name: '更多操作：《红楼梦》' });
     fireEvent.click(trigger);
 
-    const reparseItem = screen.getByRole('menuitem', { name: '重新解析元数据' });
+    const reparseItem = await screen.findByRole('menuitem', { name: '重新解析元数据' });
     fireEvent.click(reparseItem);
 
     expect(reparseSpy).toHaveBeenCalledWith('book-1');
@@ -334,7 +334,7 @@ describe('BookCard', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '重新解析元数据' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重新解析元数据' }));
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('解析书籍元数据失败');
@@ -374,7 +374,7 @@ describe('BookCard', () => {
 
     // Open metadata edit dialog and type an unsaved draft while the book is still pending
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '编辑信息' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '编辑信息' }));
     const titleInput = await screen.findByRole('textbox', { name: '书名' });
     fireEvent.change(titleInput, { target: { value: '红楼梦（精校版）' } });
 

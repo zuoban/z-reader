@@ -1,18 +1,27 @@
 import { postBookFile } from '@/lib/book-upload';
 import {
-  createAbortController,
   DEFAULT_TIMEOUT,
   isAbortLikeError,
-  normalizeRequestError,
 } from '@/lib/config';
-import { clearRecentSearches, getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
-import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
+import { getAccessGeneration } from '@/lib/library-access';
+import {
+  ApiError,
+  AUTH_EXPIRED_EVENT,
+  assertCurrentAccess,
+  authApi,
+  fetchApi,
+  handleAuthResponse,
+  onAccessRotate,
+  parseApiError,
+  requestApi,
+} from '@/lib/auth-api';
 import type {
   BookManifest,
   RenderedPDFPageText,
   RenderedSection,
 } from '@/lib/types';
 
+export { ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse };
 export { PERSONAL_LIBRARY } from '@/lib/library-access';
 
 // Keep encoded UUID status paths below 4 KiB, leaving room for HTTP headers.
@@ -28,6 +37,7 @@ interface CachedManifestEntry {
 }
 
 const manifestPrefetchCache = new Map<string, CachedManifestEntry>();
+onAccessRotate(() => manifestPrefetchCache.clear());
 
 export interface ContentSearchStreamEvent {
   type: 'progress' | 'results' | 'done';
@@ -120,176 +130,6 @@ export interface BookUploadResponse {
   duplicate: boolean;
 }
 
-interface AccessStatus {
-  valid: boolean;
-  password_required: boolean;
-}
-
-export class ApiError extends Error {
-  status: number;
-  details?: unknown;
-
-  constructor(message: string, status: number, details?: unknown) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.details = details;
-  }
-}
-
-export const AUTH_EXPIRED_EVENT = 'z-reader-auth-expired';
-
-function rotateAccess(generation: string | null, reason: 'expired' | 'login' | 'logout') {
-  if (typeof window === 'undefined' || getAccessGeneration() !== generation) return false;
-  const next = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-  transitionOfflineProgress(generation, next, reason);
-  setAccessGeneration(next);
-  clearRecentSearches(generation);
-  try {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-  } catch {
-    // The current tab can still invalidate access when storage is blocked.
-  }
-  manifestPrefetchCache.clear();
-  return true;
-}
-
-function authChangedError() {
-  return new ApiError('登录状态已变更，请重新打开书籍', 401);
-}
-
-function assertCurrentAccess(generation: string | null) {
-  if (getAccessGeneration() !== generation) throw authChangedError();
-}
-
-let authOperation = Promise.resolve();
-let authChanging = false;
-let deferredExpiry: { generation: string | null } | undefined;
-
-function expireAccess(generation: string | null) {
-  if (rotateAccess(generation, 'expired')) window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-}
-
-export function handleAuthResponse(res: Response, generation = getAccessGeneration()): void {
-  if (res.status !== 401 || generation !== getAccessGeneration()) return;
-  if (authChanging) {
-    deferredExpiry = { generation };
-    return;
-  }
-  expireAccess(generation);
-}
-
-function changeAccess<T>(reason: 'login' | 'logout', request: () => Promise<T>): Promise<T> {
-  const operation = authOperation.then(async () => {
-    authChanging = true;
-    try {
-      const result = await request();
-      rotateAccess(getAccessGeneration(), reason);
-      return result;
-    } finally {
-      authChanging = false;
-      const expiry = deferredExpiry;
-      deferredExpiry = undefined;
-      if (expiry) expireAccess(expiry.generation);
-    }
-  });
-  authOperation = operation.then(() => {}, () => {});
-  return operation;
-}
-
-async function parseApiError(res: Response, fallback: string): Promise<ApiError> {
-  const body = await res.json().catch(() => null) as { error?: string; message?: string } | null;
-  return new ApiError(body?.error || body?.message || fallback, res.status, body);
-}
-
-function isUploadedBook(value: unknown): value is Book {
-  if (!value || typeof value !== 'object') return false;
-  const book = value as Partial<Book>;
-  return typeof book.id === 'string' && book.id.trim() !== '' &&
-    typeof book.filename === 'string' && book.filename.trim() !== '' &&
-    typeof book.title === 'string' && typeof book.author === 'string' &&
-    typeof book.format === 'string' && typeof book.user_id === 'string' &&
-    typeof book.created_at === 'string' && typeof book.size === 'number' &&
-    Number.isSafeInteger(book.size) && book.size >= 0;
-}
-
-async function requestApi(
-  path: string,
-  options: RequestInit = {},
-  timeout: number | null = DEFAULT_TIMEOUT,
-  checkAccess = true,
-): Promise<Response> {
-  const generation = getAccessGeneration();
-  if (checkAccess) assertCurrentAccess(generation);
-
-  const abortRequest = timeout === null ? null : createAbortController(timeout);
-  const cancel = () => abortRequest?.controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) cancel();
-  else if (abortRequest) options.signal?.addEventListener('abort', cancel, { once: true });
-
-  try {
-    const res = await fetch(path, {
-      ...options,
-      credentials: options.credentials ?? 'include',
-      cache: options.cache ?? 'no-store',
-      signal: abortRequest?.controller.signal ?? options.signal,
-    });
-
-    if (checkAccess) {
-      assertCurrentAccess(generation);
-      handleAuthResponse(res, generation);
-    }
-    return res;
-  } catch (error) {
-    throw normalizeRequestError(error);
-  } finally {
-    if (abortRequest) {
-      clearTimeout(abortRequest.timeoutId);
-      options.signal?.removeEventListener('abort', cancel);
-    }
-  }
-}
-
-async function fetchApi<T>(
-  path: string,
-  options: RequestInit = {},
-  timeout?: number,
-  config: { errorFallback?: string; emptyError?: string } = {},
-): Promise<T> {
-  const generation = getAccessGeneration();
-  const changesAccess = path === '/api/login' || path === '/api/logout';
-  const headers = options.body instanceof FormData
-    ? options.headers
-    : {
-        'Content-Type': 'application/json',
-        ...options.headers,
-      };
-  const res = await requestApi(
-    path,
-    {
-      ...options,
-      headers,
-    },
-    timeout,
-    !changesAccess,
-  );
-
-  if (!res.ok) {
-    const error = await parseApiError(res, config.errorFallback ?? '请求失败');
-    if (!changesAccess && res.status !== 401) assertCurrentAccess(generation);
-    throw error;
-  }
-
-  const text = await res.text();
-  if (!changesAccess) assertCurrentAccess(generation);
-  if (!text) {
-    if (config.emptyError) throw new ApiError(config.emptyError, res.status);
-    return null as T;
-  }
-  return JSON.parse(text) as T;
-}
-
 /** 统一的带认证请求，供 fetchApi 之外的 blob/form 请求使用 */
 async function authedFetch(
   path: string,
@@ -317,17 +157,23 @@ function buildProgressPayload(
   return JSON.stringify(body);
 }
 
+function isUploadedBook(value: unknown): value is Book {
+  if (!value || typeof value !== 'object') return false;
+  const book = value as Partial<Book>;
+  return typeof book.id === 'string' && book.id.trim() !== '' &&
+    typeof book.filename === 'string' && book.filename.trim() !== '' &&
+    typeof book.title === 'string' && typeof book.author === 'string' &&
+    typeof book.format === 'string' && typeof book.user_id === 'string' &&
+    typeof book.created_at === 'string' && typeof book.size === 'number' &&
+    Number.isSafeInteger(book.size) && book.size >= 0;
+}
+
 export const api = {
-  login: (password: string) => changeAccess('login', () => fetchApi<AccessStatus>('/api/login', {
-    method: 'POST',
-    body: JSON.stringify({ password }),
-  })),
+  login: authApi.login,
 
-  logout: () => changeAccess('logout', async () => {
-    await fetchApi('/api/logout', { method: 'POST' });
-  }),
+  logout: authApi.logout,
 
-  verify: () => fetchApi<AccessStatus>('/api/auth/verify'),
+  verify: authApi.verify,
 
   listBooksPage: async (
     cursor?: string, limit = 20, sort: BookSort = 'recent_read', options: BookQueryOptions = {}

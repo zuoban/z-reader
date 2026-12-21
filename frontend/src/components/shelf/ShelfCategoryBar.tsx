@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Menu } from '@mantine/core';
 import { CheckSquare, Settings2, SlidersHorizontal } from 'lucide-react';
 import { UNCATEGORIZED_FILTER_ID } from './constants';
+import { useLazyShelfMenu } from './loadShelfMenu';
 import type { BookLibrarySummary } from '@/lib/api';
 
 export interface ShelfCategoryBarProps {
@@ -32,6 +32,15 @@ export function ShelfCategoryBar({
   renderControls,
 }: ShelfCategoryBarProps) {
   const categoryStripRef = useRef<HTMLDivElement>(null);
+  const {
+    MenuComponent: ManageMenu,
+    opened: manageMenuOpened,
+    setOpened: setManageMenuOpened,
+    triggerRef: manageTriggerRef,
+    openLazyMenu: openManageMenu,
+    handleLazyKeyDown: handleManageKeyDown,
+    preloadShelfMenu,
+  } = useLazyShelfMenu();
 
   useEffect(() => {
     const strip = categoryStripRef.current;
@@ -78,8 +87,19 @@ export function ShelfCategoryBar({
       })),
     ].filter(({ id, count }) => id === null || count > 0);
 
-    const manageMenu = (
-      <Menu
+    const manageButtonContent = (
+      <>
+        <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        <span>
+          <span className="hidden sm:inline">书库</span>管理
+        </span>
+      </>
+    );
+
+    const manageMenu = ManageMenu ? (
+      <ManageMenu
+        opened={manageMenuOpened}
+        onChange={setManageMenuOpened}
         position="bottom-end"
         offset={6}
         width={168}
@@ -89,38 +109,61 @@ export function ShelfCategoryBar({
         withinPortal
         classNames={{ item: 'shelf-settings-item' }}
       >
-        <Menu.Target>
+        <ManageMenu.Target>
           <button
+            ref={manageTriggerRef}
             type="button"
             disabled={isBatchBusy}
             aria-label="更多书库操作"
             title="书库操作"
             data-selection-mode={selectionMode}
             className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-2.5 sm:text-sm"
+            onKeyDown={(event) => {
+              if (!isBatchBusy && !manageMenuOpened) handleManageKeyDown(event);
+            }}
           >
-            <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              <span className="hidden sm:inline">书库</span>管理
-            </span>
+            {manageButtonContent}
           </button>
-        </Menu.Target>
-        <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
-          <Menu.Item
+        </ManageMenu.Target>
+        <ManageMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+          <ManageMenu.Item
             disabled={isBatchBusy}
             leftSection={<Settings2 strokeWidth={1.6} aria-hidden="true" />}
             onClick={onOpenCategoryManager}
           >
             管理分类
-          </Menu.Item>
-          <Menu.Item
+          </ManageMenu.Item>
+          <ManageMenu.Item
             disabled={isBatchBusy}
             leftSection={<CheckSquare strokeWidth={1.6} aria-hidden="true" />}
             onClick={onToggleSelectionMode}
           >
             {selectionMode ? '取消选择' : '批量操作'}
-          </Menu.Item>
-        </Menu.Dropdown>
-      </Menu>
+          </ManageMenu.Item>
+        </ManageMenu.Dropdown>
+      </ManageMenu>
+    ) : (
+      <button
+        ref={manageTriggerRef}
+        type="button"
+        disabled={isBatchBusy}
+        aria-label="更多书库操作"
+        aria-haspopup="menu"
+        aria-expanded={false}
+        title="书库操作"
+        data-selection-mode={selectionMode}
+        className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-2.5 sm:text-sm"
+        onPointerEnter={preloadShelfMenu}
+        onFocus={preloadShelfMenu}
+        onClick={() => {
+          if (!isBatchBusy) openManageMenu();
+        }}
+        onKeyDown={(event) => {
+          if (!isBatchBusy) handleManageKeyDown(event);
+        }}
+      >
+        {manageButtonContent}
+      </button>
     );
 
     return (

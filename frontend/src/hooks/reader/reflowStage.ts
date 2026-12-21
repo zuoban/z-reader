@@ -7,7 +7,6 @@ import { PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { withOpacity } from '@/lib/reader-ui';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
-import { enhanceCodeBlocks, handleCodeCopyClick } from './codeBlocks';
 import { bindImageZoomRoot } from './imageZoom';
 import { createPretextPagination } from './pretextPagination';
 import { createNativeScrollTables } from './nativeScrollTables';
@@ -15,6 +14,27 @@ import { createPretextScrollLayout } from './pretextScrollLayout';
 import { scrollReaderViewport } from './scrollPaging';
 import { computeLocatorFromDomRange, resolveDomRangeFromLocator } from './ttsSentences';
 import type { ReaderZoomImage } from './types';
+
+type CodeBlocksModule = typeof import('./codeBlocks');
+
+let cachedCodeBlocks: CodeBlocksModule | null = null;
+let codeBlocksPromise: Promise<CodeBlocksModule> | null = null;
+
+function loadCodeBlocks(): Promise<CodeBlocksModule> {
+  if (cachedCodeBlocks) return Promise.resolve(cachedCodeBlocks);
+  if (!codeBlocksPromise) {
+    codeBlocksPromise = import('./codeBlocks')
+      .then((mod) => {
+        cachedCodeBlocks = mod;
+        return mod;
+      })
+      .catch((err) => {
+        codeBlocksPromise = null;
+        throw err;
+      });
+  }
+  return codeBlocksPromise;
+}
 
 export interface ReflowRelocateDetail {
   sectionIndex: number;
@@ -222,7 +242,7 @@ export class ReflowReaderStage {
   };
 
   private handleLinkClick = (event: MouseEvent): void => {
-    if (handleCodeCopyClick(event)) return;
+    if (cachedCodeBlocks?.handleCodeCopyClick(event)) return;
     const target = event.target as Element | null;
     const anchor = target?.closest('a[href], a[data-zr-href]');
     if (!anchor) return;
@@ -672,7 +692,20 @@ export class ReflowReaderStage {
     }, 280);
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
-    enhanceCodeBlocks(this.chapterBody);
+    if (this.chapterBody.querySelector('pre')) {
+      if (cachedCodeBlocks) {
+        cachedCodeBlocks.enhanceCodeBlocks(this.chapterBody);
+      } else {
+        const targetSection = section;
+        void loadCodeBlocks()
+          .then((mod) => {
+            if (this.destroyed || this.currentSection !== targetSection) return;
+            mod.enhanceCodeBlocks(this.chapterBody);
+            this.scheduleRelayout(true);
+          })
+          .catch(() => {});
+      }
+    }
     this.prevChapterBtn.disabled = section.index <= 0;
     this.nextChapterBtn.disabled = section.index + 1 >= this.manifest.sections.length;
 

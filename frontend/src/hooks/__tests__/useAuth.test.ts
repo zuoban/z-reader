@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { clearAuthCache, useAuth } from '@/hooks/useAuth';
-import { ApiError, AUTH_EXPIRED_EVENT, api } from '@/lib/api';
+import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
 import { ACCESS_GENERATION_KEY, recentSearchesKey } from '@/lib/library-access';
 
@@ -19,12 +19,11 @@ vi.mock('@/hooks/useCoverUrl', () => ({
   clearCoverUrlCache: vi.fn(),
 }));
 
-vi.mock('@/lib/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/api')>();
+vi.mock('@/lib/auth-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth-api')>();
   return {
     ...actual,
-    api: {
-      ...actual.api,
+    authApi: {
       verify: vi.fn(),
       login: vi.fn(),
       logout: vi.fn(),
@@ -52,7 +51,7 @@ describe('useAuth', () => {
   it.each([true, false])(
     'authenticates on verify with password_required=%s',
     async (passwordRequired) => {
-      vi.mocked(api.verify).mockResolvedValue({
+      vi.mocked(authApi.verify).mockResolvedValue({
         valid: true,
         password_required: passwordRequired,
       });
@@ -64,7 +63,7 @@ describe('useAuth', () => {
 
       await flushAuthCheck();
 
-      expect(api.verify).toHaveBeenCalledTimes(1);
+      expect(authApi.verify).toHaveBeenCalledTimes(1);
       expect(result.current.isLoading).toBe(false);
       expect(result.current.isAuthenticated).toBe(true);
       expect(result.current.isOffline).toBe(false);
@@ -75,7 +74,7 @@ describe('useAuth', () => {
   );
 
   it('forgets tab-local search history on access changes in another tab', async () => {
-    vi.mocked(api.verify).mockResolvedValue({ valid: true, password_required: true });
+    vi.mocked(authApi.verify).mockResolvedValue({ valid: true, password_required: true });
     const { result } = renderHook(() => useAuth());
     await flushAuthCheck();
     const key = recentSearchesKey('old');
@@ -90,7 +89,7 @@ describe('useAuth', () => {
   });
 
   it('clears cover cache and marks unauthenticated on HTTP 401', async () => {
-    vi.mocked(api.verify).mockRejectedValue(new ApiError('Unauthorized', 401));
+    vi.mocked(authApi.verify).mockRejectedValue(new ApiError('Unauthorized', 401));
 
     const { result } = renderHook(() => useAuth());
     await flushAuthCheck();
@@ -103,7 +102,7 @@ describe('useAuth', () => {
   });
 
   it('marks offline without clearing cover cache on network errors', async () => {
-    vi.mocked(api.verify).mockRejectedValue(new Error('Failed to fetch'));
+    vi.mocked(authApi.verify).mockRejectedValue(new Error('Failed to fetch'));
 
     const { result } = renderHook(() => useAuth());
     await flushAuthCheck();
@@ -116,7 +115,7 @@ describe('useAuth', () => {
   });
 
   it('marks offline without clearing cover cache on non-401 API errors', async () => {
-    vi.mocked(api.verify).mockRejectedValue(new ApiError('Service Unavailable', 503));
+    vi.mocked(authApi.verify).mockRejectedValue(new ApiError('Service Unavailable', 503));
 
     const { result } = renderHook(() => useAuth());
     await flushAuthCheck();
@@ -127,7 +126,7 @@ describe('useAuth', () => {
   });
 
   it('handles AUTH_EXPIRED_EVENT and redirects to /login when redirectOnExpire is true', async () => {
-    vi.mocked(api.verify).mockResolvedValue({
+    vi.mocked(authApi.verify).mockResolvedValue({
       valid: true,
       password_required: true,
     });
@@ -147,7 +146,7 @@ describe('useAuth', () => {
   });
 
   it('handles AUTH_EXPIRED_EVENT without redirecting when redirectOnExpire is false', async () => {
-    vi.mocked(api.verify).mockResolvedValue({
+    vi.mocked(authApi.verify).mockResolvedValue({
       valid: true,
       password_required: true,
     });
@@ -167,8 +166,8 @@ describe('useAuth', () => {
   });
 
   it('logs in and replaces route with /shelf', async () => {
-    vi.mocked(api.verify).mockRejectedValue(new ApiError('Unauthorized', 401));
-    vi.mocked(api.login).mockResolvedValue({
+    vi.mocked(authApi.verify).mockRejectedValue(new ApiError('Unauthorized', 401));
+    vi.mocked(authApi.login).mockResolvedValue({
       valid: true,
       password_required: true,
     });
@@ -180,16 +179,16 @@ describe('useAuth', () => {
       await result.current.login('secret-pass');
     });
 
-    expect(api.login).toHaveBeenCalledWith('secret-pass');
+    expect(authApi.login).toHaveBeenCalledWith('secret-pass');
     expect(routerReplace).toHaveBeenCalledWith('/shelf');
   });
 
   it('logs out, clears cover cache, updates status, and replaces route with /login', async () => {
-    vi.mocked(api.verify).mockResolvedValue({
+    vi.mocked(authApi.verify).mockResolvedValue({
       valid: true,
       password_required: true,
     });
-    vi.mocked(api.logout).mockResolvedValue();
+    vi.mocked(authApi.logout).mockResolvedValue();
 
     const { result } = renderHook(() => useAuth());
     await flushAuthCheck();
@@ -199,7 +198,7 @@ describe('useAuth', () => {
       await result.current.logout();
     });
 
-    expect(api.logout).toHaveBeenCalledTimes(1);
+    expect(authApi.logout).toHaveBeenCalledTimes(1);
     expect(clearCoverUrlCache).toHaveBeenCalledTimes(1);
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.authStatus).toBe('unauthenticated');
@@ -207,7 +206,7 @@ describe('useAuth', () => {
   });
 
   it('recovers from offline state when checkAuth succeeds later', async () => {
-    vi.mocked(api.verify)
+    vi.mocked(authApi.verify)
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({
         valid: true,
@@ -233,7 +232,7 @@ describe('useAuth', () => {
   });
 
   it('cancels pending initial verify timer on unmount', () => {
-    vi.mocked(api.verify).mockResolvedValue({
+    vi.mocked(authApi.verify).mockResolvedValue({
       valid: true,
       password_required: true,
     });
@@ -242,11 +241,11 @@ describe('useAuth', () => {
     unmount();
 
     vi.runAllTimers();
-    expect(api.verify).not.toHaveBeenCalled();
+    expect(authApi.verify).not.toHaveBeenCalled();
   });
 
   it('reuses recent verified auth state on remount while revalidating in background', async () => {
-    vi.mocked(api.verify).mockResolvedValue({
+    vi.mocked(authApi.verify).mockResolvedValue({
       valid: true,
       password_required: false,
     });
@@ -261,6 +260,6 @@ describe('useAuth', () => {
     expect(second.result.current.passwordRequired).toBe(false);
 
     await flushAuthCheck();
-    expect(api.verify).toHaveBeenCalledTimes(2);
+    expect(authApi.verify).toHaveBeenCalledTimes(2);
   });
 });

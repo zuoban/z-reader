@@ -407,8 +407,7 @@
     border-color: color-mix(in srgb, var(--border) 90%, transparent);
     background: var(--shelf-card-media);
     box-shadow: var(--book-shadow);
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .shelf-book-cover::after {

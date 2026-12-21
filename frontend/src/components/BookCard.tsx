@@ -56,21 +56,6 @@ function formatRelativeTime(dateString: string): string {
   return `${diffYears}年前`;
 }
 
-const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
-function formatDateTime(dateString: string): string {
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '未知';
-  return BOOK_DATE_TIME_FORMATTER.format(date);
-}
-
 /** Prefer eager decode for the first row or two above the fold. */
 export const SHELF_COVER_PRIORITY_COUNT = 6;
 
@@ -216,7 +201,6 @@ export const BookCard = memo(function BookCard({
     : book.last_read_at ? formatRelativeTime(book.last_read_at) : progressValue > 0 ? '' : '未读';
   const progressMetaLabel = [progressStatus, progressValue > 0 && progressDisplay]
     .filter(Boolean).join(' · ');
-  const uploadedAtLabel = formatDateTime(book.created_at);
   const categoryLabel = book.category?.trim() || '未分类';
   const safeDownloadStem = titleLabel.replace(/[\\/\0<>:"|?*]+/g, '_').trim() || book.id;
   const downloadFilename = `${safeDownloadStem}.${(book.format || 'epub').toLowerCase()}`;
@@ -270,7 +254,7 @@ export const BookCard = memo(function BookCard({
       categoryLabel={categoryLabel}
       formatLabel={formatLabel}
       sizeLabel={sizeLabel}
-      uploadedAtLabel={uploadedAtLabel}
+      uploadedAt={book.created_at}
       downloadUrl={api.getBookDownloadUrl(book.id)}
       downloadFilename={downloadFilename}
       isDeleting={isDeleting}

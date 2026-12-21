@@ -1,6 +1,6 @@
 import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
+import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
 import { ACCESS_GENERATION_KEY, clearRecentSearches, getAccessGeneration } from '@/lib/library-access';
 
@@ -51,7 +51,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   const checkAuth = useCallback(async (): Promise<AuthStatus> => {
     const generation = getAccessGeneration();
     try {
-      const res = await api.verify();
+      const res = await authApi.verify();
       if (generation !== getAccessGeneration()) return 'unauthenticated';
       cachedAuthState = {
         generation,
@@ -110,7 +110,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   }, [router, redirectOnExpire]);
 
   async function login(password: string) {
-    const res = await api.login(password);
+    const res = await authApi.login(password);
     clearCoverUrlCache();
     cachedAuthState = {
       generation: getAccessGeneration(),
@@ -121,7 +121,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   }
 
   async function logout() {
-    await api.logout();
+    await authApi.logout();
     clearAuthCache();
     clearCoverUrlCache();
     setAuthStatus('unauthenticated');

@@ -185,11 +185,11 @@ describe('ShelfPage', () => {
     mockShelfData = createShelfDataState();
   });
 
-  it('uses accurate select-all wording and locks batch bar controls while busy', () => {
+  it('uses accurate select-all wording and locks batch bar controls while busy', async () => {
     const { rerender } = render(<ShelfPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
     expect(screen.getByRole('button', { name: '全选' })).toBeEnabled();
 
     // When more pages exist, label clarifies only loaded books will be selected
@@ -275,17 +275,17 @@ describe('ShelfPage', () => {
     expect(mockUploadFiles).not.toHaveBeenCalled();
   });
 
-  it('keeps batch selection active when Escape dismisses an open shelf menu first', () => {
+  it('keeps batch selection active when Escape dismisses an open shelf menu first', async () => {
     render(<ShelfPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
 
     // Open the shelf actions menu while in selection mode
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    expect(screen.getByRole('menu')).toBeVisible();
+    expect(await screen.findByRole('menu')).toBeVisible();
 
     // First Escape closes the dropdown without exiting selection mode
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -319,7 +319,7 @@ describe('ShelfPage', () => {
     expect(screen.queryByRole('button', { name: '书籍排序方式' })).not.toBeInTheDocument();
   });
 
-  it('passes referentially stable callbacks to BookCard across selection toggles', () => {
+  it('passes referentially stable callbacks to BookCard across selection toggles', async () => {
     const secondBook: Book = {
       ...sampleBook,
       id: 'book-2',
@@ -338,7 +338,7 @@ describe('ShelfPage', () => {
 
     bookCardRenderProps.length = 0;
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
 
     const latestBook2 = [...bookCardRenderProps]
@@ -354,7 +354,7 @@ describe('ShelfPage', () => {
     render(<ShelfPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
 
@@ -387,7 +387,7 @@ describe('ShelfPage', () => {
     const { rerender } = render(<ShelfPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '批量操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
     fireEvent.click(screen.getByRole('button', { name: '全选' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
 

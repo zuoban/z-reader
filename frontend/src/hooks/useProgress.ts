@@ -175,6 +175,8 @@ export function useProgress({
   } | null>(null);
   const queueSyncRef = useRef<QueueSync | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleAutoSaveRef = useRef<() => void>(() => {});
   const applyLoadedProgress = useCallback((data: {
     cfi: string;
     percentage: number;
@@ -430,6 +432,8 @@ export function useProgress({
             bookId,
           );
         }
+      } else if (pendingSaveRef.current) {
+        scheduleAutoSaveRef.current();
       }
     }
   }, [applyLoadedProgress, bookId, generation, hasMeaningfulChange, offlineQueueKey,
@@ -624,21 +628,36 @@ export function useProgress({
     };
   }, [applyLoadedProgress, bookId, generation, offlineQueueKey, remoteSyncEnabled]);
 
-  // 定时保存 - 低频检查
-  useEffect(() => {
-    const interval = setInterval(() => {
+  // 定时保存 - 仅在存在未保存进度时启动一次性计时器
+  const scheduleAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current !== null || !pendingSaveRef.current || activeSaveRef.current) {
+      return;
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
       if (pendingSaveRef.current && !activeSaveRef.current) {
         debouncedSave(pendingSaveRef.current);
       }
     }, autoSaveInterval);
+  }, [autoSaveInterval, debouncedSave]);
+
+  useEffect(() => {
+    scheduleAutoSaveRef.current = scheduleAutoSave;
+    if (pendingSaveRef.current && !activeSaveRef.current) {
+      scheduleAutoSave();
+    }
 
     return () => {
-      clearInterval(interval);
-      if (debounceTimerRef.current) {
+      if (autoSaveTimerRef.current !== null) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
       }
     };
-  }, [autoSaveInterval, debouncedSave]);
+  }, [scheduleAutoSave]);
 
   const flushPending = useCallback((force = false) => {
     if (getAccessGeneration() !== generation) return;
@@ -702,11 +721,16 @@ export function useProgress({
       };
     }
     pendingSaveRef.current = pending;
+    scheduleAutoSaveRef.current();
   }
 
   function saveNow() {
-    // 清理防抖计时器，立即保存
-    if (debounceTimerRef.current) {
+    // 清理计时器，立即保存
+    if (autoSaveTimerRef.current !== null) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }

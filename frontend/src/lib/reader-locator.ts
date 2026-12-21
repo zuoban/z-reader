@@ -35,9 +35,79 @@ const PAGED_PREFIX = 'zr:v1:page=';
 const LEGACY_CFI_SPINE_RE = /^epubcfi\(\/\d+(?:\[[^\]]*\])?\/(\d+)/i;
 
 function parseNonNegativeInt(raw: string | null): number | undefined {
-  if (raw === null || !/^\d+$/.test(raw)) return undefined;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+  if (raw === null || raw.length === 0) return undefined;
+  let value = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 48 || code > 57) return undefined;
+    value = value * 10 + (code - 48);
+  }
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function parseQueryParams(query: string): {
+  sec?: number;
+  page?: number;
+  blk?: number;
+  off?: number;
+  eblk?: number;
+  eoff?: number;
+  src?: boolean;
+} {
+  if (query.indexOf('%') >= 0 || query.indexOf('+') >= 0) {
+    const params = new URLSearchParams(query);
+    return {
+      sec: parseNonNegativeInt(params.get('sec')),
+      page: parseNonNegativeInt(params.get('page')),
+      blk: parseNonNegativeInt(params.get('blk')),
+      off: parseNonNegativeInt(params.get('off')),
+      eblk: parseNonNegativeInt(params.get('eblk')),
+      eoff: parseNonNegativeInt(params.get('eoff')),
+      src: params.get('src') === '1',
+    };
+  }
+  let sec: number | undefined;
+  let page: number | undefined;
+  let blk: number | undefined;
+  let off: number | undefined;
+  let eblk: number | undefined;
+  let eoff: number | undefined;
+  let src = false;
+  let start = 0;
+  while (start < query.length) {
+    const amp = query.indexOf('&', start);
+    const end = amp < 0 ? query.length : amp;
+    const eq = query.indexOf('=', start);
+    if (eq > start && eq < end) {
+      const key = query.slice(start, eq);
+      const val = query.slice(eq + 1, end);
+      switch (key) {
+        case 'sec':
+          if (sec === undefined) sec = parseNonNegativeInt(val);
+          break;
+        case 'page':
+          if (page === undefined) page = parseNonNegativeInt(val);
+          break;
+        case 'blk':
+          if (blk === undefined) blk = parseNonNegativeInt(val);
+          break;
+        case 'off':
+          if (off === undefined) off = parseNonNegativeInt(val);
+          break;
+        case 'eblk':
+          if (eblk === undefined) eblk = parseNonNegativeInt(val);
+          break;
+        case 'eoff':
+          if (eoff === undefined) eoff = parseNonNegativeInt(val);
+          break;
+        case 'src':
+          src = val === '1';
+          break;
+      }
+    }
+    start = end + 1;
+  }
+  return { sec, page, blk, off, eblk, eoff, src };
 }
 
 function locatorIndex(value: number): number {
@@ -119,13 +189,9 @@ export function parseReaderLocator(raw: unknown): ParsedReaderLocator | null {
         }
       }
     }
-    const params = new URLSearchParams(queryPart);
-    const section = parseNonNegativeInt(params.get('sec'));
+    const { sec: section, blk: block, off: offset, eblk: endBlock, eoff: endOffset, src } =
+      parseQueryParams(queryPart);
     if (section === undefined) return null;
-    const block = parseNonNegativeInt(params.get('blk'));
-    const offset = parseNonNegativeInt(params.get('off'));
-    const endBlock = parseNonNegativeInt(params.get('eblk'));
-    const endOffset = parseNonNegativeInt(params.get('eoff'));
     return {
       kind: 'reflow',
       section,
@@ -133,18 +199,15 @@ export function parseReaderLocator(raw: unknown): ParsedReaderLocator | null {
       ...(offset !== undefined ? { offset } : {}),
       ...(endBlock !== undefined ? { endBlock } : {}),
       ...(endOffset !== undefined ? { endOffset } : {}),
-      ...(params.get('src') === '1' ? { sourceOffsets: true } : {}),
+      ...(src ? { sourceOffsets: true } : {}),
       ...(anchor ? { anchor } : {}),
     };
   }
 
   if (trimmed.startsWith(PAGED_PREFIX)) {
-    const params = new URLSearchParams(trimmed.slice('zr:v1:'.length));
-    const page = parseNonNegativeInt(params.get('page'));
+    const { page, blk: block, off: offset, eoff: endOffset } =
+      parseQueryParams(trimmed.slice('zr:v1:'.length));
     if (page === undefined) return null;
-    const block = parseNonNegativeInt(params.get('blk'));
-    const offset = parseNonNegativeInt(params.get('off'));
-    const endOffset = parseNonNegativeInt(params.get('eoff'));
     return {
       kind: 'paged',
       page,

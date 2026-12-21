@@ -14,6 +14,11 @@ const MAX_SLICE_SECONDS = TTS_FIRST_CHUNK_SECONDS / 2;
 const SENTENCE_PAUSE_SECONDS = 0.24;
 const NS = 'http://www.w3.org/2001/10/synthesis';
 const encoder = new TextEncoder();
+const WHITESPACE_RE = /\s/g;
+const SPELLING_INTERPRET_RE = /^(characters|spell-out)$/i;
+const UNICODE_ALNUM_RE = /[\p{L}\p{N}]/u;
+const CONSERVATIVE_PUNCT_RE = /[，,、；;：:。.!！？?…\n]/gu;
+const PRONUNCIATION_TAG_RE = /<(?:[\w.-]+:)?(?:phoneme|sub|say-as)(?:\s|>)/i;
 
 export interface TTSAudioChunk {
   ssml: string;
@@ -31,6 +36,7 @@ interface SpeechNode {
   end: number;
   children: SpeechNode[];
   atomic: boolean;
+  bodySeconds: number;
   pronunciationSeconds: number;
 }
 
@@ -49,6 +55,7 @@ function indexSSML(root: Element): SpeechTree {
   const atomics: SpeechNode[] = [];
   const visit = (node: Node, insideAtomic = false): SpeechNode => {
     const entry: SpeechNode = { node, start: offset, end: offset, children: [],
+      bodySeconds: 0,
       pronunciationSeconds: 0,
       atomic: node.nodeType === Node.ELEMENT_NODE &&
         pronunciationElements.has((node as Element).localName.toLowerCase()) };
@@ -72,10 +79,12 @@ function indexSSML(root: Element): SpeechTree {
     const body = text.slice(atomic.start, atomic.end);
     const override = element.getAttribute('alias') || element.getAttribute('ph') || '';
     const phonemeSeconds = element.localName.toLowerCase() === 'phoneme'
-      ? Array.from(override.replace(/\s/g, '')).length / 12 : 0;
-    const spellingSeconds = /^(characters|spell-out)$/i.test(element.getAttribute('interpret-as') || '')
-      ? Array.from(body).filter(character => /[\p{L}\p{N}]/u.test(character)).length / 2.5 : 0;
-    atomic.pronunciationSeconds = Math.max(estimateTTSDuration(body),
+      ? Array.from(override.replace(WHITESPACE_RE, '')).length / 12 : 0;
+    const spellingSeconds = SPELLING_INTERPRET_RE.test(element.getAttribute('interpret-as') || '')
+      ? Array.from(body).filter(character => UNICODE_ALNUM_RE.test(character)).length / 2.5 : 0;
+    const bodySeconds = estimateTTSDuration(body);
+    atomic.bodySeconds = bodySeconds;
+    atomic.pronunciationSeconds = Math.max(bodySeconds,
       estimateTTSDuration(override), phonemeSeconds, spellingSeconds);
   }
   return { root: indexedRoot, text, atomics };
@@ -91,8 +100,7 @@ function slicedDuration(
     const atomic = tree.atomics[index];
     if (atomic.start < start || atomic.end > end || atomic.pronunciationSeconds / speed > budget)
       continue;
-    seconds += atomic.pronunciationSeconds -
-      estimateTTSDuration(tree.text.slice(atomic.start, atomic.end));
+    seconds += atomic.pronunciationSeconds - atomic.bodySeconds;
   }
   return seconds / speed;
 }
@@ -160,7 +168,7 @@ function sliceSentence(
 /** Bound raw XML plus every possible added pause/namespace before building the final chunk. */
 function conservativeBytes(root: Element, text: string): number {
   const xml = new XMLSerializer().serializeToString(root);
-  const punctuation = text.match(/[，,、；;：:。.!！？?…\n]/gu)?.length || 0;
+  const punctuation = text.match(CONSERVATIVE_PUNCT_RE)?.length || 0;
   const marks = root.getElementsByTagNameNS('*', 'mark').length;
   return encoder.encode(xml).length + punctuation * 64 + root.children.length * 80 + marks * 40;
 }
@@ -227,7 +235,7 @@ export class TTSSpeechBuffer {
     if (estimateTTSDuration(sentence.text, settings.rate) <=
         Math.min(MAX_SLICE_SECONDS, targetSeconds) &&
         encoder.encode(sentence.ssml).length <= 512 &&
-        !/<(?:[\w.-]+:)?(?:phoneme|sub|say-as)(?:\s|>)/i.test(sentence.ssml)) {
+        !PRONUNCIATION_TAG_RE.test(sentence.ssml)) {
       this.sentences.push({ sentence, sourceIndex: this.sourceIndex++,
         sentenceCfi: sentence.originalSentence?.cfi ?? sentence.cfi,
         sentenceText: sentence.originalSentence?.text ?? sentence.text, rawRoot: null, rawBytes: null,
@@ -254,8 +262,14 @@ export class TTSSpeechBuffer {
     const { sentence: source, tree, offsets, position, sourceIndex } = pending;
     const length = offsets.length - 1;
     const budget = Math.min(MAX_SLICE_SECONDS, targetSeconds);
-    const duration = (end: number): number => slicedDuration(
-      tree, offsets[position], offsets[end], settings.rate, budget);
+    const durationCache = new Map<number, number>();
+    const duration = (end: number): number => {
+      const cached = durationCache.get(end);
+      if (cached !== undefined) return cached;
+      const computed = slicedDuration(tree, offsets[position], offsets[end], settings.rate, budget);
+      durationCache.set(end, computed);
+      return computed;
+    };
     let low = position + 1;
     let high = Math.min(length, position + 64);
     while (high < length && duration(high) <= budget)

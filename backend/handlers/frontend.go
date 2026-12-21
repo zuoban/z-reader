@@ -111,16 +111,26 @@ func isFrontendRoute(escapedPath string) bool {
 	if err != nil {
 		return false
 	}
-	first = strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, first)
 	if hasID {
-		return first == "read" && id != "" && !strings.Contains(id, "/")
+		return equalASCIIFold(first, "read") && id != "" && !strings.Contains(id, "/")
 	}
-	return first == "" || first == "login" || first == "shelf"
+	return first == "" || equalASCIIFold(first, "login") || equalASCIIFold(first, "shelf")
+}
+
+func equalASCIIFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		c := a[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func serveFrontendFile(c *gin.Context, dist fs.FS, name string) bool {

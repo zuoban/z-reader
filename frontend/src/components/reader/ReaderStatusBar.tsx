@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -22,6 +22,7 @@ interface ReaderStatusBarProps {
   isToolbarVisible: boolean;
   syncStatus?: ProgressSyncStatus | null;
   onToggleToolbar: () => void;
+  onGoToFraction?: (fraction: number) => void;
   compactTrailingAction?: ReactNode;
 }
 
@@ -34,17 +35,31 @@ export function ReaderStatusBar({
   isToolbarVisible,
   syncStatus,
   onToggleToolbar,
+  onGoToFraction,
   compactTrailingAction,
 }: ReaderStatusBarProps) {
+  const [draftPercentage, setDraftPercentage] = useState<number | null>(null);
+  const isDraggingRef = useRef(false);
   const clampedPercentage = Number.isFinite(percentage)
     ? Math.min(Math.max(percentage, 0), 100)
     : 0;
-  const formattedPercentage = `${clampedPercentage.toFixed(1)}%`;
+  const activePercentage = draftPercentage ?? clampedPercentage;
+  const formattedPercentage = `${activePercentage.toFixed(1)}%`;
   const actionLabel = isToolbarVisible ? "收起顶部操作栏" : "展开操作栏";
-  const bookProgressLabel = `全书 ${formattedPercentage}`;
-  const description = [bookProgressLabel, currentChapter, currentPageLabel]
+  const bookProgressLabel = draftPercentage !== null
+    ? `跳转 ${formattedPercentage}`
+    : `全书 ${formattedPercentage}`;
+  const description = [`全书 ${clampedPercentage.toFixed(1)}%`, currentChapter, currentPageLabel]
     .filter(Boolean)
     .join(" · ");
+  const isSyncQuiet = syncStatus === 'synced';
+  const showVisibleSync = Boolean(syncStatus && !isSyncQuiet);
+
+  function commitScrub(value: number) {
+    const clamped = Math.min(Math.max(value, 0), 100);
+    setDraftPercentage(null);
+    onGoToFraction?.(clamped / 100);
+  }
 
   const statusThemeVars = {
     "--reader-status-bg": uiScheme.bg,
@@ -53,6 +68,7 @@ export function ReaderStatusBar({
     "--reader-status-rule": uiScheme.cardBorder,
     "--reader-status-hover": uiScheme.buttonBg,
     "--reader-status-accent": uiScheme.link,
+    "--scrub-progress": `${activePercentage}%`,
   } as CSSProperties;
 
   return (
@@ -62,42 +78,57 @@ export function ReaderStatusBar({
     >
       <div
         role="status"
-        className="fixed inset-x-0 flex justify-end px-3"
+        aria-live="polite"
+        className={cn(
+          "pointer-events-none fixed inset-x-0 flex justify-center px-3 sm:justify-end sm:px-5",
+          !showVisibleSync && "sr-only",
+        )}
         style={{
-          top: isToolbarVisible
-            ? 'calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height) + 0.5rem)'
-            : 'calc(env(safe-area-inset-top, 0px) + 0.5rem)',
+          bottom: isToolbarVisible
+            ? `calc(var(--status-bar-reserved) + 0.625rem)`
+            : `calc(3.25rem + ${safeAreaPaddingBottom})`,
         }}
       >
         {syncStatus && (
-          <span className="reader-progress-sync rounded-lg border px-3 py-1.5 text-xs leading-5">
+          <span
+            className={cn(
+              showVisibleSync &&
+                "reader-progress-sync rounded-full border px-3 py-1 text-xs font-medium leading-4 shadow-sm backdrop-blur-md",
+            )}
+          >
             {SYNC_LABELS[syncStatus]}
           </span>
         )}
       </div>
-      <span
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-x-0 h-0.5 overflow-hidden",
-          isToolbarVisible
-            ? "reader-status-progress-track top-0 z-10"
-            : "reader-immersive-progress-track bottom-0",
-        )}
-      >
+
+      {!isToolbarVisible && (
         <span
-          className={cn(
-            "block h-full",
-            isToolbarVisible ? "reader-status-progress-fill" : "reader-immersive-progress-fill",
-          )}
-          style={{ width: `${clampedPercentage}%` }}
-        />
-      </span>
-      <div className={isToolbarVisible ? "absolute inset-0" : "reader-status-pill pointer-events-auto"}>
+          aria-hidden="true"
+          className="reader-immersive-progress-track pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden"
+        >
+          <span
+            className="reader-immersive-progress-fill block h-full"
+            style={{ width: `${clampedPercentage}%` }}
+          />
+        </span>
+      )}
+
+      <div
+        className={
+          isToolbarVisible
+            ? "reader-status-bar-shell pointer-events-auto relative size-full"
+            : "reader-status-pill pointer-events-auto"
+        }
+      >
         <button
           type="button"
           data-reader-interactive="true"
           onClick={onToggleToolbar}
-          title={!isToolbarVisible && currentChapter ? `${actionLabel} · ${currentChapter}` : actionLabel}
+          title={
+            !isToolbarVisible && currentChapter
+              ? `${actionLabel} · ${currentChapter}`
+              : actionLabel
+          }
           aria-label={actionLabel}
           aria-description={description}
           aria-expanded={isToolbarVisible}
@@ -110,7 +141,10 @@ export function ReaderStatusBar({
               <span className="reader-status-percentage justify-self-start font-medium tabular-nums">
                 {bookProgressLabel}
               </span>
-              <span className="reader-status-chapter truncate text-center" title={currentChapter || undefined}>
+              <span
+                className="reader-status-chapter truncate text-center"
+                title={currentChapter || undefined}
+              >
                 {currentChapter || "—"}
               </span>
               <span className="flex min-w-0 items-center justify-end gap-1.5 tabular-nums">
@@ -127,6 +161,60 @@ export function ReaderStatusBar({
             </>
           )}
         </button>
+
+        {isToolbarVisible && (
+          onGoToFraction ? (
+            <div className="pointer-events-auto absolute inset-x-0 -top-2 z-20 flex h-4 items-center">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={0.1}
+                value={activePercentage}
+                aria-label="阅读进度跳转"
+                data-reader-interactive="true"
+                onPointerDown={() => {
+                  isDraggingRef.current = true;
+                }}
+                onPointerUp={(event) => {
+                  if (!isDraggingRef.current) return;
+                  isDraggingRef.current = false;
+                  commitScrub(Number(event.currentTarget.value));
+                }}
+                onPointerCancel={() => {
+                  isDraggingRef.current = false;
+                  setDraftPercentage(null);
+                }}
+                onChange={(event) => {
+                  const next = Number(event.currentTarget.value);
+                  if (isDraggingRef.current) {
+                    setDraftPercentage(next);
+                  } else {
+                    commitScrub(next);
+                  }
+                }}
+                onBlur={() => {
+                  if (isDraggingRef.current) {
+                    isDraggingRef.current = false;
+                    setDraftPercentage(null);
+                  }
+                }}
+                className="reader-status-scrubber w-full cursor-pointer"
+              />
+            </div>
+          ) : (
+            <span
+              aria-hidden="true"
+              className="reader-status-progress-track pointer-events-none absolute inset-x-0 top-0 z-10 h-[3px] overflow-hidden"
+            >
+              <span
+                className="reader-status-progress-fill block h-full"
+                style={{ width: `${clampedPercentage}%` }}
+              />
+            </span>
+          )
+        )}
+
         {!isToolbarVisible && compactTrailingAction}
       </div>
     </div>

@@ -212,10 +212,16 @@ describe('reader font stylesheets', () => {
     const sepiaHook = renderHook(() => useReaderTheme());
     const sepiaCss = sepiaHook.result.current.getStylesheet();
 
-    expect(sepiaHook.result.current.uiScheme.bg).toBe('#f8f9fb');
+    expect(sepiaHook.result.current.uiScheme.bg).toBe('#f0e6d2');
     expect(sepiaCss).toContain('background: #f3ead7 !important;');
     expect(sepiaCss).toContain('color-scheme: light;');
     expect(sepiaCss).toContain('outline: 2px solid #7a4e2a;');
+    sepiaHook.unmount();
+
+    localStorage.setItem('z-reader-theme', JSON.stringify({ preset: 'green' }));
+    const greenHook = renderHook(() => useReaderTheme());
+    expect(greenHook.result.current.uiScheme.bg).toBe('#e2eae0');
+    greenHook.unmount();
   });
 
   it('preserves gap: 0 and clamps numeric zero inputs instead of clobbering to defaults', () => {

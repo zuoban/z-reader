@@ -68,9 +68,9 @@ test.describe('reader happy path', () => {
 
       const header = page.locator('header.reader-chrome');
       const toc = header.getByRole('button', { name: '目录', exact: true });
-      const search = header.getByRole('button', { name: '书内搜索' });
+      const aa = header.getByRole('button', { name: '字号与排版', exact: true });
       const more = header.getByRole('button', { name: '更多阅读操作' });
-      for (const control of [header.getByRole('button', { name: '返回书库' }), search, toc, more]) {
+      for (const control of [header.getByRole('button', { name: '返回书库' }), toc, aa, more]) {
         await expect(control).toBeInViewport({ ratio: 1 });
         const box = (await control.boundingBox())!;
         expect(box.width).toBeGreaterThanOrEqual(44);
@@ -84,21 +84,19 @@ test.describe('reader happy path', () => {
       await expect(toc).toBeFocused();
       await expect(tocSheet).toBeHidden();
 
-      await search.press('Enter');
-      const searchSheet = page.getByRole('dialog', { name: '书内搜索' });
-      await expect(searchSheet.getByRole('searchbox', { name: '书内全文搜索' })).toBeFocused();
-      await page.keyboard.press('Escape');
-      await expect(search).toBeFocused();
-      await expect(searchSheet).toBeHidden();
-
       await more.press('Enter');
       const actions = page.getByRole('dialog', { name: '阅读操作' });
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
-      await expect(actions.getByRole('button', { name: '书签', exact: true })).toBeFocused();
+      await expect(actions.getByRole('button', { name: '字号与排版', exact: true })).toHaveCount(0);
+      await expect(actions.getByRole('button', { name: '书内搜索', exact: true })).toBeFocused();
+      await actions.getByRole('button', { name: '书内搜索', exact: true }).press('Enter');
+      const searchSheet = page.getByRole('dialog', { name: '书内搜索' });
+      await expect(searchSheet.getByRole('searchbox', { name: '书内全文搜索' })).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
-      await page.keyboard.press('Enter');
-      await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
+      await expect(searchSheet).toBeHidden();
+
+      await aa.press('Enter');
 
       const preferences = page.getByRole('dialog', { name: '阅读偏好' });
       const basic = preferences.getByRole('tabpanel', { name: '基础设置' });
@@ -122,11 +120,10 @@ test.describe('reader happy path', () => {
       await preferences.getByRole('tab', { name: '版面' }).press('Enter');
       await expect(preferences.getByRole('tabpanel', { name: '版面设置' })).toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
+      await expect(aa).toBeFocused();
       await expect(preferences).toBeHidden();
 
       await page.keyboard.press('Enter');
-      await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
       await expect(basic).toBeVisible();
       await expect(size).toHaveAttribute('aria-valuenow', '18');
     });
@@ -588,7 +585,7 @@ test.describe('reader happy path', () => {
     expect(content).toContain('> 这一段的伏笔很精彩');
   });
 
-  test('keeps the toolbar monochrome when switching reading papers', async ({ page }) => {
+  test('tints reader chrome to harmonize with reading papers', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockReaderHappyPath(page, 'book-1');
     await gotoStable(page, '/read/book-1');
@@ -599,13 +596,19 @@ test.describe('reader happy path', () => {
     const lightToolbarBg = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor);
     const settings = page.getByRole('dialog', { name: '阅读偏好' });
     const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
+    const observed = new Set<string>([lightToolbarBg]);
     for (const [label, paperColor] of [
       ['旧书', 'rgb(243, 234, 215)'],
       ['苔纸', 'rgb(230, 237, 225)'],
     ]) {
       await settings.getByRole('button', { name: label, exact: true }).click();
       await expect(chapter).toHaveCSS('background-color', paperColor);
-      await expect(toolbar).toHaveCSS('background-color', lightToolbarBg);
+      await expect
+        .poll(() => toolbar.evaluate((el) => getComputedStyle(el).backgroundColor))
+        .not.toBe(lightToolbarBg);
+      const nextBg = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(observed.has(nextBg)).toBe(false);
+      observed.add(nextBg);
     }
   });
 

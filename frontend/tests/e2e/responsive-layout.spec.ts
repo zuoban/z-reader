@@ -156,8 +156,10 @@ test.describe('responsive reading and shelf controls', () => {
       const back = page.getByRole('button', { name: '返回书库', exact: true });
       const search = page.getByRole('button', { name: '书内搜索', exact: true });
       const toc = page.locator('header.reader-chrome').getByRole('button', { name: '目录', exact: true });
+      const aa = page.locator('header.reader-chrome').getByRole('button', { name: '字号与排版', exact: true });
       const more = page.getByRole('button', { name: '更多阅读操作', exact: true });
-      for (const control of [search, toc]) {
+      const directControls = width < 640 ? [toc, aa] : [search, toc, aa];
+      for (const control of directControls) {
         await expect(control).toBeInViewport({ ratio: 1 });
         expect((await control.boundingBox())!.width).toBeGreaterThanOrEqual(44);
       }
@@ -167,18 +169,25 @@ test.describe('responsive reading and shelf controls', () => {
       expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth))
         .toBe(true);
       const titleBox = await title.boundingBox();
-      const searchBox = await search.boundingBox();
+      const firstRightControlBox = (await (width < 640 ? toc : search).boundingBox())!;
       expect(titleBox!.width).toBeGreaterThanOrEqual(120);
-      expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(searchBox!.x);
+      expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(firstRightControlBox.x);
       await more.click();
       const actions = page.getByRole('dialog', { name: '阅读操作' });
       await expect(actions.getByRole('button', { name: '目录', exact: true })).toHaveCount(0);
-      await actions.getByRole('button', { name: '字号与排版', exact: true }).click();
+      await expect(actions.getByRole('button', { name: '字号与排版', exact: true })).toHaveCount(0);
+      if (width < 640) {
+        await expect(actions.getByRole('button', { name: '书内搜索', exact: true })).toBeVisible();
+      } else {
+        await expect(actions.getByRole('button', { name: '书内搜索', exact: true })).toHaveCount(0);
+      }
+      await page.keyboard.press('Escape');
+      await aa.click();
       const preferences = page.getByRole('dialog', { name: '阅读偏好' });
       await expect(preferences).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(preferences).toBeHidden();
-      await expect(more).toBeFocused();
+      await expect(aa).toBeFocused();
 
       const collapse = page.getByRole('button', { name: '收起顶部操作栏' });
       await collapse.press('Enter');
@@ -210,7 +219,7 @@ test.describe('responsive reading and shelf controls', () => {
 
       async function expectAlignedMenu() {
         const buttons = actions.getByRole('button');
-        await expect(buttons).toHaveCount(6);
+        await expect(buttons).toHaveCount(width < 640 ? 6 : 5);
         const geometry = await buttons.evaluateAll((elements) => elements.map((button) => {
           const row = button.getBoundingClientRect();
           const icon = button.firstElementChild!.getBoundingClientRect();
@@ -487,7 +496,9 @@ test.describe('responsive reading and shelf controls', () => {
     await returnGroup.getByRole('button', { name: /^返回原位/ }).click();
     await expect(returnGroup).toBeHidden();
 
-    await page.getByRole('button', { name: '书内搜索', exact: true }).click();
+    await page.getByRole('button', { name: '更多阅读操作' }).click();
+    await page.getByRole('dialog', { name: '阅读操作' })
+      .getByRole('button', { name: '书内搜索', exact: true }).click();
     const search = page.getByRole('dialog', { name: '书内搜索' });
     const input = search.getByRole('searchbox');
     await input.fill('样例书第二章');
@@ -578,9 +589,7 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(actions).toBeHidden();
     await expect(page).toHaveURL(/\/read\/book-1/);
 
-    await page.keyboard.press('Enter');
-    await expect(actions.getByRole('button', { name: '书签', exact: true })).toBeFocused();
-    const settings = actions.getByRole('button', { name: '字号与排版', exact: true });
+    const settings = page.locator('header.reader-chrome').getByRole('button', { name: '字号与排版', exact: true });
     await settings.focus();
     await page.keyboard.press('Enter');
     const sheet = page.getByRole('dialog').filter({
@@ -610,6 +619,6 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(sheet.getByRole('heading', { name: '版心宽度' })).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
-    await expect(more).toBeFocused();
+    await expect(settings).toBeFocused();
   });
 });

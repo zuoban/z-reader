@@ -11,6 +11,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import {
   ArrowLeft,
   Bookmark as BookmarkIcon,
+  BookmarkCheck,
   BookmarkPlus,
   Keyboard as KeyboardIcon,
   List,
@@ -85,6 +86,7 @@ export function ReaderToolbar({
   onOpenSearch,
 }: ReaderToolbarProps) {
   const isDesktop = useMediaQuery("(min-width: 64rem)");
+  const isSm = useMediaQuery("(min-width: 40rem)");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [prevVisible, setPrevVisible] = useState(visible);
   const anySheetOpen =
@@ -313,7 +315,7 @@ export function ReaderToolbar({
               aria-label="书内搜索"
               aria-expanded={searchOpen}
               aria-haspopup="dialog"
-              className="reader-chrome-icon reader-toolbar-edge"
+              className="reader-chrome-icon reader-toolbar-edge hidden sm:flex"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 onOpenSearch();
@@ -337,6 +339,7 @@ export function ReaderToolbar({
           >
             {showBookmarks && (
               <>
+                <span aria-hidden="true" className="reader-toolbar-divider" />
                 {renderToolbarButton({
                   title: "书签",
                   srLabel: "书签",
@@ -351,7 +354,7 @@ export function ReaderToolbar({
                         <span
                           aria-hidden="true"
                           data-bookmark-count={bookmarkCount}
-                          className="reader-bookmark-count pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-sm px-1 text-[10px] leading-none tabular-nums"
+                          className="reader-bookmark-count pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none tabular-nums"
                         >
                           {bookmarkCount > 99 ? "99+" : bookmarkCount}
                         </span>
@@ -368,29 +371,40 @@ export function ReaderToolbar({
                   onClick: onCreateBookmark,
                   children: isSavingBookmark ? (
                     <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
+                  ) : isCurrentBookmarked ? (
+                    <BookmarkCheck
+                      className="size-4"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      style={{ color: "var(--reader-chrome-accent)" }}
+                    />
                   ) : (
                     <BookmarkPlus
                       className="size-4"
                       strokeWidth={1.5}
                       aria-hidden="true"
-                      style={isCurrentBookmarked ? { color: "var(--reader-chrome-accent)" } : undefined}
                     />
                   ),
                 })}
               </>
             )}
 
-            {ttsControls}
-
-            {renderToolbarButton({
-              title: "字号与排版",
-              ariaLabel: "字号与排版",
-              expanded: themeSettingsOpen,
-              hasPopup: "dialog",
-              onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
-              children: <span className="font-sans text-[13px] font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
-            })}
+            {ttsControls && (
+              <>
+                <span aria-hidden="true" className="reader-toolbar-divider" />
+                {ttsControls}
+              </>
+            )}
           </div>
+          {renderToolbarButton({
+            title: "字号与排版",
+            ariaLabel: "字号与排版",
+            expanded: themeSettingsOpen,
+            hasPopup: "dialog",
+            className: "reader-toolbar-aa",
+            onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
+            children: <span className="font-sans text-[13px] font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
+          })}
           <div>
             <ActionIcon
               ref={actionsButtonRef}
@@ -431,6 +445,11 @@ export function ReaderToolbar({
             >
               {!isDesktop && (
                 <>
+                  {!isSm && onOpenSearch && renderMenuItem({
+                    label: "书内搜索",
+                    icon: <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+                    onAction: onOpenSearch,
+                  })}
                   {showBookmarks && (
                     <>
                       {renderMenuItem({
@@ -444,6 +463,8 @@ export function ReaderToolbar({
                         busy: isSavingBookmark,
                         icon: isSavingBookmark ? (
                           <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
+                        ) : isCurrentBookmarked ? (
+                          <BookmarkCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         ) : (
                           <BookmarkPlus className="size-4" strokeWidth={1.5} aria-hidden="true" />
                         ),
@@ -452,11 +473,6 @@ export function ReaderToolbar({
                     </>
                   )}
                   {mobileTtsControls}
-                  {renderMenuItem({
-                    label: "字号与排版",
-                    icon: <span className="inline-flex size-4 shrink-0 items-center justify-center font-sans text-xs font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
-                    onAction: () => onThemeSettingsOpenChange(true),
-                  })}
                   {(isFullscreenSupported || onOpenShortcuts) && (
                     <div className="reader-toolbar-menu-divider" role="separator" />
                   )}

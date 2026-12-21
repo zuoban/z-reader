@@ -522,11 +522,18 @@ export function ThemeSettings({
                       type="button"
                       onClick={() => setTheme({ preset: preset.key })}
                       aria-pressed={isActive}
-                      className="reader-paper-choice relative grid min-h-11 min-w-0 place-items-center rounded-lg border px-1 text-sm font-medium"
+                      className="reader-paper-choice relative grid min-h-11 min-w-0 place-items-center rounded-lg border px-1 text-sm font-medium transition-[border-color,box-shadow] duration-150"
                       style={{ backgroundColor: preset.bg, color: preset.fg }}
                     >
                       {preset.label}
-                      {isActive && <Check aria-hidden="true" className="absolute end-1 top-1 size-3" />}
+                      {isActive && (
+                        <Check
+                          aria-hidden="true"
+                          className="absolute end-1 top-1 size-3"
+                          style={{ color: "var(--reader-panel-accent)" }}
+                          strokeWidth={2.5}
+                        />
+                      )}
                     </button>
                   );
                 })}

@@ -13,7 +13,8 @@
   }
 
   @media (width < 64rem) {
-    .reader-toolbar-toc {
+    .reader-toolbar-toc,
+    .reader-toolbar-aa {
       @apply size-11;
       --button-height: 2.75rem;
     }
@@ -302,23 +303,33 @@
     color: var(--reader-chrome-muted);
   }
 
+  .reader-toolbar-divider {
+    @apply mx-1.5 h-4 w-px shrink-0;
+    background: color-mix(in srgb, var(--reader-chrome-rule) 85%, transparent);
+  }
+
   .reader-bookmark-count {
-    background: var(--reader-chrome-bg);
-    color: var(--reader-chrome-muted);
+    background: var(--reader-chrome-accent);
+    color: var(--reader-chrome-bg);
+    box-shadow: 0 0 0 1.5px var(--reader-chrome-bg);
   }
 
   .reader-edge-nav-zone {
-    @apply pointer-events-auto absolute inset-y-12 z-10 w-14 items-center justify-center;
+    @apply pointer-events-auto absolute inset-y-12 z-10 w-20 items-center justify-center;
   }
 
   .reader-edge-nav-btn {
-    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-lg border opacity-0;
-    border-color: var(--reader-chrome-rule);
-    background: var(--reader-chrome-bg);
+    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-full border opacity-0;
+    border-color: color-mix(in srgb, var(--reader-chrome-rule) 80%, transparent);
+    background: color-mix(in srgb, var(--reader-chrome-bg) 84%, transparent);
     color: var(--reader-chrome-ink);
+    box-shadow: var(--paper-shadow-floating);
+    backdrop-filter: blur(12px) saturate(130%);
     transition: opacity var(--paper-duration-base) var(--paper-ease-soft),
       background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+      border-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft),
+      transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .reader-edge-nav-zone:hover .reader-edge-nav-btn,
@@ -327,8 +338,19 @@
   }
 
   .reader-edge-nav-btn:hover {
-    background: var(--reader-chrome-hover);
+    background: var(--reader-chrome-bg);
+    border-color: color-mix(in srgb, var(--reader-chrome-accent) 35%, var(--reader-chrome-rule));
     color: var(--reader-chrome-accent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .reader-edge-nav-zone.left-0 .reader-edge-nav-btn:hover {
+      transform: translateX(-2px);
+    }
+
+    .reader-edge-nav-zone.right-0 .reader-edge-nav-btn:hover {
+      transform: translateX(2px);
+    }
   }
 
   .reader-edge-nav-btn:focus-visible {
@@ -985,9 +1007,13 @@
     border-color: var(--reader-panel-border);
   }
 
-  .reader-paper-choice[aria-pressed='true'],
   .reader-paper-choice:hover {
-    border-color: currentColor;
+    border-color: color-mix(in srgb, var(--reader-panel-accent) 55%, var(--reader-panel-border));
+  }
+
+  .reader-paper-choice[aria-pressed='true'] {
+    border-color: var(--reader-panel-accent);
+    box-shadow: 0 0 0 1px var(--reader-panel-accent);
   }
 
   .reader-paper-choice:focus-visible {
@@ -1131,10 +1157,99 @@
       box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  .reader-progress-sync {
+  .reader-status-scrubber {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 100%;
+    margin: 0;
+    background: transparent;
+  }
+
+  .reader-status-scrubber:focus-visible {
+    outline: none;
+  }
+
+  .reader-status-scrubber::-webkit-slider-runnable-track {
+    height: 3px;
+    background: linear-gradient(
+      90deg,
+      var(--reader-status-accent) 0%,
+      var(--reader-status-accent) var(--scrub-progress, 0%),
+      color-mix(in srgb, var(--reader-status-rule) 65%, transparent) var(--scrub-progress, 0%),
+      color-mix(in srgb, var(--reader-status-rule) 65%, transparent) 100%
+    );
+  }
+
+  .reader-status-scrubber::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    margin-top: -4px;
+    border-radius: 999px;
+    border: 2px solid var(--reader-status-accent);
     background: var(--reader-status-bg);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+    opacity: 0;
+    transform: scale(0.75);
+    transition: opacity var(--paper-duration-fast) var(--paper-ease-soft),
+      transform var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .reader-status-bar-shell:hover .reader-status-scrubber::-webkit-slider-thumb,
+  .reader-status-scrubber:is(:focus-visible, :active)::-webkit-slider-thumb {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .reader-status-scrubber:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--reader-status-accent) 28%, transparent);
+  }
+
+  .reader-status-scrubber::-moz-range-track {
+    height: 3px;
+    background: linear-gradient(
+      90deg,
+      var(--reader-status-accent) 0%,
+      var(--reader-status-accent) var(--scrub-progress, 0%),
+      color-mix(in srgb, var(--reader-status-rule) 65%, transparent) var(--scrub-progress, 0%),
+      color-mix(in srgb, var(--reader-status-rule) 65%, transparent) 100%
+    );
+  }
+
+  .reader-status-scrubber::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    border: 2px solid var(--reader-status-accent);
+    background: var(--reader-status-bg);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+    opacity: 0;
+    transition: opacity var(--paper-duration-fast) var(--paper-ease-soft),
+      transform var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .reader-status-bar-shell:hover .reader-status-scrubber::-moz-range-thumb,
+  .reader-status-scrubber:is(:focus-visible, :active)::-moz-range-thumb {
+    opacity: 1;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .reader-status-scrubber::-webkit-slider-thumb {
+      opacity: 1;
+      transform: scale(0.9);
+    }
+
+    .reader-status-scrubber::-moz-range-thumb {
+      opacity: 1;
+    }
+  }
+
+  .reader-progress-sync {
+    background: color-mix(in srgb, var(--reader-status-bg) 90%, transparent);
     border-color: var(--reader-status-rule);
     color: var(--reader-status-fg);
+    box-shadow: var(--paper-shadow-floating);
   }
 
   .reader-status-details {
@@ -1216,7 +1331,7 @@
   }
 
   .reader-jump-back-pill {
-    background: var(--reader-panel-bg);
+    background: color-mix(in srgb, var(--reader-panel-bg) 90%, transparent);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
     box-shadow: var(--paper-shadow-floating);

@@ -46,7 +46,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(desktopActions as HTMLElement);
     const add = desktop.getByText('添加书签');
     const readAloud = desktop.getByText('朗读');
-    const settings = desktop.getByRole('button', { name: '字号与排版' });
+    const settings = screen.getByRole('button', { name: '字号与排版' });
 
     expect(add.compareDocumentPosition(readAloud)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(readAloud.compareDocumentPosition(settings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -103,7 +103,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       document.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    expect(desktop.getByRole('button', { name: '字号与排版' })).toHaveTextContent('Aa');
+    expect(screen.getByRole('button', { name: '字号与排版' })).toHaveTextContent('Aa');
     expect(screen.getByRole('button', { name: '目录' })).toHaveTextContent(/^$/);
     expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
@@ -147,7 +147,6 @@ describe('ReaderToolbar', () => {
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
     const bookmarksButton = within(mobileActions).getByRole('button', { name: '书签' });
     const addBookmarkButton = within(mobileActions).getByRole('button', { name: '添加书签' });
-    const settingsButton = within(mobileActions).getByRole('button', { name: '字号与排版' });
 
     await waitFor(() => expect(bookmarksButton).toHaveFocus());
 
@@ -155,13 +154,13 @@ describe('ReaderToolbar', () => {
     expect(addBookmarkButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'End' });
-    expect(settingsButton).toHaveFocus();
+    expect(addBookmarkButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'ArrowDown' });
     expect(bookmarksButton).toHaveFocus();
 
     fireEvent.keyDown(mobileActions, { key: 'ArrowUp' });
-    expect(settingsButton).toHaveFocus();
+    expect(addBookmarkButton).toHaveFocus();
   });
 
   it('marks the closed mobile menu inert, closes on document Escape and TTS open, and exposes settings dialog ARIA', () => {
@@ -179,7 +178,7 @@ describe('ReaderToolbar', () => {
     const desktop = within(
       container.querySelector('[data-reader-toolbar-actions="desktop"]') as HTMLElement,
     );
-    const settingsButton = desktop.getByTitle('字号与排版');
+    const settingsButton = screen.getByTitle('字号与排版');
     expect(settingsButton).toHaveAttribute('aria-expanded', 'false');
     expect(settingsButton).toHaveAttribute('aria-haspopup', 'dialog');
 
@@ -233,7 +232,7 @@ describe('ReaderToolbar', () => {
     expect(moreButton).not.toHaveFocus();
   });
 
-  it('keeps in-book search directly available while overflow is closed', () => {
+  it('exposes in-book search directly on wider viewports and inside overflow on narrow screens', () => {
     const onOpenSearch = vi.fn();
     const props = { ...baseToolbarProps, searchOpen: false, onOpenSearch };
     const { rerender } = render(<ReaderToolbar {...props} />);
@@ -245,7 +244,7 @@ describe('ReaderToolbar', () => {
 
     fireEvent.click(screen.getByTitle('更多阅读操作'));
     const actions = screen.getByRole('dialog', { name: '阅读操作' });
-    expect(within(actions).queryByRole('button', { name: '书内搜索' })).toBeNull();
+    expect(within(actions).getByRole('button', { name: '书内搜索' })).toBeInTheDocument();
     fireEvent.click(search);
     expect(onOpenSearch).toHaveBeenCalledOnce();
 

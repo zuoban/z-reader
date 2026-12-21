@@ -550,13 +550,17 @@ function Reader({ bookId }: { bookId: string }) {
 
         {hudMessage && (
           <div
-            className="pointer-events-none fixed inset-x-0 z-50 flex justify-center"
-            style={{ top: "calc(var(--reader-toolbar-height) + 0.75rem)" }}
+            className="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-3"
+            style={{
+              top: chrome.isHeaderVisible
+                ? "calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height) + 0.75rem)"
+                : "calc(env(safe-area-inset-top, 0px) + 0.75rem)",
+            }}
           >
             <div
               role="status"
               aria-live="polite"
-              className="reader-jump-back-pill paper-reveal-soft rounded-lg px-3 py-2 text-xs font-medium"
+              className="reader-jump-back-pill paper-reveal-soft rounded-full px-3.5 py-1.5 text-xs font-medium backdrop-blur-md"
               style={getReaderPanelThemeVars(uiScheme)}
             >
               {hudMessage}
@@ -610,6 +614,7 @@ function Reader({ bookId }: { bookId: string }) {
             onToggleToolbar={
               chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
             }
+            onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             compactTrailingAction={
               showTTS ? (
                 <ReaderTTSControlTrigger

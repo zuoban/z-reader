@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from "react";
-import type { ThemeColors } from "@/lib/reader-theme-presets";
+import type { ReaderThemePreset, ThemeColors } from "@/lib/reader-theme-presets";
 
 /** Unified modern chrome schemes aligned with global :root / .dark tokens. */
 export const READER_CHROME_SCHEMES: Record<"light" | "dark", ThemeColors> = {
@@ -21,6 +21,30 @@ export const READER_CHROME_SCHEMES: Record<"light" | "dark", ThemeColors> = {
     buttonBg: "#232730",
     mutedText: "#a0a8b5",
   },
+};
+
+/** Paper-harmonized reader chrome presets preserving WCAG AA contrast and restrained indigo accent. */
+export const READER_CHROME_PRESETS: Record<ReaderThemePreset, ThemeColors> = {
+  light: READER_CHROME_SCHEMES.light,
+  sepia: {
+    bg: "#f0e6d2",
+    fg: "#2e2419",
+    link: "#4338ca",
+    cardBg: "#faf4e8",
+    cardBorder: "#d9cbb0",
+    buttonBg: "#e7dac0",
+    mutedText: "#5e4c39",
+  },
+  green: {
+    bg: "#e2eae0",
+    fg: "#1a2820",
+    link: "#4338ca",
+    cardBg: "#f0f5ee",
+    cardBorder: "#c5d3c1",
+    buttonBg: "#d4dfd0",
+    mutedText: "#3d5144",
+  },
+  dark: READER_CHROME_SCHEMES.dark,
 };
 
 function isDarkSurface(hex: string): boolean {

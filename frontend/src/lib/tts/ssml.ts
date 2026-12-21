@@ -32,44 +32,48 @@ export function getTextFromSSML(ssml: string): string {
   return doc.documentElement.textContent?.trim() ?? '';
 }
 
+const LINE_SPLIT_RE = /\r?\n/;
+const PIPE_RE = /\|/g;
+const TAB_RE = /\t/g;
+const MULTI_SPACE_COLUMNS_RE = /\S\s{2,}\S/g;
+const CODE_SYMBOL_RE = /[{}[\]();=<>/&|:]/g;
+const CODE_LINE_PATTERNS = [
+  /^\s*(import|export|const|let|var|function|class|interface|type|return)\b/,
+  /^\s*(if|else|for|while|switch|case|try|catch|finally)\b/,
+  /^\s*(public|private|protected|static|async|await)\b/,
+  /^\s*[{}[\]();,]+$/,
+  /=>|===|!==|&&|\|\||<\/?[a-z][\w:-]*[^>]*>/i,
+  /^\s*["']?[\w-]+["']?\s*:\s*["'{[\d]/,
+] as const;
+const NORMALIZE_WS_RE = /\s+/g;
+const INVISIBLE_CHARS_RE = /[\u00a0\u200b-\u200d\ufeff]/g;
+const DECORATIVE_PUNCT_RE = /^[·•*_\-.。．…]+$/;
+const SYMBOL_ONLY_RE = /^[\p{P}\p{S}]+$/u;
+const ELLIPSIS_ONLY_RE = /^(?:\.{3,}|…+)$/;
+
 function getSignificantLines(text: string): string[] {
   return text
-    .split(/\r?\n/)
+    .split(LINE_SPLIT_RE)
     .map((line) => line.trim())
     .filter(Boolean);
 }
 
-function isTableLikeTTSText(text: string): boolean {
-  const lines = getSignificantLines(text);
-  if (lines.length < 2) return false;
-
+function isTableLikeLines(lines: string[]): boolean {
   const tableLines = lines.filter((line) => {
-    const pipeCount = (line.match(/\|/g) ?? []).length;
-    const tabCount = (line.match(/\t/g) ?? []).length;
-    const multiSpaceColumns = (line.match(/\S\s{2,}\S/g) ?? []).length;
+    const pipeCount = (line.match(PIPE_RE) ?? []).length;
+    const tabCount = (line.match(TAB_RE) ?? []).length;
+    const multiSpaceColumns = (line.match(MULTI_SPACE_COLUMNS_RE) ?? []).length;
     return pipeCount >= 2 || tabCount >= 2 || multiSpaceColumns >= 2;
   });
 
   return tableLines.length >= 2 && tableLines.length / lines.length >= 0.5;
 }
 
-function isCodeLikeTTSText(text: string): boolean {
-  const lines = getSignificantLines(text);
-  if (lines.length < 2) return false;
-
-  const codeLinePatterns = [
-    /^\s*(import|export|const|let|var|function|class|interface|type|return)\b/,
-    /^\s*(if|else|for|while|switch|case|try|catch|finally)\b/,
-    /^\s*(public|private|protected|static|async|await)\b/,
-    /^\s*[{}[\]();,]+$/,
-    /=>|===|!==|&&|\|\||<\/?[a-z][\w:-]*[^>]*>/i,
-    /^\s*["']?[\w-]+["']?\s*:\s*["'{[\d]/,
-  ];
-
+function isCodeLikeLines(lines: string[]): boolean {
   const codeLines = lines.filter((line) => {
-    const symbolCount = (line.match(/[{}[\]();=<>/&|:]/g) ?? []).length;
+    const symbolCount = (line.match(CODE_SYMBOL_RE) ?? []).length;
     const symbolRatio = symbolCount / Math.max(line.length, 1);
-    return codeLinePatterns.some((pattern) => pattern.test(line)) || symbolRatio > 0.24;
+    return CODE_LINE_PATTERNS.some((pattern) => pattern.test(line)) || symbolRatio > 0.24;
   });
 
   return codeLines.length >= 2 && codeLines.length / lines.length >= 0.5;
@@ -77,20 +81,20 @@ function isCodeLikeTTSText(text: string): boolean {
 
 export function isSkippableTTSText(text: string): boolean {
   const normalized = text
-    .replace(/\s+/g, ' ')
-    .replace(/[\u00a0\u200b-\u200d\ufeff]/g, '')
+    .replace(NORMALIZE_WS_RE, ' ')
+    .replace(INVISIBLE_CHARS_RE, '')
     .trim();
 
   if (!normalized) return true;
 
-  const compact = normalized.replace(/\s+/g, '');
-  if (/^[·•*_\-.。．…]+$/.test(compact)) return true;
-  if (/^[\p{P}\p{S}]+$/u.test(compact) && compact.length <= 8) return true;
-  if (/^\.{3,}$/.test(compact) || /^…+$/.test(compact)) return true;
-  if (isTableLikeTTSText(text)) return true;
-  if (isCodeLikeTTSText(text)) return true;
-
-  return false;
+  const compact = normalized.replace(NORMALIZE_WS_RE, '');
+  if (DECORATIVE_PUNCT_RE.test(compact)) return true;
+  if (compact.length <= 8 && SYMBOL_ONLY_RE.test(compact)) return true;
+  if (ELLIPSIS_ONLY_RE.test(compact)) return true;
+  if (text.indexOf('\n') === -1) return false;
+  const lines = getSignificantLines(text);
+  if (lines.length < 2) return false;
+  return isTableLikeLines(lines) || isCodeLikeLines(lines);
 }
 
 // Only the speech buffer supplies structured XML. Decoded book text stays literal on retries.

@@ -67,9 +67,33 @@ function processQueue() {
 // data until explicitly revoked, so an unbounded cache leaks memory on large
 // libraries.
 const coverUrlCache = new Map<string, string>();
+const coverBookPrefixByKey = new Map<string, string>();
+const coverKeysByBook = new Map<string, Set<string>>();
 const missingCoverCache = new Set<string>();
+const missingBookPrefixByKey = new Map<string, string>();
+const missingKeysByBook = new Map<string, Set<string>>();
 const activeCoverConsumers = new Map<string, number>();
 const coverCacheListeners = new Map<string, Set<() => void>>();
+
+function addKeyIndex(index: Map<string, Set<string>>, prefixMap: Map<string, string>, prefix: string, key: string) {
+  prefixMap.set(key, prefix);
+  let set = index.get(prefix);
+  if (!set) {
+    set = new Set();
+    index.set(prefix, set);
+  }
+  set.add(key);
+}
+
+function removeKeyIndex(index: Map<string, Set<string>>, prefixMap: Map<string, string>, key: string) {
+  const prefix = prefixMap.get(key);
+  if (prefix === undefined) return;
+  prefixMap.delete(key);
+  const set = index.get(prefix);
+  if (!set) return;
+  set.delete(key);
+  if (set.size === 0) index.delete(prefix);
+}
 
 function subscribeCoverCacheKey(cacheKey: string, listener: () => void): () => void {
   let set = coverCacheListeners.get(cacheKey);
@@ -140,13 +164,15 @@ function isMissingCoverCached(cacheKey: string): boolean {
   return true;
 }
 
-function markMissingCoverCached(cacheKey: string) {
+function markMissingCoverCached(bookKeyPrefix: string, cacheKey: string) {
   missingCoverCache.delete(cacheKey);
   missingCoverCache.add(cacheKey);
+  addKeyIndex(missingKeysByBook, missingBookPrefixByKey, bookKeyPrefix, cacheKey);
   while (missingCoverCache.size > MAX_CACHED_MISSING_COVERS) {
     const oldest = missingCoverCache.values().next().value as string | undefined;
     if (!oldest) break;
     missingCoverCache.delete(oldest);
+    removeKeyIndex(missingKeysByBook, missingBookPrefixByKey, oldest);
   }
 }
 
@@ -159,16 +185,23 @@ function touchCachedCoverUrl(cacheKey: string): string | undefined {
 }
 
 function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string) {
-  for (const key of missingCoverCache) {
-    if (key.startsWith(bookKeyPrefix)) {
+  const missingForBook = missingKeysByBook.get(bookKeyPrefix);
+  if (missingForBook) {
+    for (const key of missingForBook) {
       missingCoverCache.delete(key);
+      missingBookPrefixByKey.delete(key);
     }
+    missingKeysByBook.delete(bookKeyPrefix);
   }
   const affectedKeys = new Set<string>([cacheKey]);
-  for (const [key, cachedUrl] of coverUrlCache) {
-    if (key !== cacheKey && key.startsWith(bookKeyPrefix)) {
+  const coversForBook = coverKeysByBook.get(bookKeyPrefix);
+  if (coversForBook) {
+    for (const key of [...coversForBook]) {
+      if (key === cacheKey) continue;
+      const cachedUrl = coverUrlCache.get(key);
       coverUrlCache.delete(key);
-      URL.revokeObjectURL(cachedUrl);
+      removeKeyIndex(coverKeysByBook, coverBookPrefixByKey, key);
+      if (cachedUrl) URL.revokeObjectURL(cachedUrl);
       affectedKeys.add(key);
     }
   }
@@ -177,6 +210,7 @@ function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string)
   if (existing && existing !== url) URL.revokeObjectURL(existing);
   coverUrlCache.delete(cacheKey);
   coverUrlCache.set(cacheKey, url);
+  addKeyIndex(coverKeysByBook, coverBookPrefixByKey, bookKeyPrefix, cacheKey);
 
   while (coverUrlCache.size > MAX_CACHED_COVERS) {
     let evictKey: string | undefined;
@@ -192,6 +226,7 @@ function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string)
     if (!evictKey) break;
     const evictedUrl = coverUrlCache.get(evictKey);
     coverUrlCache.delete(evictKey);
+    removeKeyIndex(coverKeysByBook, coverBookPrefixByKey, evictKey);
     if (evictedUrl) URL.revokeObjectURL(evictedUrl);
     affectedKeys.add(evictKey);
   }
@@ -204,7 +239,11 @@ export function clearCoverUrlCache() {
     URL.revokeObjectURL(url);
   }
   coverUrlCache.clear();
+  coverBookPrefixByKey.clear();
+  coverKeysByBook.clear();
   missingCoverCache.clear();
+  missingBookPrefixByKey.clear();
+  missingKeysByBook.clear();
   notifyCoverCacheListeners();
 }
 
@@ -288,7 +327,7 @@ export function useCoverUrl(
           const blob = await api.fetchCover(bookId, size, signal);
           if (disposed || signal.aborted || generation !== getAccessGeneration()) return;
           if (!blob) {
-            markMissingCoverCached(cacheKey);
+            markMissingCoverCached(bookKeyPrefix, cacheKey);
             return;
           }
           if (coverUrlCache.has(cacheKey)) {

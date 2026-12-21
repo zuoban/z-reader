@@ -1,6 +1,18 @@
 const CACHE_NAME = 'z-reader-spa-dev';
 const BUILD_ASSETS = [];
 const STATIC_ASSETS = ['/', '/login', '/manifest.json', ...BUILD_ASSETS];
+const STATIC_ASSET_SET = new Set(STATIC_ASSETS);
+let cachePromise = null;
+
+function getCache() {
+  if (!cachePromise) {
+    cachePromise = caches.open(CACHE_NAME).catch(err => {
+      cachePromise = null;
+      throw err;
+    });
+  }
+  return cachePromise;
+}
 const BUNDLE = /^\/assets\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2)$/;
 const CONTENT_TYPES = {
   js: /^(?:application|text)\/javascript$/,
@@ -29,7 +41,7 @@ async function installShell() {
     if (!isPublicResponse(path, response)) throw new Error(`Invalid offline asset: ${path}`);
     return { path, response };
   }));
-  const cache = await caches.open(CACHE_NAME);
+  const cache = await getCache();
   await Promise.all(entries.map(({ path, response }) => cache.put(path, response)));
 }
 
@@ -42,7 +54,7 @@ async function removeOldCaches() {
 
 async function cachedResponse(key) {
   try {
-    const cache = await caches.open(CACHE_NAME);
+    const cache = await getCache();
     return await cache.match(key);
   } catch {
     return undefined;
@@ -59,7 +71,7 @@ async function navigation(request) {
 
 async function storeAsset(request, response) {
   const copy = response.clone();
-  const cache = await caches.open(CACHE_NAME);
+  const cache = await getCache();
   await cache.put(request, copy);
 }
 
@@ -100,7 +112,7 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.search || path === '/' || path === '/login') return;
-  if (STATIC_ASSETS.includes(path) || BUNDLE.test(path)) {
+  if (STATIC_ASSET_SET.has(path) || BUNDLE.test(path)) {
     event.respondWith(asset(event, path));
   }
 });

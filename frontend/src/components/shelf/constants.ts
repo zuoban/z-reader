@@ -26,10 +26,21 @@ export const FALLBACK_COVER_PALETTES = [
   { bg: '#eaf4f4', fg: '#1d4649', darkBg: '#172e31', darkFg: '#ccfbf1', bar: '#2a7b7f' },
 ] as const;
 
-export function getFallbackCoverPalette(bookId: string) {
-  let hash = 0;
+export const FALLBACK_COVER_VARIANTS = ['editorial', 'band', 'ruled'] as const;
+export type FallbackCoverVariant = (typeof FALLBACK_COVER_VARIANTS)[number];
+
+function hashBookId(bookId: string, seed = 0): number {
+  let hash = seed;
   for (let i = 0; i < bookId.length; i += 1) {
     hash = Math.imul(31, hash) + bookId.charCodeAt(i);
   }
-  return FALLBACK_COVER_PALETTES[(hash >>> 0) % FALLBACK_COVER_PALETTES.length];
+  return hash >>> 0;
+}
+
+export function getFallbackCoverPalette(bookId: string) {
+  return FALLBACK_COVER_PALETTES[hashBookId(bookId) % FALLBACK_COVER_PALETTES.length];
+}
+
+export function getFallbackCoverVariant(bookId: string): FallbackCoverVariant {
+  return FALLBACK_COVER_VARIANTS[hashBookId(bookId, 0x9e3779b1) % FALLBACK_COVER_VARIANTS.length];
 }

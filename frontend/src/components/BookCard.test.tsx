@@ -76,6 +76,7 @@ describe('BookCard', () => {
     const cover = container.querySelector('.book-cover-fallback');
     expect(cover).toHaveTextContent('曹雪芹');
     expect(cover).toHaveAttribute('aria-hidden', 'true');
+    expect(['editorial', 'band', 'ruled']).toContain(cover?.getAttribute('data-variant'));
     expect(screen.getByTitle('曹雪芹')).toHaveTextContent('曹雪芹');
     expect(screen.getAllByRole('heading', { name: '红楼梦' })).toHaveLength(1);
   });

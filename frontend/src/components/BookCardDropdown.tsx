@@ -18,6 +18,7 @@ interface BookCardDropdownProps {
   onReparseClick: () => void;
   onDeleteClick: () => void;
   triggerClassName?: string;
+  triggerVariant?: 'ghost' | 'overlay';
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {
@@ -46,6 +47,7 @@ export function BookCardDropdown({
   onReparseClick,
   onDeleteClick,
   triggerClassName,
+  triggerVariant = 'ghost',
 }: BookCardDropdownProps) {
   const [menuMounted, setMenuMounted] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -74,7 +76,10 @@ export function BookCardDropdown({
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
   }, [opened]);
   const triggerClasses = cn(
-    'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground data-[expanded]:bg-secondary data-[expanded]:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
+    'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
+    triggerVariant === 'overlay'
+      ? 'shelf-book-menu-trigger border-foreground/10 bg-card/85 text-foreground shadow-sm backdrop-blur-md hover:border-foreground/15 hover:bg-card data-[expanded]:border-primary/35 data-[expanded]:bg-card dark:border-white/15 dark:bg-popover/85 dark:hover:bg-popover'
+      : 'border-transparent bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground data-[expanded]:bg-secondary data-[expanded]:text-foreground',
     triggerClassName
   );
   const triggerIcon = isReparsing ? (
@@ -130,7 +135,7 @@ export function BookCardDropdown({
     <Menu
       opened={opened}
       onChange={setOpened}
-      position="top-end"
+      position="bottom-end"
       offset={8}
       width="16rem"
       middlewares={{ flip: { fallbackStrategy: 'bestFit', padding: 8 }, size: { padding: 8 } }}

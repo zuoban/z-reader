@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
 import { cn } from '@/lib/utils';
-import { getFallbackCoverPalette } from '@/components/shelf/constants';
+import { getFallbackCoverPalette, getFallbackCoverVariant } from '@/components/shelf/constants';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
 const BookMetadataDialog = lazyComponent(() => import('@/components/BookMetadataDialog')
@@ -112,8 +112,9 @@ function BookCoverFace({
     );
   }
 
-  // Keep the same color pairing when a book moves between sorts or filters.
+  // Keep the same color and layout pairing when a book moves between sorts or filters.
   const palette = getFallbackCoverPalette(bookId);
+  const variant = getFallbackCoverVariant(bookId);
   const coverStyle = {
     '--cover-color': palette.bg,
     '--cover-ink': palette.fg,
@@ -127,9 +128,10 @@ function BookCoverFace({
       <div
         aria-hidden="true"
         data-compact="true"
-        className="book-cover-fallback relative flex h-full w-full items-center justify-center p-1.5 text-center"
+        className="book-cover-fallback relative flex h-full w-full flex-col items-center justify-center gap-1 p-1.5 text-center"
         style={coverStyle}
       >
+        <span className="book-cover-compact-accent" aria-hidden="true" />
         <p className="line-clamp-3 [overflow-wrap:anywhere] font-sans text-[10px] font-semibold leading-tight">
           {titleLabel}
         </p>
@@ -140,19 +142,25 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative flex size-full flex-col justify-between text-left"
+      data-variant={variant}
+      className="book-cover-fallback relative flex size-full flex-col justify-between overflow-hidden text-left"
       style={coverStyle}
     >
+      {variant === 'editorial' && <div className="book-cover-frame" aria-hidden="true" />}
+      {variant === 'band' && <div className="book-cover-motif" aria-hidden="true" />}
       <div className="book-cover-accent" />
-      <div className="book-cover-type min-h-0 overflow-hidden font-sans">
+      <div className="book-cover-type relative z-[1] min-h-0 overflow-hidden font-sans">
         <p className="line-clamp-4 wrap-anywhere font-semibold text-pretty leading-snug tracking-[-0.015em]">
           {titleLabel}
         </p>
         {author && <p className="mt-1.5 truncate text-xs font-medium opacity-70">{author}</p>}
       </div>
-      <span className="book-cover-format shrink-0 truncate font-mono text-[10px] font-semibold leading-4">
-        {formatLabel}
-      </span>
+      <div className="book-cover-footer relative z-[1] shrink-0">
+        {variant === 'ruled' && <span className="book-cover-footer-tick" aria-hidden="true" />}
+        <span className="book-cover-format shrink-0 truncate font-mono text-[10px] font-semibold leading-4">
+          {formatLabel}
+        </span>
+      </div>
     </div>
   );
 }
@@ -273,7 +281,8 @@ export const BookCard = memo(function BookCard({
         void handleReparse();
       }}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
-      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-11'}
+      triggerVariant={isListLayout ? 'ghost' : 'overlay'}
+      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-9 rounded-lg sm:size-8'}
     />
   );
 
@@ -405,8 +414,8 @@ export const BookCard = memo(function BookCard({
               <div className="flex items-center gap-2">
                 <div
                   className={cn(
-                    'h-0.5 flex-1 overflow-hidden rounded-full',
-                    progressValue > 0 ? 'bg-border/80' : 'bg-secondary'
+                    'h-[3px] flex-1 overflow-hidden rounded-full',
+                    progressValue > 0 ? 'bg-border/80' : 'bg-border/45'
                   )}
                   aria-hidden="true"
                   data-book-progress=""
@@ -486,7 +495,7 @@ export const BookCard = memo(function BookCard({
                 <span
                   aria-hidden="true"
                   data-finished-badge="true"
-                  className="absolute left-2 top-2 z-10 inline-flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+                  className="absolute left-2.5 top-2 z-10 inline-flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
                 >
                   <Check className="size-3" strokeWidth={2.5} />
                 </span>
@@ -495,7 +504,7 @@ export const BookCard = memo(function BookCard({
                 <span
                   role={isDeleting ? 'status' : undefined}
                   aria-label={isDeleting ? `正在删除：${titleLabel}` : undefined}
-                  className="absolute left-2 top-2 z-10 inline-flex max-w-[calc(100%-3rem)] items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
+                  className="absolute left-2.5 top-2 z-10 inline-flex max-w-[calc(100%-3rem)] items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
                 >
                   <Loader2
                     className="h-3 w-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
@@ -508,7 +517,7 @@ export const BookCard = memo(function BookCard({
             </div>
 
             <div className="shelf-book-details">
-              <div className={cn('min-w-0', !selectionMode && 'shelf-book-title-wrap')}>
+              <div className="min-w-0">
                 <h2
                   className={cn(
                     'line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 transition-colors sm:text-[15px]',
@@ -542,7 +551,7 @@ export const BookCard = memo(function BookCard({
                   </span>
                   <div
                     className={cn(
-                      'col-span-2 h-0.5 overflow-hidden rounded-full',
+                      'col-span-2 h-[3px] overflow-hidden rounded-full',
                       progressValue > 0 ? 'bg-border' : 'bg-border/45'
                     )}
                     aria-hidden="true"

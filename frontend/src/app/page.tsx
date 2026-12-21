@@ -4,6 +4,7 @@ import { LandingThemeToggle } from '@/components/LandingThemeToggle';
 import { ReaderDeskPreview } from '@/components/ReaderDeskPreview';
 import { AppLink as Link } from '@/lib/navigation';
 import './styles/entry.css';
+import './styles/landing.css';
 
 const FEATURES = [
   {

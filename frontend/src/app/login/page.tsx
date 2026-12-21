@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AppScreen, BrandLogo, LoadingSpinner, LoadingState } from '@/components/AppShell';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';
 import '../styles/entry.css';
+import '../styles/auth.css';
 
 export default function LoginPage() {
   const router = useAppNavigation();

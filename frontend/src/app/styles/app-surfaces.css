@@ -1,0 +1,199 @@
+/* Shared surfaces and controls used only by authenticated shelf and reader routes. */
+@reference "../globals.css";
+
+@layer components {
+  .app-section-tab {
+    @apply relative inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground sm:min-h-9;
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .app-section-tab:hover {
+    @apply bg-secondary text-foreground;
+  }
+
+  .app-section-tab[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  .app-section-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  .paper-placeholder {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+
+  .app-dialog-shell {
+    background: var(--popover);
+    border-color: var(--border);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--paper-shadow-floating);
+  }
+
+  .dialog-inset {
+    @apply px-4 sm:px-6;
+  }
+
+  .dialog-title {
+    @apply break-words font-heading text-base font-semibold leading-6 tracking-[-0.01em] sm:text-lg;
+  }
+
+  .dialog-close-btn {
+    @apply flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground;
+    border-radius: var(--paper-radius-control);
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft),
+      transform var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .dialog-close-btn:enabled:hover {
+    @apply bg-secondary text-foreground;
+  }
+
+  .dialog-close-btn:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .dialog-close-btn:disabled {
+    @apply cursor-not-allowed opacity-45;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .dialog-close-btn:enabled:active {
+      transform: scale(0.95);
+    }
+  }
+
+  .app-surface-panel {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .app-dialog-footer {
+    background: var(--popover);
+    border-top: 1px solid var(--border);
+  }
+
+  .paper-menu {
+    background: var(--popover);
+    border: 1px solid var(--border);
+    box-shadow: var(--paper-shadow-floating);
+    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
+      background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      opacity var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .upload-action-trigger {
+    @apply inline-flex max-w-full shrink-0 select-none items-center justify-center border-0 bg-transparent p-0;
+    min-width: var(--control-touch-size);
+    height: var(--control-touch-size);
+  }
+
+  .upload-action-trigger:enabled {
+    cursor: pointer;
+  }
+
+  .upload-action-trigger:disabled {
+    cursor: wait;
+  }
+
+  .upload-action-trigger:focus-visible {
+    outline: none;
+  }
+
+  .upload-action-surface {
+    @apply inline-flex w-full min-w-0 items-center justify-center border font-medium leading-none;
+    border-radius: var(--paper-radius-control);
+    border-color: transparent;
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      border-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft),
+      transform var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .upload-action-surface[data-density="compact"] {
+    height: var(--control-touch-size);
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+
+  .upload-action-surface[data-density="prominent"] {
+    height: var(--control-touch-size);
+    gap: 0.5rem;
+    padding-inline: 1.125rem 1.25rem;
+    font-size: 0.875rem;
+  }
+
+  @media (min-width: 40rem) {
+    .upload-action-trigger[data-density="compact"],
+    .upload-action-surface[data-density="compact"] {
+      height: 2.25rem;
+    }
+  }
+
+  .upload-action-surface[data-emphasis="primary"] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="primary"] {
+    background: var(--primary-hover);
+  }
+
+  .upload-action-surface[data-emphasis="secondary"] {
+    border-color: var(--border);
+    background: var(--card);
+    color: var(--foreground);
+  }
+
+  .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="secondary"] {
+    border-color: var(--input);
+    background: var(--secondary);
+  }
+
+  .upload-action-trigger:focus-visible .upload-action-surface {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .upload-action-trigger:enabled:active .upload-action-surface {
+      transform: scale(0.98);
+    }
+  }
+
+  .upload-action-trigger:disabled .upload-action-surface {
+    border-color: var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .shelf-book-card,
+  .shelf-book-ledger,
+  .app-dialog-shell,
+  .upload-action-surface {
+    border-width: 1.5px;
+  }
+
+  .upload-action-trigger:focus-visible .upload-action-surface {
+    outline-width: 3px;
+    outline-offset: 3px;
+  }
+}

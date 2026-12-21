@@ -1,5 +1,4 @@
-/* Entry-page compositions and controls for landing, login, and 404. */
-@reference "../globals.css";
+/* Shared entry-page shell, header, links, and icon buttons. */
 
 @layer utilities {
   .entry-screen {
@@ -10,463 +9,106 @@
   }
 
   .entry-sticky-header {
-    @apply sticky top-0 z-40 border-b border-border;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--background) 85%, transparent);
     backdrop-filter: blur(12px) saturate(140%);
   }
 
   .entry-header-row {
-    @apply flex h-14 items-center justify-between gap-3;
+    display: flex;
+    height: 3.5rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
   }
 
   .entry-header-actions {
-    @apply flex items-center gap-2;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 
   .entry-title {
-    @apply font-sans font-semibold leading-tight tracking-[-0.025em] text-foreground;
-  }
-
-  .entry-nav-link,
-  .entry-password-toggle {
-    @apply items-center gap-1.5 rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:text-foreground;
-    min-height: var(--entry-control-size);
+    font-family: var(--font-sans);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    color: var(--foreground);
   }
 
   .entry-nav-link {
-    @apply whitespace-nowrap px-2.5 sm:min-h-9;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-lg);
+    padding-inline: 0.625rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--muted-foreground);
+    min-height: var(--entry-control-size);
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .entry-nav-link:hover {
     background: var(--secondary);
+    color: var(--foreground);
   }
 
   .entry-nav-link:focus-visible,
   .entry-icon-btn:focus-visible,
-  .reader-desk-swatch-btn:focus-visible {
+  .entry-action:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
   .entry-icon-btn {
-    @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground sm:size-9;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .entry-icon-btn:hover {
-    @apply bg-secondary text-foreground;
+    background: var(--secondary);
+    color: var(--foreground);
   }
 
   .entry-action {
     height: var(--entry-control-size);
   }
 
-  .entry-action:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
   .entry-action:disabled {
-    @apply cursor-not-allowed bg-secondary text-muted-foreground;
+    cursor: not-allowed;
+    background: var(--secondary);
+    color: var(--muted-foreground);
     transform: none;
   }
 
-  .entry-field {
-    width: 100%;
-    height: var(--entry-control-size);
-    border-color: var(--input);
-  }
-
-  .entry-field:not([data-disabled]):hover {
-    border-color: var(--muted-foreground);
-  }
-
-  .entry-field[data-disabled] {
-    cursor: not-allowed;
-    opacity: 0.65;
-  }
-
-  .entry-field[data-error] {
-    border-color: var(--destructive);
-  }
-
-  .entry-field:focus-within {
-    border-color: var(--primary);
-    outline: 2px solid color-mix(in srgb, var(--ring) 28%, transparent);
-    outline-offset: 0;
-  }
-
-  .entry-field[data-error]:focus-within {
-    border-color: var(--destructive);
-    outline-color: color-mix(in srgb, var(--destructive) 28%, transparent);
-  }
-
-  .entry-password-input {
-    @apply h-full ps-3 text-base text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed sm:text-sm;
-    padding-inline-end: calc(var(--entry-control-size) + 0.5rem);
-  }
-
-  .entry-password-toggle {
-    @apply cursor-pointer justify-center enabled:hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50;
-    width: var(--entry-control-size);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .entry-password-toggle:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -3px;
-  }
-
-  .landing-hero {
-    position: relative;
-    display: flex;
-    align-items: center;
-    background:
-      radial-gradient(ellipse 65% 50% at 50% -10%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 70%),
-      var(--background);
-  }
-
-  .landing-layout {
-    @apply relative z-10 grid w-full items-center gap-10 lg:gap-14;
-    padding-block: clamp(3rem, 8vw, 5.5rem) clamp(3.5rem, 9vw, 6rem);
-  }
-
-  .landing-intro {
-    @apply flex min-w-0 flex-col items-center text-center;
-  }
-
-  .landing-eyebrow {
-    @apply inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-subtle-foreground;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  }
-
-  .landing-eyebrow-dot {
-    @apply size-1.5 rounded-full;
-    background: var(--primary);
-  }
-
-  .landing-title {
-    max-width: 11em;
-    margin-top: 1.25rem;
-    font-size: clamp(2.5rem, 7vw, 4rem);
-    line-height: 1.08;
-    letter-spacing: -0.03em;
-    text-wrap: balance;
-  }
-
-  .landing-title-accent {
-    color: var(--primary);
-  }
-
-  .landing-lede {
-    max-width: 28rem;
-    margin-top: 1.25rem;
-    color: var(--muted-foreground);
-    font-size: 1rem;
-    line-height: 1.75;
-    text-wrap: pretty;
-  }
-
-  .landing-actions {
-    @apply mt-7 flex flex-wrap items-center justify-center gap-3;
-  }
-
-  .landing-intro .entry-action {
-    min-height: 2.75rem;
-    font-size: 0.9375rem;
-  }
-
-  .landing-proof {
-    @apply mt-9 flex w-full max-w-[26rem] justify-center gap-6 border-t border-border pt-5;
-  }
-
-  .landing-proof-item {
-    @apply flex min-w-0 flex-col gap-1 text-center;
-  }
-
-  .landing-proof-item + .landing-proof-item {
-    padding-inline-start: 1.5rem;
-    border-inline-start: 1px solid var(--border);
-  }
-
-  .landing-proof-item strong {
-    color: var(--foreground);
-    font-size: 1.125rem;
-    font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .landing-proof-item span {
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-
-  .landing-preview-shell {
-    width: 100%;
-    max-width: 37rem;
-    justify-self: center;
-  }
-
-  .entry-feature-section {
-    scroll-margin-top: 4rem;
-    border-top: 1px solid var(--border);
-    background: var(--surface-subtle);
-  }
-
-  .entry-feature-layout {
-    @apply flex flex-col gap-10;
-    padding-block: clamp(3.5rem, 8vw, 5.5rem);
-  }
-
-  .entry-feature-heading {
-    max-width: 36rem;
-  }
-
-  .entry-feature-heading h2 {
-    margin-top: 0.75rem;
-    font-size: clamp(1.75rem, 3.5vw, 2.25rem);
-    line-height: 1.22;
-  }
-
-  .entry-feature-heading > p:last-child {
-    max-width: 32rem;
-    margin-top: 0.75rem;
-    color: var(--muted-foreground);
-    font-size: 0.9375rem;
-    line-height: 1.7;
-  }
-
-  .landing-section-kicker {
-    @apply text-xs font-semibold tracking-[0.04em];
-    color: var(--primary);
-  }
-
-  .entry-feature-grid {
-    @apply grid gap-4 md:grid-cols-3;
-  }
-
-  .entry-feature-card {
-    @apply flex min-w-0 flex-col rounded-2xl border border-border bg-card p-6;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .entry-feature-card:hover {
-    border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
-    box-shadow: 0 8px 24px -16px rgb(15 23 42 / 14%);
-  }
-
-  .entry-feature-icon {
-    @apply mb-4 inline-flex size-9 items-center justify-center rounded-lg border border-border bg-accent text-accent-foreground;
-  }
-
-  .entry-feature-card h3 {
-    font-size: 1rem;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
-  .entry-feature-card p {
-    margin-top: 0.5rem;
-    color: var(--muted-foreground);
-    font-size: 0.875rem;
-    line-height: 1.65;
-  }
-
-  .entry-format-line {
-    @apply mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-xl border border-border bg-card px-5 py-3.5 text-xs;
-    color: var(--muted-foreground);
-  }
-
-  .entry-format-badges {
-    @apply flex flex-wrap items-center gap-1.5;
-  }
-
-  .entry-format-badge {
-    @apply rounded-md border border-border bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-subtle-foreground;
-  }
-
-  .entry-footer {
-    border-top: 1px solid var(--border);
-    background: var(--background);
-  }
-
-  .entry-footer-row {
-    @apply flex flex-wrap items-center justify-between gap-3 py-5 text-xs text-muted-foreground;
-  }
-
-  @media (width >= 56rem) {
-    .landing-layout {
-      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  @media (min-width: 40rem) {
+    .entry-nav-link {
+      min-height: 2.25rem;
     }
 
-    .landing-intro {
-      @apply items-start justify-self-start text-left;
-      max-width: 31rem;
+    .entry-icon-btn {
+      width: 2.25rem;
+      height: 2.25rem;
     }
-
-    .landing-actions {
-      @apply justify-start;
-    }
-
-    .landing-proof {
-      justify-content: flex-start;
-    }
-
-    .landing-proof-item {
-      @apply text-left;
-    }
-  }
-
-  .reader-desk {
-    --foreground: var(--paper-fg);
-    --primary: var(--paper-accent);
-    --muted-foreground: var(--paper-muted);
-    --ring: var(--paper-accent);
-    --secondary: color-mix(in srgb, var(--paper-fg) 6%, var(--paper-bg));
-    --gutter: clamp(1rem, 2.8vw, 1.75rem);
-    position: relative;
-    width: 100%;
-    max-width: 37rem;
-    overflow: hidden;
-    border-radius: var(--radius-2xl);
-    background: var(--paper-bg);
-    color: var(--paper-fg);
-    border: 1px solid var(--paper-border);
-    box-shadow: var(--paper-shadow-floating);
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft),
-      color var(--paper-duration-base) var(--paper-ease-soft),
-      border-color var(--paper-duration-base) var(--paper-ease-soft);
-  }
-
-  .reader-desk-tabs,
-  .reader-desk-controls {
-    @apply flex flex-wrap items-center gap-1 sm:gap-2;
-    padding: 0.5rem var(--gutter);
-    border-color: var(--paper-border);
-  }
-
-  .reader-desk-tabs {
-    border-bottom-width: 1px;
-    background: color-mix(in srgb, var(--paper-fg) 2.5%, var(--paper-bg));
-  }
-
-  .reader-desk-tab {
-    @apply inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg px-3 text-xs font-medium transition-colors sm:text-[13px];
-    color: var(--paper-muted);
-  }
-
-  .reader-desk-tab:hover {
-    background: color-mix(in srgb, var(--paper-fg) 6%, transparent);
-    color: var(--paper-fg);
-  }
-
-  .reader-desk-tab[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--paper-fg) 10%, transparent);
-    color: var(--paper-fg);
-    font-weight: 600;
-  }
-
-  .reader-desk-tab:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-  }
-
-  .reader-desk-controls {
-    justify-content: space-between;
-    border-top-width: 1px;
-    background: color-mix(in srgb, var(--paper-fg) 2.5%, var(--paper-bg));
-  }
-
-  .reader-desk-swatch-btn {
-    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground sm:min-h-8 sm:px-2.5;
-    transition: background-color var(--paper-duration-fast), color var(--paper-duration-fast);
-  }
-
-  .reader-desk-swatch-btn:hover {
-    @apply bg-secondary text-foreground;
-  }
-
-  .reader-desk-swatch-btn[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--paper-fg) 9%, transparent);
-    color: var(--paper-fg);
-    font-weight: 600;
-  }
-
-  .reader-desk-page {
-    padding: clamp(1.25rem, 2.5vw, 1.875rem) var(--gutter) 1.5rem;
-    background: var(--paper-bg);
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft);
-  }
-
-  .reader-desk-chapter {
-    @apply font-serif text-lg font-semibold leading-snug sm:text-xl;
-  }
-
-  .reader-desk-excerpt {
-    @apply mt-4 space-y-3 font-serif text-[15px] leading-[1.85] sm:text-base;
-  }
-
-  .reader-desk-excerpt p {
-    text-indent: 2em;
-  }
-
-  .reader-desk-page-footer {
-    @apply mt-6;
-    color: var(--paper-muted);
-  }
-
-  .reader-desk-progress-num {
-    color: var(--paper-fg);
-    font-weight: 600;
-  }
-
-  .reader-desk-progress-track {
-    @apply mt-2 h-1 overflow-hidden rounded-full;
-    background-color: color-mix(in srgb, var(--paper-fg) 10%, transparent);
-  }
-
-  .reader-desk-progress-fill {
-    height: 100%;
-    width: 100%;
-    border-radius: 999px;
-    background: var(--paper-accent);
-    transform-origin: left;
-    transition: transform 280ms var(--paper-ease-soft);
-  }
-
-  .auth-main {
-    @apply flex flex-1 items-center justify-center px-4 py-12 sm:px-6;
-    background:
-      radial-gradient(ellipse 60% 45% at 50% 0%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 70%),
-      var(--background);
-  }
-
-  .auth-card {
-    @apply w-full max-w-sm rounded-2xl border border-border bg-card p-6 sm:p-8;
-    box-shadow: var(--paper-shadow-floating);
-  }
-
-  .auth-form-panel {
-    @apply grid w-full gap-6;
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .landing-intro {
-      animation: entryRise 520ms var(--paper-ease-soft) both;
-    }
-
-    .landing-preview-shell {
-      animation: entryRise 560ms var(--paper-ease-soft) 70ms both;
-    }
-
     .entry-action > svg {
       transition: transform var(--paper-duration-base) var(--paper-ease-soft);
     }
@@ -479,17 +121,6 @@
   @media (prefers-reduced-motion: reduce) {
     .entry-screen {
       scroll-behavior: auto;
-    }
-
-    .landing-intro,
-    .landing-preview-shell {
-      animation: none !important;
-    }
-  }
-
-  @keyframes entryRise {
-    from {
-      transform: translateY(0.75rem);
     }
   }
 }

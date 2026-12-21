@@ -1210,7 +1210,18 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     await expect(api.fetchCover('book/1', 'thumb')).resolves.toBe(coverBlob);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       '/api/books/book%2F1/cover?size=thumb',
-      expect.objectContaining({ credentials: 'include' }),
+      expect.objectContaining({ credentials: 'include', cache: 'default' }),
+    );
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(coverBlob),
+    } as Response);
+    await expect(api.fetchCover('book/1', 'thumb', undefined, 'v1/abc')).resolves.toBe(coverBlob);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/books/book%2F1/cover?size=thumb&v=v1%2Fabc',
+      expect.objectContaining({ credentials: 'include', cache: 'default' }),
     );
 
     // 404 returns null

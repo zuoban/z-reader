@@ -214,7 +214,7 @@ describe('useCoverUrl hook', () => {
       await Promise.resolve();
     });
 
-    expect(api.fetchCover).toHaveBeenCalledWith('book-1', 'thumb', expect.any(AbortSignal));
+    expect(api.fetchCover).toHaveBeenCalledWith('book-1', 'thumb', expect.any(AbortSignal), 'v1');
     expect(screen.getByTestId('cover-probe')).toHaveTextContent('blob:cover-1');
     expect(getCoverCacheSizeForTests()).toBe(1);
     unmount();
@@ -239,7 +239,7 @@ describe('useCoverUrl hook', () => {
       await Promise.resolve();
     });
 
-    expect(api.fetchCover).toHaveBeenLastCalledWith('book-1', undefined, expect.any(AbortSignal));
+    expect(api.fetchCover).toHaveBeenLastCalledWith('book-1', undefined, expect.any(AbortSignal), 'v1');
     expect(screen.getByTestId('cover-probe')).toHaveTextContent('blob:cover-2');
     expect(revokeObjectURLSpy).not.toHaveBeenCalledWith('blob:cover-1');
     expect(getCoverCacheSizeForTests()).toBe(2);

@@ -324,7 +324,7 @@ export function useCoverUrl(
       pendingRequest = request;
       request.cancel = scheduleCoverFetch(async (signal) => {
         try {
-          const blob = await api.fetchCover(bookId, size, signal);
+          const blob = await api.fetchCover(bookId, size, signal, coverVersion);
           if (disposed || signal.aborted || generation !== getAccessGeneration()) return;
           if (!blob) {
             markMissingCoverCached(bookKeyPrefix, cacheKey);
@@ -361,7 +361,7 @@ export function useCoverUrl(
       unobserve();
       stopFetch();
     };
-  }, [bookId, bookKeyPrefix, cachedCoverUrl, cacheKey, enabled, generation, size]);
+  }, [bookId, bookKeyPrefix, cachedCoverUrl, cacheKey, coverVersion, enabled, generation, size]);
 
   return { coverUrl, ref };
 }

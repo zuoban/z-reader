@@ -509,16 +509,20 @@ export const api = {
   fetchCover: async (
     id: string,
     size?: 'thumb',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    version?: string
   ): Promise<Blob | null> => {
-    const query = size ? `?size=${size}` : '';
+    const params: string[] = [];
+    if (size) params.push(`size=${encodeURIComponent(size)}`);
+    if (version) params.push(`v=${encodeURIComponent(version)}`);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     try {
       const generation = getAccessGeneration();
       const res = await authedFetch(
         `/api/books/${encodeURIComponent(id)}/cover${query}`,
         {
           credentials: 'include',
-          cache: 'no-cache',
+          cache: 'default',
           signal,
         },
         // When the caller supplies a signal (virtual list cancel), skip the

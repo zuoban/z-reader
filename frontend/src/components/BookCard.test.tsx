@@ -414,9 +414,9 @@ describe('BookCard', () => {
     expect(screen.getByRole('textbox', { name: '书名' })).toHaveValue('红楼梦（精校版）');
   });
 
-  it('renders a reading ribbon only for in-progress books outside selection mode', () => {
+  it('renders a reading progress badge only for in-progress books outside selection mode', () => {
     const { container, rerender } = renderCard();
-    expect(container.querySelector('.shelf-book-ribbon')).toBeInTheDocument();
+    expect(container.querySelector('[data-reading-badge="true"]')).toHaveTextContent('42%');
 
     rerender(
       <BookCard
@@ -433,7 +433,7 @@ describe('BookCard', () => {
         selectionMode
       />,
     );
-    expect(container.querySelector('.shelf-book-ribbon')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-reading-badge="true"]')).not.toBeInTheDocument();
 
     rerender(
       <BookCard
@@ -449,7 +449,7 @@ describe('BookCard', () => {
         progressPercentage={100}
       />,
     );
-    expect(container.querySelector('.shelf-book-ribbon')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-reading-badge="true"]')).not.toBeInTheDocument();
     expect(container.querySelector('[data-finished-badge="true"]')).toBeInTheDocument();
   });
 

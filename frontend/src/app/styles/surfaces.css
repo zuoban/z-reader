@@ -1,58 +1,11 @@
-/* Shared paper surfaces and reusable controls. */
+/* Shared surfaces and reusable modern UI controls. */
 
 @layer components {
-  /* Full-bleed illustration anchored to the bottom of the available paper. */
-  .river-scene::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    bottom: 0;
-    left: 50%;
-    translate: -50% 0;
-    width: min(100vw, 120rem);
-    height: clamp(11rem, 33.333vw, 40rem);
-    max-height: 100%;
-    background: var(--landscape) 32% bottom / cover no-repeat;
-    mask-image: linear-gradient(transparent, black 28%);
-    pointer-events: none;
-  }
-
-  @media (width > 120rem) {
-    .river-scene::before {
-      mask-image: linear-gradient(transparent, black 28%),
-        linear-gradient(to right, transparent, black 10% 90%, transparent);
-      mask-composite: intersect;
-    }
-  }
-
-  .shelf-book-ribbon,
-  .reader-desk::after {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: 0.875rem;
-    width: 0.75rem;
-    height: 1.875rem;
-    background: var(--bookmark);
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
-    pointer-events: none;
-  }
-
-  .book-cover-spine::before {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 2;
-    width: 7%;
-    background: linear-gradient(to right, rgb(0 0 0 / 20%), rgb(255 255 255 / 16%) 22%,
-      transparent 54%, rgb(0 0 0 / 13%) 78%, transparent);
-    pointer-events: none;
-  }
-
   .app-container {
     @apply mx-auto w-full;
     max-width: var(--library-width);
-    padding-inline-start: max(1.25rem, env(safe-area-inset-left, 0px));
-    padding-inline-end: max(1.25rem, env(safe-area-inset-right, 0px));
+    padding-inline-start: max(1rem, env(safe-area-inset-left, 0px));
+    padding-inline-end: max(1rem, env(safe-area-inset-right, 0px));
   }
 
   @media (min-width: 40rem) {
@@ -71,11 +24,12 @@
 
   .app-primary-link,
   .app-secondary-link {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 px-5 text-sm font-medium;
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 px-4 text-sm font-medium sm:min-h-10;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
+      box-shadow var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft);
   }
@@ -95,18 +49,17 @@
   .app-primary-link {
     @apply text-primary-foreground;
     background: var(--primary);
-    box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--primary) 82%, transparent);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
   }
 
   .app-primary-link:enabled:hover,
   a.app-primary-link:hover {
     background: var(--primary-hover);
-    box-shadow: 0 12px 26px -13px color-mix(in srgb, var(--primary) 88%, transparent);
   }
 
   .app-primary-link:focus-visible {
-    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ring),
-      0 10px 22px -14px color-mix(in srgb, var(--primary) 82%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   .app-secondary-link {
@@ -114,7 +67,9 @@
   }
 
   .app-section-tab {
-    @apply inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-muted-foreground;
+    @apply relative inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground sm:min-h-9;
+    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .app-section-tab:hover {
@@ -122,7 +77,8 @@
   }
 
   .app-section-tab[aria-pressed='true'] {
-    @apply border-primary font-semibold text-primary;
+    background: var(--accent);
+    color: var(--accent-foreground);
   }
 
   .app-section-tab:focus-visible {
@@ -131,9 +87,10 @@
   }
 
   .app-field {
-    @apply h-11 rounded-lg border border-input bg-card text-base shadow-none sm:h-9 sm:text-sm;
+    @apply h-11 rounded-lg border border-input bg-card text-base shadow-none sm:h-10 sm:text-sm;
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft);
+      background-color var(--paper-duration-fast) var(--paper-ease-soft),
+      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .app-field:hover {
@@ -146,8 +103,8 @@
 
   .app-field:focus-visible {
     border-color: var(--primary);
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: 2px solid color-mix(in srgb, var(--ring) 32%, transparent);
+    outline-offset: 0;
   }
 
   .scrollbar-none {
@@ -171,6 +128,7 @@
     background: var(--popover);
     border-color: var(--border);
     border-radius: var(--radius-2xl);
+    box-shadow: var(--paper-shadow-floating);
   }
 
   .dialog-inset {
@@ -178,7 +136,7 @@
   }
 
   .dialog-title {
-    @apply break-words font-heading text-lg font-medium leading-6;
+    @apply break-words font-heading text-base font-semibold leading-6 tracking-[-0.01em] sm:text-lg;
   }
 
   .dialog-close-btn {

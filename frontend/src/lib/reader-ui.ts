@@ -1,5 +1,44 @@
 import type { CSSProperties, KeyboardEvent } from "react";
-import type { ThemeColors } from "@/hooks/useReaderTheme";
+import type { ThemeColors } from "@/lib/reader-theme-presets";
+
+/** Unified modern chrome schemes aligned with global :root / .dark tokens. */
+export const READER_CHROME_SCHEMES: Record<"light" | "dark", ThemeColors> = {
+  light: {
+    bg: "#f8f9fb",
+    fg: "#111827",
+    link: "#4338ca",
+    cardBg: "#ffffff",
+    cardBorder: "#e2e5ea",
+    buttonBg: "#f1f3f6",
+    mutedText: "#525c6a",
+  },
+  dark: {
+    bg: "#111317",
+    fg: "#f1f3f6",
+    link: "#818cf8",
+    cardBg: "#191c22",
+    cardBorder: "#2b303a",
+    buttonBg: "#232730",
+    mutedText: "#a0a8b5",
+  },
+};
+
+function isDarkSurface(hex: string): boolean {
+  const cleaned = hex.replace("#", "");
+  if (cleaned.length !== 3 && cleaned.length !== 6) return false;
+  const full =
+    cleaned.length === 3
+      ? cleaned
+          .split("")
+          .map((ch) => `${ch}${ch}`)
+          .join("")
+      : cleaned;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return false;
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45;
+}
 
 export function withOpacity(color: string | undefined, opacity: number) {
   if (!color) return "";
@@ -20,15 +59,15 @@ export function withOpacity(color: string | undefined, opacity: number) {
 export function getModernReaderSurface(uiScheme: ThemeColors) {
   return {
     fg: uiScheme.fg,
-    // Keep secondary labels near WCAG AA on paper/card surfaces (avoid over-fading).
-    muted: withOpacity(uiScheme.mutedText, 0.96),
-    border: withOpacity(uiScheme.cardBorder, 0.72),
-    hairline: withOpacity(uiScheme.cardBorder, 0.52),
+    muted: withOpacity(uiScheme.mutedText, 0.98),
+    border: uiScheme.cardBorder,
+    hairline: withOpacity(uiScheme.cardBorder, 0.72),
   };
 }
 
 export function getReaderPanelThemeVars(uiScheme: ThemeColors): CSSProperties {
   const surface = getModernReaderSurface(uiScheme);
+  const dark = isDarkSurface(uiScheme.cardBg);
 
   return {
     "--reader-panel-bg": uiScheme.cardBg,
@@ -38,8 +77,8 @@ export function getReaderPanelThemeVars(uiScheme: ThemeColors): CSSProperties {
     "--reader-panel-rule": surface.hairline,
     "--reader-panel-hover": uiScheme.buttonBg,
     "--reader-panel-accent": uiScheme.link,
-    "--reader-panel-danger": uiScheme.fg,
-    "--reader-panel-warning": uiScheme.fg,
+    "--reader-panel-danger": dark ? "#f87171" : "#b91c1c",
+    "--reader-panel-warning": dark ? "#fbbf24" : "#d97706",
   } as CSSProperties;
 }
 

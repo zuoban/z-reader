@@ -65,7 +65,8 @@ test('finds books on mobile without changing the library resume target', async (
     return url.pathname === '/api/books/search' && url.searchParams.get('sort') === 'title' &&
       url.searchParams.get('q') === '刘慈欣';
   });
-  await page.getByRole('combobox', { name: '书库排序' }).selectOption('title');
+  await page.getByRole('button', { name: /^书库排序/ }).click();
+  await page.getByRole('menuitem', { name: '按书名' }).click();
   await sortedSearch;
   await expect(page.getByRole('button', { name: '阅读《三体》' })).toBeVisible();
   await search.press('Escape');
@@ -128,12 +129,10 @@ test('logs in and shows the empty shelf', async ({ page }) => {
   await expect(page).toHaveURL(/\/shelf$/);
   await expect(page.getByText('书架还是空的')).toBeVisible();
   await expect(page.getByText('添加第一本书')).toBeVisible();
-  await page.getByRole('button', { name: '书架设置' }).click();
-  const settings = page.getByRole('menu', { name: '书架设置' });
-  await expect(settings.getByRole('menuitem', { name: '退出登录' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
 });
 
-test('opens the shared shelf and its settings on a narrow phone', async ({ page }) => {
+test('opens the shared shelf and its theme toggle on a narrow phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.route('**/api/auth/verify', route => route.fulfill({
     json: { valid: true, password_required: false },
@@ -145,11 +144,12 @@ test('opens the shared shelf and its settings on a narrow phone', async ({ page 
   const header = page.getByRole('banner');
   const upload = page.getByRole('button', { name: '添加第一本书', exact: true });
   await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toHaveCount(0);
-  const trigger = header.getByRole('button', { name: '书架设置' });
-  for (const action of [upload, trigger]) {
+  const themeToggle = header.getByRole('button', { name: '切换为暗色模式' });
+  for (const action of [upload, themeToggle]) {
     await expect(action).toBeInViewport({ ratio: 1 });
     expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
+  await expect(header.getByRole('button', { name: '退出登录' })).toHaveCount(0);
 
   await upload.focus();
   const [chooser] = await Promise.all([
@@ -158,21 +158,11 @@ test('opens the shared shelf and its settings on a narrow phone', async ({ page 
   ]);
   expect(chooser.isMultiple()).toBe(true);
 
-  await trigger.focus();
-  await page.keyboard.press('Enter');
-  const settings = page.getByRole('menu', { name: '书架设置' });
-  await expect(settings).toBeInViewport({ ratio: 1 });
-  await expect(settings.getByRole('menuitem', { name: '退出登录' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(settings).toBeHidden();
-  await expect(trigger).toBeFocused();
-
-  await trigger.click();
-  await settings.getByRole('menuitem', { name: '暗色模式' }).click();
+  await themeToggle.click();
   await expect(page.locator('html')).toHaveAttribute('data-reader-preset', 'dark');
-  await trigger.click();
-  await expect(settings.getByRole('menuitem', { name: '亮色模式' })).toBeVisible();
-  await settings.getByRole('menuitem', { name: '亮色模式' }).click();
+  const lightToggle = header.getByRole('button', { name: '切换为亮色模式' });
+  await expect(lightToggle).toBeVisible();
+  await lightToggle.click();
   await expect(page.locator('html')).toHaveAttribute('data-reader-preset', 'light');
 });
 

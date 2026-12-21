@@ -7,14 +7,28 @@ const LOCAL_CHANGE = Symbol();
 type ThemeSettings = Record<string, unknown> & { preset: ReaderThemePreset };
 
 const DEFAULT_SETTINGS: ThemeSettings = { preset: 'light' };
+const DEFAULT_DARK_SETTINGS: ThemeSettings = { preset: 'dark' };
 const listeners = new Set<() => void>();
 let settings = DEFAULT_SETTINGS;
 let storedRaw: string | null = null;
 
-function normalizePreset(preset: unknown): ReaderThemePreset {
+function resolveSystemDefaultSettings(): ThemeSettings {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        return DEFAULT_DARK_SETTINGS;
+      }
+    } catch {
+      // Ignore matchMedia errors in restricted environments.
+    }
+  }
+  return DEFAULT_SETTINGS;
+}
+
+function normalizePreset(preset: unknown, fallback: ReaderThemePreset): ReaderThemePreset {
   return typeof preset === 'string' && Object.prototype.hasOwnProperty.call(PRESET_STYLES, preset)
     ? (preset as ReaderThemePreset)
-    : DEFAULT_SETTINGS.preset;
+    : fallback;
 }
 
 function refreshSettings(storageArea?: Storage | null) {
@@ -30,13 +44,14 @@ function refreshSettings(storageArea?: Storage | null) {
 
   if (raw !== storedRaw) {
     storedRaw = raw;
+    const systemDefaults = resolveSystemDefaultSettings();
     try {
       const saved = raw === null ? null : JSON.parse(raw);
       settings = saved && typeof saved === 'object' && !Array.isArray(saved)
-        ? { ...saved, preset: normalizePreset(saved.preset) }
-        : DEFAULT_SETTINGS;
+        ? { ...saved, preset: normalizePreset(saved.preset, systemDefaults.preset) }
+        : systemDefaults;
     } catch {
-      settings = DEFAULT_SETTINGS;
+      settings = systemDefaults;
     }
   }
   return storage;
@@ -76,14 +91,21 @@ export function getDefaultThemeSettings() {
 
 export function getThemeSettings() {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  if (listeners.size === 0) refreshSettings();
+  if (listeners.size === 0) {
+    const previousRaw = storedRaw;
+    refreshSettings();
+    if (previousRaw === null && storedRaw === null) {
+      settings = resolveSystemDefaultSettings();
+    }
+  }
   return settings;
 }
 
 export function updateThemeSettings(update: (current: ThemeSettings) => ThemeSettings) {
   const storage = refreshSettings();
+  const systemDefaults = resolveSystemDefaultSettings();
   const next = update(settings);
-  settings = { ...next, preset: normalizePreset(next.preset) };
+  settings = { ...next, preset: normalizePreset(next.preset, systemDefaults.preset) };
   // If reading failed, avoid overwriting settings we could not load.
   if (storage) {
     try {

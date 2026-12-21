@@ -457,7 +457,7 @@ export function BookMetadataDialog({
                 <div
                   data-cover-preview="true"
                   className={cn(
-                    'book-cover-spine relative flex aspect-[5/7] w-16 shrink-0 sm:w-20 items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-secondary/50 shadow-xs transition-colors',
+                    'relative flex aspect-[5/7] w-16 shrink-0 sm:w-20 items-center justify-center overflow-hidden rounded-lg border border-border bg-secondary/50 shadow-xs transition-colors',
                     isDraggingCover && 'border-primary bg-primary/10 ring-2 ring-primary/20'
                   )}
                 >

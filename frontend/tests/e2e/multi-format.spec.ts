@@ -117,9 +117,9 @@ test.describe('multi-format reader E2E', () => {
     const toggleToolbar = page.getByRole('button', { name: '展开操作栏' });
     if (await toggleToolbar.isVisible()) await toggleToolbar.click();
     await page.getByTitle('字号与排版').press('Enter');
-    const common = page.getByRole('tabpanel', { name: '常用设置' });
-    await common.getByRole('slider', { name: '字号大小' }).press('ArrowRight');
-    await common.getByRole('button', { name: '滚动模式' }).click();
+    const basic = page.getByRole('tabpanel', { name: '基础设置' });
+    await basic.getByRole('slider', { name: '字号大小' }).press('ArrowRight');
+    await basic.getByRole('button', { name: '滚动模式' }).click();
     await page.keyboard.press('Escape');
 
     await expect(pdf.locator('.zr-pdf-page')).toHaveCount(2);

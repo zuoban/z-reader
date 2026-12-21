@@ -111,7 +111,7 @@ export function ShelfEmptyLibraryState({
   onUpload,
 }: ShelfEmptyLibraryStateProps) {
   return (
-    <div className="shelf-empty river-scene">
+    <div>
       <EmptyState
         icon={BookOpen}
         title="书架还是空的"

@@ -84,9 +84,13 @@ export default function LoginPage() {
           </div>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className="auth-main river-scene outline-none">
-        <form onSubmit={handleSubmit} className="auth-form-panel">
-          <h1 className="entry-title text-center text-4xl">解锁书库</h1>
+      <main id="main-content" tabIndex={-1} className="auth-main outline-none">
+        <div className="auth-card">
+          <form onSubmit={handleSubmit} className="auth-form-panel">
+            <div className="text-center">
+              <h1 className="entry-title text-2xl sm:text-[1.75rem]">解锁书库</h1>
+              <p className="mt-1.5 text-sm text-muted-foreground">输入访问密码以继续阅读</p>
+            </div>
           <div className="flex flex-col">
             <label htmlFor="password" className="mb-2 block text-sm font-medium text-foreground">
               访问密码
@@ -205,7 +209,8 @@ export default function LoginPage() {
               </>
             )}
           </button>
-        </form>
+          </form>
+        </div>
       </main>
     </AppScreen>
   );

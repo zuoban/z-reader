@@ -14,7 +14,7 @@ import {
 } from "@/lib/reader-font-packs";
 import { getReaderFontFaces } from "@/lib/reader-fonts";
 import { clamp } from "@/lib/reader-page";
-import { withOpacity } from "@/lib/reader-ui";
+import { READER_CHROME_SCHEMES, withOpacity } from "@/lib/reader-ui";
 import {
   PRESET_STYLES,
   type ReaderThemePreset,
@@ -718,6 +718,6 @@ export function useReaderTheme() {
     theme,
     setTheme,
     getStylesheet,
-    uiScheme: theme.preset === "dark" ? PRESET_STYLES.dark : PRESET_STYLES.light,
+    uiScheme: theme.preset === "dark" ? READER_CHROME_SCHEMES.dark : READER_CHROME_SCHEMES.light,
   };
 }

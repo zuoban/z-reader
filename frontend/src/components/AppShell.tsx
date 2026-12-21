@@ -32,43 +32,34 @@ export function BrandLogo({
     <div className={cn('inline-flex items-center gap-2 text-foreground', className)}>
       <svg
         aria-hidden="true"
-        viewBox="0 0 24 24"
+        viewBox="0 0 28 28"
         fill="none"
         className={cn('shrink-0', compact ? 'size-6' : 'size-7')}
       >
         <rect
-          x="3"
-          y="2.5"
-          width="18"
-          height="19"
-          rx="3"
-          className="fill-primary stroke-primary"
-          strokeWidth="1.5"
-        />
-        <line
-          x1="7.5"
-          y1="3.25"
-          x2="7.5"
-          y2="20.75"
-          className="stroke-primary-foreground/35"
-          strokeWidth="1.25"
+          width="28"
+          height="28"
+          rx="7"
+          className="fill-primary"
         />
         <path
-          d="M13.5 1.75H18V11L15.75 9.25L13.5 11Z"
-          className="fill-[var(--bookmark)]"
-        />
-        <path
-          d="M10.5 13.5H16.25L10.75 18H16.5"
+          d="M8.5 9H19.5L11.2 19H19.5"
           className="stroke-primary-foreground"
-          strokeWidth="1.5"
+          strokeWidth="2.4"
           strokeLinecap="round"
           strokeLinejoin="round"
+        />
+        <circle
+          cx="19.5"
+          cy="19"
+          r="1.4"
+          className="fill-primary-foreground"
         />
       </svg>
       <span
         className={cn(
-          'font-serif font-semibold leading-none text-foreground',
-          compact ? 'text-xl' : 'text-2xl'
+          'font-sans font-semibold leading-none tracking-[-0.02em] text-foreground',
+          compact ? 'text-[1.0625rem]' : 'text-xl'
         )}
       >
         Z Reader
@@ -86,7 +77,7 @@ export function LoadingSpinner({
     <div
       aria-hidden="true"
       className={cn(
-        'h-8 w-8 animate-spin rounded-full border-2 border-primary/20 border-t-primary motion-reduce:animate-none',
+        'h-7 w-7 animate-spin rounded-full border-2 border-primary/20 border-t-primary motion-reduce:animate-none',
         className
       )}
     />
@@ -102,7 +93,7 @@ export function LoadingState({ title = '加载中...' }: { title?: string }) {
     >
       <div className="flex flex-col items-center">
         <LoadingSpinner />
-        <div className="mt-4 text-center">
+        <div className="mt-3 text-center">
           <p className="text-sm font-medium text-foreground">{title}</p>
         </div>
       </div>

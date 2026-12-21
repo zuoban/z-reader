@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Menu } from '@mantine/core';
-import { CheckSquare, LayoutGrid, List, Settings2, SlidersHorizontal } from 'lucide-react';
+import { CheckSquare, Settings2, SlidersHorizontal } from 'lucide-react';
 import { UNCATEGORIZED_FILTER_ID } from './constants';
 import type { BookLibrarySummary } from '@/lib/api';
 
@@ -13,8 +13,6 @@ export interface ShelfCategoryBarProps {
   onSelectCategory: (categoryId: string | null) => void;
   selectionMode: boolean;
   isBatchBusy: boolean;
-  viewMode: 'grid' | 'list';
-  onViewModeChange: (mode: 'grid' | 'list') => void;
   onOpenCategoryManager: () => void;
   onToggleSelectionMode: () => void;
 }
@@ -28,8 +26,6 @@ export function ShelfCategoryBar({
   onSelectCategory,
   selectionMode,
   isBatchBusy,
-  viewMode,
-  onViewModeChange,
   onOpenCategoryManager,
   onToggleSelectionMode,
 }: ShelfCategoryBarProps) {
@@ -81,7 +77,7 @@ export function ShelfCategoryBar({
     ].filter(({ id, count }) => id === null || count > 0);
 
     return (
-      <div className="flex min-w-0 items-center gap-1 sm:gap-4">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <div className="shelf-category-strip relative min-w-0 flex-1">
           <div
             ref={categoryStripRef}
@@ -101,7 +97,7 @@ export function ShelfCategoryBar({
                   }
                 }}
                 aria-pressed={selectedCategoryId === id}
-                className="app-section-tab max-w-36 sm:min-h-9 sm:max-w-40"
+                className="app-section-tab max-w-36 sm:max-w-44"
                 title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
               >
                 <span className="truncate">{label}</span>
@@ -109,7 +105,7 @@ export function ShelfCategoryBar({
                   <span
                     aria-hidden="true"
                     data-category-count={count}
-                    className="shrink-0 text-xs tabular-nums"
+                    className="shrink-0 text-xs tabular-nums opacity-70"
                   >
                     {count}
                   </span>
@@ -122,7 +118,7 @@ export function ShelfCategoryBar({
         <Menu
           position="bottom-end"
           offset={6}
-          width={184}
+          width={168}
           radius="lg"
           shadow="md"
           zIndex={60}
@@ -136,35 +132,28 @@ export function ShelfCategoryBar({
               aria-label="更多书库操作"
               title="书库操作"
               data-selection-mode={selectionMode}
-              className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-xs sm:text-sm"
+              className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium sm:text-sm"
             >
-              <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
+              <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>
-                <span className="hidden sm:inline">书库</span>操作
+                <span className="hidden sm:inline">书库</span>管理
               </span>
             </button>
           </Menu.Target>
           <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
             <Menu.Item
               disabled={isBatchBusy}
-              leftSection={<Settings2 strokeWidth={1.5} aria-hidden="true" />}
+              leftSection={<Settings2 strokeWidth={1.6} aria-hidden="true" />}
               onClick={onOpenCategoryManager}
             >
               管理分类
             </Menu.Item>
             <Menu.Item
               disabled={isBatchBusy}
-              leftSection={<CheckSquare strokeWidth={1.5} aria-hidden="true" />}
+              leftSection={<CheckSquare strokeWidth={1.6} aria-hidden="true" />}
               onClick={onToggleSelectionMode}
             >
               {selectionMode ? '取消选择' : '批量操作'}
-            </Menu.Item>
-            <Menu.Item
-              disabled={isBatchBusy}
-              leftSection={viewMode === 'list' ? <LayoutGrid strokeWidth={1.5} aria-hidden="true" /> : <List strokeWidth={1.5} aria-hidden="true" />}
-              onClick={() => onViewModeChange(viewMode === 'list' ? 'grid' : 'list')}
-            >
-              {viewMode === 'list' ? '切换为网格视图' : '切换为列表视图'}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
@@ -175,13 +164,13 @@ export function ShelfCategoryBar({
   if (showShelfControlsSkeleton) {
     return (
       <div
-        className="flex min-w-0 items-center gap-1 sm:gap-4"
+        className="flex min-w-0 items-center gap-2 sm:gap-3"
         aria-hidden="true"
         data-testid="shelf-category-skeleton"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          <div className="paper-placeholder h-11 w-14 shrink-0 rounded-lg sm:h-9" />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9" />
+          <div className="paper-placeholder h-11 w-18 shrink-0 rounded-lg sm:h-9" />
           <div className="paper-placeholder h-11 w-20 shrink-0 rounded-lg sm:h-9" />
         </div>
         <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9 sm:w-24" />

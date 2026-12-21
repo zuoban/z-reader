@@ -1,5 +1,5 @@
-import { ActionIcon, Menu } from '@mantine/core';
-import { LogOut, Moon, Settings, Sun, WifiOff } from 'lucide-react';
+import { ActionIcon } from '@mantine/core';
+import { LogOut, Moon, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
 import { AppLink } from '@/lib/navigation';
 
@@ -17,6 +17,7 @@ export function ShelfHeader({
   onLogout,
 }: ShelfHeaderProps) {
   const ThemeIcon = isDark ? Sun : Moon;
+  const themeLabel = isDark ? '切换为亮色模式' : '切换为暗色模式';
 
   return (
     <header className="shelf-header sticky top-0 z-50 w-full border-b border-border pt-[env(safe-area-inset-top,0px)]">
@@ -30,64 +31,41 @@ export function ShelfHeader({
           <BrandLogo compact className="whitespace-nowrap" />
         </AppLink>
 
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           {isOffline && (
             <span
               role="status"
-              className="inline-flex h-9 shrink-0 items-center gap-2 px-2 text-xs text-muted-foreground"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-2.5 text-xs font-medium text-muted-foreground"
             >
-              <WifiOff aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.5} />
+              <WifiOff aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.6} />
               <span>离线模式</span>
             </span>
           )}
 
-          <Menu
-            position="bottom-end"
-            offset={8}
-            width={232}
-            radius="lg"
-            shadow="md"
-            zIndex={60}
-            withinPortal
-            classNames={{
-              item: 'shelf-settings-item overflow-hidden',
-              itemLabel: 'min-w-0 flex-1 overflow-hidden',
-              itemSection: 'shrink-0',
-            }}
+          <ActionIcon
+            type="button"
+            variant="subtle"
+            size="md"
+            onClick={onToggleTheme}
+            className="size-11 shrink-0 cursor-pointer rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 sm:size-9"
+            aria-label={themeLabel}
+            title={themeLabel}
           >
-            <Menu.Target>
-              <ActionIcon
-                type="button"
-                variant="subtle"
-                size="md"
-                className="size-11 shrink-0 cursor-pointer rounded-lg text-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary data-[expanded]:bg-secondary focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 sm:size-9"
-                aria-label="书架设置"
-                title="书架设置"
-              >
-                <Settings aria-hidden="true" className="size-[18px]" strokeWidth={1.5} />
-              </ActionIcon>
-            </Menu.Target>
-            <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-1.5">
-              <Menu.Item
-                leftSection={<ThemeIcon aria-hidden="true" strokeWidth={1.5} />}
-                onClick={onToggleTheme}
-              >
-                {isDark ? '亮色模式' : '暗色模式'}
-              </Menu.Item>
-              {onLogout && (
-                <>
-                  <Menu.Divider role="separator" className="mx-1 my-1 border-border" />
-                  <Menu.Item
-                    className="shelf-settings-item-danger"
-                    leftSection={<LogOut aria-hidden="true" strokeWidth={1.5} />}
-                    onClick={onLogout}
-                  >
-                    退出登录
-                  </Menu.Item>
-                </>
-              )}
-            </Menu.Dropdown>
-          </Menu>
+            <ThemeIcon aria-hidden="true" className="size-[17px]" strokeWidth={1.75} />
+          </ActionIcon>
+
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="退出登录"
+              title="退出登录"
+              className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-medium text-muted-foreground transition-[background-color,color,border-color,transform] duration-150 hover:border-border hover:bg-secondary hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.98] motion-reduce:active:scale-100 sm:h-9"
+            >
+              <LogOut aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.6} />
+              <span className="hidden sm:inline">退出</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

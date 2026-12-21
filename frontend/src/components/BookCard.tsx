@@ -83,16 +83,16 @@ interface BookCoverFaceProps {
   compact?: boolean;
 }
 
-// Pair each binding with one quadrant of the print sheet, independent of sort order.
+// Clean modern geometric palettes for books without cover art.
 const fallbackCoverPalettes = [
-  { paper: '#eee8db', ink: '#433a25', print: 'right bottom' },
-  { paper: '#354345', ink: '#eef3ed', print: 'left bottom' },
-  { paper: '#d8e0d1', ink: '#26372b', print: 'left top' },
-  { paper: '#73453d', ink: '#fff2de', print: 'right top' },
-  { paper: '#d8e0e6', ink: '#263946', print: 'right bottom' },
-  { paper: '#254641', ink: '#f5eddc', print: 'left top' },
-  { paper: '#e5cdb1', ink: '#432e24', print: 'right top' },
-  { paper: '#25354a', ink: '#e1e9ed', print: 'left bottom' },
+  { bg: '#eef2ff', fg: '#312e81', darkBg: '#232849', darkFg: '#e0e7ff', bar: '#6366f1' },
+  { bg: '#1e293b', fg: '#f8fafc', darkBg: '#1e293b', darkFg: '#f1f5f9', bar: '#818cf8' },
+  { bg: '#f1f5f9', fg: '#0f172a', darkBg: '#222834', darkFg: '#e2e8f0', bar: '#64748b' },
+  { bg: '#ecfdf5', fg: '#064e3b', darkBg: '#152e27', darkFg: '#d1fae5', bar: '#10b981' },
+  { bg: '#312e81', fg: '#eef2ff', darkBg: '#2e2b6b', darkFg: '#e0e7ff', bar: '#a5b4fc' },
+  { bg: '#fef2f2', fg: '#7f1d1d', darkBg: '#361f24', darkFg: '#fee2e2', bar: '#f87171' },
+  { bg: '#f0f9ff', fg: '#0c4a6e', darkBg: '#172b3d', darkFg: '#e0f2fe', bar: '#38bdf8' },
+  { bg: '#18181b', fg: '#f4f4f5', darkBg: '#242730', darkFg: '#f4f4f5', bar: '#a1a1aa' },
 ];
 
 function BookCoverFace({
@@ -121,16 +121,18 @@ function BookCoverFace({
     );
   }
 
-  // Keep the same binding when a book moves between sorts or filters.
+  // Keep the same color pairing when a book moves between sorts or filters.
   let hash = 0;
   for (let i = 0; i < bookId.length; i += 1) {
     hash = Math.imul(31, hash) + bookId.charCodeAt(i);
   }
   const palette = fallbackCoverPalettes[(hash >>> 0) % fallbackCoverPalettes.length];
   const coverStyle = {
-    '--cover-color': palette.paper,
-    '--cover-ink': palette.ink,
-    '--cover-print': palette.print,
+    '--cover-color': palette.bg,
+    '--cover-ink': palette.fg,
+    '--cover-dark-color': palette.darkBg,
+    '--cover-dark-ink': palette.darkFg,
+    '--cover-bar': palette.bar,
   } as CSSProperties;
 
   if (compact) {
@@ -138,10 +140,10 @@ function BookCoverFace({
       <div
         aria-hidden="true"
         data-compact="true"
-        className="book-cover-fallback relative flex h-full w-full items-center justify-center py-1.5 pl-2 pr-1 text-center"
+        className="book-cover-fallback relative flex h-full w-full items-center justify-center p-1.5 text-center"
         style={coverStyle}
       >
-        <p className="line-clamp-3 [overflow-wrap:anywhere] font-serif text-[10px] leading-tight">
+        <p className="line-clamp-3 [overflow-wrap:anywhere] font-sans text-[10px] font-semibold leading-tight">
           {titleLabel}
         </p>
       </div>
@@ -151,15 +153,17 @@ function BookCoverFace({
   return (
     <div
       aria-hidden="true"
-      className="book-cover-fallback relative flex size-full flex-col text-left"
+      className="book-cover-fallback relative flex size-full flex-col justify-between text-left"
       style={coverStyle}
     >
-      <div className="book-cover-type min-h-0 overflow-hidden font-serif">
-        <p className="line-clamp-4 wrap-anywhere text-pretty leading-snug">{titleLabel}</p>
-        {author && <p className="mt-1 truncate text-sm opacity-85">{author}</p>}
+      <div className="book-cover-accent" />
+      <div className="book-cover-type min-h-0 overflow-hidden font-sans">
+        <p className="line-clamp-4 wrap-anywhere font-semibold text-pretty leading-snug tracking-[-0.015em]">
+          {titleLabel}
+        </p>
+        {author && <p className="mt-1.5 truncate text-xs font-medium opacity-70">{author}</p>}
       </div>
-      <span className="book-cover-print" />
-      <span className="book-cover-format shrink-0 truncate text-xs leading-4 opacity-85">
+      <span className="book-cover-format shrink-0 truncate font-mono text-[10px] font-semibold leading-4">
         {formatLabel}
       </span>
     </div>
@@ -326,7 +330,7 @@ export const BookCard = memo(function BookCard({
                   <Check className="size-3" strokeWidth={2.5} />
                 </span>
               )}
-              <div className="shelf-book-row-cover book-cover-spine h-16 w-11 shrink-0">
+              <div className="shelf-book-row-cover h-16 w-11 shrink-0">
                 <BookCoverFace
                   coverUrl={coverUrl}
                   titleLabel={titleLabel}
@@ -477,7 +481,7 @@ export const BookCard = memo(function BookCard({
             aria-pressed={selectionMode ? selected : undefined}
             className="group/card flex min-w-0 cursor-pointer flex-col rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
           >
-            <div className="shelf-book-cover book-cover-spine">
+            <div className="shelf-book-cover">
               <BookCoverFace
                 coverUrl={coverUrl}
                 titleLabel={titleLabel}
@@ -488,19 +492,25 @@ export const BookCard = memo(function BookCard({
               />
               {selectionMode && (
                 <div className="shelf-book-selection" aria-hidden="true">
-                  {selected && <Check className="h-4 w-4" strokeWidth={1.75} />}
+                  {selected && <Check className="h-4 w-4" strokeWidth={2} />}
                 </div>
               )}
-              {!selectionMode && progressValue > 0 && progressValue < 100 && (
-                <span aria-hidden="true" className="shelf-book-ribbon" />
+              {!selectionMode && progressValue > 0 && progressValue < 100 && book.processing_state !== 'pending' && (
+                <span
+                  aria-hidden="true"
+                  data-reading-badge="true"
+                  className="shelf-book-progress-badge"
+                >
+                  {progressDisplay}
+                </span>
               )}
               {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
                 <span
                   aria-hidden="true"
                   data-finished-badge="true"
-                  className="absolute left-2 top-2 z-10 inline-flex size-5 items-center justify-center rounded-sm bg-card text-foreground"
+                  className="absolute left-2 top-2 z-10 inline-flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
                 >
-                  <Check className="size-4" strokeWidth={1.5} />
+                  <Check className="size-3" strokeWidth={2.5} />
                 </span>
               )}
               {(isDeleting || book.processing_state === 'pending') && (

@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Search, X } from 'lucide-react';
+import { Menu } from '@mantine/core';
+import { ArrowUpDown, Check, ChevronDown, LayoutGrid, List, Search, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import type { BookSort } from '@/lib/api';
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
@@ -13,17 +15,26 @@ const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
 interface ShelfFindControlsProps {
   searchText: string;
   sort: BookSort;
+  viewMode: 'grid' | 'list';
   disabled: boolean;
   onSearchTextChange: (value: string) => void;
   onSortChange: (sort: BookSort) => void;
+  onViewModeChange: (mode: 'grid' | 'list') => void;
 }
 
 export function ShelfFindControls({
-  searchText, sort, disabled, onSearchTextChange, onSortChange,
+  searchText,
+  sort,
+  viewMode,
+  disabled,
+  onSearchTextChange,
+  onSortChange,
+  onViewModeChange,
 }: ShelfFindControlsProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
 
   function closeSearch() {
     setSearchOpen(false);
@@ -47,9 +58,12 @@ export function ShelfFindControls({
         aria-controls="shelf-search"
         className={`shelf-find-control w-11 cursor-pointer items-center justify-center sm:hidden ${searchOpen || searchText ? 'hidden' : 'inline-flex'}`}
       >
-        <Search className="size-[18px]" aria-hidden="true" />
+        <Search className="size-[17px]" aria-hidden="true" />
       </button>
-      <div id="shelf-search" className={`shelf-find-control min-w-0 flex-1 items-center px-3 sm:flex sm:max-w-sm ${searchOpen || searchText ? 'flex' : 'hidden'}`}>
+      <div
+        id="shelf-search"
+        className={`shelf-find-control min-w-0 flex-1 items-center px-3 sm:flex sm:max-w-sm ${searchOpen || searchText ? 'flex' : 'hidden'}`}
+      >
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
@@ -81,24 +95,88 @@ export function ShelfFindControls({
               onSearchTextChange('');
               inputRef.current?.focus();
             }}
-            className={`-mr-3 flex size-11 shrink-0 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-ring ${searchText ? '' : 'sm:hidden'}`}
+            className={`-mr-2 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring ${searchText ? '' : 'sm:hidden'}`}
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         )}
       </div>
-      <select
-        aria-label="书库排序"
-        value={sort}
-        disabled={disabled}
-        onChange={(event) => {
-          const option = SORT_OPTIONS.find(({ value }) => value === event.currentTarget.value);
-          if (option) onSortChange(option.value);
-        }}
-        className="shelf-find-control max-w-full px-2.5 text-sm"
-      >
-        {SORT_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-      </select>
+
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <Menu
+          position="bottom-end"
+          offset={6}
+          width={168}
+          radius="lg"
+          shadow="md"
+          zIndex={60}
+          withinPortal
+          classNames={{ item: 'shelf-settings-item' }}
+        >
+          <Menu.Target>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`书库排序：${activeSortLabel}`}
+              title="书库排序"
+              className="shelf-find-control inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium sm:text-sm"
+            >
+              <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <span>{activeSortLabel}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </Menu.Target>
+          <Menu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+            {SORT_OPTIONS.map(({ value, label }) => {
+              const isSelected = sort === value;
+              return (
+                <Menu.Item
+                  key={value}
+                  aria-current={isSelected ? 'true' : undefined}
+                  onClick={() => onSortChange(value)}
+                  rightSection={
+                    isSelected ? (
+                      <Check className="size-3.5 text-primary" strokeWidth={2.2} aria-hidden="true" />
+                    ) : null
+                  }
+                  className={cn(isSelected && 'bg-accent text-accent-foreground')}
+                >
+                  {label}
+                </Menu.Item>
+              );
+            })}
+          </Menu.Dropdown>
+        </Menu>
+
+        <div
+          role="group"
+          aria-label="视图切换"
+          className="shelf-view-toggle inline-flex items-center p-0.5"
+        >
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="网格视图"
+            title="网格视图"
+            aria-pressed={viewMode === 'grid'}
+            onClick={() => onViewModeChange('grid')}
+            className="shelf-view-toggle-btn"
+          >
+            <LayoutGrid className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="列表视图"
+            title="列表视图"
+            aria-pressed={viewMode === 'list'}
+            onClick={() => onViewModeChange('list')}
+            className="shelf-view-toggle-btn"
+          >
+            <List className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -121,19 +199,19 @@ export function ShelfToolbar({
   resumeAction,
 }: ShelfToolbarProps) {
   return (
-    <div className="shelf-masthead relative mb-2 flex min-w-0 flex-col gap-2 sm:mb-5 sm:gap-4">
+    <div className="shelf-masthead relative mb-3 flex min-w-0 flex-col gap-3 sm:mb-4">
       <header className="flex min-w-0 items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="font-display text-2xl font-semibold leading-tight text-foreground sm:text-[2rem]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h1 className="font-heading text-2xl font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[1.75rem]">
             我的书库
           </h1>
           {!isOffline && !isLoadingBooks && !loadError && (
-            <p
-              className="whitespace-nowrap text-sm tabular-nums text-muted-foreground"
+            <span
+              className="inline-flex h-6 items-center rounded-full border border-border bg-card px-2.5 text-xs font-medium whitespace-nowrap tabular-nums text-muted-foreground"
               aria-label={`藏书共 ${totalBookCount} 本`}
             >
               {totalBookCount} 本
-            </p>
+            </span>
           )}
         </div>
         {uploadAction}

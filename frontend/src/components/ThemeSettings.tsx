@@ -4,7 +4,7 @@ import { ActionIcon, Slider, Tabs } from "@mantine/core";
 import "@mantine/core/styles/Slider.layer.css";
 import "@mantine/core/styles/Tabs.layer.css";
 import { useUncontrolled } from "@mantine/hooks";
-import { Check, ChevronDown, ChevronUp, Minus, Plus, RotateCcw } from "lucide-react";
+import { Check, Minus, Plus, RotateCcw } from "lucide-react";
 
 import { ensureReaderFontPack } from "@/lib/reader-font-packs";
 import {
@@ -111,17 +111,15 @@ const PRESETS = [
 }>;
 
 const SETTINGS_SECTIONS = [
-  { id: "appearance", label: "常用" },
-  { id: "layout", label: "排版" },
-  { id: "advanced", label: "高级" },
+  { id: "basic", label: "基础" },
+  { id: "layout", label: "版面" },
 ] as const;
 
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 const SECTION_THEME_KEYS: Record<SettingsSection, ReadonlyArray<keyof ReaderTheme>> = {
-  appearance: ["preset", "fontSize", "flow"],
-  layout: ["fontFamily", "lineHeight"],
-  advanced: [
+  basic: ["preset", "flow", "fontSize", "fontFamily", "lineHeight"],
+  layout: [
     "pagePaddingX",
     "pagePaddingY",
     "paragraphSpacing",
@@ -188,11 +186,9 @@ function PresetGridSection({
             type="button"
             onClick={item.onSelect}
             aria-pressed={item.isActive}
-            className="reader-settings-option flex min-h-11 flex-col items-center justify-center gap-1 border px-2 py-2 text-center"
+            className="reader-settings-option flex min-h-11 flex-col items-center justify-center gap-0.5 border px-2 py-2 text-center"
           >
-            <span className="text-sm font-medium">
-              {item.label}
-            </span>
+            <span className="text-sm font-medium">{item.label}</span>
             <span
               className="text-xs tabular-nums"
               style={{ color: "var(--reader-panel-muted)" }}
@@ -247,13 +243,13 @@ function SliderField({
   const labelId = useId();
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-3 px-0.5">
         <span id={labelId} className="text-sm font-medium" style={{ color: uiScheme.fg }}>
           {label}
         </span>
         <span
-          className="text-xs tabular-nums"
+          className="font-mono text-xs tabular-nums"
           style={{ color: uiScheme.mutedText }}
         >
           {valueLabel}
@@ -268,7 +264,7 @@ function SliderField({
           aria-label={`减小${label}`}
           title={`减小${label}（最小 ${minLabel}）`}
         >
-          <Minus className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          <Minus className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
         <Slider
           value={value}
@@ -287,7 +283,7 @@ function SliderField({
           }}
           styles={{
             track: {
-              backgroundColor: withOpacity(uiScheme.cardBorder, 0.7),
+              backgroundColor: withOpacity(uiScheme.cardBorder, 0.9),
             },
             bar: {
               backgroundColor: uiScheme.link,
@@ -306,70 +302,44 @@ function SliderField({
           aria-label={`增大${label}`}
           title={`增大${label}（最大 ${maxLabel}）`}
         >
-          <Plus className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          <Plus className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
       </div>
     </div>
   );
 }
 
-function ReaderPreview({
-  theme,
-}: {
-  theme: ReaderTheme;
-}) {
+function ReaderPreview({ theme }: { theme: ReaderTheme }) {
   const preset = PRESET_STYLES[theme.preset];
   const presetLabel = PRESETS.find((item) => item.key === theme.preset)?.label ?? theme.preset;
   const fontOption = FONT_FAMILY_OPTIONS[theme.fontFamily];
-  const fontStack = fontOption.stack;
-  const passageId = useId();
   const summaryId = useId();
-  const [expanded, setExpanded] = useState(false);
 
   return (
     <section
-      className="relative overflow-hidden rounded-xl border transition-colors duration-200 motion-reduce:transition-none"
+      className="relative overflow-hidden rounded-xl border px-3.5 py-2.5 transition-colors duration-200 motion-reduce:transition-none"
       aria-label="阅读效果预览"
       style={{
         background: preset.bg,
         color: preset.fg,
         borderColor: withOpacity(preset.fg, 0.14),
-        "--reader-preview-fg": preset.fg,
-        "--reader-preview-accent": preset.link,
       } as CSSProperties}
     >
-      <button
-        type="button"
-        aria-label={expanded ? "收起预览" : "展开预览"}
-        aria-describedby={summaryId}
-        aria-expanded={expanded}
-        aria-controls={passageId}
-        onClick={() => setExpanded((value) => !value)}
-        className="reader-preview-toggle"
+      <div
+        id={summaryId}
+        data-preview-summary="true"
+        className="mb-1 flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums opacity-70"
       >
-        <span
-          id={summaryId}
-          data-preview-summary="true"
-          className="min-w-0 flex-1 py-1 font-normal leading-4 tabular-nums"
-        >
+        <span>实时预览</span>
+        <span>
           {presetLabel} · {fontOption.label} · {theme.fontSize}px / {theme.lineHeight.toFixed(2)}
         </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {expanded ? "收起预览" : "展开预览"}
-          {expanded ? (
-            <ChevronUp className="size-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="size-3.5" aria-hidden="true" />
-          )}
-        </span>
-      </button>
+      </div>
       <p
-        id={passageId}
-        hidden={!expanded}
-        tabIndex={expanded ? 0 : undefined}
-        className="reader-preview-passage"
+        aria-describedby={summaryId}
+        className="max-h-20 overflow-y-auto overscroll-contain text-sm"
         style={{
-          fontFamily: fontStack,
+          fontFamily: fontOption.stack,
           fontSize: `${theme.fontSize}px`,
           lineHeight: theme.lineHeight,
           fontWeight: 400,
@@ -399,22 +369,21 @@ export function ThemeSettings({
   });
   const resetFeedbackTimeoutRef = useRef<number | null>(null);
   const settingsBodyRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState<SettingsSection>("appearance");
+  const [activeTab, setActiveTab] = useState<SettingsSection>("basic");
   const [prevOpen, setPrevOpen] = useState(isOpen);
   if (isOpen !== prevOpen) {
     setPrevOpen(isOpen);
-    if (!isOpen && activeTab !== "appearance") {
-      setActiveTab("appearance");
+    if (!isOpen && activeTab !== "basic") {
+      setActiveTab("basic");
     }
   }
   const [isResetFeedbackVisible, setIsResetFeedbackVisible] = useState(false);
-  const appearancePanelLabelId = useId();
+  const basicPanelLabelId = useId();
   const layoutPanelLabelId = useId();
-  const advancedPanelLabelId = useId();
   const surface = getModernReaderSurface(uiScheme);
 
   useEffect(() => {
-    if (!isOpen || activeTab !== "layout") return;
+    if (!isOpen || activeTab !== "basic") return;
     void ensureReaderFontPack("editorial");
     void ensureReaderFontPack("classic");
   }, [isOpen, activeTab]);
@@ -481,7 +450,7 @@ export function ThemeSettings({
         >
           <RotateCcw
             className="size-4"
-            strokeWidth={1.5}
+            strokeWidth={1.6}
             aria-hidden="true"
           />
         </ActionIcon>
@@ -489,287 +458,281 @@ export function ThemeSettings({
       closeLabel="关闭阅读偏好"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
-      widthClassName="sm:w-[480px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      widthClassName="sm:w-[460px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
     >
       <Tabs
         value={activeTab}
         onChange={(value) => {
-          if (value === "appearance" || value === "layout" || value === "advanced") {
+          if (value === "basic" || value === "layout") {
             setActiveTab(value);
           }
           if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0;
         }}
         keepMounted={false}
-        className="flex h-[26rem] min-h-0 flex-col overflow-hidden"
+        className="flex h-[30rem] min-h-0 flex-col overflow-hidden"
         styles={{ list: { "--tabs-list-border-width": "0px" } }}
       >
-            <Tabs.List
-              grow
-              aria-label="阅读设置分类"
-              className="mx-4 grid shrink-0 grid-cols-3 border-b border-[var(--reader-panel-rule)] sm:mx-6"
-            >
-              {SETTINGS_SECTIONS.map((section) => {
-                const isSectionCustomized = SECTION_THEME_KEYS[section.id].some(
-                  (key) => theme[key] !== DEFAULT_READER_THEME[key],
-                );
-                return (
-                  <Tabs.Tab
-                    key={section.id}
-                    value={section.id}
-                    className="reader-panel-tab"
-                  >
-                    <span className="inline-flex items-center justify-center gap-2">
-                      <span>{section.label}</span>
-                      {isSectionCustomized && (
+        <Tabs.List
+          grow
+          aria-label="阅读设置分类"
+          className="mx-4 grid shrink-0 grid-cols-2 border-b border-[var(--reader-panel-rule)] sm:mx-6"
+        >
+          {SETTINGS_SECTIONS.map((section) => {
+            const isSectionCustomized = SECTION_THEME_KEYS[section.id].some(
+              (key) => theme[key] !== DEFAULT_READER_THEME[key],
+            );
+            return (
+              <Tabs.Tab
+                key={section.id}
+                value={section.id}
+                className="reader-panel-tab"
+              >
+                <span className="inline-flex items-center justify-center gap-2">
+                  <span>{section.label}</span>
+                  {isSectionCustomized && (
+                    <span
+                      aria-hidden="true"
+                      data-tab-customized={section.id}
+                      className="size-1.5 rounded-full"
+                      style={{ background: uiScheme.link }}
+                    />
+                  )}
+                </span>
+              </Tabs.Tab>
+            );
+          })}
+        </Tabs.List>
+
+        <div ref={settingsBodyRef} className="reader-panel-body dialog-inset custom-scrollbar py-3.5">
+          <Tabs.Panel
+            value="basic"
+            aria-labelledby={basicPanelLabelId}
+            className="space-y-3.5"
+          >
+            <span id={basicPanelLabelId} className="sr-only">基础设置</span>
+            <section className="space-y-2">
+              <h3 className="text-sm font-medium">纸面色调</h3>
+              <div className="grid grid-cols-4 gap-2">
+                {PRESETS.map((preset) => {
+                  const isActive = theme.preset === preset.key;
+
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => setTheme({ preset: preset.key })}
+                      aria-pressed={isActive}
+                      className="reader-paper-choice relative grid min-h-11 min-w-0 place-items-center rounded-lg border px-1 text-sm font-medium"
+                      style={{ backgroundColor: preset.bg, color: preset.fg }}
+                    >
+                      {preset.label}
+                      {isActive && <Check aria-hidden="true" className="absolute end-1 top-1 size-3" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-2">
+              <h3 className="text-sm font-medium">阅读方式</h3>
+              <div className="flex gap-2">
+                {(["paginated", "scrolled"] as const).map((flow) => (
+                  <SettingChoice
+                    key={flow}
+                    label={flow === "paginated" ? "翻页模式" : "滚动模式"}
+                    active={theme.flow === flow}
+                    onClick={() => setTheme({ flow })}
+                  />
+                ))}
+              </div>
+            </section>
+
+            <SliderField
+              label="字号大小"
+              valueLabel={`${theme.fontSize}px`}
+              minLabel="12"
+              maxLabel="32"
+              value={theme.fontSize}
+              onChange={(value) => setTheme({ fontSize: value })}
+              min={12}
+              max={32}
+              step={1}
+              uiScheme={uiScheme}
+            />
+
+            <SliderField
+              label="行间距"
+              valueLabel={theme.lineHeight.toFixed(2)}
+              minLabel="1.2"
+              maxLabel="2.2"
+              value={theme.lineHeight}
+              onChange={(value) => setTheme({ lineHeight: value })}
+              min={1.2}
+              max={2.2}
+              step={0.05}
+              uiScheme={uiScheme}
+            />
+
+            <section className="space-y-2">
+              <h3 className="text-sm font-medium">字型选择</h3>
+              <div
+                className="divide-y overflow-hidden rounded-[var(--paper-radius-control)] border"
+                style={{ borderColor: surface.hairline }}
+              >
+                {FONT_ORDER.map((key) => {
+                  const option = FONT_FAMILY_OPTIONS[key];
+                  const isActive = theme.fontFamily === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTheme({ fontFamily: key })}
+                      aria-pressed={isActive}
+                      className="reader-settings-row flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left"
+                      style={{ borderColor: surface.hairline }}
+                    >
+                      <span className="min-w-0 flex-1">
                         <span
-                          aria-hidden="true"
-                          data-tab-customized={section.id}
-                          className="size-1 rounded-full"
-                          style={{ background: uiScheme.link }}
-                        />
-                      )}
-                    </span>
-                  </Tabs.Tab>
-                );
-              })}
-            </Tabs.List>
-
-            <div ref={settingsBodyRef} className="reader-panel-body dialog-inset custom-scrollbar py-4">
-              <Tabs.Panel
-                value="appearance"
-                aria-labelledby={appearancePanelLabelId}
-                className="space-y-4"
-              >
-                <span id={appearancePanelLabelId} className="sr-only">常用设置</span>
-                <section className="space-y-2">
-                  <h3 className="text-sm font-medium">纸面色调</h3>
-                  <div className="grid grid-cols-4 gap-2">
-                    {PRESETS.map((preset) => {
-                      const isActive = theme.preset === preset.key;
-
-                      return (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          onClick={() => setTheme({ preset: preset.key })}
-                          aria-pressed={isActive}
-                          className="reader-paper-choice relative grid min-h-11 min-w-0 place-items-center rounded-lg border px-1 text-sm font-medium"
-                          style={{ backgroundColor: preset.bg, color: preset.fg }}
+                          className={cn("block text-sm sm:text-[15px]", isActive && "font-medium")}
+                          style={{
+                            fontFamily: option.stack,
+                            color: isActive ? uiScheme.link : surface.fg,
+                          }}
                         >
-                          {preset.label}
-                          {isActive && <Check aria-hidden="true" className="absolute end-1 top-1 size-3" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
+                          {option.label}
+                        </span>
+                        <span className="block text-xs" style={{ color: surface.muted }}>
+                          {option.description}
+                        </span>
+                      </span>
+                      {isActive && <Check aria-hidden="true" className="size-4 shrink-0" style={{ color: uiScheme.link }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </Tabs.Panel>
 
-                <SliderField
-                  label="字号大小"
-                  valueLabel={`${theme.fontSize}px`}
-                  minLabel="12"
-                  maxLabel="32"
-                  value={theme.fontSize}
-                  onChange={(value) => setTheme({ fontSize: value })}
-                  min={12}
-                  max={32}
-                  step={1}
-                  uiScheme={uiScheme}
+          <Tabs.Panel
+            value="layout"
+            aria-labelledby={layoutPanelLabelId}
+            className="space-y-5"
+          >
+            <span id={layoutPanelLabelId} className="sr-only">版面设置</span>
+            <PresetGridSection
+              title="快捷版式"
+              items={TYPOGRAPHY_PRESETS.map((preset) => ({
+                id: preset.id,
+                label: preset.label,
+                summary: preset.summary,
+                isActive:
+                  Math.abs(theme.fontSize - preset.fontSize) < 0.01 &&
+                  Math.abs(theme.lineHeight - preset.lineHeight) < 0.01 &&
+                  Math.abs(theme.paragraphSpacing - preset.paragraphSpacing) < 0.01,
+                onSelect: () =>
+                  setTheme({
+                    fontSize: preset.fontSize,
+                    lineHeight: preset.lineHeight,
+                    paragraphSpacing: preset.paragraphSpacing,
+                  }),
+              }))}
+            />
+
+            <PresetGridSection
+              title="版心宽度"
+              items={MEASURE_PRESETS.map((preset) => ({
+                id: preset.id,
+                label: preset.label,
+                summary: preset.summary,
+                isActive:
+                  theme.maxInlineSize === preset.maxInlineSize &&
+                  theme.pagePaddingX === preset.pagePaddingX,
+                onSelect: () =>
+                  setTheme({
+                    pagePaddingX: preset.pagePaddingX,
+                    maxInlineSize: preset.maxInlineSize,
+                  }),
+              }))}
+            />
+
+            <SliderField
+              label="左右页边距"
+              valueLabel={`${theme.pagePaddingX}px`}
+              minLabel="8"
+              maxLabel="56"
+              value={theme.pagePaddingX}
+              onChange={(value) => setTheme({ pagePaddingX: value })}
+              min={8}
+              max={56}
+              step={2}
+              uiScheme={uiScheme}
+            />
+
+            <SliderField
+              label="上下页边距"
+              valueLabel={`${theme.pagePaddingY}px`}
+              minLabel="8"
+              maxLabel="48"
+              value={theme.pagePaddingY}
+              onChange={(value) => setTheme({ pagePaddingY: value })}
+              min={8}
+              max={48}
+              step={2}
+              uiScheme={uiScheme}
+            />
+
+            <SliderField
+              label="段落间距"
+              valueLabel={`${theme.paragraphSpacing.toFixed(2)}em`}
+              minLabel="0.6"
+              maxLabel="2.2"
+              value={theme.paragraphSpacing}
+              onChange={(value) => setTheme({ paragraphSpacing: value })}
+              min={0.6}
+              max={2.2}
+              step={0.05}
+              uiScheme={uiScheme}
+            />
+
+            <SliderField
+              label="最大行宽"
+              valueLabel={`${theme.maxInlineSize}px`}
+              minLabel="520"
+              maxLabel="1400"
+              value={theme.maxInlineSize}
+              onChange={(value) => setTheme({ maxInlineSize: value })}
+              min={520}
+              max={1400}
+              step={20}
+              uiScheme={uiScheme}
+            />
+
+            <div
+              className="space-y-2.5 border-t pt-4"
+              style={{ borderColor: surface.hairline }}
+            >
+              <span className="block pl-0.5 text-sm font-medium" style={{ color: surface.fg }}>
+                中文排版
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <SettingChoice
+                  label="首行缩进"
+                  active={theme.chineseIndent}
+                  onClick={() => setTheme({ chineseIndent: !theme.chineseIndent })}
                 />
-
-                <section className="space-y-2 border-t pt-3" style={{ borderColor: surface.hairline }}>
-                  <h3 className="text-sm font-medium">阅读方式</h3>
-                  <div className="flex gap-2">
-                    {(["paginated", "scrolled"] as const).map((flow) => (
-                      <SettingChoice
-                        key={flow}
-                        label={flow === "paginated" ? "翻页模式" : "滚动模式"}
-                        active={theme.flow === flow}
-                        onClick={() => setTheme({ flow })}
-                      />
-                    ))}
-                  </div>
-                </section>
-              </Tabs.Panel>
-
-              <Tabs.Panel
-                value="layout"
-                aria-labelledby={layoutPanelLabelId}
-                className="space-y-5"
-              >
-                <span id={layoutPanelLabelId} className="sr-only">排版设置</span>
-                <PresetGridSection
-                  title="快捷版式"
-                  items={TYPOGRAPHY_PRESETS.map((preset) => ({
-                    id: preset.id,
-                    label: preset.label,
-                    summary: preset.summary,
-                    isActive:
-                      Math.abs(theme.fontSize - preset.fontSize) < 0.01 &&
-                      Math.abs(theme.lineHeight - preset.lineHeight) < 0.01 &&
-                      Math.abs(theme.paragraphSpacing - preset.paragraphSpacing) < 0.01,
-                    onSelect: () =>
-                      setTheme({
-                        fontSize: preset.fontSize,
-                        lineHeight: preset.lineHeight,
-                        paragraphSpacing: preset.paragraphSpacing,
-                      }),
-                  }))}
+                <SettingChoice
+                  label="标点挤压"
+                  active={theme.punctuationSqueeze}
+                  onClick={() => setTheme({ punctuationSqueeze: !theme.punctuationSqueeze })}
                 />
-
-                <section className="space-y-2">
-                  <h3 className="text-sm font-medium">字型选择</h3>
-                  <div
-                    className="divide-y overflow-hidden rounded-[var(--paper-radius-control)] border"
-                    style={{ borderColor: surface.hairline }}
-                  >
-                    {FONT_ORDER.map((key) => {
-                      const option = FONT_FAMILY_OPTIONS[key];
-                      const isActive = theme.fontFamily === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setTheme({ fontFamily: key })}
-                          aria-pressed={isActive}
-                          className="reader-settings-row flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left"
-                          style={{ borderColor: surface.hairline }}
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span
-                              className={cn("block text-base", isActive && "font-medium")}
-                              style={{
-                                fontFamily: option.stack,
-                                color: isActive ? uiScheme.link : surface.fg,
-                              }}
-                            >
-                              {option.label}
-                            </span>
-                            <span className="block text-xs" style={{ color: surface.muted }}>
-                              {option.description}
-                            </span>
-                          </span>
-                          {isActive && <Check aria-hidden="true" className="size-4 shrink-0" style={{ color: uiScheme.link }} />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <SliderField
-                  label="行间距"
-                  valueLabel={theme.lineHeight.toFixed(2)}
-                  minLabel="1.2"
-                  maxLabel="2.2"
-                  value={theme.lineHeight}
-                  onChange={(value) => setTheme({ lineHeight: value })}
-                  min={1.2}
-                  max={2.2}
-                  step={0.05}
-                  uiScheme={uiScheme}
-                />
-              </Tabs.Panel>
-
-              <Tabs.Panel
-                value="advanced"
-                aria-labelledby={advancedPanelLabelId}
-                className="space-y-5"
-              >
-                <span id={advancedPanelLabelId} className="sr-only">高级排版设置</span>
-                <PresetGridSection
-                  title="版心宽度"
-                  items={MEASURE_PRESETS.map((preset) => ({
-                    id: preset.id,
-                    label: preset.label,
-                    summary: preset.summary,
-                    isActive:
-                      theme.maxInlineSize === preset.maxInlineSize &&
-                      theme.pagePaddingX === preset.pagePaddingX,
-                    onSelect: () =>
-                      setTheme({
-                        pagePaddingX: preset.pagePaddingX,
-                        maxInlineSize: preset.maxInlineSize,
-                      }),
-                  }))}
-                />
-
-                <SliderField
-                  label="左右页边距"
-                  valueLabel={`${theme.pagePaddingX}px`}
-                  minLabel="8"
-                  maxLabel="56"
-                  value={theme.pagePaddingX}
-                  onChange={(value) => setTheme({ pagePaddingX: value })}
-                  min={8}
-                  max={56}
-                  step={2}
-                  uiScheme={uiScheme}
-                />
-
-                <SliderField
-                  label="上下页边距"
-                  valueLabel={`${theme.pagePaddingY}px`}
-                  minLabel="8"
-                  maxLabel="48"
-                  value={theme.pagePaddingY}
-                  onChange={(value) => setTheme({ pagePaddingY: value })}
-                  min={8}
-                  max={48}
-                  step={2}
-                  uiScheme={uiScheme}
-                />
-
-                <SliderField
-                  label="段落间距"
-                  valueLabel={`${theme.paragraphSpacing.toFixed(2)}em`}
-                  minLabel="0.6"
-                  maxLabel="2.2"
-                  value={theme.paragraphSpacing}
-                  onChange={(value) => setTheme({ paragraphSpacing: value })}
-                  min={0.6}
-                  max={2.2}
-                  step={0.05}
-                  uiScheme={uiScheme}
-                />
-
-                <SliderField
-                  label="最大行宽"
-                  valueLabel={`${theme.maxInlineSize}px`}
-                  minLabel="520"
-                  maxLabel="1400"
-                  value={theme.maxInlineSize}
-                  onChange={(value) => setTheme({ maxInlineSize: value })}
-                  min={520}
-                  max={1400}
-                  step={20}
-                  uiScheme={uiScheme}
-                />
-
-                <div
-                  className="space-y-3 border-t pt-4"
-                  style={{ borderColor: surface.hairline }}
-                >
-                  <span className="block pl-0.5 text-xs font-medium" style={{ color: surface.muted }}>
-                    中文排版
-                  </span>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <SettingChoice
-                      label="首行缩进"
-                      active={theme.chineseIndent}
-                      onClick={() => setTheme({ chineseIndent: !theme.chineseIndent })}
-                    />
-                    <SettingChoice
-                      label="标点挤压"
-                      active={theme.punctuationSqueeze}
-                      onClick={() => setTheme({ punctuationSqueeze: !theme.punctuationSqueeze })}
-                    />
-                  </div>
-                </div>
-              </Tabs.Panel>
+              </div>
             </div>
-            <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-2.5">
-              <ReaderPreview theme={theme} />
-            </div>
+          </Tabs.Panel>
+        </div>
+
+        <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-3">
+          <ReaderPreview theme={theme} />
+        </div>
       </Tabs>
     </ReaderSheet>
   );

@@ -101,37 +101,33 @@ test.describe('reader happy path', () => {
       await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
 
       const preferences = page.getByRole('dialog', { name: '阅读偏好' });
-      const common = preferences.getByRole('tabpanel', { name: '常用设置' });
-      const size = common.getByRole('slider', { name: '字号大小' });
-      const flow = common.getByRole('button', { name: '滚动模式' });
-      const paper = common.getByRole('button', { name: preset === 'dark' ? '夜读' : '净白' });
+      const basic = preferences.getByRole('tabpanel', { name: '基础设置' });
+      const size = basic.getByRole('slider', { name: '字号大小' });
+      const flow = basic.getByRole('button', { name: '滚动模式' });
+      const paper = basic.getByRole('button', { name: preset === 'dark' ? '夜读' : '净白' });
       await expect(paper).toHaveAttribute('aria-pressed', 'true');
       for (const control of [paper, size, flow]) {
         await expect(control).toBeInViewport({ ratio: 1 });
       }
 
       const preview = preferences.getByRole('region', { name: '阅读效果预览' });
-      const expand = preview.getByRole('button', { name: '展开预览' });
       const passage = preview.getByText('文字应该安静地留在页面里。');
-      await expect(expand).toHaveAttribute('aria-expanded', 'false');
-      await expect(passage).toBeHidden();
+      await expect(passage).toBeVisible();
       await size.press('ArrowRight');
       await flow.click();
       await expect(flow).toHaveAttribute('aria-pressed', 'true');
       await expect(chapter).toHaveCSS('font-size', '18px');
-      await expand.click();
       await expect(passage).toHaveCSS('font-size', '18px');
       await expect(passage).toBeInViewport();
-      await preferences.getByRole('tab', { name: '高级' }).press('Enter');
-      await expect(preferences.getByRole('tabpanel', { name: '高级排版设置' })).toBeVisible();
+      await preferences.getByRole('tab', { name: '版面' }).press('Enter');
+      await expect(preferences.getByRole('tabpanel', { name: '版面设置' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
       await expect(preferences).toBeHidden();
 
       await page.keyboard.press('Enter');
       await actions.getByRole('button', { name: '字号与排版', exact: true }).press('Enter');
-      await expect(common).toBeVisible();
-      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expect(basic).toBeVisible();
       await expect(size).toHaveAttribute('aria-valuenow', '18');
     });
   }
@@ -394,7 +390,7 @@ test.describe('reader happy path', () => {
 
     await ensureToolbarVisible(page);
     await page.getByTitle('字号与排版').click();
-    const fontSize = page.getByRole('tabpanel', { name: '常用设置' })
+    const fontSize = page.getByRole('tabpanel', { name: '基础设置' })
       .getByRole('slider', { name: '字号大小' });
     const initialSize = Number(await fontSize.getAttribute('aria-valuenow'));
     await fontSize.press('ArrowRight');
@@ -599,6 +595,8 @@ test.describe('reader happy path', () => {
     await waitForReaderReady(page);
     await page.keyboard.press('s');
 
+    const toolbar = page.locator('header.reader-chrome');
+    const lightToolbarBg = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor);
     const settings = page.getByRole('dialog', { name: '阅读偏好' });
     const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
     for (const [label, paperColor] of [
@@ -607,8 +605,7 @@ test.describe('reader happy path', () => {
     ]) {
       await settings.getByRole('button', { name: label, exact: true }).click();
       await expect(chapter).toHaveCSS('background-color', paperColor);
-      await expect(page.locator('header.reader-chrome'))
-        .toHaveCSS('background-color', 'rgb(250, 250, 250)');
+      await expect(toolbar).toHaveCSS('background-color', lightToolbarBg);
     }
   });
 

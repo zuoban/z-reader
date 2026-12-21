@@ -507,12 +507,11 @@ describe('ShelfPage', () => {
     expect(screen.getByText('文学', { selector: 'p' })).toBeInTheDocument();
   });
 
-  it('switches view via the shelf actions menu and persists it across remounts', () => {
+  it('switches view via the toolbar toggle and persists it across remounts', () => {
     const { container, unmount } = render(<ShelfPage />);
     expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '切换为列表视图' }));
+    fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
 
     expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('list');
     expect(container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
@@ -522,8 +521,7 @@ describe('ShelfPage', () => {
     const remounted = render(<ShelfPage />);
     expect(remounted.container.querySelector('[data-shelf-grid="list"]')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '切换为网格视图' }));
+    fireEvent.click(screen.getByRole('button', { name: '网格视图' }));
 
     expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('grid');
     expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();

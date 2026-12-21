@@ -90,7 +90,7 @@ describe('ReaderTOCSheet', () => {
     const dialog = screen.getByRole('dialog', { name: '目录' });
     expect(dialog).toHaveStyle({
       '--reader-panel-accent': PRESET_STYLES.dark.link,
-      '--reader-panel-danger': PRESET_STYLES.dark.fg,
+      '--reader-panel-danger': '#f87171',
     });
 
     const searchInput = screen.getByRole('searchbox', { name: '筛选目录章节' });
@@ -367,7 +367,7 @@ describe('ReaderBookmarksSheet', () => {
     const dialog = screen.getByRole('dialog', { name: '书签' });
     expect(dialog).toHaveStyle({
       '--reader-panel-accent': PRESET_STYLES.green.link,
-      '--reader-panel-danger': PRESET_STYLES.green.fg,
+      '--reader-panel-danger': '#b91c1c',
     });
 
     fireEvent.click(screen.getByRole('button', { name: '添加当前位置' }));
@@ -821,7 +821,8 @@ describe('ReaderBookmarksSheet', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '跳转到 50%' }));
+    const slider = screen.getByRole('slider', { name: '跳转阅读进度' });
+    fireEvent.change(slider, { target: { value: '50' } });
     expect(onGoToFraction).toHaveBeenCalledWith(0.5);
   });
 

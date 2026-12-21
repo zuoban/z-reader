@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@/test/render';
 import { ShelfHeader } from '@/components/ShelfHeader';
 
 describe('ShelfHeader', () => {
-  it('renders theme and logout settings when online', () => {
+  it('renders direct theme toggle and logout button when online', () => {
     const onToggleTheme = vi.fn();
     const onLogout = vi.fn();
 
@@ -21,17 +21,14 @@ describe('ShelfHeader', () => {
 
     expect(screen.queryByText('离线模式')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
-    expect(screen.getByRole('menu')).toBeVisible();
-    fireEvent.click(screen.getByRole('menuitem', { name: '暗色模式' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换为暗色模式' }));
     expect(onToggleTheme).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '退出登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
     expect(onLogout).toHaveBeenCalledOnce();
   });
 
-  it('announces offline mode and offers theme settings', () => {
+  it('announces offline mode and offers theme toggle without logout', () => {
     render(
       <MemoryRouter>
         <ShelfHeader isOffline isDark onToggleTheme={vi.fn()} />
@@ -39,10 +36,8 @@ describe('ShelfHeader', () => {
     );
 
     expect(screen.getByRole('status')).toHaveTextContent('离线模式');
-
-    fireEvent.click(screen.getByRole('button', { name: '书架设置' }));
-    expect(screen.getByRole('menuitem', { name: '亮色模式' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: '退出登录' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '切换为亮色模式' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
   });
 
   it('navigates from the shelf to the home page when clicking the brand logo', () => {

@@ -402,7 +402,7 @@ export function CategoryManagerSheet({
                             </ActionIcon>
                             <ActionIcon
                               variant="subtle"
-                              color="ink"
+                              color="red"
                               size={34}
                               radius="md"
                               onClick={() => setDeleteConfirmCategory(category)}

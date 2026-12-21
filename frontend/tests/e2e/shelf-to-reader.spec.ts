@@ -79,7 +79,8 @@ test.describe('shelf to reader', () => {
       const shelf = await mockPaginatedShelfApis(page, { total: 240, chunkSize: 24 });
       await gotoStable(page, '/shelf');
       await page.getByRole('searchbox').fill('测试图书');
-      await page.getByRole('combobox', { name: '书库排序' }).selectOption('title');
+      await page.getByRole('button', { name: /^书库排序/ }).click();
+      await page.getByRole('menuitem', { name: '按书名' }).click();
       await page.getByRole('button', { name: '科幻', exact: true }).click();
       const filteredURL = new URL(page.url());
       expect(Object.fromEntries(filteredURL.searchParams)).toEqual({
@@ -89,10 +90,9 @@ test.describe('shelf to reader', () => {
       await page.reload();
       await expect(page.getByRole('button', { name: '科幻', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('searchbox')).toHaveValue('测试图书');
-      await expect(page.getByRole('combobox', { name: '书库排序' })).toHaveValue('title');
+      await expect(page.getByRole('button', { name: '书库排序：按书名' })).toBeVisible();
       if (layout === 'list') {
-        await page.getByRole('button', { name: '更多书库操作' }).click();
-        await page.getByRole('menuitem', { name: '切换为列表视图' }).click();
+        await page.getByRole('button', { name: '列表视图' }).click();
       }
 
       const card = (id: number) => page.locator(`[data-shelf-item="book-${id}"]`);
@@ -142,8 +142,7 @@ test.describe('shelf to reader', () => {
     await mockReaderHappyPath(page, 'book-20');
     const shelf = await mockPaginatedShelfApis(page, { total: 45 });
     await gotoStable(page, '/shelf');
-    await page.getByRole('button', { name: '更多书库操作' }).click();
-    await page.getByRole('menuitem', { name: '切换为列表视图' }).click();
+    await page.getByRole('button', { name: '列表视图' }).click();
     const list = page.locator('[data-shelf-grid="virtual-list"]');
     await list.evaluate(el => {
       const rect = el.getBoundingClientRect();

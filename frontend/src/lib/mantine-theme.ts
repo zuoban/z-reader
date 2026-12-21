@@ -4,29 +4,29 @@ import {
   type MantineColorsTuple,
 } from '@mantine/core';
 
-const ink: MantineColorsTuple = [
-  '#fafafa',
-  '#f2f2f2',
-  '#ebebeb',
-  '#e4e4e4',
-  '#b3b3b3',
-  '#858585',
-  '#606060',
-  '#202020',
-  '#171717',
-  '#101010',
+const indigo: MantineColorsTuple = [
+  '#eef2ff',
+  '#e0e7ff',
+  '#c7d2fe',
+  '#a5b4fc',
+  '#818cf8',
+  '#6366f1',
+  '#4f46e5',
+  '#4338ca',
+  '#3730a3',
+  '#312e81',
 ];
 
 // Use plain component extension objects instead of `Component.extend(...)`
 // so root layout does not eagerly bundle Modal/Drawer/Select/Menu on every route.
 export const mantineTheme = createTheme({
-  primaryColor: 'ink',
-  primaryShade: { light: 7, dark: 3 },
+  primaryColor: 'indigo',
+  primaryShade: { light: 7, dark: 4 },
   autoContrast: true,
-  luminanceThreshold: 0.35,
+  luminanceThreshold: 0.25,
   respectReducedMotion: true,
   colors: {
-    ink,
+    indigo,
   },
   fontFamily: 'var(--font-sans)',
   fontFamilyMonospace: 'var(--font-mono)',

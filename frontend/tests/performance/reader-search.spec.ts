@@ -241,7 +241,7 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
     const expand = page.getByRole('button', { name: '展开操作栏' });
     if (await expand.isVisible()) await expand.click();
     await page.getByRole('button', { name: '目录', exact: true }).first().click();
-    const jump = page.getByRole('button', { name: '跳转到 50%', exact: true });
+    const jump = page.getByRole('slider', { name: '跳转阅读进度' });
     await expect(jump).toBeVisible();
 
     const searchURLs: URL[] = [];
@@ -279,9 +279,13 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
       const imageRequest = page.waitForRequest(request =>
         new URL(request.url()).pathname === imagePath);
       const jumpStartedAt = performance.now();
-      await jump.evaluate(button => {
+      await jump.evaluate(element => {
+        const input = element as HTMLInputElement;
         performance.mark('cold-page-jump');
-        (button as HTMLButtonElement).click();
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, '50');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await imageRequest;
 

@@ -387,7 +387,7 @@ export default function ShelfPage() {
               label="上传书籍"
               statusLabel={uploadStatusLabel}
               density="compact"
-              emphasis="secondary"
+              emphasis="primary"
               multiple
               wrapperClassName="shrink-0"
             />
@@ -400,32 +400,34 @@ export default function ShelfPage() {
               onFocus={() => handlePrefetchBook(resumeBook.id)}
               aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
               title={resumeBook.title}
-              className="shelf-resume flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 text-left sm:min-h-18 sm:max-w-md sm:gap-4 sm:px-5"
+              className="shelf-resume flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3.5 text-left sm:min-h-13 sm:px-4"
             >
-              <BookOpen className="size-5 shrink-0 sm:size-6" strokeWidth={1.5} aria-hidden="true" />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-xs leading-4 text-subtle-foreground">继续阅读</span>
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="truncate font-serif font-semibold leading-5 sm:text-lg">
-                    {resumeBook.title}
-                  </span>
-                  {resumeBook.author && (
-                    <span className="hidden max-w-[35%] shrink-0 truncate text-xs text-subtle-foreground lg:block">
-                      {resumeBook.author}
-                    </span>
-                  )}
-                </span>
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                <BookOpen className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </span>
-              <span className="flex min-w-12 shrink-0 flex-col gap-1.5 text-right sm:min-w-20" aria-hidden="true">
-                <span className="text-xs leading-4 tabular-nums">{resumeLabel}</span>
-                <span className="shelf-resume-track h-0.5 overflow-hidden rounded-full">
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">继续阅读</span>
+                <span className="truncate text-sm font-semibold leading-5 text-foreground">
+                  {resumeBook.title}
+                </span>
+                {resumeBook.author && (
+                  <span className="hidden max-w-[30%] shrink-0 truncate text-xs text-muted-foreground md:inline">
+                    · {resumeBook.author}
+                  </span>
+                )}
+              </span>
+              <span className="flex shrink-0 items-center gap-2.5" aria-hidden="true">
+                <span className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-secondary sm:block">
                   <span
                     className="block h-full rounded-full bg-primary"
                     style={{ width: `${resumePercentage}%` }}
                   />
                 </span>
+                <span className="min-w-9 text-right text-xs font-medium leading-4 tabular-nums text-primary">
+                  {resumeLabel}
+                </span>
               </span>
-              <ArrowRight className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         />
@@ -445,6 +447,7 @@ export default function ShelfPage() {
             <ShelfFindControls
               searchText={searchText}
               sort={sort}
+              viewMode={viewMode}
               disabled={isBatchBusy}
               onSearchTextChange={(rawValue) => {
                 const value = Array.from(rawValue).slice(0, 200).join('');
@@ -461,6 +464,7 @@ export default function ShelfPage() {
                 changeFilters({ sort: value === 'recent_read' ? null : value });
                 clearSelectionWhenFiltering();
               }}
+              onViewModeChange={persistShelfViewMode}
             />
           </div>
         )}
@@ -489,8 +493,6 @@ export default function ShelfPage() {
               onSelectCategory={changeSelectedCategory}
               selectionMode={selectionMode}
               isBatchBusy={isBatchBusy}
-              viewMode={viewMode}
-              onViewModeChange={persistShelfViewMode}
               onOpenCategoryManager={() => setCategoryManagerOpen(true)}
               onToggleSelectionMode={toggleSelectionMode}
             />

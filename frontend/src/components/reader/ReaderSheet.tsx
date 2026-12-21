@@ -131,7 +131,7 @@ export function ReaderSheet({
           background: 'var(--reader-panel-bg)',
           borderColor: surface.border,
           color: surface.fg,
-          boxShadow: 'none',
+          boxShadow: 'var(--paper-shadow-floating)',
         },
       }}
     >

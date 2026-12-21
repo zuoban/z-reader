@@ -388,7 +388,7 @@ export function ReaderToolbar({
               expanded: themeSettingsOpen,
               hasPopup: "dialog",
               onClick: () => onThemeSettingsOpenChange(!themeSettingsOpen),
-              children: <span className="font-serif text-base leading-none" aria-hidden="true">Aa</span>,
+              children: <span className="font-sans text-[13px] font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
             })}
           </div>
           <div>
@@ -454,7 +454,7 @@ export function ReaderToolbar({
                   {mobileTtsControls}
                   {renderMenuItem({
                     label: "字号与排版",
-                    icon: <span className="inline-flex size-4 shrink-0 items-center justify-center font-serif leading-none" aria-hidden="true">Aa</span>,
+                    icon: <span className="inline-flex size-4 shrink-0 items-center justify-center font-sans text-xs font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
                     onAction: () => onThemeSettingsOpenChange(true),
                   })}
                   {(isFullscreenSupported || onOpenShortcuts) && (

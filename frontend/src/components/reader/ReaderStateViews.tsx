@@ -107,7 +107,7 @@ export function ReaderErrorState({
         </div>
         <div className="mt-4 w-full max-w-xs">
           <p
-            className="font-serif text-2xl leading-snug"
+            className="font-heading text-xl font-semibold leading-snug tracking-[-0.015em]"
           >
             无法打开本书
           </p>

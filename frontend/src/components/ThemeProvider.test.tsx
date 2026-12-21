@@ -33,7 +33,7 @@ function expectAppTheme(preset: string, dark: boolean) {
   expect(root.dataset.mantineColorScheme).toBe(scheme);
   expect(root.style.colorScheme).toBe(scheme);
   expect(document.querySelector('meta[data-z-reader-theme-color]')?.getAttribute('content'))
-    .toBe(dark ? '#171717' : '#fafafa');
+    .toBe(dark ? '#111317' : '#f8f9fb');
 }
 
 afterEach(() => {
@@ -148,6 +148,25 @@ describe('shared theme settings', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
     const remounted = renderHook(() => useReaderTheme(), { wrapper: Wrapper });
     expect(remounted.result.current.theme).toMatchObject({ preset: 'dark', fontSize: 23 });
+    expectAppTheme('dark', true);
+  });
+
+  it('defaults to the system color scheme when no preference is persisted', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    localStorage.clear();
+    dispatchStorageChange(null);
+
+    const { result } = renderHook(() => useShelfTheme(), { wrapper: Wrapper });
+    expect(result.current.isDark).toBe(true);
     expectAppTheme('dark', true);
   });
 });

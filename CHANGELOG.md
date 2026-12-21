@@ -8,6 +8,51 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- Redesigned the landing, sign-in, bookshelf, and reader interfaces with a clean
+  cool-neutral light/dark palette, indigo accents, system color-scheme default,
+  updated brand icons, and paper-harmonized sepia/green reader chrome.
+- Upgraded bookshelf book cards with asymmetric spine styling, three deterministic
+  fallback cover layouts, hover/focus cover action menus, unified filter/search
+  (`/` shortcut)/sort/view controls, and a compact desktop resume banner.
+- Upgraded the reader with direct mobile typography settings (`Aa`), desktop
+  toolbar dividers, bookmarked state indicators, a draggable status-bar progress
+  scrubber, desktop edge navigation controls, and refined chapter transitions,
+  zoom controls, and reduced-motion fallbacks.
+
+### Changed
+
+- Removed legacy ink-wash WebP backgrounds and display font subsets, converted
+  route stylesheets to pure CSS without duplicate `@property` declarations, and
+  split `entry`, `landing`, `auth`, and `app-surfaces` CSS below route budgets.
+- Significantly cut first-screen JS/CSS payloads across routes by lazy-splitting
+  shelf menus, reader stages, search, and editorial font packs, replacing
+  first-screen Mantine buttons with native `<button>` elements, and deferring
+  `mantine-buttons.css` to on-demand dialogs and drawers.
+- Enabled versioned browser caching for book covers (`cache: 'default'` with
+  `?v=` cache busting while keeping `private, no-cache` when `ACCESS_PASSWORD`
+  is set) and avoided loading 208–275 KiB reader font packs on unauthenticated,
+  offline, error, or unopened PDF views.
+- Accelerated cold and warm reading across EPUB, MOBI, AZW3, and PDF: split
+  section/search cache JSON, memoized warm cache validation, EPUB package/ZIP
+  offsets, and book-scoped sanitized CSS (including `@import` chains), pooled
+  EPUB `flate` readers, combined PDF upload manifest and cover generation into a
+  single PDFium session, and optimized `sanitize.go`, `mobi.go`, `pdf.go`,
+  `tts-batch.ts`, `tts/ssml.ts`, `reflowStage.ts`, `pagedStage.ts`, and
+  Pretext `text-wrap: pretty` early-exit paths.
+
+### Upgrade notes
+
+- Verify a current backup, keep `/app/data` and `/app/uploads` mounted, and
+  upgrade to `ghcr.io/zuoban/z-reader:v0.7.0`. Refresh open browser tabs so the
+  updated service worker and CSS/JS bundles take effect.
+- To roll back, restore the previous image and configuration. If data
+  compatibility is uncertain, restore the verified backup to empty directories
+  first. See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.7.0/docs/operations-runbook.md#升级与回滚).
+
 ## [0.6.1] - 2026-12-18
 
 ### Security
@@ -522,7 +567,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/zuoban/z-reader/releases/tag/v0.7.0
 [0.6.1]: https://github.com/zuoban/z-reader/releases/tag/v0.6.1
 [0.6.0]: https://github.com/zuoban/z-reader/releases/tag/v0.6.0
 [0.5.1]: https://github.com/zuoban/z-reader/releases/tag/v0.5.1

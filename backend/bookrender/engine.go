@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,30 @@ import (
 	"z-reader/backend/internal/singleflight"
 	"z-reader/backend/models"
 )
+
+func sectionCacheFilename(index int) string {
+	var buf [32]byte
+	b := append(buf[:0], "sec-"...)
+	b = strconv.AppendInt(b, int64(index), 10)
+	b = append(b, ".json"...)
+	return string(b)
+}
+
+func sectionSearchCacheFilename(index int) string {
+	var buf [32]byte
+	b := append(buf[:0], "sec-"...)
+	b = strconv.AppendInt(b, int64(index), 10)
+	b = append(b, "-search.json"...)
+	return string(b)
+}
+
+func pdfTextCacheFilename(index int) string {
+	var buf [32]byte
+	b := append(buf[:0], "pdf-p"...)
+	b = strconv.AppendInt(b, int64(index), 10)
+	b = append(b, "-text.json"...)
+	return string(b)
+}
 
 const MaxSearchResults = 500
 
@@ -395,7 +420,7 @@ func (e *Engine) GetManifestContext(ctx context.Context, book *models.Book, file
 }
 
 func (e *Engine) readCachedSectionJSON(cacheKey string, sectionIndex int) ([]byte, bool) {
-	cacheFile := fmt.Sprintf("sec-%d.json", sectionIndex)
+	cacheFile := sectionCacheFilename(sectionIndex)
 	var legacy *RenderedSection
 	raw, ok := e.cache.readEntry(cacheKey, cacheFile, true, func(data []byte) bool {
 		var valid bool
@@ -448,9 +473,9 @@ func (e *Engine) renderAndCacheSection(book *models.Book, file *os.File, cacheKe
 
 	sectionJSON, err := encodeCacheJSON(&payload.Section)
 	if err == nil {
-		_ = e.cache.WriteBytes(cacheKey, fmt.Sprintf("sec-%d.json", sectionIndex), sectionJSON)
+		_ = e.cache.WriteBytes(cacheKey, sectionCacheFilename(sectionIndex), sectionJSON)
 	}
-	_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("sec-%d-search.json", sectionIndex), payload.Blocks)
+	_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(sectionIndex), payload.Blocks)
 	return payload, sectionJSON, err
 }
 
@@ -508,7 +533,7 @@ func (e *Engine) GetSection(book *models.Book, file *os.File, sectionIndex int) 
 	if err != nil {
 		return nil, err
 	}
-	cacheFile := fmt.Sprintf("sec-%d.json", sectionIndex)
+	cacheFile := sectionCacheFilename(sectionIndex)
 	readSection := func() *RenderedSection {
 		var result *RenderedSection
 		_, ok := e.cache.readEntry(cacheKey, cacheFile, true, func(data []byte) bool {
@@ -780,7 +805,7 @@ func (e *Engine) GetPDFPageTextJSON(
 		size = source.Info.Size()
 		cacheKey = bookCacheKey(book.ID, book.ContentHash, size, source.Info.ModTime())
 	}
-	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
+	cacheFile := pdfTextCacheFilename(pageIndex)
 	etag := pdfTextETagForTag(cacheVersionTag(cacheKey), pageIndex)
 
 	readRaw := func() ([]byte, bool) {
@@ -855,7 +880,7 @@ func (e *Engine) GetPDFPageText(
 		return nil, "", ErrPageNotFound
 	}
 	cacheKey := bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
-	cacheFile := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
+	cacheFile := pdfTextCacheFilename(pageIndex)
 	etag := pdfTextETagForTag(cacheVersionTag(cacheKey), pageIndex)
 
 	readText := func() *RenderedPDFPageText {
@@ -948,7 +973,7 @@ func (e *Engine) loadPDFSearchBatch(
 			return err
 		}
 		pageIndex := start + offset
-		filename := fmt.Sprintf("pdf-p%d-text.json", pageIndex)
+		filename := pdfTextCacheFilename(pageIndex)
 		if info, ok := reader.statFile(filename); ok {
 			if cachedSpans, hit := e.searchBlocks.get(cacheKey, filename, info); hit {
 				pages[offset] = pdfSearchPage{cachedSpans: cachedSpans}
@@ -1156,7 +1181,7 @@ func (e *Engine) SearchContentWithManifest(
 					if page.skipped {
 						skipped++
 					} else if page.extracted != nil {
-						_ = e.cache.WriteJSON(cacheKey, fmt.Sprintf("pdf-p%d-text.json", i), page.extracted)
+						_ = e.cache.WriteJSON(cacheKey, pdfTextCacheFilename(i), page.extracted)
 					}
 					if err := searchPDFPage(i, manifest.Sections[i], page); err != nil {
 						searchErr = err
@@ -1194,8 +1219,8 @@ func (e *Engine) SearchContentWithManifest(
 				return
 			}
 
-			textCacheFile := fmt.Sprintf("sec-%d-search.json", i)
-			cacheFile := fmt.Sprintf("sec-%d.json", i)
+			textCacheFile := sectionSearchCacheFilename(i)
+			cacheFile := sectionCacheFilename(i)
 			var blocks []PlainBlock
 			var hitMemo bool
 			if info, ok := reader.statFile(textCacheFile); ok {

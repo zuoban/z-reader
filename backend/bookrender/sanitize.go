@@ -1564,25 +1564,86 @@ type textMatch struct {
 type textSearchMatcher struct {
 	query        []rune
 	prefixLength []int
+	exact        string
+	asciiNoK     bool
+}
+
+func isCaselessRuneForSearch(r rune) bool {
+	if r < utf8.RuneSelf {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}
+	return (r >= 0x3000 && r <= 0x9FFF) || (r >= 0xAC00 && r <= 0xD7AF) || r >= 0x20000
 }
 
 func newTextSearchMatcher(trimmedQuery string) textSearchMatcher {
 	query := []rune(strings.ToLower(trimmedQuery))
 	prefixLength := make([]int, len(query))
-	for index, matched := 1, 0; index < len(query); index++ {
-		for matched > 0 && query[index] != query[matched] {
+	allCaseless := len(query) > 0
+	allASCIINoK := len(query) > 0
+	for index, r := range query {
+		if allCaseless && !isCaselessRuneForSearch(r) {
+			allCaseless = false
+		}
+		if allASCIINoK && (r >= utf8.RuneSelf || r == 'k') {
+			allASCIINoK = false
+		}
+		if index == 0 {
+			continue
+		}
+		matched := prefixLength[index-1]
+		for matched > 0 && r != query[matched] {
 			matched = prefixLength[matched-1]
 		}
-		if query[index] == query[matched] {
+		if r == query[matched] {
 			matched++
 		}
 		prefixLength[index] = matched
 	}
-	return textSearchMatcher{query: query, prefixLength: prefixLength}
+	exact := ""
+	if allCaseless {
+		exact = trimmedQuery
+	}
+	return textSearchMatcher{
+		query:        query,
+		prefixLength: prefixLength,
+		exact:        exact,
+		asciiNoK:     allASCIINoK,
+	}
 }
 
 func (matcher textSearchMatcher) matches(text string) iter.Seq[textMatch] {
 	return func(yield func(textMatch) bool) {
+		if matcher.exact != "" {
+			exact := matcher.exact
+			if len(exact) > len(text) {
+				return
+			}
+			exactUTF16 := UTF16Len(exact)
+			lastByte := 0
+			lastUTF16 := 0
+			for lastByte <= len(text)-len(exact) {
+				rel := strings.Index(text[lastByte:], exact)
+				if rel < 0 {
+					return
+				}
+				startByte := lastByte + rel
+				endByte := startByte + len(exact)
+				startUTF16 := lastUTF16 + UTF16Len(text[lastByte:startByte])
+				endUTF16 := startUTF16 + exactUTF16
+				lastByte = endByte
+				lastUTF16 = endUTF16
+				if !yield(textMatch{
+					StartByte:  startByte,
+					EndByte:    endByte,
+					StartUTF16: startUTF16,
+					EndUTF16:   endUTF16,
+				}) {
+					return
+				}
+			}
+			return
+		}
+
 		query := matcher.query
 		if len(query) == 0 || len(query) > len(text) {
 			return
@@ -1603,10 +1664,19 @@ func (matcher textSearchMatcher) matches(text string) iter.Seq[textMatch] {
 					continue
 				}
 				endByte++
+			} else if matcher.asciiNoK {
+				// No non-ASCII rune lowercases to ASCII except U+212A ('k').
+				matched = 0
+				endByte++
+				continue
 			} else {
 				char, size := utf8.DecodeRuneInString(text[endByte:])
 				endByte += size
-				lower = unicode.ToLower(char)
+				if (char >= 0x3000 && char <= 0x9FFF) || (char >= 0xAC00 && char <= 0xD7AF) || char >= 0x20000 {
+					lower = char
+				} else {
+					lower = unicode.ToLower(char)
+				}
 				if matched == 0 && lower != first {
 					continue
 				}

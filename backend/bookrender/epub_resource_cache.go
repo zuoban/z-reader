@@ -337,8 +337,13 @@ func (m *mobiResourceMemo) purge(bookID string) {
 	}
 }
 
+type searchBlocksKey struct {
+	cacheKey string
+	filename string
+}
+
 type searchBlocksEntry struct {
-	key    string
+	key    searchBlocksKey
 	bookID string
 	info   os.FileInfo
 	blocks []PlainBlock
@@ -356,7 +361,7 @@ func estimateBlocksBytes(blocks []PlainBlock) int {
 type searchBlocksMemo struct {
 	mu      sync.Mutex
 	order   list.List
-	entries map[string]*list.Element
+	entries map[searchBlocksKey]*list.Element
 	bytes   int
 }
 
@@ -364,7 +369,7 @@ func (m *searchBlocksMemo) get(cacheKey, filename string, info os.FileInfo) ([]P
 	if info == nil {
 		return nil, false
 	}
-	key := cacheKey + "\x00" + filename
+	key := searchBlocksKey{cacheKey: cacheKey, filename: filename}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	el, ok := m.entries[key]
@@ -392,11 +397,11 @@ func (m *searchBlocksMemo) put(bookID, cacheKey, filename string, info os.FileIn
 	if size > maxMemoizedSearchBytes {
 		return
 	}
-	key := cacheKey + "\x00" + filename
+	key := searchBlocksKey{cacheKey: cacheKey, filename: filename}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.entries == nil {
-		m.entries = make(map[string]*list.Element)
+		m.entries = make(map[searchBlocksKey]*list.Element)
 	}
 	if el, ok := m.entries[key]; ok {
 		prev := el.Value.(*searchBlocksEntry)

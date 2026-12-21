@@ -23,6 +23,9 @@ const EXCLUDED_EPUB_TYPES = new Set([
   'noteref',
 ]);
 const EXCLUDED_TAGS = new Set(['script', 'style', 'head', 'template', 'noscript']);
+const WS_SPLIT_RE = /\s+/;
+const HIDDEN_STYLE_RE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i;
 
 function isElementAllowedForTTS(el: Element): boolean {
   if (
@@ -33,22 +36,19 @@ function isElementAllowedForTTS(el: Element): boolean {
   ) {
     return false;
   }
-  const roles = (el.getAttribute('role') || '').split(/\s+/);
-  const epubTypes = (
-    el.getAttribute('data-epub-type') ||
-    el.getAttribute('epub:type') ||
-    ''
-  ).split(/\s+/);
+  const roleAttr = el.getAttribute('role');
+  if (roleAttr && roleAttr.split(WS_SPLIT_RE).some((role) => EXCLUDED_ROLES.has(role))) {
+    return false;
+  }
+  const epubTypeAttr = el.getAttribute('data-epub-type') || el.getAttribute('epub:type');
   if (
-    roles.some((role) => EXCLUDED_ROLES.has(role)) ||
-    epubTypes.some((type) => EXCLUDED_EPUB_TYPES.has(type))
+    epubTypeAttr &&
+    epubTypeAttr.split(WS_SPLIT_RE).some((type) => EXCLUDED_EPUB_TYPES.has(type))
   ) {
     return false;
   }
-  const style = el.getAttribute('style') || '';
-  return !/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i.test(
-    style,
-  );
+  const style = el.getAttribute('style');
+  return !style || !HIDDEN_STYLE_RE.test(style);
 }
 
 interface TextRun {

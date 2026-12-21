@@ -1,4 +1,3 @@
-import { ActionIcon, UnstyledButton } from "@mantine/core";
 import { Loader2, Pause, Play, Volume2 } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TTSState } from "@/lib/tts";
@@ -52,7 +51,7 @@ export function ReaderTTSControlTrigger({
     const playbackLabel = state === "playing" ? "暂停朗读" : "继续朗读";
     const Icon = !playbackAction ? Volume2 : state === "playing" ? Pause : Play;
     return (
-      <ActionIcon
+      <button
         {...sharedProps}
         {...(playbackAction && {
           onClick: playbackAction,
@@ -61,9 +60,6 @@ export function ReaderTTSControlTrigger({
           "aria-expanded": undefined,
           "aria-haspopup": undefined,
         })}
-        variant="subtle"
-        size={44}
-        radius="md"
         className="relative min-h-0 min-w-0 reader-status-action [&_svg]:size-3.5"
         style={isActive ? { color: uiScheme.link } : {}}
       >
@@ -78,14 +74,14 @@ export function ReaderTTSControlTrigger({
         {state === "playing" && !isLoading && (
           <span aria-hidden="true" className="reader-tts-live-dot" />
         )}
-      </ActionIcon>
+      </button>
     );
   }
 
   const isMobileMenu = slot === "mobile-menu";
 
   return (
-    <UnstyledButton
+    <button
       {...sharedProps}
       className={
         isMobileMenu
@@ -122,6 +118,6 @@ export function ReaderTTSControlTrigger({
           <span className={isMobileMenu ? undefined : "sr-only"}>朗读</span>
         </>
       )}
-    </UnstyledButton>
+    </button>
   );
 }

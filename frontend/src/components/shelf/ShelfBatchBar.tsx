@@ -1,4 +1,3 @@
-import { ActionIcon, Button } from '@mantine/core';
 import { Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
 import { MAX_BATCH_BOOKS } from './constants';
 
@@ -56,107 +55,90 @@ export function ShelfBatchBar({
               </span>
             )}
           </div>
-          <Button
+          <button
             type="button"
-            variant="default"
-            size="xs"
             disabled={isBatchBusy}
-            className="min-h-11 shrink-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium hover:bg-secondary sm:min-h-9"
+            className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
             onClick={onToggleVisibleSelection}
           >
             {selectionAction}
-          </Button>
-          <ActionIcon
+          </button>
+          <button
             type="button"
-            variant="subtle"
-            color="gray"
-            size="md"
             disabled={isBatchBusy}
-            className="size-11 min-h-0 min-w-0 shrink-0 cursor-pointer rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:size-9"
+            className="inline-flex size-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 sm:size-9"
             onClick={onToggleSelectionMode}
             aria-label="退出选择"
             title="退出选择（Esc）"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </ActionIcon>
+          </button>
         </div>
 
         <div className="grid min-w-0 grid-cols-[1fr_auto_1fr] gap-2 sm:flex sm:shrink-0 sm:items-center sm:border-l sm:border-border sm:pl-3">
-          <Button
+          <button
             type="button"
-            variant="default"
-            size="xs"
             aria-label="批量分类"
             aria-busy={isUpdatingManyCategories || undefined}
-            leftSection={
-              isUpdatingManyCategories ? (
-                <Loader2
-                  className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              ) : (
-                <Tag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-              )
-            }
-            className="min-h-11 min-w-0 cursor-pointer rounded-lg border-primary/25 bg-primary/8 px-2 text-xs font-medium text-primary transition-[background-color,border-color,color,transform] duration-150 hover:bg-primary/14 active:scale-[0.98] motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
+            className="inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-primary/25 bg-primary/8 px-2 text-xs font-medium text-primary transition-[background-color,border-color,color,transform] duration-150 hover:bg-primary/14 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchCategory}
           >
+            {isUpdatingManyCategories ? (
+              <Loader2
+                className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <Tag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
             <span className="hidden md:inline">
               {isUpdatingManyCategories ? '更新中…' : '批量分类'}
             </span>
             <span className="md:hidden">{isUpdatingManyCategories ? '更新中' : '分类'}</span>
-          </Button>
+          </button>
 
-          <Button
+          <button
             type="button"
-            variant="default"
-            size="xs"
             aria-label="重刷元数据"
             aria-busy={isReparsingMany || undefined}
-            leftSection={
-              isReparsingMany ? (
-                <Loader2
-                  className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-              )
-            }
-            className="min-h-11 min-w-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium text-foreground transition-[background-color,border-color,color,transform] duration-150 hover:bg-secondary active:scale-[0.98] motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
+            className="inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-xs font-medium text-foreground transition-[background-color,border-color,color,transform] duration-150 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onBatchReparse}
           >
+            {isReparsingMany ? (
+              <Loader2
+                className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
             <span>{isReparsingMany ? '解析中…' : '重刷元数据'}</span>
-          </Button>
+          </button>
 
-          <Button
+          <button
             type="button"
-            variant="default"
-            size="xs"
             aria-label="批量删除"
             aria-busy={isDeletingMany || undefined}
-            leftSection={
-              isDeletingMany ? (
-                <Loader2
-                  className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-              )
-            }
-            className="min-h-11 min-w-0 cursor-pointer rounded-lg border-border px-2 text-xs font-medium text-destructive transition-[background-color,border-color,color,transform] duration-150 hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive active:scale-[0.98] motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
+            className="inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2 text-xs font-medium text-destructive transition-[background-color,border-color,color,transform] duration-150 hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:active:scale-100 sm:min-h-9 sm:px-3 sm:text-[13px]"
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchDelete}
           >
+            {isDeletingMany ? (
+              <Loader2
+                className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
             <span className="hidden md:inline">{isDeletingMany ? '删除中…' : '批量删除'}</span>
             <span className="md:hidden">{isDeletingMany ? '删除中' : '删除'}</span>
-          </Button>
+          </button>
         </div>
       </div>
     </div>

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { ActionIcon } from "@mantine/core";
+import "@/app/styles/mantine-buttons.css";
 import { ChevronLeft, ChevronRight, List, LocateFixed, Search, Undo2, X } from "lucide-react";
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";

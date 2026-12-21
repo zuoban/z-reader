@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { ActionIcon } from '@mantine/core';
 import { Download, Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
 import { useLazyShelfMenu } from '@/components/shelf/loadShelfMenu';
 import { cn } from '@/lib/utils';
@@ -118,12 +117,9 @@ export function BookCardDropdown({
 
   if (!MenuComponent) {
     return (
-      <ActionIcon
+      <button
         ref={triggerRef}
-        variant="subtle"
-        color="gray"
-        size="sm"
-        radius="md"
+        type="button"
         disabled={isBusy}
         aria-busy={isBusy || undefined}
         aria-label={triggerLabel}
@@ -143,7 +139,7 @@ export function BookCardDropdown({
         }}
       >
         {triggerIcon}
-      </ActionIcon>
+      </button>
     );
   }
 
@@ -165,12 +161,9 @@ export function BookCardDropdown({
       classNames={{ item: 'shelf-settings-item' }}
     >
       <Menu.Target>
-        <ActionIcon
+        <button
           ref={triggerRef}
-          variant="subtle"
-          color="gray"
-          size="sm"
-          radius="md"
+          type="button"
           disabled={isBusy}
           aria-busy={isBusy || undefined}
           aria-label={triggerLabel}
@@ -182,7 +175,7 @@ export function BookCardDropdown({
           }}
         >
           {triggerIcon}
-        </ActionIcon>
+        </button>
       </Menu.Target>
       <Menu.Dropdown
         onClick={(e) => e.stopPropagation()}

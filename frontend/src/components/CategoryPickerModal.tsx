@@ -1,6 +1,7 @@
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { ActionIcon, Button, TextInput } from '@mantine/core';
+import '@/app/styles/mantine-buttons.css';
 import '@mantine/core/styles/Input.layer.css';
 import { Check, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';

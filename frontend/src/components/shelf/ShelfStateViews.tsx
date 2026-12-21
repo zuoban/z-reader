@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
-import { Button } from '@mantine/core';
 import { AlertCircle, BookOpen, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
 import { AppScreen, LoadingSpinner } from '@/components/AppShell';
 import { EmptyState } from '@/components/EmptyState';
@@ -45,25 +44,22 @@ export function ShelfOfflineState({
         title="当前处于离线状态"
         description="检查网络连接后重试"
         action={
-          <Button
+          <button
             type="button"
-            variant="filled"
-            className="min-h-11 cursor-pointer rounded-lg"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
             disabled={isRetryingAuth}
             aria-busy={isRetryingAuth || undefined}
-            leftSection={
-              isRetryingAuth ? (
-                <Loader2
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              ) : undefined
-            }
             onClick={() => void onRetryConnection()}
           >
-            {isRetryingAuth ? '连接中…' : '重试连接'}
-          </Button>
+            {isRetryingAuth && (
+              <Loader2
+                className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            )}
+            <span>{isRetryingAuth ? '连接中…' : '重试连接'}</span>
+          </button>
         }
       />
     </div>
@@ -85,14 +81,13 @@ export function ShelfLoadErrorState({ loadError, onRetry }: ShelfLoadErrorStateP
         description="确认服务器可用后重新加载"
         detail={`错误信息：${loadError}`}
         action={
-          <Button
+          <button
             type="button"
-            variant="filled"
-            className="min-h-11 cursor-pointer rounded-lg"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
             onClick={onRetry}
           >
             重新加载
-          </Button>
+          </button>
         }
       />
     </div>
@@ -167,17 +162,16 @@ export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDis
               已处理 {progress.current} / {progress.total}
             </span>
           </div>
-          <Button
+          <button
             type="button"
-            variant="default"
-            className="min-h-11"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => {
               panelRef.current?.focus();
               onCancel();
             }}
           >
             取消上传
-          </Button>
+          </button>
           <progress
             aria-label="导入进度"
             value={progress.current}
@@ -212,18 +206,17 @@ export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDis
             </ul>
           )}
           {retryCount > 0 && (
-            <Button
+            <button
               type="button"
-              variant="default"
-              className="my-2 min-h-11 cursor-pointer"
-              leftSection={<RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />}
+              className="my-2 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => {
                 panelRef.current?.focus();
                 onRetry();
               }}
             >
-              重试 {retryCount} 个文件
-            </Button>
+              <RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />
+              <span>重试 {retryCount} 个文件</span>
+            </button>
           )}
         </>
       )}

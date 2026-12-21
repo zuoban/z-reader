@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ActionIcon, Modal } from '@mantine/core';
+import '@/app/styles/mantine-buttons.css';
 import '@/app/styles/mantine-modal.css';
 import { X } from 'lucide-react';
 import { useComposingEscapeGuard } from '@/hooks/useComposingEscapeGuard';

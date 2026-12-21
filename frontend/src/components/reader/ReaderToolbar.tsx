@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActionIcon, Button } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import {
   ArrowLeft,
@@ -225,10 +224,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
     children: ReactNode;
   }) {
     return (
-      <Button
+      <button
         type="button"
-        variant="subtle"
-        size="sm"
         title={title}
         aria-label={ariaLabel}
         aria-expanded={expanded}
@@ -238,7 +235,6 @@ export const ReaderToolbar = memo(function ReaderToolbar({
         aria-busy={busy || undefined}
         data-bookmarked={dataBookmarked ? "true" : undefined}
         className={cn(chromeBtnClass, className)}
-        classNames={{ label: "flex items-center justify-center" }}
         onClick={(event) => {
           if (hasPopup) event.currentTarget.focus({ preventScroll: true });
           onClick();
@@ -246,7 +242,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
       >
         {children}
         {srLabel && <span className="sr-only">{srLabel}</span>}
-      </Button>
+      </button>
     );
   }
 
@@ -279,17 +275,15 @@ export const ReaderToolbar = memo(function ReaderToolbar({
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1 pr-1 sm:gap-2 sm:pr-4">
-          <ActionIcon
-            variant="subtle"
-            size={44}
-            radius="md"
+          <button
+            type="button"
             onClick={onBack}
             title="返回书库"
             aria-label="返回书库"
             className="reader-chrome-icon reader-toolbar-edge"
           >
             <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
-          </ActionIcon>
+          </button>
           <div className="flex min-w-0 items-baseline gap-2">
             <h1
               className="reader-toolbar-title min-w-0 truncate text-sm leading-5 font-medium"
@@ -307,11 +301,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
 
         <div className="relative flex shrink-0 items-center gap-0.5 sm:gap-1">
           {onOpenSearch && (
-            <ActionIcon
+            <button
               type="button"
-              variant="subtle"
-              size={44}
-              radius="md"
               title="书内搜索 (Ctrl/⌘+F)"
               aria-label="书内搜索"
               aria-expanded={searchOpen}
@@ -323,7 +314,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               }}
             >
               <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />
-            </ActionIcon>
+            </button>
           )}
           {renderToolbarButton({
             title: "目录",
@@ -407,7 +398,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             children: <span className="font-sans text-[13px] font-semibold leading-none tracking-tight" aria-hidden="true">Aa</span>,
           })}
           <div>
-            <ActionIcon
+            <button
               ref={actionsButtonRef}
               aria-expanded={actionsOpen}
               aria-haspopup="dialog"
@@ -417,12 +408,9 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               onClick={() => setActionsOpen((open) => !open)}
               title="更多阅读操作"
               type="button"
-              variant="subtle"
-              size={44}
-              radius="md"
             >
               <MoreHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
-            </ActionIcon>
+            </button>
             <div
               ref={actionsMenuRef}
               id={actionsMenuId}

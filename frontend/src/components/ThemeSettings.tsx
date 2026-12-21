@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ActionIcon, Slider, Tabs } from "@mantine/core";
+import "@/app/styles/mantine-buttons.css";
 import "@mantine/core/styles/Slider.layer.css";
 import "@mantine/core/styles/Tabs.layer.css";
 import { useUncontrolled } from "@mantine/hooks";

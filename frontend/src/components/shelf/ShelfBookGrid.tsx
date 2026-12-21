@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { Button } from '@mantine/core';
 import { BookOpen, X } from 'lucide-react';
 import { LoadingSpinner } from '@/components/AppShell';
 import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
@@ -97,14 +96,13 @@ export function ShelfBookGrid({
           title="未找到相关书籍"
           description="当前筛选条件下没有书籍。"
           action={
-            <Button
+            <button
               type="button"
-              variant="default"
-              className="min-h-11 cursor-pointer rounded-lg"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
               onClick={onClearFilters}
             >
               重置所有筛选
-            </Button>
+            </button>
           }
         />
       ) : viewMode === 'list' ? (
@@ -142,14 +140,13 @@ export function ShelfBookGrid({
               加载中…
             </div>
           ) : (
-            <Button
+            <button
               type="button"
-              variant="default"
-              className="min-h-11 cursor-pointer rounded-lg px-5"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => void onLoadMore()}
             >
               加载更多图书
-            </Button>
+            </button>
           )}
           {!isFiltered && (
             <p className="text-xs tabular-nums text-muted-foreground">

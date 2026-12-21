@@ -52,6 +52,9 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--paper-radius-control);
+    border: 0;
+    background: transparent;
+    padding: 0;
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1416,6 +1419,11 @@
 
   .reader-status-action[data-reader-tts-active="true"] {
     color: var(--reader-status-accent);
+  }
+
+  .reader-status-action:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .reader-status-bar {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { ActionIcon, Drawer } from '@mantine/core';
+import '@/app/styles/mantine-buttons.css';
 import '@/app/styles/mantine-drawer.css';
 import { X } from 'lucide-react';
 import type { ThemeColors } from '@/hooks/useReaderTheme';

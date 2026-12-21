@@ -1,4 +1,3 @@
-import { ActionIcon } from '@mantine/core';
 import { LogOut, Moon, Sun, WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
 import { AppLink } from '@/lib/navigation';
@@ -42,17 +41,15 @@ export function ShelfHeader({
             </span>
           )}
 
-          <ActionIcon
+          <button
             type="button"
-            variant="subtle"
-            size="md"
             onClick={onToggleTheme}
-            className="size-11 shrink-0 cursor-pointer rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 sm:size-9"
+            className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 sm:size-9"
             aria-label={themeLabel}
             title={themeLabel}
           >
             <ThemeIcon aria-hidden="true" className="size-[17px]" strokeWidth={1.75} />
-          </ActionIcon>
+          </button>
 
           {onLogout && (
             <button

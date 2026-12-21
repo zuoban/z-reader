@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router';
 import { useAppNavigation } from '@/lib/navigation';
 import { toast } from 'sonner';
 import '../styles/app-surfaces.css';
-import '../styles/mantine-buttons.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthRetry } from '@/hooks/useAuthRetry';

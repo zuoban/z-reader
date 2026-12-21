@@ -21,7 +21,7 @@ import type {
 } from '@/lib/types';
 import type { PagedPDFStage } from './reader/pagedStage';
 import type { ReflowReaderStage, ReflowSectionMountOptions } from './reader/reflowStage';
-import { MAX_BOOK_SEARCH_RESULTS, searchBookContent } from './reader/search';
+import { MAX_BOOK_SEARCH_RESULTS } from './reader/search-constants';
 import {
   computeLocatorFromDomRange,
   iterateSectionTTSSentences,
@@ -915,12 +915,14 @@ export function useServerReader({
   }, [failure, isAuthenticated]);
 
   const searchBook = useCallback(
-    (
+    async (
       query: string,
       callbacks?: BookSearchCallbacks,
       signal?: AbortSignal,
-    ): Promise<BookSearchOutcome> =>
-      searchBookContent(bookId, query, callbacks, signal),
+    ): Promise<BookSearchOutcome> => {
+      const { searchBookContent } = await import('./reader/search');
+      return searchBookContent(bookId, query, callbacks, signal);
+    },
     [bookId],
   );
 

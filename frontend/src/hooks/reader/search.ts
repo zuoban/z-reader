@@ -7,7 +7,9 @@ import type {
   BookSearchResultItem,
 } from './types';
 
-export const MAX_BOOK_SEARCH_RESULTS = 500;
+import { MAX_BOOK_SEARCH_RESULTS } from './search-constants';
+
+export { MAX_BOOK_SEARCH_RESULTS };
 
 export function normalizeSearchExcerpt(
   excerpt: string | Partial<BookSearchExcerpt> | undefined,

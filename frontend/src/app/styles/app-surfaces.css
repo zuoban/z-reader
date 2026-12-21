@@ -1,15 +1,28 @@
 /* Shared surfaces and controls used only by authenticated shelf and reader routes. */
-@reference "../globals.css";
 
 @layer components {
   .app-section-tab {
-    @apply relative inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground sm:min-h-9;
+    position: relative;
+    display: inline-flex;
+    min-height: 2.75rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-lg);
+    padding-inline: 0.625rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
   .app-section-tab:hover {
-    @apply bg-secondary text-foreground;
+    background: var(--secondary);
+    color: var(--foreground);
   }
 
   .app-section-tab[aria-pressed='true'] {
@@ -43,15 +56,25 @@
   }
 
   .dialog-inset {
-    @apply px-4 sm:px-6;
+    padding-inline: 1rem;
   }
 
   .dialog-title {
-    @apply break-words font-heading text-base font-semibold leading-6 tracking-[-0.01em] sm:text-lg;
+    overflow-wrap: break-word;
+    font-family: var(--font-heading);
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
 
   .dialog-close-btn {
-    @apply flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground;
+    display: flex;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted-foreground);
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -59,7 +82,8 @@
   }
 
   .dialog-close-btn:enabled:hover {
-    @apply bg-secondary text-foreground;
+    background: var(--secondary);
+    color: var(--foreground);
   }
 
   .dialog-close-btn:focus-visible {
@@ -68,7 +92,8 @@
   }
 
   .dialog-close-btn:disabled {
-    @apply cursor-not-allowed opacity-45;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -97,7 +122,15 @@
   }
 
   .upload-action-trigger {
-    @apply inline-flex max-w-full shrink-0 select-none items-center justify-center border-0 bg-transparent p-0;
+    display: inline-flex;
+    max-width: 100%;
+    flex-shrink: 0;
+    user-select: none;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
     min-width: var(--control-touch-size);
     height: var(--control-touch-size);
   }
@@ -115,9 +148,15 @@
   }
 
   .upload-action-surface {
-    @apply inline-flex w-full min-w-0 items-center justify-center border font-medium leading-none;
+    display: inline-flex;
+    width: 100%;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    font-weight: 500;
+    line-height: 1;
     border-radius: var(--paper-radius-control);
-    border-color: transparent;
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -139,6 +178,19 @@
   }
 
   @media (min-width: 40rem) {
+    .app-section-tab {
+      min-height: 2.25rem;
+    }
+
+    .dialog-inset {
+      padding-inline: 1.5rem;
+    }
+
+    .dialog-title {
+      font-size: 1.125rem;
+      line-height: 1.75rem;
+    }
+
     .upload-action-trigger[data-density="compact"],
     .upload-action-surface[data-density="compact"] {
       height: 2.25rem;

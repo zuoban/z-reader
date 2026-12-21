@@ -1,0 +1,1 @@
+export const MAX_BOOK_SEARCH_RESULTS = 500;

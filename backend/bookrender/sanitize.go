@@ -137,7 +137,6 @@ var (
 		"justify-content": true, "align-items": true, "gap": true,
 	}
 
-	selfClosingTagRe     = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)(\s[^>]*?)?/\s*>`)
 	cssCommentRe         = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	cssImportRe          = regexp.MustCompile(`(?i)@import\s+(?:url\(\s*)?['"]?([^'"\)\s;]+)['"]?\s*\)?[^;]*;`)
 	cssURLRe             = regexp.MustCompile(`(?i)url\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|([^'"\)\s\\]*))\s*\)`)
@@ -145,13 +144,75 @@ var (
 	cssUnsafeValueRe     = regexp.MustCompile(`(?i)(expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding|image-set\s*\()`)
 	safeDataImageRe      = regexp.MustCompile(`(?i:^data:image/(?:png|jpe?g|gif|webp);base64,)[A-Za-z0-9+/]+={0,2}$`)
 	cssColorTokenRe      = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b(?:black|white|red|blue|green|gray|grey|silver|maroon|navy|teal|olive|purple|fuchsia|lime|aqua|yellow|orange|brown|ivory|beige|linen|wheat|cornsilk)\b)`)
-	xmlDeclRe            = regexp.MustCompile(`(?i)^\s*<\?xml[^>]*\?>`)
 )
 
-func normalizeXHTMLSelfClosingTags(raw string) string {
-	if decl := xmlDeclRe.FindString(raw); decl != "" {
-		raw = raw[len(decl):]
+func isHTMLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
+
+func hasASCIIPrefixFoldStr(s, lowerPrefix string) bool {
+	if len(s) < len(lowerPrefix) {
+		return false
 	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func stripLeadingXMLDecl(raw string) string {
+	i := 0
+	for i < len(raw) && isHTMLSpace(raw[i]) {
+		i++
+	}
+	if !hasASCIIPrefixFoldStr(raw[i:], "<?xml") {
+		return raw
+	}
+	end := strings.IndexByte(raw[i+5:], '>')
+	if end < 0 {
+		return raw
+	}
+	closeIdx := i + 5 + end
+	if closeIdx > i+5 && raw[closeIdx-1] == '?' {
+		return raw[closeIdx+1:]
+	}
+	return raw
+}
+
+func selfClosingTagName(span string) (string, bool) {
+	if len(span) < 3 || span[0] != '<' {
+		return "", false
+	}
+	c := span[1]
+	if !(('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')) {
+		return "", false
+	}
+	i := 2
+	for i < len(span) {
+		b := span[i]
+		if ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9') || b == ':' || b == '-' {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(span) {
+		return "", false
+	}
+	if span[i] != '/' && !isHTMLSpace(span[i]) {
+		return "", false
+	}
+	return span[1:i], true
+}
+
+func normalizeXHTMLSelfClosingTags(raw string) string {
+	raw = stripLeadingXMLDecl(raw)
 	var out strings.Builder
 	written := 0
 	for start := 0; start < len(raw); {
@@ -161,15 +222,13 @@ func normalizeXHTMLSelfClosingTags(raw string) string {
 		}
 		closing := start + closingOffset
 		slash := closing - 1
-		for slash >= start && strings.ContainsRune(" \t\n\f\r", rune(raw[slash])) {
+		for slash >= start && isHTMLSpace(raw[slash]) {
 			slash--
 		}
-		// The pattern cannot cross '>'. Only run it on spans with a self-closing suffix.
+		// The pattern cannot cross '>'. Only inspect spans with a self-closing suffix.
 		if slash >= start && raw[slash] == '/' {
 			if tagStart := strings.LastIndexByte(raw[start:slash], '<'); tagStart >= 0 {
-				span := raw[start+tagStart : closing+1]
-				if match := selfClosingTagRe.FindStringSubmatchIndex(span); match != nil {
-					name := span[match[2]:match[3]]
+				if name, ok := selfClosingTagName(raw[start+tagStart : slash+1]); ok {
 					tag := trimLowerASCII(name)
 					if !voidHTMLTags[tag] && !allowedSVGTags[tag] {
 						out.WriteString(raw[written:slash])
@@ -275,10 +334,13 @@ func normalizeChapterBodyMemo(doc *html.Node, opts *SanitizeOptions) (*html.Node
 		container.AppendChild(child)
 	}
 	memo := make(map[*html.Node]bool)
-	computeDescendantBlocks(container, memo)
+	var preNodes []*html.Node
+	computeDescendantBlocks(container, memo, &preNodes, false)
 	wrapMixedInlineRunsMemo(container, true, memo)
-	normalizePreBlocks(container)
-	clearPreBlockMemo(container, memo)
+	for _, pre := range preNodes {
+		normalizeSinglePre(pre)
+		delete(memo, pre)
+	}
 	return container, memo
 }
 
@@ -481,7 +543,7 @@ func sanitizeAttributes(
 				out = append(out, html.Attribute{Key: "style", Val: cleaned})
 			}
 		case tag == "a" && key == "href":
-			out = append(out, sanitizeLinkAttrs(val, opts)...)
+			out = appendLinkAttrs(out, val, opts)
 		case tag == "img" && key == "src":
 			if resolved := resolveSafeResource(val, opts.DocumentPath, opts); resolved != "" {
 				out = append(out, html.Attribute{Key: "src", Val: resolved})
@@ -529,33 +591,34 @@ func sanitizeAttributes(
 	return out
 }
 
-func sanitizeLinkAttrs(rawHref string, opts SanitizeOptions) []html.Attribute {
+func appendLinkAttrs(out []html.Attribute, rawHref string, opts SanitizeOptions) []html.Attribute {
 	href := trimASCII(rawHref)
 	if href == "" {
-		return nil
+		return out
 	}
 	if href[0] != '#' && strings.IndexByte(href, ':') >= 0 {
-		lower := strings.ToLower(href)
-		if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
-			return nil
+		if hasASCIIPrefixFoldStr(href, "javascript:") || hasASCIIPrefixFoldStr(href, "vbscript:") || hasASCIIPrefixFoldStr(href, "data:") {
+			return out
 		}
 		if isExternalHTTPOrMailto(href) {
-			return []html.Attribute{
-				{Key: "href", Val: href},
-				{Key: "target", Val: "_blank"},
-				{Key: "rel", Val: "noopener noreferrer"},
-			}
+			return append(
+				out,
+				html.Attribute{Key: "href", Val: href},
+				html.Attribute{Key: "target", Val: "_blank"},
+				html.Attribute{Key: "rel", Val: "noopener noreferrer"},
+			)
 		}
 	}
 	if opts.ResolveHref != nil {
 		if resolved := trimASCII(opts.ResolveHref(opts.DocumentPath, href)); resolved != "" {
-			return []html.Attribute{
-				{Key: "href", Val: "#zr-link"},
-				{Key: "data-zr-href", Val: resolved},
-			}
+			return append(
+				out,
+				html.Attribute{Key: "href", Val: "#zr-link"},
+				html.Attribute{Key: "data-zr-href", Val: resolved},
+			)
 		}
 	}
-	return nil
+	return out
 }
 
 func isExternalHTTPOrMailto(raw string) bool {
@@ -1132,32 +1195,6 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 	return strings.Join(kept, "; ")
 }
 
-func clearPreBlockMemo(node *html.Node, memo map[*html.Node]bool) {
-	if node == nil || len(memo) == 0 {
-		return
-	}
-	if node.Type == html.ElementNode && node.Data == "pre" {
-		delete(memo, node)
-		return
-	}
-	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		clearPreBlockMemo(c, memo)
-	}
-}
-
-func normalizePreBlocks(node *html.Node) {
-	if node == nil {
-		return
-	}
-	if node.Type == html.ElementNode && node.Data == "pre" {
-		normalizeSinglePre(node)
-		return
-	}
-	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		normalizePreBlocks(c)
-	}
-}
-
 func normalizePreStructure(parent *html.Node) {
 	for c := parent.FirstChild; c != nil; {
 		next := c.NextSibling
@@ -1339,13 +1376,18 @@ func isBlockTagName(tag string) bool {
 		tag == "ul" || tag == "ol" || tag == "dl" || tag == "table"
 }
 
-func computeDescendantBlocks(node *html.Node, memo map[*html.Node]bool) bool {
+func computeDescendantBlocks(node *html.Node, memo map[*html.Node]bool, preNodes *[]*html.Node, inPre bool) bool {
 	has := false
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type != html.ElementNode {
 			continue
 		}
-		childHas := computeDescendantBlocks(c, memo)
+		childInPre := inPre
+		if !inPre && c.Data == "pre" {
+			*preNodes = append(*preNodes, c)
+			childInPre = true
+		}
+		childHas := computeDescendantBlocks(c, memo, preNodes, childInPre)
 		if isBlockTagName(c.Data) || childHas {
 			has = true
 		}
@@ -1512,6 +1554,23 @@ func collectIDs(node *html.Node, blockIdx int, anchors map[string]int) {
 	}
 }
 
+func writeNodeText(b *strings.Builder, n *html.Node) {
+	if n == nil {
+		return
+	}
+	if n.Type == html.TextNode {
+		b.WriteString(n.Data)
+		return
+	}
+	if n.Type == html.ElementNode && n.Data == "br" {
+		b.WriteByte('\n')
+		return
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		writeNodeText(b, c)
+	}
+}
+
 func extractNodeText(node *html.Node) string {
 	if node == nil {
 		return ""
@@ -1520,36 +1579,26 @@ func extractNodeText(node *html.Node) string {
 		return child.Data
 	}
 	var b strings.Builder
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n == nil {
-			return
-		}
-		if n.Type == html.TextNode {
-			b.WriteString(n.Data)
-			return
-		}
-		if n.Type == html.ElementNode && n.Data == "br" {
-			b.WriteByte('\n')
-			return
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(node)
+	writeNodeText(&b, node)
 	return b.String()
 }
 
 // UTF16Len returns the length of s in UTF-16 code units, matching JavaScript String.length.
 func UTF16Len(s string) int {
 	total := 0
-	for _, r := range s {
-		if utf16.RuneLen(r) == 2 {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			total++
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r >= 0x10000 {
 			total += 2
 		} else {
 			total++
 		}
+		i += size
 	}
 	return total
 }

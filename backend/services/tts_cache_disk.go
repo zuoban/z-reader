@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,11 +38,11 @@ func readDiskTTSCache(config ttsCacheConfig, key string) ([]byte, bool) {
 	}
 	defer file.Close()
 	current, err := file.Stat()
-	if err != nil || !os.SameFile(info, current) {
+	if err != nil || !os.SameFile(info, current) || current.Size() != info.Size() {
 		return nil, false
 	}
-	data, err := readBoundedBody(file, int64(config.MaxBytes))
-	if err != nil || len(data) == 0 {
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil || len(data) == 0 {
 		return nil, false
 	}
 	touchInterval := config.TTL / 4

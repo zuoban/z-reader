@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -69,39 +70,44 @@ type httpMetric struct {
 	durationSec float64
 }
 
-type httpMetricsRegistry struct {
-	mu       sync.Mutex
-	inFlight int64
-	requests map[string]*httpMetric
+type httpMetricKey struct {
+	method string
+	path   string
+	status int
 }
 
-var httpMetrics = &httpMetricsRegistry{requests: make(map[string]*httpMetric)}
+type httpMetricsRegistry struct {
+	inFlight atomic.Int64
+	mu       sync.Mutex
+	requests map[httpMetricKey]*httpMetric
+}
+
+var httpMetrics = &httpMetricsRegistry{requests: make(map[httpMetricKey]*httpMetric)}
 
 // HTTPMetrics records low-cardinality Prometheus-compatible request metrics.
 func HTTPMetrics() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startedAt := time.Now()
-		httpMetrics.mu.Lock()
-		httpMetrics.inFlight++
-		httpMetrics.mu.Unlock()
+		httpMetrics.inFlight.Add(1)
 
 		completed := false
 		defer func() {
 			if !completed {
-				httpMetrics.mu.Lock()
-				httpMetrics.inFlight--
-				httpMetrics.mu.Unlock()
+				httpMetrics.inFlight.Add(-1)
 				return
 			}
 			path := c.FullPath()
 			if path == "" {
 				path = "unmatched"
 			}
-			method := metricHTTPMethod(c.Request.Method)
-			key := strings.Join([]string{method, path, strconv.Itoa(c.Writer.Status())}, "\x00")
+			key := httpMetricKey{
+				method: metricHTTPMethod(c.Request.Method),
+				path:   path,
+				status: c.Writer.Status(),
+			}
 			duration := time.Since(startedAt).Seconds()
+			httpMetrics.inFlight.Add(-1)
 			httpMetrics.mu.Lock()
-			httpMetrics.inFlight--
 			metric := httpMetrics.requests[key]
 			if metric == nil {
 				metric = &httpMetric{}
@@ -138,16 +144,14 @@ func MetricsHandler(c *gin.Context) {
 		metric httpMetric
 	}
 
+	inFlight := httpMetrics.inFlight.Load()
 	httpMetrics.mu.Lock()
-	inFlight := httpMetrics.inFlight
 	rows := make([]row, 0, len(httpMetrics.requests))
 	for key, metric := range httpMetrics.requests {
-		method, rest, _ := strings.Cut(key, "\x00")
-		path, status, _ := strings.Cut(rest, "\x00")
 		rows = append(rows, row{
-			method: method,
-			path:   path,
-			status: status,
+			method: key.method,
+			path:   key.path,
+			status: strconv.Itoa(key.status),
 			metric: *metric,
 		})
 	}

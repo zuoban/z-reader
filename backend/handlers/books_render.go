@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,8 +41,37 @@ func (h *BooksHandler) openBookForRender(c *gin.Context) (*models.Book, *os.File
 }
 
 func renderEntityETag(book *models.Book, info os.FileInfo, suffix string) string {
-	base := bookrender.BookVersionTag(book.ContentHash, info.Size(), info.ModTime())
+	var base string
+	if strings.TrimSpace(book.ContentHash) != "" {
+		base = bookrender.BookVersionTag(book.ContentHash, 0, time.Time{})
+	} else {
+		base = bookrender.BookVersionTag("", info.Size(), info.ModTime())
+	}
 	return fmt.Sprintf(`"%s:%s"`, base, suffix)
+}
+
+func (h *BooksHandler) openBookUpload(c *gin.Context, book *models.Book) (*os.File, os.FileInfo, bool) {
+	file, info, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	if os.IsNotExist(err) {
+		response.NotFound(c, "文件不存在")
+		return nil, nil, false
+	}
+	if err != nil {
+		response.Forbidden(c, "文件访问被拒绝")
+		return nil, nil, false
+	}
+	return file, info, true
+}
+
+func respondOpenUploadError(c *gin.Context, err error) {
+	if os.IsNotExist(err) {
+		response.NotFound(c, "文件不存在")
+		return
+	}
+	if err != nil {
+		response.Forbidden(c, "文件访问被拒绝")
+		return
+	}
 }
 
 func matchesIfNoneMatch(c *gin.Context, etag string) bool {
@@ -94,14 +125,44 @@ func renderManifestETag(book *models.Book, info os.FileInfo) string {
 }
 
 func (h *BooksHandler) GetManifest(c *gin.Context) {
-	book, file, info, ok := h.openBookForRender(c)
+	book, ok := h.loadBook(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	book.Format = normalizeBookFormat(book.Format, book.Filename)
+
+	c.Header("Cache-Control", "private, no-cache")
+	if strings.TrimSpace(book.ContentHash) != "" {
+		etag := renderManifestETag(book, nil)
+		if checkIfNoneMatch(c, etag) {
+			return
+		}
+		var openErr error
+		raw, err := h.renderEngine.GetManifestJSON(c.Request.Context(), book, func() (*os.File, error) {
+			file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+			openErr = err
+			return file, err
+		})
+		if err != nil {
+			if openErr != nil {
+				respondOpenUploadError(c, openErr)
+				return
+			}
+			respondRenderError(c, err, "解析书籍目录失败")
+			return
+		}
+		c.Header("ETag", etag)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+		return
+	}
+
+	file, info, ok := h.openBookUpload(c, book)
 	if !ok {
 		return
 	}
 	defer file.Close()
 
 	etag := renderManifestETag(book, info)
-	c.Header("Cache-Control", "private, no-cache")
 	if checkIfNoneMatch(c, etag) {
 		return
 	}
@@ -116,7 +177,7 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 	result.Title = book.Title
 	result.Author = book.Author
 	c.Header("ETag", etag)
-	c.JSON(http.StatusOK, result)
+	c.PureJSON(http.StatusOK, result)
 }
 
 func (h *BooksHandler) GetSection(c *gin.Context) {
@@ -126,14 +187,45 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 		return
 	}
 
-	book, file, info, ok := h.openBookForRender(c)
+	book, ok := h.loadBook(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	book.Format = normalizeBookFormat(book.Format, book.Filename)
+
+	h.setBookCache(c, bookFileCacheMaxAge)
+	suffix := fmt.Sprintf("sec-%d-%s", index, bookrender.SchemaVersion())
+	if strings.TrimSpace(book.ContentHash) != "" {
+		etag := renderEntityETag(book, nil, suffix)
+		if checkIfNoneMatch(c, etag) {
+			return
+		}
+		var openErr error
+		raw, err := h.renderEngine.GetSectionJSON(book, func() (*os.File, error) {
+			file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+			openErr = err
+			return file, err
+		}, index)
+		if err != nil {
+			if openErr != nil {
+				respondOpenUploadError(c, openErr)
+				return
+			}
+			respondRenderError(c, err, "渲染章节失败")
+			return
+		}
+		c.Header("ETag", etag)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+		return
+	}
+
+	file, info, ok := h.openBookUpload(c, book)
 	if !ok {
 		return
 	}
 	defer file.Close()
 
-	etag := renderEntityETag(book, info, fmt.Sprintf("sec-%d-%s", index, bookrender.SchemaVersion()))
-	h.setBookCache(c, bookFileCacheMaxAge)
+	etag := renderEntityETag(book, info, suffix)
 	if checkIfNoneMatch(c, etag) {
 		return
 	}
@@ -145,7 +237,7 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 	}
 
 	c.Header("ETag", etag)
-	c.JSON(http.StatusOK, section)
+	c.PureJSON(http.StatusOK, section)
 }
 
 func (h *BooksHandler) GetResource(c *gin.Context) {
@@ -155,15 +247,28 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 		return
 	}
 
-	book, file, info, ok := h.openBookForRender(c)
+	book, ok := h.loadBook(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	book.Format = normalizeBookFormat(book.Format, book.Filename)
+
+	h.setBookCache(c, bookCoverCacheMaxAge)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	if strings.TrimSpace(book.ContentHash) != "" {
+		expectedETag := bookrender.ResourceETag(book, nil, relPath)
+		if checkIfNoneMatch(c, expectedETag) {
+			return
+		}
+	}
+
+	file, info, ok := h.openBookUpload(c, book)
 	if !ok {
 		return
 	}
 	defer file.Close()
 
-	h.setBookCache(c, bookCoverCacheMaxAge)
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	expectedETag := bookrender.ResourceETag(book, info, relPath)
 	if checkIfNoneMatch(c, expectedETag) {
 		return
@@ -184,13 +289,28 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 }
 
 func (h *BooksHandler) openPDFPageSource(c *gin.Context) (*models.Book, bookrender.PDFPageSource, bool) {
-	book, file, info, ok := h.openBookForRender(c)
+	book, ok := h.loadBook(c, c.Param("id"))
+	if !ok {
+		return nil, bookrender.PDFPageSource{}, false
+	}
+	book.Format = normalizeBookFormat(book.Format, book.Filename)
+
+	uploadDir, filename := h.cfg.UploadDir, book.Filename
+	if strings.TrimSpace(book.ContentHash) != "" {
+		return book, bookrender.PDFPageSource{
+			Open: func() (*os.File, error) {
+				file, _, err := openUploadFile(uploadDir, filename)
+				return file, err
+			},
+		}, true
+	}
+
+	file, info, ok := h.openBookUpload(c, book)
 	if !ok {
 		return nil, bookrender.PDFPageSource{}, false
 	}
 	_ = file.Close()
 
-	uploadDir, filename := h.cfg.UploadDir, book.Filename
 	return book, bookrender.PDFPageSource{
 		Info: info,
 		Open: func() (*os.File, error) {
@@ -241,6 +361,10 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		if os.IsNotExist(err) {
+			response.NotFound(c, "文件不存在")
+			return
+		}
 		respondRenderError(c, err, "渲染 PDF 页面失败")
 		return
 	}
@@ -276,18 +400,22 @@ func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
 		return
 	}
 
-	textLayer, etag, err := h.renderEngine.GetPDFPageText(ctx, book, source, pageIdx)
+	raw, etag, err := h.renderEngine.GetPDFPageTextJSON(ctx, book, source, pageIdx)
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
+		if os.IsNotExist(err) {
+			response.NotFound(c, "文件不存在")
+			return
+		}
 		respondRenderError(c, err, "提取 PDF 文本层失败")
 		return
 	}
 
 	h.setBookCache(c, bookFileCacheMaxAge)
 	c.Header("ETag", etag)
-	c.JSON(http.StatusOK, textLayer)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 }
 
 func (h *BooksHandler) SearchBookContent(c *gin.Context) {
@@ -316,17 +444,33 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Status(http.StatusOK)
 
+	var (
+		lineBuf           bytes.Buffer
+		lastProgressFlush time.Time
+	)
+	enc := json.NewEncoder(&lineBuf)
+	enc.SetEscapeHTML(false)
 	err = h.renderEngine.SearchContentWithManifest(ctx, book, file, manifest, query, func(ev bookrender.ContentSearchEvent) error {
-		line, err := json.Marshal(ev)
-		if err != nil {
+		lineBuf.Reset()
+		if err := enc.Encode(ev); err != nil {
 			return err
 		}
-		if _, err := c.Writer.Write(append(line, '\n')); err != nil {
+		if _, err := c.Writer.Write(lineBuf.Bytes()); err != nil {
 			return err
 		}
-		c.Writer.Flush()
+		if ev.Type != "progress" {
+			c.Writer.Flush()
+			lastProgressFlush = time.Now()
+			return nil
+		}
+		now := time.Now()
+		if lastProgressFlush.IsZero() || now.Sub(lastProgressFlush) >= 50*time.Millisecond {
+			c.Writer.Flush()
+			lastProgressFlush = now
+		}
 		return nil
 	})
+	c.Writer.Flush()
 	if err != nil && ctx.Err() == nil {
 		logger.Warn("Book content search interrupted", "error", err)
 	}

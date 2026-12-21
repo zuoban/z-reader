@@ -208,10 +208,10 @@ func SanitizeAndIndexChapter(
 		}
 	}
 
-	container := normalizeChapterBody(doc, &opts)
+	container, cached := normalizeChapterBodyMemo(doc, &opts)
 	anchors := make(map[string]int)
 	blocks := []PlainBlock{}
-	stampBlocksAndCollect(container, anchors, &blocks)
+	stampBlocksAndCollectMemo(container, anchors, &blocks, cached)
 	if len(blocks) > 0 {
 		lastIdx := len(blocks) - 1
 		for id, blkIdx := range anchors {
@@ -255,6 +255,11 @@ func parseChapter(rawHTML string) (*html.Node, error) {
 }
 
 func normalizeChapterBody(doc *html.Node, opts *SanitizeOptions) *html.Node {
+	container, _ := normalizeChapterBodyMemo(doc, opts)
+	return container
+}
+
+func normalizeChapterBodyMemo(doc *html.Node, opts *SanitizeOptions) (*html.Node, map[*html.Node]bool) {
 	body := findElement(doc, "body")
 	if body == nil {
 		body = doc
@@ -266,9 +271,12 @@ func normalizeChapterBody(doc *html.Node, opts *SanitizeOptions) *html.Node {
 		body.RemoveChild(child)
 		container.AppendChild(child)
 	}
-	wrapMixedInlineRuns(container, true)
+	memo := make(map[*html.Node]bool)
+	computeDescendantBlocks(container, memo)
+	wrapMixedInlineRunsMemo(container, true, memo)
 	normalizePreBlocks(container)
-	return container
+	clearPreBlockMemo(container, memo)
+	return container, memo
 }
 
 func indexChapterText(rawHTML string) ([]PlainBlock, error) {
@@ -276,7 +284,7 @@ func indexChapterText(rawHTML string) ([]PlainBlock, error) {
 	if err != nil {
 		return nil, err
 	}
-	container := normalizeChapterBody(doc, nil)
+	container, memo := normalizeChapterBodyMemo(doc, nil)
 	// Like the renderer, reject malformed trees such as void HTML tags with
 	// children inside foreign markup.
 	for node := range container.Descendants() {
@@ -285,7 +293,7 @@ func indexChapterText(rawHTML string) ([]PlainBlock, error) {
 		}
 	}
 	blocks := []PlainBlock{}
-	stampBlocksAndCollect(container, nil, &blocks)
+	stampBlocksAndCollectMemo(container, nil, &blocks, memo)
 	return blocks, nil
 }
 
@@ -593,25 +601,34 @@ func SanitizeStylesheet(
 	if strings.TrimSpace(rawCSS) == "" || depth > 2 {
 		return ""
 	}
-	css := cssCommentRe.ReplaceAllString(rawCSS, "")
+	css := rawCSS
+	if depth == 0 && strings.Contains(css, "/*") {
+		css = cssCommentRe.ReplaceAllString(css, "")
+	}
 
 	var imported []string
-	css = cssImportRe.ReplaceAllStringFunc(css, func(match string) string {
-		if opts.LoadStylesheet == nil || depth >= 2 {
-			return ""
-		}
-		sub := cssImportRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return ""
-		}
-		if nextCSS, nextBase, ok := opts.LoadStylesheet(basePath, sub[1]); ok && !visited[nextBase] {
-			visited[nextBase] = true
-			if cleaned := opts.stylesheetMemo.sanitizeLinked(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
-				imported = append(imported, cleaned)
+	if strings.Contains(strings.ToLower(css), "@import") {
+		if idxs := cssImportRe.FindAllStringSubmatchIndex(css, -1); len(idxs) > 0 {
+			var rebuilt strings.Builder
+			rebuilt.Grow(len(css))
+			cursor := 0
+			for _, m := range idxs {
+				rebuilt.WriteString(css[cursor:m[0]])
+				cursor = m[1]
+				if opts.LoadStylesheet == nil || depth >= 2 || m[2] < 0 {
+					continue
+				}
+				if nextCSS, nextBase, ok := opts.LoadStylesheet(basePath, css[m[2]:m[3]]); ok && !visited[nextBase] {
+					visited[nextBase] = true
+					if cleaned := opts.stylesheetMemo.sanitizeLinked(nextCSS, nextBase, opts, visited, depth+1); cleaned != "" {
+						imported = append(imported, cleaned)
+					}
+				}
 			}
+			rebuilt.WriteString(css[cursor:])
+			css = rebuilt.String()
 		}
-		return ""
-	})
+	}
 
 	var rules []string
 	rules = append(rules, imported...)
@@ -984,7 +1001,10 @@ func sanitizeCSSSelector(raw string) (string, bool) {
 }
 
 func sanitizeInlineStyle(raw, basePath string, opts SanitizeOptions) string {
-	cleaned := cssCommentRe.ReplaceAllString(raw, "")
+	cleaned := raw
+	if strings.Contains(raw, "/*") {
+		cleaned = cssCommentRe.ReplaceAllString(raw, "")
+	}
 	return sanitizeCSSDeclarations(cleaned, basePath, opts, false)
 }
 
@@ -1010,37 +1030,49 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 		}
 
 		// Drop !important so reader theme preferences always win cleanly.
-		val = strings.TrimSpace(cssImportantSuffixRe.ReplaceAllString(val, ""))
-		if val == "" {
-			continue
+		if strings.IndexByte(val, '!') >= 0 {
+			val = strings.TrimSpace(cssImportantSuffixRe.ReplaceAllString(val, ""))
+			if val == "" {
+				continue
+			}
 		}
 
 		// Rewrite url(...) inside safe properties or reject any unresolved/malformed URL token.
 		lowerVal := strings.ToLower(val)
 		if strings.Contains(lowerVal, "url(") {
 			expectedCount := strings.Count(lowerVal, "url(")
-			matchedCount := 0
+			idxs := cssURLRe.FindAllStringSubmatchIndex(val, -1)
+			if len(idxs) != expectedCount {
+				continue
+			}
+			var rebuilt strings.Builder
+			rebuilt.Grow(len(val))
+			cursor := 0
 			valid := true
-			val = cssURLRe.ReplaceAllStringFunc(val, func(match string) string {
-				matchedCount++
-				sub := cssURLRe.FindStringSubmatch(match)
+			for _, m := range idxs {
+				rebuilt.WriteString(val[cursor:m[0]])
+				cursor = m[1]
 				rawRef := ""
-				for _, g := range sub[1:] {
-					if g != "" {
-						rawRef = g
+				for g := 2; g+1 < len(m); g += 2 {
+					if m[g] >= 0 {
+						rawRef = val[m[g]:m[g+1]]
 						break
 					}
 				}
 				resolved := resolveSafeResource(rawRef, basePath, opts)
 				if !hasSafeCSSURL(resolved) {
 					valid = false
-					return ""
+					break
 				}
-				return `url("` + resolved + `")`
-			})
-			if !valid || matchedCount != expectedCount {
+				rebuilt.WriteString(`url("`)
+				rebuilt.WriteString(resolved)
+				rebuilt.WriteString(`")`)
+			}
+			if !valid {
 				continue
 			}
+			rebuilt.WriteString(val[cursor:])
+			val = rebuilt.String()
 		}
 
 		// Replace hardcoded border colors with currentColor so dark/sepia themes stay readable.
@@ -1068,59 +1100,16 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 	return strings.Join(kept, "; ")
 }
 
-func wrapMixedInlineRuns(node *html.Node, isRoot bool) {
-	if node == nil || (node.Type == html.ElementNode && (node.Data == "pre" || node.Data == "svg" || node.Data == "figure")) {
+func clearPreBlockMemo(node *html.Node, memo map[*html.Node]bool) {
+	if node == nil || len(memo) == 0 {
 		return
 	}
-
-	shouldWrapHere := isRoot || (node.Type == html.ElementNode &&
-		(containerBlockTags[node.Data] || node.Data == "li" || node.Data == "blockquote" || node.Data == "dd") &&
-		hasDescendantBlock(node))
-
-	if shouldWrapHere {
-		var run []*html.Node
-		flushRun := func(before *html.Node) {
-			if len(run) == 0 {
-				return
-			}
-			hasMeaningful := false
-			for _, n := range run {
-				if n.Type == html.ElementNode || strings.TrimSpace(n.Data) != "" {
-					hasMeaningful = true
-					break
-				}
-			}
-			if hasMeaningful {
-				p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
-				node.InsertBefore(p, before)
-				for _, n := range run {
-					node.RemoveChild(n)
-					p.AppendChild(n)
-				}
-			}
-			run = nil
-		}
-
-		for c := node.FirstChild; c != nil; {
-			next := c.NextSibling
-			isBlock := c.Type == html.ElementNode &&
-				(leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
-					c.Data == "ul" || c.Data == "ol" || c.Data == "dl" ||
-					c.Data == "table" || c.Data == "svg")
-			if isBlock {
-				flushRun(c)
-			} else {
-				run = append(run, c)
-			}
-			c = next
-		}
-		flushRun(nil)
+	if node.Type == html.ElementNode && node.Data == "pre" {
+		delete(memo, node)
+		return
 	}
-
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode {
-			wrapMixedInlineRuns(c, false)
-		}
+		clearPreBlockMemo(c, memo)
 	}
 }
 
@@ -1301,33 +1290,114 @@ func normalizeSinglePre(pre *html.Node) {
 	}
 }
 
-func hasDescendantBlock(node *html.Node) bool {
+func hasDirectContent(node *html.Node) bool {
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type != html.ElementNode {
-			continue
-		}
-		if leafBlockTags[c.Data] || containerBlockTags[c.Data] ||
-			c.Data == "ul" || c.Data == "ol" || c.Data == "dl" || c.Data == "table" {
+		if c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" {
 			return true
 		}
-		if hasDescendantBlock(c) {
+		if c.Type == html.ElementNode && !isBlockTagName(c.Data) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasDirectContent(node *html.Node) bool {
+func isBlockTagName(tag string) bool {
+	return leafBlockTags[tag] || containerBlockTags[tag] ||
+		tag == "ul" || tag == "ol" || tag == "dl" || tag == "table"
+}
+
+func computeDescendantBlocks(node *html.Node, memo map[*html.Node]bool) bool {
+	has := false
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" {
-			return true
+		if c.Type != html.ElementNode {
+			continue
 		}
-		if c.Type == html.ElementNode && !leafBlockTags[c.Data] && !containerBlockTags[c.Data] &&
-			c.Data != "ul" && c.Data != "ol" && c.Data != "dl" && c.Data != "table" {
+		childHas := computeDescendantBlocks(c, memo)
+		if isBlockTagName(c.Data) || childHas {
+			has = true
+		}
+	}
+	if has {
+		memo[node] = true
+	}
+	return has
+}
+
+func hasDescendantBlock(node *html.Node) bool {
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.ElementNode {
+			continue
+		}
+		if isBlockTagName(c.Data) || hasDescendantBlock(c) {
 			return true
 		}
 	}
 	return false
+}
+
+func wrapMixedInlineRuns(node *html.Node, isRoot bool) {
+	wrapMixedInlineRunsMemo(node, isRoot, nil)
+}
+
+func wrapMixedInlineRunsMemo(node *html.Node, isRoot bool, memo map[*html.Node]bool) {
+	if node == nil || (node.Type == html.ElementNode && (node.Data == "pre" || node.Data == "svg" || node.Data == "figure")) {
+		return
+	}
+
+	hasDesc := false
+	if !isRoot && node.Type == html.ElementNode &&
+		(containerBlockTags[node.Data] || node.Data == "li" || node.Data == "blockquote" || node.Data == "dd") {
+		if memo != nil {
+			hasDesc = memo[node]
+		} else {
+			hasDesc = hasDescendantBlock(node)
+		}
+	}
+	shouldWrapHere := isRoot || hasDesc
+
+	if shouldWrapHere {
+		var run []*html.Node
+		flushRun := func(before *html.Node) {
+			if len(run) == 0 {
+				return
+			}
+			hasMeaningful := false
+			for _, n := range run {
+				if n.Type == html.ElementNode || strings.TrimSpace(n.Data) != "" {
+					hasMeaningful = true
+					break
+				}
+			}
+			if hasMeaningful {
+				p := &html.Node{Type: html.ElementNode, DataAtom: atom.P, Data: "p"}
+				node.InsertBefore(p, before)
+				for _, n := range run {
+					node.RemoveChild(n)
+					p.AppendChild(n)
+				}
+			}
+			run = nil
+		}
+
+		for c := node.FirstChild; c != nil; {
+			next := c.NextSibling
+			isBlock := c.Type == html.ElementNode && (isBlockTagName(c.Data) || c.Data == "svg")
+			if isBlock {
+				flushRun(c)
+			} else {
+				run = append(run, c)
+			}
+			c = next
+		}
+		flushRun(nil)
+	}
+
+	for c := node.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			wrapMixedInlineRunsMemo(c, false, memo)
+		}
+	}
 }
 
 func stampBlocksAndCollect(
@@ -1335,30 +1405,50 @@ func stampBlocksAndCollect(
 	anchors map[string]int,
 	blocks *[]PlainBlock,
 ) {
+	stampBlocksAndCollectMemo(node, anchors, blocks, nil)
+}
+
+func stampBlocksAndCollectMemo(
+	node *html.Node,
+	anchors map[string]int,
+	blocks *[]PlainBlock,
+	memo map[*html.Node]bool,
+) {
 	if node == nil {
 		return
 	}
 
 	if node.Type == html.ElementNode {
 		tag := node.Data
-		isLeafCandidate := leafBlockTags[tag] && !hasDescendantBlock(node)
-		isContainerLeaf := (containerBlockTags[tag] || tag == "svg") &&
-			(!hasDescendantBlock(node) && (hasDirectContent(node) || tag == "svg"))
-
-		if isLeafCandidate || isContainerLeaf {
-			blockIdx := len(*blocks)
-			if anchors != nil {
-				node.Attr = append(node.Attr, html.Attribute{
-					Key: "data-zr-block",
-					Val: strconv.Itoa(blockIdx),
-				})
-				collectIDs(node, blockIdx, anchors)
+		isLeaf := leafBlockTags[tag]
+		isCont := containerBlockTags[tag] || tag == "svg"
+		if isLeaf || isCont {
+			hasDesc := false
+			if memo != nil {
+				var ok bool
+				if hasDesc, ok = memo[node]; !ok {
+					hasDesc = hasDescendantBlock(node)
+				}
+			} else {
+				hasDesc = hasDescendantBlock(node)
 			}
-			*blocks = append(*blocks, PlainBlock{
-				Index: blockIdx,
-				Text:  extractNodeText(node),
-			})
-			return
+			isLeafCandidate := isLeaf && !hasDesc
+			isContainerLeaf := isCont && !hasDesc && (hasDirectContent(node) || tag == "svg")
+			if isLeafCandidate || isContainerLeaf {
+				blockIdx := len(*blocks)
+				if anchors != nil {
+					node.Attr = append(node.Attr, html.Attribute{
+						Key: "data-zr-block",
+						Val: strconv.Itoa(blockIdx),
+					})
+					collectIDs(node, blockIdx, anchors)
+				}
+				*blocks = append(*blocks, PlainBlock{
+					Index: blockIdx,
+					Text:  extractNodeText(node),
+				})
+				return
+			}
 		}
 
 		// Record anchor on wrapper container pointing to the upcoming block index.
@@ -1370,7 +1460,7 @@ func stampBlocksAndCollect(
 	}
 
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		stampBlocksAndCollect(c, anchors, blocks)
+		stampBlocksAndCollectMemo(c, anchors, blocks, memo)
 	}
 }
 
@@ -1465,12 +1555,30 @@ func (matcher textSearchMatcher) matches(text string) iter.Seq[textMatch] {
 		if len(query) == 0 || len(query) > len(text) {
 			return
 		}
-
-		for endByte, endUTF16, matched := 0, 0, 0; endByte < len(text); {
-			char, size := utf8.DecodeRuneInString(text[endByte:])
-			endByte += size
-			endUTF16 += utf16.RuneLen(char)
-			lower := unicode.ToLower(char)
+		first := query[0]
+		lastUTF16Byte := 0
+		lastUTF16Pos := 0
+		for endByte, matched := 0, 0; endByte < len(text); {
+			var lower rune
+			b := text[endByte]
+			if b < utf8.RuneSelf {
+				if 'A' <= b && b <= 'Z' {
+					b += 'a' - 'A'
+				}
+				lower = rune(b)
+				if matched == 0 && lower != first {
+					endByte++
+					continue
+				}
+				endByte++
+			} else {
+				char, size := utf8.DecodeRuneInString(text[endByte:])
+				endByte += size
+				lower = unicode.ToLower(char)
+				if matched == 0 && lower != first {
+					continue
+				}
+			}
 			for matched > 0 && lower != query[matched] {
 				matched = matcher.prefixLength[matched-1]
 			}
@@ -1481,12 +1589,17 @@ func (matcher textSearchMatcher) matches(text string) iter.Seq[textMatch] {
 				continue
 			}
 
-			startByte, startUTF16 := endByte, endUTF16
+			startByte := endByte
+			matchUTF16Len := 0
 			for range matched {
 				char, size := utf8.DecodeLastRuneInString(text[:startByte])
 				startByte -= size
-				startUTF16 -= utf16.RuneLen(char)
+				matchUTF16Len += utf16.RuneLen(char)
 			}
+			startUTF16 := lastUTF16Pos + UTF16Len(text[lastUTF16Byte:startByte])
+			endUTF16 := startUTF16 + matchUTF16Len
+			lastUTF16Byte = endByte
+			lastUTF16Pos = endUTF16
 			if !yield(textMatch{
 				StartByte:  startByte,
 				EndByte:    endByte,

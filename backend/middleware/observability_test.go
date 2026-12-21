@@ -49,7 +49,7 @@ func TestMetricsHandlerReportsCompletedRoute(t *testing.T) {
 func TestHTTPMetricsGroupsExtensionMethods(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previous := httpMetrics
-	httpMetrics = &httpMetricsRegistry{requests: make(map[string]*httpMetric)}
+	httpMetrics = &httpMetricsRegistry{requests: make(map[httpMetricKey]*httpMetric)}
 	t.Cleanup(func() { httpMetrics = previous })
 
 	router := gin.New()
@@ -124,7 +124,7 @@ func TestMetricsHandlerReportsRateLimitRejections(t *testing.T) {
 func TestHTTPMetricsDecrementsInFlightOnUncaughtPanic(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previous := httpMetrics
-	httpMetrics = &httpMetricsRegistry{requests: make(map[string]*httpMetric)}
+	httpMetrics = &httpMetricsRegistry{requests: make(map[httpMetricKey]*httpMetric)}
 	t.Cleanup(func() { httpMetrics = previous })
 
 	router := gin.New()
@@ -146,9 +146,7 @@ func TestHTTPMetricsDecrementsInFlightOnUncaughtPanic(t *testing.T) {
 	if !panicked {
 		t.Fatal("expected uncaught panic to propagate")
 	}
-	httpMetrics.mu.Lock()
-	inFlight := httpMetrics.inFlight
-	httpMetrics.mu.Unlock()
+	inFlight := httpMetrics.inFlight.Load()
 	if inFlight != 0 {
 		t.Fatalf("inFlight = %d after panic, want 0", inFlight)
 	}
@@ -178,7 +176,7 @@ func TestRequestLoggerLogsMatchedAndUnmatchedRoutes(t *testing.T) {
 func TestMetricsHandlerGroupsPrometheusFamiliesAndDisablesCache(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previous := httpMetrics
-	httpMetrics = &httpMetricsRegistry{requests: make(map[string]*httpMetric)}
+	httpMetrics = &httpMetricsRegistry{requests: make(map[httpMetricKey]*httpMetric)}
 	t.Cleanup(func() { httpMetrics = previous })
 
 	router := gin.New()

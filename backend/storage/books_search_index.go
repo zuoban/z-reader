@@ -149,6 +149,50 @@ func removeBookFromSearchIndex(tx *bbolt.Tx, book *models.Book) error {
 	return tx.Bucket(BookSearchIndex).Delete(bookSearchIndexKey(book.UserID, book.ID))
 }
 
+func replaceBookSearchGramsWithDeltas(
+	tx *bbolt.Tx, book *models.Book, oldText, newText string, countDeltas map[string]int,
+) error {
+	if book.UserID == "" || book.ID == "" {
+		return nil
+	}
+	bucket := tx.Bucket(BookSearchGramIndex)
+	pairs := max(0, utf8.RuneCountInString(newText)-1)
+	keep := make(map[string]struct{}, pairs)
+	grams := collectBookSearchGrams(newText, pairs, keep)
+	if oldText != newText {
+		var key []byte
+		for _, gram := range bookSearchGrams(oldText) {
+			if _, retained := keep[gram]; retained {
+				continue
+			}
+			key = appendBookSearchGramIndexKey(key[:0], book.UserID, gram, book.ID)
+			if bucket.Get(key) != nil {
+				if err := bucket.Delete(key); err != nil {
+					return err
+				}
+				prefix := string(key[:len(key)-len(book.ID)])
+				countDeltas[prefix]--
+			}
+		}
+	}
+	return addBookSearchGramPostings(bucket, book, grams, func(prefix []byte) error {
+		countDeltas[string(prefix)]++
+		return nil
+	})
+}
+
+func flushBookSearchGramCountDeltas(tx *bbolt.Tx, countDeltas map[string]int) error {
+	for prefix, delta := range countDeltas {
+		if delta == 0 {
+			continue
+		}
+		if err := adjustBookSearchGramCount(tx, []byte(prefix), delta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func replaceBookSearchGrams(tx *bbolt.Tx, book *models.Book, oldText, newText string) error {
 	if oldText == newText {
 		return addBookToSearchGramIndex(tx, book, bookSearchGrams(newText))

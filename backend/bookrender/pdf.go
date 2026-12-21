@@ -522,7 +522,17 @@ func extractPageTextFromDoc(
 	if err != nil {
 		return nil, err
 	}
-	if pageIndex < 0 || pageIndex >= countRes.PageCount {
+	return extractPageTextFromDocWithCount(ctx, instance, doc, pageIndex, countRes.PageCount)
+}
+
+func extractPageTextFromDocWithCount(
+	ctx context.Context,
+	instance pdfium.Pdfium,
+	doc *responses.OpenDocument,
+	pageIndex int,
+	pageCount int,
+) (*RenderedPDFPageText, error) {
+	if pageIndex < 0 || pageIndex >= pageCount {
 		return nil, ErrPageNotFound
 	}
 	if err := ctx.Err(); err != nil {

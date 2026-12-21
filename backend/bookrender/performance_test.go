@@ -351,6 +351,34 @@ func BenchmarkReaderWarmSections(b *testing.B) {
 			}
 		}
 	})
+	b.Run("OpenSectionSplitJSON", func(b *testing.B) {
+		splitBook := &models.Book{ID: "sections", Format: "epub", ContentHash: "bench-hash-sections"}
+		splitKey, _ := BookCacheKeyForHash(splitBook)
+		splitEngine := NewEngine(b.TempDir(), 64*1024*1024)
+		defer splitEngine.Close()
+		splitManifest := manifest
+		splitManifest.ContentHash = splitBook.ContentHash
+		if err := splitEngine.cache.WriteJSON(splitKey, "manifest.json", &splitManifest); err != nil {
+			b.Fatal(err)
+		}
+		splitSec := section.Section
+		splitSec.Index = 0
+		if err := splitEngine.cache.WriteJSON(splitKey, "sec-0.json", &splitSec); err != nil {
+			b.Fatal(err)
+		}
+		if err := splitEngine.cache.WriteJSON(splitKey, "sec-0-search.json", section.Blocks); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := splitEngine.GetSectionJSON(splitBook, func() (*os.File, error) {
+				return nil, fmt.Errorf("unexpected cold render")
+			}, 0); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	b.Run("SearchBook", func(b *testing.B) {
 		b.ReportAllocs()
 		ctx := context.Background()

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/bits"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -483,13 +484,13 @@ func (b *mobiSections) indexKF8Sections(skels, fragments []indxRow) {
 	// are neither renderable nor valid navigation targets.
 	used := 0
 	for _, row := range skels {
-		length := secondInt(row.tags[6])
-		count := min(firstInt(row.tags[1]), len(fragments)-used)
+		length := row.tag6[1]
+		count := min(row.tag1, len(fragments)-used)
 		if count == 0 && length == 0 {
 			continue
 		}
 		b.kf8Secs = append(b.kf8Secs, kf8Section{
-			offset: firstInt(row.tags[6]), length: length, size: length,
+			offset: row.tag6[0], length: length, size: length,
 			firstFrag: used, endFrag: used + count,
 		})
 		used += count
@@ -503,13 +504,13 @@ func (b *mobiSections) indexKF8Sections(skels, fragments []indxRow) {
 		for i := sec.firstFrag; i < sec.endFrag; i++ {
 			row := fragments[i]
 			insertOffset, _ := strconv.Atoi(strings.TrimSpace(row.name))
-			length := secondInt(row.tags[6])
+			length := row.tag6[1]
 			b.kf8Frags[i] = kf8FragEntry{
 				insertOffset: insertOffset, section: section,
-				offset: firstInt(row.tags[6]), length: length,
+				offset: row.tag6[0], length: length,
 			}
 			sec.size += length
-			needsFIDIndex = needsFIDIndex || firstInt(row.tags[4]) != i
+			needsFIDIndex = needsFIDIndex || row.tag4 != i
 		}
 	}
 	if needsFIDIndex {
@@ -517,7 +518,7 @@ func (b *mobiSections) indexKF8Sections(skels, fragments []indxRow) {
 		// original resolver's first match when multiple fragments claim one ID.
 		refs := make([]kf8FIDRef, used)
 		for i, row := range fragments {
-			refs[i] = kf8FIDRef{fid: firstInt(row.tags[4]), ordinal: i}
+			refs[i] = kf8FIDRef{fid: row.tag4, ordinal: i}
 		}
 		sort.SliceStable(refs, func(i, j int) bool { return refs[i].fid < refs[j].fid })
 		b.kf8FIDs = refs
@@ -595,31 +596,28 @@ func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fal
 func (b *mobiSections) ncxItem(
 	row indxRow, labels map[int]string, positions map[int]bool,
 ) (ManifestTOCItem, bool) {
-	labelPos := row.tags[3]
-	if len(labelPos) == 0 {
+	if !row.hasTag3 {
 		return ManifestTOCItem{}, false
 	}
-	label := labels[labelPos[0]]
+	label := labels[row.tag3]
 	if label == "" {
 		return ManifestTOCItem{}, false
 	}
 	var section int
 	var anchor string
 	if b.isKF8 {
-		pos := row.tags[6]
-		if len(pos) < 2 {
+		if row.tag6Len < 2 {
 			return ManifestTOCItem{}, false
 		}
-		section, anchor = b.resolveKF8Pos(pos[0], pos[1])
+		section, anchor = b.resolveKF8Pos(row.tag6[0], row.tag6[1])
 		if section < 0 {
 			return ManifestTOCItem{}, false
 		}
 	} else {
-		pos := row.tags[1]
-		if len(pos) == 0 || pos[0] < 0 || pos[0] >= len(b.rawText) {
+		if !row.hasTag1 || row.tag1 < 0 || row.tag1 >= len(b.rawText) {
 			return ManifestTOCItem{}, false
 		}
-		fp := pos[0]
+		fp := row.tag1
 		section = b.sectionForFilepos(fp)
 		if positions[fp] {
 			anchor = mobiFileposID(fp)
@@ -639,11 +637,12 @@ func (b *mobiSections) indexedTOC(index *indxData, positions map[int]bool) []Man
 	tree := make([]links, len(index.entries)+1)
 	for id := len(index.entries); id > 0; id-- {
 		parent := 0
-		if p := index.entries[id-1].tags[21]; len(p) > 0 && p[0] >= 0 && p[0] != id-1 {
-			if p[0] >= len(index.entries) {
+		row := &index.entries[id-1]
+		if row.hasTag21 && row.tag21 >= 0 && row.tag21 != id-1 {
+			if row.tag21 >= len(index.entries) {
 				continue
 			}
-			parent = p[0] + 1
+			parent = row.tag21 + 1
 		}
 		tree[id].nextSibling = tree[parent].firstChild
 		tree[parent].firstChild = id
@@ -831,7 +830,10 @@ func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 	}
 
 	decoded := mobiparse.DecodeText(raw, b.encoding)
-	return mobiPagebreakRe.ReplaceAllString(decoded, "")
+	if strings.Contains(strings.ToLower(decoded), "pagebreak") {
+		return mobiPagebreakRe.ReplaceAllString(decoded, "")
+	}
+	return decoded
 }
 
 func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
@@ -928,31 +930,38 @@ func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 }
 
 func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (string, []string) {
-	// ReplaceAllStringFunc copies its input even when there is nothing to rewrite.
-	if !kindleResourceRe.MatchString(raw) {
+	idxs := kindleResourceRe.FindAllStringSubmatchIndex(raw, -1)
+	if len(idxs) == 0 {
 		return raw, nil
 	}
-	var extraCSS []string
-	raw = kindleResourceRe.ReplaceAllStringFunc(raw, func(match string) string {
-		sub := kindleResourceRe.FindStringSubmatch(match)
-		id, err := parseKF8Index(sub[2])
+	var (
+		extraCSS []string
+		rebuilt  strings.Builder
+	)
+	rebuilt.Grow(len(raw))
+	cursor := 0
+	for _, m := range idxs {
+		rebuilt.WriteString(raw[cursor:m[0]])
+		cursor = m[1]
+		id, err := parseKF8Index(raw[m[4]:m[5]])
 		if err != nil {
-			return ""
+			continue
 		}
-		if sub[1] == "flow" {
-			if strings.Contains(strings.ToLower(sub[3]), "css") {
+		if raw[m[2]:m[3]] == "flow" {
+			if strings.Contains(strings.ToLower(raw[m[6]:m[7]]), "css") {
 				if css := b.loadKF8Flow(id); len(css) > 0 {
 					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
 				}
 			}
-			return ""
+			continue
 		}
 		if id <= 0 {
-			return ""
+			continue
 		}
-		return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", id-1), versionTag)
-	})
-	return raw, extraCSS
+		rebuilt.WriteString(buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", id-1), versionTag))
+	}
+	rebuilt.WriteString(raw[cursor:])
+	return rebuilt.String(), extraCSS
 }
 
 func isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag string) bool {
@@ -1047,20 +1056,37 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 	}
 	rawHTML := b.mobi6SectionHTML(sectionIndex)
 	// Rewrite <img recindex="K"> -> <img src="/api/books/.../resources/mobi-res/K-1">
-	rawHTML = mobiRecindexTagRe.ReplaceAllStringFunc(rawHTML, func(match string) string {
-		sub := mobiRecindexTagRe.FindStringSubmatch(match)
-		if len(sub) < 4 {
-			return match
+	if strings.Contains(strings.ToLower(rawHTML), "recindex") {
+		if idxs := mobiRecindexTagRe.FindAllStringSubmatchIndex(rawHTML, -1); len(idxs) > 0 {
+			var rebuilt strings.Builder
+			rebuilt.Grow(len(rawHTML))
+			cursor := 0
+			for _, m := range idxs {
+				rebuilt.WriteString(rawHTML[cursor:m[0]])
+				cursor = m[1]
+				if len(m) < 8 || m[4] < 0 {
+					rebuilt.WriteString(rawHTML[m[0]:m[1]])
+					continue
+				}
+				idx, err := strconv.Atoi(rawHTML[m[4]:m[5]])
+				if err != nil || idx <= 0 {
+					rebuilt.WriteString(rawHTML[m[0]:m[1]])
+					continue
+				}
+				rebuilt.WriteString(rawHTML[m[2]:m[3]])
+				rebuilt.WriteString(`src="`)
+				rebuilt.WriteString(buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idx-1), versionTag))
+				rebuilt.WriteByte('"')
+				rebuilt.WriteString(rawHTML[m[6]:m[7]])
+			}
+			rebuilt.WriteString(rawHTML[cursor:])
+			rawHTML = rebuilt.String()
 		}
-		idx, err := strconv.Atoi(sub[2])
-		if err != nil || idx <= 0 {
-			return match
-		}
-		src := buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idx-1), versionTag)
-		return sub[1] + `src="` + src + `"` + sub[3]
-	})
+	}
 	// Rewrite <a filepos="N"> -> <a href="filepos:N">
-	rawHTML = mobiFileposAnchorRe.ReplaceAllString(rawHTML, `${1}href="filepos:${2}"${3}`)
+	if strings.Contains(strings.ToLower(rawHTML), "filepos") {
+		rawHTML = mobiFileposAnchorRe.ReplaceAllString(rawHTML, `${1}href="filepos:${2}"${3}`)
+	}
 
 	bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 	opts := SanitizeOptions{
@@ -1099,6 +1125,66 @@ func (b *mobiSections) loadKF8Flow(index int) []byte {
 		return nil
 	}
 	return b.rawText[span[0]:span[1]]
+}
+
+func (e *Engine) readMOBIResourceCached(bookID, cacheKey string, file *os.File, info os.FileInfo, relPath string) (*ResourceData, error) {
+	cleaned := cleanZipPath(relPath)
+	if !strings.HasPrefix(cleaned, "mobi-res/") {
+		return nil, ErrResourceNotFound
+	}
+	idx, err := strconv.Atoi(strings.TrimPrefix(cleaned, "mobi-res/"))
+	if err != nil || idx < 0 {
+		return nil, ErrResourceNotFound
+	}
+	meta := e.mobiResources.get(cacheKey, info)
+	if meta == nil {
+		pdb, err := openPDB(file, info.Size())
+		if err != nil {
+			return nil, ErrResourceNotFound
+		}
+		rec0, err := pdb.loadRecord(0)
+		if err != nil {
+			return nil, ErrResourceNotFound
+		}
+		hdr, err := parseMOBIHeaders(rec0)
+		if err != nil {
+			return nil, ErrResourceNotFound
+		}
+		resourceStart := hdr.resourceStart
+		if resourceStart == mobiNoIndex && hdr.kf8Boundary != mobiNoIndex &&
+			int(hdr.kf8Boundary) > 0 && int(hdr.kf8Boundary) < len(pdb.offsets) {
+			if kf8Rec, recErr := pdb.loadRecord(int(hdr.kf8Boundary)); recErr == nil {
+				if kf8Hdr, parseErr := parseMOBIHeaders(kf8Rec); parseErr == nil {
+					resourceStart = kf8Hdr.resourceStart
+				}
+			}
+		}
+		if resourceStart == mobiNoIndex {
+			return nil, ErrResourceNotFound
+		}
+		meta = &mobiResourceIndex{
+			key:           cacheKey,
+			bookID:        bookID,
+			info:          info,
+			size:          info.Size(),
+			offsets:       pdb.offsets,
+			resourceStart: resourceStart,
+		}
+		e.mobiResources.put(meta)
+	}
+	pdb := &pdbReader{r: file, fileSize: meta.size, offsets: meta.offsets}
+	data, err := pdb.loadRecord(int(meta.resourceStart) + idx)
+	if err != nil || len(data) == 0 {
+		return nil, ErrResourceNotFound
+	}
+	contentType := detectSafeResourceType(cleaned, data)
+	if contentType == "" {
+		return nil, ErrResourceNotFound
+	}
+	return &ResourceData{
+		Data:        data,
+		ContentType: contentType,
+	}, nil
 }
 
 func readMOBIResource(r io.ReaderAt, size int64, relPath string) (*ResourceData, error) {
@@ -1280,6 +1366,11 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte) ([]byte, error), er
 			return nil, fmt.Errorf("HUFF/CDIC recursion limit exceeded")
 		}
 		var out bytes.Buffer
+		if depth == 0 {
+			out.Grow(min(len(in)*2, maxOut))
+		} else {
+			out.Grow(min(len(in)*2, 64))
+		}
 		bitLen := len(in) * 8
 		for pos := 0; pos < bitLen; {
 			bits32 := read32Bits(in, pos)
@@ -1372,8 +1463,16 @@ func getVarLenFromEnd(data []byte) int {
 }
 
 type indxRow struct {
-	name string
-	tags map[int][]int
+	name     string
+	tag1     int
+	tag3     int
+	tag4     int
+	tag6     [2]int
+	tag21    int
+	tag6Len  uint8
+	hasTag1  bool
+	hasTag3  bool
+	hasTag21 bool
 }
 
 type indxData struct {
@@ -1447,6 +1546,7 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 	}
 	var ptags []parsedTag // Scratch for one row; not retained by the index.
 	var entries []indxRow
+	seenOff := make(map[int]struct{})
 	totalValues := 0
 	for i := 0; i < numRecords; i++ {
 		irec, err := b.loadRelRecord(indxRecordIdx + 1 + i)
@@ -1459,7 +1559,7 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 			continue
 		}
 		count := int(min(uint64(rawCount), uint64((len(irec)-idxt-4)/2)))
-		seenOff := make(map[int]struct{}, min(count, 1024))
+		clear(seenOff)
 		for j := 0; j < count; j++ {
 			offOff := idxt + 4 + 2*j
 			if offOff+2 > len(irec) {
@@ -1528,9 +1628,37 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 				}
 			}
 
-			tagMap := make(map[int][]int, len(ptags))
+			row := indxRow{name: name}
 			for _, pt := range ptags {
-				var vals []int
+				recordVal := func(idx, v int) {
+					switch pt.tag {
+					case 1:
+						if idx == 0 {
+							row.tag1 = v
+							row.hasTag1 = true
+						}
+					case 3:
+						if idx == 0 {
+							row.tag3 = v
+							row.hasTag3 = true
+						}
+					case 4:
+						if idx == 0 {
+							row.tag4 = v
+						}
+					case 6:
+						if idx < 2 {
+							row.tag6[idx] = v
+							row.tag6Len = uint8(idx + 1)
+						}
+					case 21:
+						if idx == 0 {
+							row.tag21 = v
+							row.hasTag21 = true
+						}
+					}
+				}
+				valIdx := 0
 				if pt.valueCount >= 0 {
 					for k := 0; k < pt.valueCount*pt.numValues && pos < len(irec); k++ {
 						v, consumed := getVarLen(irec, pos)
@@ -1541,7 +1669,8 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 						if totalValues > mobiMaxINDXTagValues {
 							return nil, fmt.Errorf("INDX tag value count exceeds limit")
 						}
-						vals = append(vals, v)
+						recordVal(valIdx, v)
+						valIdx++
 						pos += consumed
 					}
 				} else {
@@ -1555,30 +1684,16 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 						if totalValues > mobiMaxINDXTagValues {
 							return nil, fmt.Errorf("INDX tag value count exceeds limit")
 						}
-						vals = append(vals, v)
+						recordVal(valIdx, v)
+						valIdx++
 						pos += consumed
 						consumedTotal += consumed
 					}
 				}
-				tagMap[pt.tag] = vals
 			}
-			entries = append(entries, indxRow{name: name, tags: tagMap})
+			entries = append(entries, row)
 		}
 	}
 
 	return &indxData{entries: entries, cncx: cncx}, nil
-}
-
-func firstInt(vals []int) int {
-	if len(vals) == 0 {
-		return 0
-	}
-	return vals[0]
-}
-
-func secondInt(vals []int) int {
-	if len(vals) < 2 {
-		return 0
-	}
-	return vals[1]
 }

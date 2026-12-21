@@ -30,7 +30,7 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 		// still be publishing the audio the client just failed to decode.
 		key = "refresh:" + key
 	} else {
-		if data, ok := runtime.cache.get(key); ok {
+		if data, ok := runtime.cache.getShared(key); ok {
 			runtime.metrics.recordCache(0, true)
 			logger.Info("TTS cache hit", "source", "memory", "key", key, "bytes", len(data))
 			return data, nil
@@ -39,7 +39,7 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 		runtime.metrics.recordCache(0, false)
 		if data, ok := readDiskTTSCache(runtime.config, key); ok {
 			runtime.metrics.recordCache(1, true)
-			runtime.cache.set(key, data)
+			runtime.cache.setOwned(key, data)
 			logger.Info("TTS cache hit", "source", "disk", "key", key, "bytes", len(data))
 			return data, nil
 		}
@@ -53,7 +53,7 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 		// A browser decode failure can be local to that client. Recovery leaves
 		// the shared cache alone and runs under the same synthesis limits.
 		if synthErr == nil && !refresh {
-			runtime.cache.set(key, result)
+			runtime.cache.setOwned(key, result)
 			if shouldPersistDiskTTSCache(runtime.config, result) && runtime.tryStartDiskWrite() {
 				persisted := result
 				go func() {
@@ -79,7 +79,7 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 	if err != nil {
 		return nil, err
 	}
-	return append([]byte(nil), audio...), nil
+	return audio, nil
 }
 
 func callTTSAPIThrottled(ctx context.Context, provider TTSProvider, ssml, outputFormat string) ([]byte, error) {

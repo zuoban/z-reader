@@ -231,6 +231,26 @@ func (c *ttsAudioCache) get(key string) ([]byte, bool) {
 	return append([]byte(nil), data...), true
 }
 
+// getShared returns the cached slice without copying; callers must not mutate it.
+func (c *ttsAudioCache) getShared(key string) ([]byte, bool) {
+	c.mutex.Lock()
+	el, ok := c.items[key]
+	if !ok {
+		c.mutex.Unlock()
+		return nil, false
+	}
+	entry := el.Value.(*ttsCacheEntry)
+	if time.Now().After(entry.expiresAt) {
+		c.removeElement(el)
+		c.mutex.Unlock()
+		return nil, false
+	}
+	c.order.MoveToFront(el)
+	data := entry.data
+	c.mutex.Unlock()
+	return data, true
+}
+
 func (c *ttsAudioCache) set(key string, data []byte) {
 	if len(data) == 0 || len(data) > c.config.MaxBytes {
 		return
@@ -248,6 +268,38 @@ func (c *ttsAudioCache) set(key string, data []byte) {
 		key:       key,
 		data:      copied,
 		size:      len(copied),
+		expiresAt: time.Now().Add(c.config.TTL),
+	}
+	el := c.order.PushFront(entry)
+	c.items[key] = el
+	c.bytes += entry.size
+
+	for c.bytes > c.config.MaxBytes || len(c.items) > c.config.MaxItems {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		c.removeElement(oldest)
+	}
+}
+
+// setOwned stores data directly without copying; the caller relinquishes ownership of data.
+func (c *ttsAudioCache) setOwned(key string, data []byte) {
+	if len(data) == 0 || len(data) > c.config.MaxBytes {
+		return
+	}
+
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	if el, ok := c.items[key]; ok {
+		c.removeElement(el)
+	}
+
+	entry := &ttsCacheEntry{
+		key:       key,
+		data:      data,
+		size:      len(data),
 		expiresAt: time.Now().Add(c.config.TTL),
 	}
 	el := c.order.PushFront(entry)

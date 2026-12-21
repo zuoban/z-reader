@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -231,9 +232,10 @@ func saveUploadedBookStream(
 	if err != nil {
 		return "", 0, err
 	}
+	buffered := bufio.NewWriterSize(dst, 64*1024)
 	hash := sha256.New()
 	var written countingWriter
-	output := io.MultiWriter(dst, hash, &written)
+	output := io.MultiWriter(buffered, hash, &written)
 	if packageRoot != "" {
 		err = writeNormalizedEPUBZip(archive, packageRoot, output, expandedLimit)
 	} else {
@@ -242,6 +244,9 @@ func saveUploadedBookStream(
 		} else {
 			_, err = io.Copy(output, src)
 		}
+	}
+	if err == nil {
+		err = buffered.Flush()
 	}
 	if err := errors.Join(err, dst.Close()); err != nil {
 		return "", 0, errors.Join(err, root.Remove(name))

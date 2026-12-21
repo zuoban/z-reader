@@ -293,11 +293,25 @@ func updateBooksCategoryInTx(
 
 	booksBucket := tx.Bucket(BooksBucket)
 	normalizedCategory := normalizeCategoryName(category)
-	var summary *BookLibrarySummary
+	var (
+		summary     *BookLibrarySummary
+		countDeltas map[string]int
+	)
 	for _, id := range uniqueNonEmptyStrings(ids) {
 		book, err := getOwnedBookInTx(tx, id, userID)
 		if err != nil {
 			return nil, err
+		}
+		oldCategory := categoryForBook(book)
+		targetCategory := ""
+		if normalizedCategory != nil {
+			targetCategory = *normalizedCategory
+		}
+		if oldCategory == targetCategory {
+			if includeBooks {
+				updatedBooks = append(updatedBooks, *book)
+			}
+			continue
 		}
 		if summary == nil && userID != "" {
 			current, err := loadLibrarySummary(tx, userID)
@@ -306,7 +320,9 @@ func updateBooksCategoryInTx(
 			}
 			summary = &current
 		}
-		oldCategory := categoryForBook(book)
+		if countDeltas == nil {
+			countDeltas = make(map[string]int)
+		}
 		if summary != nil {
 			summary.adjustCount(oldCategory, -1)
 		}
@@ -327,7 +343,7 @@ func updateBooksCategoryInTx(
 		if err := updateBookCategorySortKeys(tx, book, oldCategory, newCategory); err != nil {
 			return nil, err
 		}
-		if err := replaceBookSearchGrams(tx, book, oldSearchText, searchText); err != nil {
+		if err := replaceBookSearchGramsWithDeltas(tx, book, oldSearchText, searchText, countDeltas); err != nil {
 			return nil, err
 		}
 		if summary != nil {
@@ -335,6 +351,11 @@ func updateBooksCategoryInTx(
 		}
 		if includeBooks {
 			updatedBooks = append(updatedBooks, *book)
+		}
+	}
+	if len(countDeltas) > 0 {
+		if err := flushBookSearchGramCountDeltas(tx, countDeltas); err != nil {
+			return nil, err
 		}
 	}
 	if summary != nil {

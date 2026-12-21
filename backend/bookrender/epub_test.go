@@ -380,19 +380,25 @@ func TestEPUBEngineManifestSectionResourceAndSearch(t *testing.T) {
 	if _, err := engine.GetSection(book, file, 1); err != nil {
 		t.Fatalf("render section after cold search: %v", err)
 	}
-	var sectionPayload SectionCachePayload
-	if !engine.cache.ReadJSON(cacheKey, "sec-1.json", &sectionPayload) {
-		t.Fatal("read cached search section")
+	var renderedSection RenderedSection
+	if !engine.cache.ReadJSON(cacheKey, "sec-1.json", &renderedSection) {
+		t.Fatal("read cached rendered section")
 	}
-	legacyJSON, err := json.Marshal(sectionPayload)
+	if !engine.cache.ReadSearchJSON(cacheKey, "sec-1-search.json", &searchBlocks) {
+		t.Fatal("read cached section search index")
+	}
+	legacyJSON, err := json.Marshal(SectionCachePayload{
+		Section: renderedSection,
+		Blocks:  searchBlocks,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.cache.WriteBytes(cacheKey, "sec-1.json", legacyJSON); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(searchBlocks, sectionPayload.Blocks) {
-		t.Fatalf("search text differs from rendered section: %+v", searchBlocks)
+	if err := os.Remove(filepath.Join(engine.cache.dir, cacheKey, "sec-1-search.json")); err != nil {
+		t.Fatal(err)
 	}
 	checkCachedSearch()
 }

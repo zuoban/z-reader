@@ -274,11 +274,23 @@ func (h *BooksHandler) BatchDelete(c *gin.Context) {
 	}
 
 	deletedIDs := make([]string, 0, len(deletedBooks))
+	files := make([]string, 0, len(deletedBooks)*3)
 	for _, book := range deletedBooks {
-		h.removePublishedUploadFiles(book.Filename, book.CoverPath, book.CoverThumbPath)
-		_ = h.renderEngine.PurgeBook(book.ID)
+		if book.Filename != "" {
+			files = append(files, book.Filename)
+		}
+		if book.CoverPath != "" {
+			files = append(files, book.CoverPath)
+		}
+		if book.CoverThumbPath != "" {
+			files = append(files, book.CoverThumbPath)
+		}
 		deletedIDs = append(deletedIDs, book.ID)
 	}
+	if len(files) > 0 {
+		h.removePublishedUploadFiles(files...)
+	}
+	_ = h.renderEngine.PurgeBooks(deletedIDs)
 
 	c.JSON(http.StatusOK, gin.H{"deleted_ids": deletedIDs})
 }

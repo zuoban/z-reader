@@ -95,25 +95,30 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 }
 
 func openEPUBArchive(r io.ReaderAt, size int64) (epubArchive, error) {
+	archive, _, err := openEPUBArchiveWithZip(r, size)
+	return archive, err
+}
+
+func openEPUBArchiveWithZip(r io.ReaderAt, size int64) (epubArchive, *zip.Reader, error) {
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return epubArchive{}, fmt.Errorf("invalid epub zip: %w", err)
+		return epubArchive{}, nil, fmt.Errorf("invalid epub zip: %w", err)
 	}
 	if err := validateEPUBZip(zr); err != nil {
-		return epubArchive{}, err
+		return epubArchive{}, nil, err
 	}
 
 	archive := epubzip.New(zr)
 	opfFile := archive.FindPackage(maxEPUBTextEntryBytes, readZipLimited)
 	if opfFile == nil {
-		return epubArchive{}, fmt.Errorf("epub missing package opf document")
+		return epubArchive{}, nil, fmt.Errorf("epub missing package opf document")
 	}
 
 	opfBytes, err := readZipLimited(opfFile, maxEPUBTextEntryBytes)
 	if err != nil {
-		return epubArchive{}, fmt.Errorf("read epub opf: %w", err)
+		return epubArchive{}, nil, fmt.Errorf("read epub opf: %w", err)
 	}
-	return epubArchive{lookup: archive.Lookup, opfPath: epubzip.CleanPath(opfFile.Name), opf: opfBytes}, nil
+	return epubArchive{lookup: archive.Lookup, opfPath: epubzip.CleanPath(opfFile.Name), opf: opfBytes}, zr, nil
 }
 
 func (a epubArchive) parsePackage() (*epubBook, error) {

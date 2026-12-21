@@ -1,9 +1,24 @@
 /* Reader palettes, server-rendered host, chrome, and responsive sheets. */
-@reference "../globals.css";
 
 @layer components {
   .reader-chrome-btn {
-    @apply inline-flex size-9 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-xs font-normal shadow-none;
+    display: inline-flex;
+    width: 2.25rem;
+    height: 2.25rem;
+    min-height: 0;
+    min-width: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 400;
+    box-shadow: none;
     --button-height: 2.25rem;
     --button-padding-x: 0;
     color: var(--reader-chrome-muted);
@@ -15,17 +30,27 @@
   @media (width < 64rem) {
     .reader-toolbar-toc,
     .reader-toolbar-aa {
-      @apply size-11;
+      width: 2.75rem;
+      height: 2.75rem;
       --button-height: 2.75rem;
     }
   }
 
   .reader-chrome-btn:disabled {
-    @apply cursor-not-allowed opacity-45;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .reader-chrome-icon {
-    @apply flex size-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center lg:size-9;
+    display: flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-height: 0;
+    min-width: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
     border-radius: var(--paper-radius-control);
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -39,7 +64,17 @@
   }
 
   .reader-mobile-menu-item {
-    @apply flex min-h-11 w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm font-medium;
+    display: flex;
+    min-height: 2.75rem;
+    width: 100%;
+    cursor: pointer;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
     border-radius: var(--paper-radius-control);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -51,7 +86,8 @@
   }
 
   .reader-mobile-menu-item:disabled {
-    @apply cursor-not-allowed opacity-50;
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   @keyframes zr-pdf-page-enter-next {
@@ -217,9 +253,16 @@
   }
 
   .reader-image-close {
-    @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border text-white/90 sm:size-10;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgb(255 255 255 / 0.9);
     background: #222222;
-    border-color: rgba(255, 255, 255, 0.16);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -239,13 +282,30 @@
   }
 
   .reader-image-dock {
-    @apply inline-flex items-center gap-1 rounded-xl border p-1;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: var(--radius-xl);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    padding: 0.25rem;
     background: #222222;
-    border-color: rgba(255, 255, 255, 0.16);
   }
 
   .reader-image-control {
-    @apply inline-flex h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent px-2 text-xs font-medium text-white/85 sm:h-9 sm:min-w-9;
+    display: inline-flex;
+    height: 2.75rem;
+    min-width: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    border: 0;
+    background: transparent;
+    padding-inline: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: rgb(255 255 255 / 0.85);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
       opacity var(--paper-duration-fast) var(--paper-ease-soft),
@@ -258,11 +318,18 @@
   }
 
   .reader-image-control:disabled {
-    @apply cursor-not-allowed opacity-35;
+    cursor: not-allowed;
+    opacity: 0.35;
   }
 
   .reader-image-caption {
-    @apply max-w-lg wrap-anywhere px-2 text-center text-sm leading-5 text-white/85;
+    max-width: 32rem;
+    overflow-wrap: anywhere;
+    padding-inline: 0.5rem;
+    text-align: center;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: rgb(255 255 255 / 0.85);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -290,7 +357,9 @@
   }
 
   .reader-toolbar-title {
-    @apply font-sans font-semibold tracking-[-0.01em];
+    font-family: var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--reader-chrome-ink);
   }
 
@@ -304,7 +373,10 @@
   }
 
   .reader-toolbar-divider {
-    @apply mx-1.5 h-4 w-px shrink-0;
+    margin-inline: 0.375rem;
+    height: 1rem;
+    width: 1px;
+    flex-shrink: 0;
     background: color-mix(in srgb, var(--reader-chrome-rule) 85%, transparent);
   }
 
@@ -315,12 +387,25 @@
   }
 
   .reader-edge-nav-zone {
-    @apply pointer-events-auto absolute inset-y-12 z-10 w-20 items-center justify-center;
+    pointer-events: auto;
+    position: absolute;
+    inset-block: 3rem;
+    z-index: 10;
+    width: 5rem;
+    align-items: center;
+    justify-content: center;
   }
 
   .reader-edge-nav-btn {
-    @apply inline-flex size-10 cursor-pointer items-center justify-center rounded-full border opacity-0;
-    border-color: color-mix(in srgb, var(--reader-chrome-rule) 80%, transparent);
+    display: inline-flex;
+    width: 2.5rem;
+    height: 2.5rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--reader-chrome-rule) 80%, transparent);
+    opacity: 0;
     background: color-mix(in srgb, var(--reader-chrome-bg) 84%, transparent);
     color: var(--reader-chrome-ink);
     box-shadow: var(--paper-shadow-floating);
@@ -394,7 +479,8 @@
   }
 
   .reader-toolbar-menu-divider {
-    @apply mx-2 my-1 h-px;
+    margin: 0.25rem 0.5rem;
+    height: 1px;
     background: color-mix(in srgb, var(--reader-chrome-rule) 70%, transparent);
   }
 
@@ -441,13 +527,19 @@
   }
 
   .reader-bookmark-menu {
-    @apply rounded-xl border p-1;
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--reader-panel-border);
+    padding: 0.25rem;
     background: var(--reader-panel-bg);
-    border-color: var(--reader-panel-border);
   }
 
   .reader-bookmark-menu [role="menuitem"] {
-    @apply min-h-11 cursor-pointer rounded-lg px-2.5 text-sm;
+    min-height: 2.75rem;
+    cursor: pointer;
+    border-radius: var(--radius-lg);
+    padding-inline: 0.625rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     color: var(--reader-panel-fg);
   }
 
@@ -456,9 +548,15 @@
   }
 
   .reader-bookmark-editor {
-    @apply block w-full resize-y rounded-lg border px-3 py-2 text-base leading-6;
+    display: block;
+    width: 100%;
+    resize: vertical;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--reader-panel-border);
+    padding: 0.5rem 0.75rem;
+    font-size: 1rem;
+    line-height: 1.5rem;
     background: var(--reader-panel-bg);
-    border-color: var(--reader-panel-border);
     color: var(--reader-panel-fg);
     caret-color: var(--reader-panel-accent);
   }
@@ -473,7 +571,7 @@
   }
 
   .reader-toc-navigation {
-    @apply px-4 sm:px-6;
+    padding-inline: 1rem;
     border-color: var(--reader-panel-rule);
     background: var(--reader-panel-bg);
   }
@@ -537,7 +635,19 @@
   }
 
   .reader-panel-icon {
-    @apply inline-flex size-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 shadow-none lg:size-9;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-height: 0;
+    min-width: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
     border-radius: var(--paper-radius-control);
     color: var(--reader-panel-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -574,11 +684,23 @@
   }
 
   .reader-panel-icon:disabled {
-    @apply cursor-not-allowed opacity-35;
+    cursor: not-allowed;
+    opacity: 0.35;
   }
 
   .reader-panel-action {
-    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 px-3 text-sm font-medium shadow-none lg:h-9;
+    display: inline-flex;
+    height: 2.75rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    box-shadow: none;
     border-radius: var(--paper-radius-control);
     border: 1px solid color-mix(in srgb, var(--reader-panel-accent) 22%, transparent);
     background: color-mix(in srgb, var(--reader-panel-accent) 10%, transparent);
@@ -601,11 +723,23 @@
   }
 
   .reader-panel-action:disabled {
-    @apply cursor-not-allowed opacity-45;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .reader-panel-secondary {
-    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 px-3 text-sm font-medium shadow-none lg:h-9;
+    display: inline-flex;
+    height: 2.75rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    box-shadow: none;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-border);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
@@ -628,13 +762,22 @@
   }
 
   .reader-panel-secondary:disabled {
-    @apply cursor-not-allowed opacity-45;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .reader-kbd {
-    @apply inline-flex min-w-7 items-center justify-center rounded-md border px-2 py-1 font-mono text-xs leading-4;
+    display: inline-flex;
+    min-width: 1.75rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--reader-panel-border);
+    padding: 0.25rem 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1rem;
     background: color-mix(in srgb, var(--reader-panel-hover) 72%, var(--reader-panel-bg));
-    border-color: var(--reader-panel-border);
     color: var(--reader-panel-fg);
     box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--reader-panel-border) 85%, transparent);
   }
@@ -653,7 +796,19 @@
   }
 
   .reader-tts-primary {
-    @apply inline-flex h-12 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 px-2 text-sm font-medium;
+    display: inline-flex;
+    height: 3rem;
+    min-width: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: var(--radius-lg);
+    border: 0;
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
     background: var(--reader-panel-fg);
     color: var(--reader-panel-bg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -675,12 +830,18 @@
   }
 
   .reader-tts-primary:disabled {
-    @apply cursor-not-allowed opacity-60;
+    cursor: not-allowed;
+    opacity: 0.6;
   }
 
   .reader-tts-step.reader-panel-icon {
-    @apply h-12 w-full flex-col gap-0.5 border text-xs leading-4;
-    border-color: var(--reader-panel-rule);
+    height: 3rem;
+    width: 100%;
+    flex-direction: column;
+    gap: 0.125rem;
+    border: 1px solid var(--reader-panel-rule);
+    font-size: 0.75rem;
+    line-height: 1rem;
   }
 
   .reader-tts-status {
@@ -698,7 +859,16 @@
   }
 
   .reader-select-trigger {
-    @apply flex min-h-11 w-full cursor-pointer items-center bg-transparent px-3 text-[13px] font-medium shadow-none lg:min-h-9;
+    display: flex;
+    min-height: 2.75rem;
+    width: 100%;
+    cursor: pointer;
+    align-items: center;
+    background: transparent;
+    padding-inline: 0.75rem;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: none;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
@@ -730,7 +900,20 @@
   }
 
   .reader-select-option {
-    @apply my-0.5 flex min-h-11 cursor-pointer items-center justify-between gap-2 truncate rounded-lg px-3 py-2 text-sm lg:min-h-9;
+    margin-block: 0.125rem;
+    display: flex;
+    min-height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: var(--radius-lg);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
@@ -758,7 +941,12 @@
   }
 
   .reader-panel-item {
-    @apply relative flex min-h-11 cursor-pointer overflow-hidden text-left;
+    position: relative;
+    display: flex;
+    min-height: 2.75rem;
+    cursor: pointer;
+    overflow: hidden;
+    text-align: left;
     border-radius: var(--paper-radius-control);
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -795,7 +983,19 @@
   }
 
   .reader-panel-danger {
-    @apply inline-flex size-11 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 shadow-none lg:size-9;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-height: 0;
+    min-width: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
     border-radius: var(--paper-radius-control);
     color: var(--reader-panel-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -816,7 +1016,11 @@
   }
 
   .reader-panel-search {
-    @apply flex h-11 items-center gap-2 px-3 lg:h-9;
+    display: flex;
+    height: 2.75rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
     border-radius: var(--paper-radius-control);
     border: 1px solid var(--reader-panel-rule);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
@@ -837,7 +1041,12 @@
   }
 
   .reader-panel-search input {
-    @apply min-w-0 flex-1 bg-transparent text-base outline-none lg:text-sm;
+    min-width: 0;
+    flex: 1 1 0%;
+    background: transparent;
+    font-size: 1rem;
+    line-height: 1.5rem;
+    outline: none;
     color: var(--reader-panel-fg);
     caret-color: var(--reader-panel-accent);
   }
@@ -881,7 +1090,14 @@
   }
 
   .reader-panel-tab {
-    @apply min-h-11 cursor-pointer rounded-none bg-transparent px-2 text-sm font-medium;
+    min-height: 2.75rem;
+    cursor: pointer;
+    border-radius: 0;
+    background: transparent;
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
     border: 0;
     border-bottom: 2px solid transparent;
     color: var(--reader-panel-muted);
@@ -948,7 +1164,14 @@
   }
 
   .reader-panel-stepper {
-    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center bg-transparent p-0 lg:size-9;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
     border-radius: var(--paper-radius-control);
     background: var(--reader-panel-hover);
     color: var(--reader-panel-muted);
@@ -969,11 +1192,24 @@
   }
 
   .reader-panel-stepper:disabled {
-    @apply cursor-not-allowed opacity-35;
+    cursor: not-allowed;
+    opacity: 0.35;
   }
 
   .reader-preview-toggle {
-    @apply flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-medium;
+    display: flex;
+    min-height: 2.75rem;
+    width: 100%;
+    cursor: pointer;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-radius: var(--radius-lg);
+    padding-inline: 0.75rem;
+    text-align: left;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
     color: color-mix(in srgb, var(--reader-preview-fg) 80%, transparent);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
@@ -1022,7 +1258,7 @@
   }
 
   .reader-settings-option {
-    @apply cursor-pointer;
+    cursor: pointer;
     border-radius: var(--paper-radius-control);
     border-color: var(--reader-panel-rule);
     color: var(--reader-panel-fg);
@@ -1052,11 +1288,12 @@
   }
 
   .reader-settings-option:disabled {
-    @apply cursor-not-allowed opacity-35;
+    cursor: not-allowed;
+    opacity: 0.35;
   }
 
   .reader-settings-row {
-    @apply cursor-pointer;
+    cursor: pointer;
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1081,9 +1318,13 @@
   }
 
   .reader-status-pill {
-    @apply relative inline-flex h-9 items-center rounded-full border;
+    position: relative;
+    display: inline-flex;
+    height: 2.25rem;
+    align-items: center;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--reader-status-rule) 72%, transparent);
     background: color-mix(in srgb, var(--reader-status-bg) 91%, transparent);
-    border-color: color-mix(in srgb, var(--reader-status-rule) 72%, transparent);
     box-shadow: 0 5px 18px -14px rgb(0 0 0 / 70%), 0 1px 0 rgb(255 255 255 / 12%) inset;
     backdrop-filter: blur(16px) saturate(120%);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1097,7 +1338,20 @@
   }
 
   .reader-status-trigger {
-    @apply relative flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-full px-3 text-xs font-medium tabular-nums;
+    position: relative;
+    display: flex;
+    height: 2.75rem;
+    min-width: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    padding-inline: 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
     color: var(--reader-status-muted);
     transition: color var(--paper-duration-fast) var(--paper-ease-soft),
       transform var(--paper-duration-fast) var(--paper-ease-soft);
@@ -1115,7 +1369,17 @@
   }
 
   .reader-status-action {
-    @apply relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 shadow-none;
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
     --ai-size: var(--control-touch-size);
     width: var(--ai-size);
     height: var(--ai-size);
@@ -1146,9 +1410,20 @@
   }
 
   .reader-status-bar {
-    @apply pointer-events-auto flex size-full cursor-pointer appearance-none items-center justify-center border-t p-0 text-left text-xs;
+    pointer-events: auto;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    appearance: none;
+    align-items: center;
+    justify-content: center;
+    border-top: 1px solid color-mix(in srgb, var(--reader-status-rule) 64%, transparent);
+    padding: 0;
+    text-align: left;
+    font-size: 0.75rem;
+    line-height: 1rem;
     background: color-mix(in srgb, var(--reader-status-bg) 94%, transparent);
-    border-color: color-mix(in srgb, var(--reader-status-rule) 64%, transparent);
     color: var(--reader-status-muted);
     box-shadow: 0 -8px 24px -24px rgb(0 0 0 / 55%);
     backdrop-filter: blur(16px) saturate(115%);
@@ -1253,7 +1528,12 @@
   }
 
   .reader-status-details {
-    @apply grid w-full max-w-6xl grid-cols-[minmax(4.5rem,1fr)_minmax(0,3fr)_minmax(6.75rem,1fr)] items-center gap-2;
+    display: grid;
+    width: 100%;
+    max-width: 72rem;
+    grid-template-columns: minmax(4.5rem, 1fr) minmax(0, 3fr) minmax(6.75rem, 1fr);
+    align-items: center;
+    gap: 0.5rem;
     --reader-status-gutter: 1rem;
     padding-left: max(var(--reader-status-gutter), env(safe-area-inset-left, 0px));
     padding-right: max(var(--reader-status-gutter), env(safe-area-inset-right, 0px));
@@ -1274,7 +1554,8 @@
   }
 
   .reader-status-chapter {
-    @apply font-sans font-medium;
+    font-family: var(--font-sans);
+    font-weight: 500;
     color: color-mix(in srgb, var(--reader-status-fg) 84%, var(--reader-status-muted));
   }
 
@@ -1338,7 +1619,19 @@
   }
 
   .reader-jump-back-return {
-    @apply inline-flex h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent pl-3.5 pr-3 text-xs font-medium leading-none tracking-normal lg:h-9;
+    display: inline-flex;
+    height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    gap: 0.375rem;
+    border: 0;
+    background: transparent;
+    padding-left: 0.875rem;
+    padding-right: 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    font-weight: 500;
+    letter-spacing: 0;
     color: var(--reader-panel-fg);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1350,7 +1643,16 @@
   }
 
   .reader-jump-back-dismiss {
-    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 lg:size-9;
+    display: inline-flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
     color: var(--reader-panel-muted);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft),
@@ -1366,6 +1668,50 @@
   .reader-jump-back-dismiss:focus-visible {
     outline: 2px solid var(--reader-panel-accent);
     outline-offset: -2px;
+  }
+
+  @media (min-width: 40rem) {
+    .reader-image-close {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+
+    .reader-image-control {
+      height: 2.25rem;
+      min-width: 2.25rem;
+    }
+
+    .reader-toc-navigation {
+      padding-inline: 1.5rem;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .reader-chrome-icon,
+    .reader-panel-icon,
+    .reader-panel-danger,
+    .reader-panel-stepper,
+    .reader-jump-back-dismiss {
+      width: 2.25rem;
+      height: 2.25rem;
+    }
+
+    .reader-panel-action,
+    .reader-panel-secondary,
+    .reader-panel-search,
+    .reader-jump-back-return {
+      height: 2.25rem;
+    }
+
+    .reader-select-trigger,
+    .reader-select-option {
+      min-height: 2.25rem;
+    }
+
+    .reader-panel-search input {
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+    }
   }
 }
 

@@ -1,13 +1,29 @@
 /* Shelf cards, category controls, toolbar, and menus. */
-@reference "../globals.css";
 
 @layer components {
   .category-chip-pill {
-    @apply inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent px-3 py-1 text-left text-[13px] font-medium sm:min-h-9;
+    display: inline-flex;
+    min-height: 2.75rem;
+    max-width: 100%;
+    cursor: pointer;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: var(--radius-lg);
+    border: 1px solid transparent;
+    padding: 0.25rem 0.75rem;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 500;
     color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  @media (min-width: 40rem) {
+    .category-chip-pill {
+      min-height: 2.25rem;
+    }
   }
 
   .category-chip-pill:where(:enabled:hover) {
@@ -27,7 +43,8 @@
   }
 
   .category-chip-pill:disabled {
-    @apply cursor-not-allowed opacity-50;
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .shelf-main {
@@ -62,16 +79,38 @@
   }
 
   .shelf-control-bar {
-    @apply flex min-w-0 flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-3 lg:gap-y-2;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  @media (min-width: 64rem) {
+    .shelf-control-bar {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 0.75rem;
+      row-gap: 0.5rem;
+    }
   }
 
   .shelf-organize-trigger {
-    @apply h-11 cursor-pointer rounded-lg border border-border sm:h-9;
+    height: 2.75rem;
+    cursor: pointer;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
     background: var(--card);
     color: var(--subtle-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       border-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  @media (min-width: 40rem) {
+    .shelf-organize-trigger {
+      height: 2.25rem;
+    }
   }
 
   .shelf-organize-trigger:enabled:hover,
@@ -93,7 +132,8 @@
   }
 
   .shelf-organize-trigger:disabled {
-    @apply cursor-not-allowed opacity-50;
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .shelf-find-control {
@@ -135,9 +175,23 @@
   }
 
   .shelf-view-toggle-btn {
-    @apply inline-flex h-10 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground sm:size-8;
+    display: inline-flex;
+    height: 2.5rem;
+    width: 2.25rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    color: var(--muted-foreground);
     transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
       color var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  @media (min-width: 40rem) {
+    .shelf-view-toggle-btn {
+      width: 2rem;
+      height: 2rem;
+    }
   }
 
   .shelf-view-toggle-btn:hover:not(:disabled) {
@@ -156,7 +210,8 @@
   }
 
   .shelf-view-toggle-btn:disabled {
-    @apply cursor-not-allowed opacity-50;
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .shelf-resume {
@@ -196,8 +251,13 @@
   }
 
   .shelf-resume-cover {
-    @apply relative h-10 w-7 shrink-0 overflow-hidden rounded-[5px] border;
-    border-color: color-mix(in srgb, var(--border) 90%, transparent);
+    position: relative;
+    height: 2.5rem;
+    width: 1.75rem;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
     background: var(--shelf-card-media);
   }
 
@@ -402,9 +462,12 @@
   }
 
   .shelf-book-cover {
-    @apply relative aspect-[5/7] w-full overflow-hidden border;
+    position: relative;
+    aspect-ratio: 5 / 7;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
     border-radius: 0.25rem 0.75rem 0.75rem 0.25rem;
-    border-color: color-mix(in srgb, var(--border) 90%, transparent);
     background: var(--shelf-card-media);
     box-shadow: var(--book-shadow);
     transition: border-color var(--paper-duration-fast) var(--paper-ease-soft);
@@ -458,9 +521,18 @@
   }
 
   .shelf-book-selection {
-    @apply pointer-events-none absolute right-2 top-2 z-10 grid size-7 place-items-center rounded-md border;
+    pointer-events: none;
+    position: absolute;
+    right: 0.5rem;
+    top: 0.5rem;
+    z-index: 10;
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent);
     background: color-mix(in srgb, var(--card) 94%, transparent);
-    border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
     box-shadow: 0 1px 3px rgb(15 23 42 / 14%);
   }
 
@@ -471,7 +543,11 @@
   }
 
   .shelf-book-details {
-    @apply flex w-full flex-col justify-between pt-2.5;
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    justify-content: space-between;
+    padding-top: 0.625rem;
     height: var(--shelf-card-details-size);
   }
 
@@ -626,7 +702,8 @@
   }
 
   .shelf-skeleton-grid {
-    @apply grid grid-cols-2;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--shelf-grid-mobile-gap);
   }
 

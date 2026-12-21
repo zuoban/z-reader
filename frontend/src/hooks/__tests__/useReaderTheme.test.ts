@@ -46,8 +46,7 @@ describe('reader font stylesheets', () => {
     expect(JSON.parse(localStorage.getItem('z-reader-theme')!)).not.toHaveProperty('extra');
   });
 
-  it('copies reader font faces with absolute asset URLs and their original descriptors', () => {
-    const origin = window.location.origin;
+  it('omits bundled @font-face duplication from the Shadow DOM stylesheet', () => {
     addStyles(`
       @font-face {
         font-family: 'Noto Serif SC'; font-style: normal; font-weight: 400;
@@ -86,22 +85,13 @@ describe('reader font stylesheets', () => {
     const { result } = renderHook(() => useReaderTheme());
     const css = result.current.getStylesheet();
 
-    expect(css).toContain(`${origin}/_next/static/media/noto-400.woff2?v=4#face`);
-    expect(css).toContain(`${origin}/_next/static/media/noto-compat.woff2`);
-    expect(css).toContain(`${origin}/_next/static/media/crimson.woff2`);
-    expect(css).not.toContain('wenkai-tc-400.woff2');
-    expect(css).not.toContain('wenkai-tc-700.woff2');
-    expect(css).not.toContain('wenkai-full.woff2');
-    expect(css).toContain('unicode-range: U+4E00-4EFF');
-    expect(css).toContain('unicode-range: U+3018-301B');
-    expect(css).toContain('font-display: swap');
-    expect(css).toContain('font-weight: 600');
+    expect(css).not.toContain('@font-face');
     expect(css).not.toContain('Playfair Display');
     expect(css).not.toContain('app-only-rule');
-    expect(css.indexOf('@font-face')).toBeLessThan(css.indexOf('html {'));
+    expect(css).toContain('font-family: "Crimson Text", "Noto Serif SC"');
   });
 
-  it('finds nested faces without copying page styles or requesting external assets', () => {
+  it('keeps Shadow DOM stylesheet free of document @font-face duplication', () => {
     addStyles(`
       @media screen {
         @font-face { font-family: 'Noto Serif SC'; src: url('./fonts/noto.woff2'); }
@@ -118,12 +108,12 @@ describe('reader font stylesheets', () => {
     const { result } = renderHook(() => useReaderTheme());
     const css = result.current.getStylesheet();
 
-    expect(css).toContain(new URL('./fonts/noto.woff2', document.baseURI).href);
+    expect(css).not.toContain('@font-face');
     expect(css).not.toContain('fonts.example');
     expect(css).not.toContain('.external');
   });
 
-  it('renders saved classic Chinese with its own bundled CJK face before system fallbacks', () => {
+  it('renders saved classic Chinese with its bundled font stack before system fallbacks', () => {
     localStorage.setItem('z-reader-theme', JSON.stringify({ fontFamily: 'classic' }));
     addStyles(`
       @font-face {
@@ -137,15 +127,10 @@ describe('reader font stylesheets', () => {
     `);
     const { result } = renderHook(() => useReaderTheme());
     const css = result.current.getStylesheet();
-    const faceRules = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
-    const classicFace = faceRules.find((rule) => rule.includes("'LXGW WenKai TC'"));
-    const editorialFace = faceRules.find((rule) => rule.includes("'Noto Serif SC'"));
 
     expect(result.current.theme.fontFamily).toBe('classic');
     expect(FONT_FAMILY_OPTIONS.classic.stack.split(',')[0]).toBe('"LXGW WenKai TC"');
-    expect(classicFace).toContain('unicode-range: U+4E00-9FFF');
-    expect(classicFace).toContain('/_next/static/media/wenkai-tc-cjk.woff2');
-    expect(editorialFace).toBeUndefined();
+    expect(css).not.toContain('@font-face');
     expect(css).toContain('font-family: "LXGW WenKai TC", "Kaiti SC", KaiTi, serif !important');
   });
 
@@ -290,7 +275,7 @@ describe('reader font stylesheets', () => {
     scrolledHook.unmount();
   });
 
-  it('keeps getStylesheet stable and skips font-face rescanning on fontSize-only changes', () => {
+  it('keeps getStylesheet stable and never scans document @font-face rules', () => {
     const sheet = addStyles(`
       @font-face {
         font-family: 'Noto Serif SC'; font-weight: 400;
@@ -305,7 +290,7 @@ describe('reader font stylesheets', () => {
     const { result } = renderHook(() => useReaderTheme());
     const initialFn = result.current.getStylesheet;
     const initialCss = initialFn();
-    expect(getPropertyValueSpy).toHaveBeenCalledTimes(1);
+    expect(getPropertyValueSpy).toHaveBeenCalledTimes(0);
 
     act(() => {
       result.current.setTheme({ fontSize: 24, maxInlineSize: 960, gap: 3, animated: false });
@@ -314,6 +299,6 @@ describe('reader font stylesheets', () => {
     expect(result.current.theme.fontSize).toBe(24);
     expect(result.current.getStylesheet).toBe(initialFn);
     expect(result.current.getStylesheet()).toBe(initialCss);
-    expect(getPropertyValueSpy).toHaveBeenCalledTimes(1);
+    expect(getPropertyValueSpy).toHaveBeenCalledTimes(0);
   });
 });

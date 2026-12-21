@@ -105,7 +105,7 @@ function BookCoverFace({
         alt={titleLabel}
         fetchPriority={priority ? 'high' : undefined}
         loading={priority ? 'eager' : 'lazy'}
-        decoding={priority ? 'sync' : 'async'}
+        decoding="async"
         className="absolute inset-0 size-full object-cover"
         onError={() => setFailedCoverUrl(coverUrl)}
       />

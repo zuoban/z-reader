@@ -382,11 +382,10 @@ describe('useReaderImageZoom', () => {
       result.current.handleImagePointerMove(dragMove.event);
     });
     expect(dragMove.preventDefault).toHaveBeenCalledOnce();
-    expect(result.current.imageZoom).toEqual({ scale: 1.5, x: 45, y: -30 });
-
     act(() => {
       result.current.handleImagePointerEnd(createPointerEvent(surface, { pointerId: 2, clientX: 245, clientY: 170 }).event);
     });
+    expect(result.current.imageZoom).toEqual({ scale: 1.5, x: 45, y: -30 });
     expect(releasePointerCapture).toHaveBeenCalledWith(2);
     expect(result.current.imageInteracting).toBe(false);
 
@@ -428,34 +427,27 @@ describe('useReaderImageZoom', () => {
       result.current.handleImagePointerMove(
         createPointerEvent(surface, { pointerId: 2, pointerType: 'touch', clientX: 632, clientY: 384 }).event
       );
-    });
-    expect(result.current.imageZoom.scale).toBeCloseTo(2);
-    expect(result.current.imageZoom.x).toBeCloseTo(20);
-    expect(result.current.imageZoom.y).toBeCloseTo(0);
-
-    // Lift finger 2 -> finger 1 stays active and transitions seamlessly into drag
-    act(() => {
+      // Lift finger 2 -> flushes pending rAF zoom and transitions finger 1 into drag
       result.current.handleImagePointerEnd(
         createPointerEvent(surface, { pointerId: 2, pointerType: 'touch', clientX: 632, clientY: 384 }).event
       );
     });
+    expect(result.current.imageZoom.scale).toBeCloseTo(2);
+    expect(result.current.imageZoom.x).toBeCloseTo(20);
+    expect(result.current.imageZoom.y).toBeCloseTo(0);
     expect(result.current.imageInteracting).toBe(true);
 
-    // Drag with remaining finger 1 by +15px in X, +10px in Y
+    // Drag with remaining finger 1 by +15px in X, +10px in Y and lift
     act(() => {
       result.current.handleImagePointerMove(
+        createPointerEvent(surface, { pointerId: 1, pointerType: 'touch', clientX: 447, clientY: 394 }).event
+      );
+      result.current.handleImagePointerEnd(
         createPointerEvent(surface, { pointerId: 1, pointerType: 'touch', clientX: 447, clientY: 394 }).event
       );
     });
     expect(result.current.imageZoom.x).toBeCloseTo(35);
     expect(result.current.imageZoom.y).toBeCloseTo(10);
-
-    // Lift final finger
-    act(() => {
-      result.current.handleImagePointerEnd(
-        createPointerEvent(surface, { pointerId: 1, pointerType: 'touch', clientX: 447, clientY: 394 }).event
-      );
-    });
     expect(result.current.imageInteracting).toBe(false);
 
     // Backdrop click right after gesture is suppressed

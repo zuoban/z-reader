@@ -696,8 +696,8 @@ export const api = {
     }
   },
 
-  getProgress: async (bookId: string): Promise<Progress> => {
-    return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`);
+  getProgress: async (bookId: string, signal?: AbortSignal): Promise<Progress> => {
+    return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, { signal });
   },
 
   listProgress: async (

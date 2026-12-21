@@ -6,7 +6,6 @@ import "@mantine/core/styles/Tabs.layer.css";
 import { useUncontrolled } from "@mantine/hooks";
 import { Check, Minus, Plus, RotateCcw } from "lucide-react";
 
-import { ensureReaderFontPack } from "@/lib/reader-font-packs";
 import {
   getModernReaderSurface,
   withOpacity,
@@ -381,12 +380,6 @@ export function ThemeSettings({
   const basicPanelLabelId = useId();
   const layoutPanelLabelId = useId();
   const surface = getModernReaderSurface(uiScheme);
-
-  useEffect(() => {
-    if (!isOpen || activeTab !== "basic") return;
-    void ensureReaderFontPack("editorial");
-    void ensureReaderFontPack("classic");
-  }, [isOpen, activeTab]);
 
   useEffect(() => {
     return () => {

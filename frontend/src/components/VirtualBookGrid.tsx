@@ -57,7 +57,7 @@ export function VirtualBookGrid<T>({
   endReachedOffsetRows = 3,
   className,
   listClassName,
-  overscan = 5,
+  overscan = 2,
   layout = 'grid',
 }: VirtualBookGridProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -403,7 +403,7 @@ export function VirtualBookGrid<T>({
               data-shelf-ledger-divider={(isList && virtualRow.index < rowCount - 1) || undefined}
               onFocus={isList ? () => setFocusedRowKey(getListRowKey(virtualRow.index)) : undefined}
               ref={virtualizer.measureElement}
-              className="absolute left-0 top-0 w-full will-change-transform"
+              className="absolute left-0 top-0 w-full"
               style={{
                 transform: `translate3d(0, ${virtualRow.start - scrollMargin}px, 0)`,
               }}

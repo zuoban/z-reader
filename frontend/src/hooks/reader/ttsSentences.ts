@@ -237,17 +237,43 @@ interface TextSegment {
   isWordLike?: boolean;
 }
 
+const segmenterCache = new Map<string, Intl.Segmenter>();
+
+function getSegmenter(lang: string | undefined, granularity: 'sentence' | 'word'): Intl.Segmenter {
+  const key = `${granularity}:${lang || ''}`;
+  let cached = segmenterCache.get(key);
+  if (!cached) {
+    try {
+      cached = new Intl.Segmenter(lang || undefined, { granularity });
+    } catch {
+      cached = new Intl.Segmenter(undefined, { granularity });
+    }
+    if (segmenterCache.size >= 32) {
+      const oldest = segmenterCache.keys().next().value;
+      if (oldest !== undefined) segmenterCache.delete(oldest);
+    }
+    segmenterCache.set(key, cached);
+  }
+  return cached;
+}
+
+function escapeXML(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&': return '&amp;';
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '"': return '&quot;';
+      default: return '&apos;';
+    }
+  });
+}
+
 function* segmentText(
   text: string, lang: string | undefined, granularity: 'sentence' | 'word',
 ): IterableIterator<TextSegment> {
   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-    let segmenter: Intl.Segmenter;
-    try {
-      segmenter = new Intl.Segmenter(lang || undefined, { granularity });
-    } catch {
-      segmenter = new Intl.Segmenter(undefined, { granularity });
-    }
-    yield* segmenter.segment(text);
+    yield* getSegmenter(lang, granularity).segment(text);
     return;
   }
 
@@ -307,12 +333,14 @@ function collectSpeechText(block: Element) {
     allowedParents.set(element, allowed);
     return allowed;
   };
+  const hasRuby = Boolean(block.querySelector('rt, rp'));
+  const hasPronunciations = Boolean(block.hasAttribute('data-ssml-ph') || block.querySelector('[data-ssml-ph]'));
   collectBlockTextRuns(block, true, (text, sourceStart, parent) => {
     if (!isAllowedParent(parent)) return;
     const legacyStart = legacyLength;
     legacyLength += text.length;
     // Existing saved locations counted ruby annotations but omitted excluded nodes.
-    if (parent?.closest('rt, rp')) return;
+    if (hasRuby && parent?.closest('rt, rp')) return;
     const start = length;
     length += text.length;
     parts.push(text);
@@ -324,6 +352,7 @@ function collectSpeechText(block: Element) {
       ranges.push({ start, end: length, sourceStart, legacyStart });
     }
 
+    if (!hasPronunciations) return;
     const element = parent?.closest('[data-ssml-ph]');
     const ph = element?.getAttribute('data-ssml-ph');
     if (!element || !ph || !block.contains(element)) return;
@@ -341,6 +370,10 @@ function buildSentenceSSML(
   block: Element, text: string, start: number, end: number,
   pronunciations: Pronunciation[], firstPronunciation: number, lang?: string,
 ): string {
+  if (firstPronunciation >= pronunciations.length || pronunciations[firstPronunciation].start >= end) {
+    const langAttr = lang ? ` xml:lang="${escapeXML(lang)}"` : '';
+    return `<speak xmlns="${SSML_NS}"${langAttr}>${escapeXML(text.slice(start, end))}</speak>`;
+  }
   const ssmlDoc = block.ownerDocument.implementation.createDocument(SSML_NS, 'speak');
   const speak = ssmlDoc.documentElement;
   if (lang) speak.setAttributeNS(XML_NS, 'lang', lang);

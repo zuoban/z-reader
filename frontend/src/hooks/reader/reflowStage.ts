@@ -91,6 +91,11 @@ export class ReflowReaderStage {
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
   private sectionTransitionTimer: number | null = null;
   private activeHighlightRange: Range | null = null;
+  private reducedMotionQuery: MediaQueryList | null = null;
+  private prefersReducedMotion = false;
+  private readonly handleReducedMotionChange = (event: MediaQueryListEvent): void => {
+    this.prefersReducedMotion = event.matches;
+  };
 
   constructor(container: HTMLElement, callbacks: ReflowStageCallbacks) {
     this.manifest = callbacks.manifest;
@@ -98,6 +103,11 @@ export class ReflowReaderStage {
     this.theme = callbacks.theme;
 
     this.host = document.createElement('div');
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.prefersReducedMotion = this.reducedMotionQuery.matches;
+      this.reducedMotionQuery.addEventListener?.('change', this.handleReducedMotionChange);
+    }
     this.host.dataset.zrReader = 'reflow';
     this.host.dataset.zrDir = this.manifest.dir ?? 'ltr';
     this.host.className = 'h-full w-full overflow-hidden';
@@ -589,14 +599,7 @@ export class ReflowReaderStage {
 
   private applyPageTransform(animated: boolean): void {
     if (this.theme.flow !== 'paginated') return;
-    const shouldAnimate =
-      animated &&
-      this.theme.animated &&
-      !(
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      );
+    const shouldAnimate = animated && this.theme.animated && !this.prefersReducedMotion;
     const transition = shouldAnimate
       ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
       : 'none';
@@ -931,32 +934,55 @@ export class ReflowReaderStage {
     const pageEnd = pageStart + this.contentWidthPx;
 
     if (hasGeometry) {
-      let checkedWrapper: HTMLElement | null = null;
-      let skipWrapper = false;
-      for (const el of blocks) {
-        const wrapper = this.nativeScrollTables.getActiveWrapper(el);
-        if (wrapper !== checkedWrapper) {
-          checkedWrapper = wrapper;
-          const rect = wrapper?.getBoundingClientRect();
-          skipWrapper = Boolean(rect && (rect.bottom <= stageRect.top + 8 ||
-            rect.top >= stageRect.bottom - 8));
+      const isPaginated = this.theme.flow === 'paginated';
+      let lo = 0;
+      let hi = blocks.length - 1;
+      let candidate = -1;
+      if (!isPaginated && blocks.length > 16) {
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const midEl = blocks[mid];
+          const wrapper = this.nativeScrollTables.getActiveWrapper(midEl);
+          const rect = (wrapper ?? midEl).getBoundingClientRect();
+          if (rect.bottom <= stageRect.top + 8) {
+            lo = mid + 1;
+          } else {
+            candidate = mid;
+            hi = mid - 1;
+          }
         }
-        if (skipWrapper) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.height <= 0) continue;
-        const visible =
-          this.theme.flow === 'paginated'
+      } else {
+        candidate = 0;
+      }
+
+      if (candidate >= 0) {
+        let checkedWrapper: HTMLElement | null = null;
+        let skipWrapper = false;
+        for (let i = candidate; i < blocks.length; i += 1) {
+          const el = blocks[i];
+          const wrapper = this.nativeScrollTables.getActiveWrapper(el);
+          if (wrapper !== checkedWrapper) {
+            checkedWrapper = wrapper;
+            const rect = wrapper?.getBoundingClientRect();
+            skipWrapper = Boolean(rect && (rect.bottom <= stageRect.top + 8 ||
+              rect.top >= stageRect.bottom - 8));
+          }
+          if (skipWrapper) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.height <= 0) continue;
+          const visible = isPaginated
             ? rect.width > 0 && (isRTL
               ? bodyRight - rect.left > pageStart + 2 && bodyRight - rect.right < pageEnd - 2
               : rect.right - bodyLeft > pageStart + 2 && rect.left - bodyLeft < pageEnd - 2)
             : rect.bottom > stageRect.top + 8 && rect.top < stageRect.bottom - 8;
-        if (visible) {
-          const idx = Number.parseInt(el.getAttribute('data-zr-block') ?? '0', 10);
-          return {
-            blockIndex: Number.isFinite(idx) ? idx : 0,
-            text: el.textContent ?? '',
-            element: el,
-          };
+          if (visible) {
+            const idx = Number.parseInt(el.getAttribute('data-zr-block') ?? '0', 10);
+            return {
+              blockIndex: Number.isFinite(idx) ? idx : 0,
+              text: el.textContent ?? '',
+              element: el,
+            };
+          }
         }
       }
     }
@@ -1068,6 +1094,8 @@ export class ReflowReaderStage {
       window.clearTimeout(this.sectionTransitionTimer);
       this.sectionTransitionTimer = null;
     }
+    this.reducedMotionQuery?.removeEventListener?.('change', this.handleReducedMotionChange);
+    this.reducedMotionQuery = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (typeof document !== 'undefined' && document.fonts?.removeEventListener) {

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo, type CSSProperties } from 'react';
 import { Combobox, InputBase, useCombobox } from '@mantine/core';
 import '@mantine/core/styles/Input.layer.css';
 import '@mantine/core/styles/Popover.layer.css';
@@ -295,17 +295,26 @@ export function VoiceSelector({
   );
 
   // 按语言排序并支持多语言分组筛选
-  const sortedVoices = voices.toSorted(
-    (a, b) => VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(a.Locale))
-      - VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(b.Locale)),
+  const sortedVoices = useMemo(
+    () => voices.toSorted(
+      (a, b) => VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(a.Locale))
+        - VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(b.Locale)),
+    ),
+    [voices],
   );
-  const availableBuckets = VOICE_LANGUAGE_ORDER.filter((bucket) =>
-    sortedVoices.some((voice) => getVoiceLanguageBucket(voice.Locale) === bucket),
+  const availableBuckets = useMemo(
+    () => VOICE_LANGUAGE_ORDER.filter((bucket) =>
+      sortedVoices.some((voice) => getVoiceLanguageBucket(voice.Locale) === bucket),
+    ),
+    [sortedVoices],
   );
 
   // 当前选中语音支持的风格
-  const selectedVoice = voices.find(v =>
-    (v.ShortName || v.Name) === settings.voiceName || v.Name === settings.voiceName);
+  const selectedVoice = useMemo(
+    () => voices.find(v =>
+      (v.ShortName || v.Name) === settings.voiceName || v.Name === settings.voiceName),
+    [voices, settings.voiceName],
+  );
   const defaultBucket: VoiceLanguageBucket | 'all' = selectedVoice
     ? getVoiceLanguageBucket(selectedVoice.Locale)
     : availableBuckets.includes('zh') ? 'zh' : 'all';
@@ -315,10 +324,13 @@ export function VoiceSelector({
       : userLanguageFilter === 'all' || (userLanguageFilter && availableBuckets.includes(userLanguageFilter))
         ? userLanguageFilter
         : defaultBucket;
-  const filteredVoices = activeLanguageFilter === 'all'
-    ? sortedVoices
-    : sortedVoices.filter((voice) => getVoiceLanguageBucket(voice.Locale) === activeLanguageFilter);
-  const availableStyles = selectedVoice?.StyleList || [];
+  const filteredVoices = useMemo(
+    () => activeLanguageFilter === 'all'
+      ? sortedVoices
+      : sortedVoices.filter((voice) => getVoiceLanguageBucket(voice.Locale) === activeLanguageFilter),
+    [activeLanguageFilter, sortedVoices],
+  );
+  const availableStyles = useMemo(() => selectedVoice?.StyleList || [], [selectedVoice]);
 
   const handleVoiceChange = useCallback((value: string) => {
     const nextVoice = voices.find(voice => (voice.ShortName || voice.Name) === value);
@@ -437,26 +449,32 @@ export function VoiceSelector({
     }
   }, [settings, voices, finishPreview, onPreviewStart, stopPreview]);
 
-  const voiceOptions: ReaderSelectOption[] = filteredVoices.map((voice) => {
-    const genderLabel = GENDER_LABELS[voice.Gender];
-    const bucket = getVoiceLanguageBucket(voice.Locale);
-    if (bucket === 'zh') {
+  const voiceOptions: ReaderSelectOption[] = useMemo(
+    () => filteredVoices.map((voice) => {
+      const genderLabel = GENDER_LABELS[voice.Gender];
+      const bucket = getVoiceLanguageBucket(voice.Locale);
+      if (bucket === 'zh') {
+        return {
+          value: voice.ShortName || voice.Name,
+          label: genderLabel ? `${voice.LocalName} (${genderLabel})` : voice.LocalName,
+        };
+      }
+      const meta = [genderLabel, voice.Locale].filter(Boolean).join(' · ');
       return {
         value: voice.ShortName || voice.Name,
-        label: genderLabel ? `${voice.LocalName} (${genderLabel})` : voice.LocalName,
+        label: meta ? `${voice.LocalName} (${meta})` : voice.LocalName,
       };
-    }
-    const meta = [genderLabel, voice.Locale].filter(Boolean).join(' · ');
-    return {
-      value: voice.ShortName || voice.Name,
-      label: meta ? `${voice.LocalName} (${meta})` : voice.LocalName,
-    };
-  });
+    }),
+    [filteredVoices],
+  );
 
-  const styleOptions: ReaderSelectOption[] = [
-    { value: '__clear__', label: '不指定', muted: true },
-    ...availableStyles.map((style) => ({ value: style, label: style })),
-  ];
+  const styleOptions: ReaderSelectOption[] = useMemo(
+    () => [
+      { value: '__clear__', label: '不指定', muted: true },
+      ...availableStyles.map((style) => ({ value: style, label: style })),
+    ],
+    [availableStyles],
+  );
 
   return (
     <div className="flex flex-col gap-2.5" style={panelThemeVars}>

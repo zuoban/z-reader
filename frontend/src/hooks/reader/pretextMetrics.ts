@@ -56,6 +56,15 @@ function collectInlineItems(
   return collect(block, base) ? items : null;
 }
 
+function hashText(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export function createPretextMetrics(pretext: Pretext, richInline?: RichInline) {
   type Entry = {
     key: string;
@@ -96,7 +105,11 @@ export function createPretextMetrics(pretext: Pretext, richInline?: RichInline) 
       if (block.childElementCount && richInline) {
         const items = collectInlineItems(block, style, wordBreak);
         if (!items) return 0;
-        const key = JSON.stringify([wordBreak, items]);
+        let key = wordBreak;
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          key += `\0${item.font}\x1f${item.letterSpacing}\x1f${item.text.length}\x1f${hashText(item.text)}`;
+        }
         const text = getPrepared(
           block, key, () => richInline.prepareRichInline(items, options),
         ) as PreparedRichInline;
@@ -113,7 +126,7 @@ export function createPretextMetrics(pretext: Pretext, richInline?: RichInline) 
 
       const font = fontFor(style);
       const letterSpacing = parseFloat(style.letterSpacing) || 0;
-      const key = JSON.stringify([font, letterSpacing, wordBreak]);
+      const key = `${font}\0${letterSpacing}\0${wordBreak}`;
       const text = getPrepared(block, key, () => pretext.prepare(
         block.textContent ?? '', font, { ...options, letterSpacing },
       )) as PreparedText;

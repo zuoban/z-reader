@@ -6,7 +6,6 @@ const MIN_PARAGRAPHS = 32;
 const MIN_ELIGIBLE_SHARE = 0.25;
 const REFRESH_DELAY_MS = 100;
 const IDLE_SLICE_MS = 4;
-const MAX_ESTIMATES_PER_COMMIT = 256;
 
 export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PARAGRAPHS) {
   if (!pretextEnabled(chapter.ownerDocument) ||
@@ -99,9 +98,12 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
         fontsChanged = false;
       }
 
-      const elements = chapter.querySelectorAll('*');
+      const elements = Array.from(chapter.querySelectorAll('*')).filter(
+        (el) => !el.classList.contains('zr-tok') && !el.closest('pre, code'),
+      );
       let nextElement = 0;
       let next = 0;
+      const measurements: Array<{ paragraph: HTMLElement; style: CSSStyleDeclaration; width: number }> = [];
       let estimates: number[] = [];
 
       function readSlice(deadline: IdleDeadline) {
@@ -119,16 +121,27 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
             }
           }
 
-          do {
-            const paragraph = candidates[next++];
-            const style = window.getComputedStyle(paragraph);
-            const width = paragraph.clientWidth -
-              parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-            estimates.push(metrics?.measure(paragraph, style, width) ?? 0);
-          } while (next < candidates.length && estimates.length < MAX_ESTIMATES_PER_COMMIT &&
-                   hasTime());
+          if (measurements.length === 0) {
+            do {
+              const paragraph = candidates[next++];
+              const style = window.getComputedStyle(paragraph);
+              const width = paragraph.clientWidth -
+                parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+              measurements.push({ paragraph, style, width });
+            } while (next < candidates.length && hasTime());
+            if (next < candidates.length) {
+              scheduleIdle(readSlice);
+              return;
+            }
+          }
 
-          if (next === candidates.length || estimates.length === MAX_ESTIMATES_PER_COMMIT) {
+          let measureIdx = estimates.length;
+          while (measureIdx < measurements.length && hasTime()) {
+            const item = measurements[measureIdx++];
+            estimates.push(metrics?.measure(item.paragraph, item.style, item.width) ?? 0);
+          }
+
+          if (measureIdx === measurements.length) {
             frame = window.requestAnimationFrame(commit);
           } else {
             scheduleIdle(readSlice);
@@ -141,9 +154,8 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
       function commit() {
         frame = undefined;
         if (job !== generation) return;
-        const start = next - estimates.length;
         for (const [index, height] of estimates.entries()) {
-          const paragraph = candidates[start + index];
+          const paragraph = measurements[index].paragraph;
           if (height <= 0) {
             restoreParagraph(paragraph);
             continue;
@@ -156,7 +168,7 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
           enhanced.add(paragraph);
         }
         estimates = [];
-        if (next < candidates.length) scheduleIdle(readSlice);
+        measurements.length = 0;
       }
 
       scheduleIdle(readSlice);

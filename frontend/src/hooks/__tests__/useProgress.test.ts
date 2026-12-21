@@ -79,7 +79,7 @@ describe('useProgress', () => {
 
     const { result } = renderHook(() => useProgress({ bookId: 'book-1' }));
     expect(result.current.progress).toMatchObject({ cfi: 'epubcfi(/6/4)', percentage: 20 });
-    await waitFor(() => expect(api.getProgress).toHaveBeenCalledWith('book-1'));
+    await waitFor(() => expect(api.getProgress).toHaveBeenCalledWith('book-1', expect.any(AbortSignal)));
     expect(api.saveProgress).not.toHaveBeenCalled();
   });
 
@@ -98,7 +98,7 @@ describe('useProgress', () => {
       await Promise.resolve();
     });
 
-    expect(api.getProgress).toHaveBeenCalledWith('book-1');
+    expect(api.getProgress).toHaveBeenCalledWith('book-1', expect.any(AbortSignal));
     expect(result.current.progress?.cfi).toBe('epubcfi(/6/2)');
     expect(result.current.progress?.percentage).toBe(30);
     expect(result.current.isLoading).toBe(false);

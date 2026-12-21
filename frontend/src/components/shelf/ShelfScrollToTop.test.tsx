@@ -41,7 +41,7 @@ describe('ShelfScrollToTop', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows progress ring after scrolling past threshold and scrolls to top on click', () => {
+  it('shows progress ring after scrolling past threshold and scrolls to top on click', async () => {
     const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     setViewportMetrics({ scrollY: 300, innerHeight: 800, scrollHeight: 2000 });
 
@@ -51,7 +51,7 @@ describe('ShelfScrollToTop', () => {
     setViewportMetrics({ scrollY: 600, innerHeight: 800, scrollHeight: 2000 });
     fireEvent.scroll(window);
 
-    const button = screen.getByRole('button', { name: '回到顶部' });
+    const button = await screen.findByRole('button', { name: '回到顶部' });
     expect(button).toHaveAttribute('data-scroll-progress', '50');
     expect(button.querySelector('circle')).toBeInTheDocument();
 

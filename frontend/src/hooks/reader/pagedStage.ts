@@ -59,6 +59,8 @@ export class PagedPDFStage {
   private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
   private intersectionObserver: IntersectionObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private resizeFrame: number | null = null;
+  private warmedImageUrls = new Set<string>();
   private unbindControls: (() => void) | undefined;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -134,11 +136,16 @@ export class PagedPDFStage {
     this.scrollEl.addEventListener('scroll', this.handleScroll, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
-        if (this.textMode) {
-          this.refreshTextLayouts();
-        } else {
-          this.refreshMountedPageSizes();
-        }
+        if (this.resizeFrame !== null) return;
+        this.resizeFrame = window.requestAnimationFrame(() => {
+          this.resizeFrame = null;
+          if (this.destroyed) return;
+          if (this.textMode) {
+            this.refreshTextLayouts();
+          } else {
+            this.refreshMountedPageSizes();
+          }
+        });
       });
       this.resizeObserver.observe(this.host);
     }
@@ -235,9 +242,9 @@ export class PagedPDFStage {
     }
   }
 
-  private computeTargetPageWidth(sectionWidth = 612): number {
-    const containerW = this.host.getBoundingClientRect().width || window.innerWidth || 960;
-    const baseW = Math.min(Math.max(280, containerW - 32), Math.max(sectionWidth * 1.35, 860));
+  private computeTargetPageWidth(sectionWidth = 612, containerW?: number): number {
+    const measuredW = containerW ?? (this.host.getBoundingClientRect().width || window.innerWidth || 960);
+    const baseW = Math.min(Math.max(280, measuredW - 32), Math.max(sectionWidth * 1.35, 860));
     return Math.round(baseW * this.zoomScale);
   }
 
@@ -249,6 +256,7 @@ export class PagedPDFStage {
     this.intersectionObserver = null;
     this.pageSlots.clear();
     this.mountedPages.clear();
+    this.warmedImageUrls.clear();
     this.pagesWrapperEl.replaceChildren();
 
     if (this.theme.flow === 'scrolled') {
@@ -270,21 +278,26 @@ export class PagedPDFStage {
         );
       }
 
+      const containerW = this.host.getBoundingClientRect().width || window.innerWidth || 960;
+      const fragment = document.createDocumentFragment();
       for (const sec of this.manifest.sections) {
-        const slot = this.createPageSlot(sec.index, sec.width || 612, sec.height || 792);
+        const slot = this.createPageSlot(sec.index, sec.width || 612, sec.height || 792, containerW);
         this.pageSlots.set(sec.index, slot);
-        this.pagesWrapperEl.append(slot);
-        this.intersectionObserver?.observe(slot);
+        fragment.append(slot);
+      }
+      this.pagesWrapperEl.append(fragment);
+      if (this.intersectionObserver) {
+        for (const slot of this.pageSlots.values()) this.intersectionObserver.observe(slot);
       }
     }
   }
 
-  private createPageSlot(pageIdx: number, ptW: number, ptH: number): HTMLDivElement {
+  private createPageSlot(pageIdx: number, ptW: number, ptH: number, containerW?: number): HTMLDivElement {
     const slot = document.createElement('div');
     slot.dataset.pageIndex = String(pageIdx);
     slot.className =
       'zr-pdf-page relative mx-auto overflow-hidden rounded-sm bg-white shadow-md select-text';
-    const w = this.computeTargetPageWidth(ptW);
+    const w = this.computeTargetPageWidth(ptW, containerW);
     const ratio = ptW > 0 && ptH > 0 ? ptW / ptH : 612 / 792;
     slot.style.width = this.textMode ? 'min(100%, var(--zr-pdf-text-width))' : `${w}px`;
     slot.style.aspectRatio = `${ratio}`;
@@ -293,43 +306,67 @@ export class PagedPDFStage {
 
   private refreshMountedPageSizes(): void {
     if (this.textMode) return;
+    const containerW = this.host.getBoundingClientRect().width || window.innerWidth || 960;
+    const updates: Array<{
+      pageIdx: number;
+      slot: HTMLDivElement;
+      w: number;
+      img: HTMLImageElement | null;
+      nextSrc: string | null;
+      textLayer: HTMLDivElement | null;
+      pageText: RenderedPDFPageText | undefined;
+    }> = [];
     for (const [pageIdx, slot] of this.pageSlots) {
       const sec = this.manifest.sections[pageIdx];
-      const w = this.computeTargetPageWidth(sec?.width || 612);
-      slot.style.width = `${w}px`;
-      if (slot.childElementCount === 0) continue;
-      const img = slot.querySelector('img');
-      if (img) {
-        const imageW = this.computeRequestImageWidth(w);
-        const nextSrc = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
-        if (img.getAttribute('src') !== nextSrc) {
-          this.loadPageImage(slot, img, pageIdx, nextSrc);
+      const w = this.computeTargetPageWidth(sec?.width || 612, containerW);
+      let img: HTMLImageElement | null = null;
+      let nextSrc: string | null = null;
+      let textLayer: HTMLDivElement | null = null;
+      let pageText: RenderedPDFPageText | undefined;
+      if (slot.childElementCount > 0) {
+        img = slot.querySelector('img');
+        if (img) {
+          const imageW = this.computeRequestImageWidth(w);
+          const candidateSrc = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
+          if (img.getAttribute('src') !== candidateSrc) nextSrc = candidateSrc;
         }
+        textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
+        pageText = textLayer ? this.loadedTexts.get(pageIdx) : undefined;
       }
-      const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
-      const pageText = textLayer ? this.loadedTexts.get(pageIdx) : undefined;
-      if (textLayer && pageText) {
-        this.scaleTextLayerFonts(textLayer, pageText);
+      updates.push({ pageIdx, slot, w, img, nextSrc, textLayer, pageText });
+    }
+    for (const update of updates) {
+      update.slot.style.width = `${update.w}px`;
+    }
+    for (const update of updates) {
+      if (update.img && update.nextSrc) {
+        this.loadPageImage(update.slot, update.img, update.pageIdx, update.nextSrc);
+      }
+      if (update.textLayer && update.pageText) {
+        this.scaleTextLayerFonts(update.textLayer, update.pageText);
       }
     }
   }
 
   private pruneOffscreenPages(anchorPage: number, incomingPage: number): void {
     if (this.theme.flow !== 'scrolled' || this.mountedPages.size <= 12) return;
+    const toPrune: Array<{ pageIdx: number; slot: HTMLDivElement | undefined; minHeight: string | null }> = [];
     for (const mountedIdx of Array.from(this.mountedPages)) {
       if (mountedIdx !== incomingPage && Math.abs(mountedIdx - anchorPage) > 6) {
         const slot = this.pageSlots.get(mountedIdx);
-        if (slot) {
-          if (slot.dataset.zrPdfText === 'ready') {
-            slot.style.minHeight = `${slot.offsetHeight}px`;
-          }
-          delete slot.dataset.zrPdfText;
-          slot.replaceChildren();
-        }
-        this.textLayouts.get(mountedIdx)?.reset();
-        this.textLayouts.delete(mountedIdx);
-        this.mountedPages.delete(mountedIdx);
+        const minHeight = slot?.dataset.zrPdfText === 'ready' ? `${slot.offsetHeight}px` : null;
+        toPrune.push({ pageIdx: mountedIdx, slot, minHeight });
       }
+    }
+    for (const { pageIdx, slot, minHeight } of toPrune) {
+      if (slot) {
+        if (minHeight !== null) slot.style.minHeight = minHeight;
+        delete slot.dataset.zrPdfText;
+        slot.replaceChildren();
+      }
+      this.textLayouts.get(pageIdx)?.reset();
+      this.textLayouts.delete(pageIdx);
+      this.mountedPages.delete(pageIdx);
     }
   }
 
@@ -457,10 +494,16 @@ export class PagedPDFStage {
       }).catch(() => {});
     }
 
-    // Warm next page image silently.
+    // Warm next page image silently once per URL.
     if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
-      const pre = new Image();
-      pre.src = api.getBookPDFPageImageUrl(this.bookId, pageIdx + 1, imageW);
+      const nextUrl = api.getBookPDFPageImageUrl(this.bookId, pageIdx + 1, imageW);
+      if (!this.mountedPages.has(pageIdx + 1) && !this.warmedImageUrls.has(nextUrl)) {
+        if (this.warmedImageUrls.size > 32) this.warmedImageUrls.clear();
+        this.warmedImageUrls.add(nextUrl);
+        const pre = new Image();
+        pre.decoding = 'async';
+        pre.src = nextUrl;
+      }
     }
   }
 
@@ -784,6 +827,10 @@ export class PagedPDFStage {
     }
     this.intersectionObserver?.disconnect();
     this.intersectionObserver = null;
+    if (this.resizeFrame !== null) {
+      window.cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = null;
+    }
     this.resizeObserver?.disconnect();
     document.fonts?.removeEventListener?.('loadingdone', this.handleFontLoad);
     this.resetTextLayouts();

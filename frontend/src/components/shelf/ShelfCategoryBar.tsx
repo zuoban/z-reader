@@ -57,7 +57,7 @@ export function ShelfCategoryBar({
     const resizeObserver = new ResizeObserver(scheduleOverflowHint);
     resizeObserver.observe(strip);
     for (const chip of strip.children) resizeObserver.observe(chip);
-    strip.addEventListener('scroll', updateOverflowHint, { passive: true });
+    strip.addEventListener('scroll', scheduleOverflowHint, { passive: true });
     updateOverflowHint();
 
     return () => {
@@ -65,7 +65,7 @@ export function ShelfCategoryBar({
         window.cancelAnimationFrame(rafId);
       }
       resizeObserver.disconnect();
-      strip.removeEventListener('scroll', updateOverflowHint);
+      strip.removeEventListener('scroll', scheduleOverflowHint);
     };
   }, [showCategoryFilters, categories, bookCounts]);
 

@@ -139,7 +139,7 @@ export function ReaderTOCSheet({
 
   const totalCount = useMemo(() => countTOCItems(toc), [toc]);
   const showFilter = totalCount > TOC_FILTER_THRESHOLD;
-  const normalizedQuery = showFilter ? searchQuery.trim().toLowerCase() : "";
+  const normalizedQuery = open && showFilter ? searchQuery.trim().toLowerCase() : "";
   const visibleTOC = useMemo(
     () => (normalizedQuery ? filterTOCItems(toc, normalizedQuery) : toc),
     [toc, normalizedQuery],
@@ -150,6 +150,7 @@ export function ReaderTOCSheet({
   );
   const flatTOC = useMemo(() => flattenTOCItems(toc), [toc]);
   const currentChapterIndex = useMemo(() => {
+    if (!open) return -1;
     if (currentChapterHref) {
       return flatTOC.findIndex((item) => item.href === currentChapterHref);
     }
@@ -157,7 +158,7 @@ export function ReaderTOCSheet({
       return flatTOC.findIndex((item) => item.label === currentChapter);
     }
     return -1;
-  }, [currentChapter, currentChapterHref, flatTOC]);
+  }, [open, currentChapter, currentChapterHref, flatTOC]);
   const prevChapter =
     currentChapterIndex > 0 ? flatTOC[currentChapterIndex - 1] : null;
   const nextChapter =

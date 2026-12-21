@@ -8,11 +8,7 @@ import {
 
 import {
   ensureReaderFontPack,
-  getReaderFontPacksVersion,
-  getServerReaderFontPacksVersion,
-  subscribeReaderFontPacks,
 } from "@/lib/reader-font-packs";
-import { getReaderFontFaces } from "@/lib/reader-fonts";
 import { clamp } from "@/lib/reader-page";
 import { READER_CHROME_PRESETS, withOpacity } from "@/lib/reader-ui";
 import {
@@ -64,12 +60,6 @@ export const FONT_FAMILY_OPTIONS: Record<
     description: "更现代，适合屏幕阅读",
     stack: '"Noto Sans SC", "Avenir Next", Avenir, "Helvetica Neue", Helvetica, sans-serif',
   },
-};
-
-const BUNDLED_FONT_FAMILIES: Record<ReaderFontFamily, readonly string[]> = {
-  editorial: ["crimson text", "noto serif sc"],
-  classic: ["lxgw wenkai tc"],
-  humanist: [],
 };
 
 const CODE_FONT_STACK =
@@ -256,11 +246,6 @@ export function useReaderTheme() {
     getDefaultThemeSettings,
   );
   const theme = useMemo(() => normalizeReaderTheme(settings), [settings]);
-  const fontPackVersion = useSyncExternalStore(
-    subscribeReaderFontPacks,
-    getReaderFontPacksVersion,
-    getServerReaderFontPacksVersion,
-  );
 
   useEffect(() => {
     void ensureReaderFontPack(theme.fontFamily);
@@ -318,11 +303,6 @@ export function useReaderTheme() {
     const scrollbarThumbHover = withOpacity(preset.fg, isDark ? 0.34 : 0.26);
     const hrColor = withOpacity(preset.fg, isDark ? 0.14 : 0.12);
 
-    const fontFaces =
-      fontPackVersion < 0 || typeof document === "undefined"
-        ? ""
-        : getReaderFontFaces(document, BUNDLED_FONT_FAMILIES[fontFamily]);
-
     const bodyPaddingRules =
       flow === "scrolled"
         ? `
@@ -359,7 +339,6 @@ export function useReaderTheme() {
       `;
 
     return `
-      ${fontFaces}
       html, :host {
         color-scheme: ${isDark ? "dark" : "light"};
         background: ${preset.bg} !important;
@@ -709,7 +688,6 @@ export function useReaderTheme() {
     flow,
     chineseIndent,
     punctuationSqueeze,
-    fontPackVersion,
   ]);
 
   const getStylesheet = useCallback(() => stylesheet, [stylesheet]);

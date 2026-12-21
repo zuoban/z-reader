@@ -460,7 +460,7 @@ export function useProgress({
     const versionKey = confirmedVersionKey(bookId, generation);
     const versionBeforeLoad = safeGetStorageItem(versionKey);
     try {
-      const data = await api.getProgress(bookId);
+      const data = await api.getProgress(bookId, signal);
       if (signal.aborted || getAccessGeneration() !== generation) return;
       // A save or replay may have completed while this GET was in flight.
       if (safeGetStorageItem(versionKey) === versionBeforeLoad) {

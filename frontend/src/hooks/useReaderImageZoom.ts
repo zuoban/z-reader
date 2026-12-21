@@ -27,6 +27,8 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
   const imageZoomSurfaceRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const suppressBackdropCloseRef = useRef(false);
+  const imageMoveFrameRef = useRef<number | null>(null);
+  const pendingImageZoomRef = useRef<ReaderImageZoomState | null>(null);
   const imagePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const imageDragRef = useRef<{
     pointerId: number;
@@ -180,6 +182,17 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
         y: event.clientY,
       });
 
+      const scheduleZoomUpdate = (next: ReaderImageZoomState) => {
+        pendingImageZoomRef.current = next;
+        if (imageMoveFrameRef.current !== null) return;
+        imageMoveFrameRef.current = window.requestAnimationFrame(() => {
+          imageMoveFrameRef.current = null;
+          const pending = pendingImageZoomRef.current;
+          pendingImageZoomRef.current = null;
+          if (pending) setImageZoom(pending);
+        });
+      };
+
       const pointers = Array.from(imagePointersRef.current.values());
       const gesture = imageGestureRef.current;
       if (pointers.length >= 2 && gesture) {
@@ -199,7 +212,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
           gesture.centerY
         );
 
-        setImageZoom({
+        scheduleZoomUpdate({
           ...nextState,
           x: nextState.x + centerX - gesture.centerX,
           y: nextState.y + centerY - gesture.centerY,
@@ -210,18 +223,35 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
       const drag = imageDragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
 
-      setImageZoom((state) => ({
-        ...state,
+      scheduleZoomUpdate({
+        scale: pendingImageZoomRef.current?.scale ?? imageZoom.scale,
         x: drag.originX + event.clientX - drag.startX,
         y: drag.originY + event.clientY - drag.startY,
-      }));
+      });
     },
-    []
+    [imageZoom.scale]
   );
+
+  useEffect(() => () => {
+    if (imageMoveFrameRef.current !== null) {
+      window.cancelAnimationFrame(imageMoveFrameRef.current);
+      imageMoveFrameRef.current = null;
+    }
+  }, []);
 
   const handleImagePointerEnd = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       event.stopPropagation();
+      if (imageMoveFrameRef.current !== null) {
+        window.cancelAnimationFrame(imageMoveFrameRef.current);
+        imageMoveFrameRef.current = null;
+      }
+      let effectiveZoom = imageZoom;
+      if (pendingImageZoomRef.current) {
+        effectiveZoom = pendingImageZoomRef.current;
+        pendingImageZoomRef.current = null;
+        setImageZoom(effectiveZoom);
+      }
       const drag = imageDragRef.current;
       const moved = drag
         ? Math.abs(event.clientX - drag.startX) > 8 ||
@@ -246,14 +276,14 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
       }
 
       const remaining = Array.from(imagePointersRef.current.entries());
-      if (remaining.length === 1 && imageZoom.scale > 1) {
+      if (remaining.length === 1 && effectiveZoom.scale > 1) {
         const [pointerId, pointer] = remaining[0];
         imageDragRef.current = {
           pointerId,
           startX: pointer.x,
           startY: pointer.y,
-          originX: imageZoom.x,
-          originY: imageZoom.y,
+          originX: effectiveZoom.x,
+          originY: effectiveZoom.y,
         };
       }
 

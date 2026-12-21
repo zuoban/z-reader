@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 
@@ -69,19 +69,33 @@ function processQueue() {
 const coverUrlCache = new Map<string, string>();
 const missingCoverCache = new Set<string>();
 const activeCoverConsumers = new Map<string, number>();
-const coverCacheListeners = new Set<() => void>();
+const coverCacheListeners = new Map<string, Set<() => void>>();
 
-function subscribeCoverCache(listener: () => void): () => void {
-  coverCacheListeners.add(listener);
+function subscribeCoverCacheKey(cacheKey: string, listener: () => void): () => void {
+  let set = coverCacheListeners.get(cacheKey);
+  if (!set) {
+    set = new Set();
+    coverCacheListeners.set(cacheKey, set);
+  }
+  set.add(listener);
   return () => {
-    coverCacheListeners.delete(listener);
+    const current = coverCacheListeners.get(cacheKey);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) coverCacheListeners.delete(cacheKey);
   };
 }
 
-function notifyCoverCacheListeners() {
-  for (const listener of coverCacheListeners) {
-    listener();
+function notifyCoverCacheListeners(key?: string) {
+  if (key === undefined) {
+    for (const listeners of coverCacheListeners.values()) {
+      for (const listener of listeners) listener();
+    }
+    return;
   }
+  const listeners = coverCacheListeners.get(key);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
 }
 
 function getServerCoverUrlSnapshot(): string | null {
@@ -150,10 +164,12 @@ function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string)
       missingCoverCache.delete(key);
     }
   }
+  const affectedKeys = new Set<string>([cacheKey]);
   for (const [key, cachedUrl] of coverUrlCache) {
     if (key !== cacheKey && key.startsWith(bookKeyPrefix)) {
       coverUrlCache.delete(key);
       URL.revokeObjectURL(cachedUrl);
+      affectedKeys.add(key);
     }
   }
 
@@ -177,9 +193,10 @@ function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string)
     const evictedUrl = coverUrlCache.get(evictKey);
     coverUrlCache.delete(evictKey);
     if (evictedUrl) URL.revokeObjectURL(evictedUrl);
+    affectedKeys.add(evictKey);
   }
 
-  notifyCoverCacheListeners();
+  for (const key of affectedKeys) notifyCoverCacheListeners(key);
 }
 
 export function clearCoverUrlCache() {
@@ -213,8 +230,12 @@ export function useCoverUrl(
   const bookKeyPrefix = `${generation ?? ''}:${bookId}:${size ?? 'full'}:`;
   const cacheKey = `${bookKeyPrefix}${coverVersion ?? ''}`;
   const ref = useRef<HTMLDivElement | null>(null);
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeCoverCacheKey(cacheKey, listener),
+    [cacheKey],
+  );
   const cachedCoverUrl = useSyncExternalStore(
-    subscribeCoverCache,
+    subscribe,
     () => coverUrlCache.get(cacheKey) ?? null,
     getServerCoverUrlSnapshot
   );

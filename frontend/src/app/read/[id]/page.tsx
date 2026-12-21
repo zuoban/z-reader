@@ -258,10 +258,18 @@ function Reader({ bookId }: { bookId: string }) {
 
   useEffect(() => {
     if (isOffline || reader.loading) return;
-    void import("@/components/reader/ReaderTOCSheet").catch(() => {});
-    void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
-    void import("@/components/reader/ReaderSearchSheet").catch(() => {});
-    void import("@/components/ThemeSettings").catch(() => {});
+    const prefetch = () => {
+      void import("@/components/reader/ReaderTOCSheet").catch(() => {});
+      void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
+      void import("@/components/reader/ReaderSearchSheet").catch(() => {});
+      void import("@/components/ThemeSettings").catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(prefetch, { timeout: 1200 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetch, 300);
+    return () => window.clearTimeout(timer);
   }, [isOffline, reader.loading]);
 
   const {

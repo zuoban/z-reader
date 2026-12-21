@@ -426,6 +426,29 @@ function tokenizeConfig(text: string): TokenSpan[] {
   return spans;
 }
 
+const SQL_TOKEN_RE = buildTokenRegex(true, false);
+const PYTHON_TOKEN_RE = buildTokenRegex(false, true);
+const DEFAULT_TOKEN_RE = buildTokenRegex(false, false);
+const PASCAL_CASE_RE = /^[A-Z][A-Za-z0-9_]*$/;
+const HAS_LOWER_RE = /[a-z]/;
+const CALL_PAREN_RE = /^\s*\(/;
+
+function buildTokenRegex(isSQL: boolean, isPython: boolean): RegExp {
+  const commentPattern = isSQL
+    ? `--[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|#[^\\n]*`
+    : isPython
+      ? `#[^\\n]*`
+      : `\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/`;
+  return new RegExp(
+    `(${commentPattern})` +
+      `|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`(?:\\\\.|[^\`\\\\])*\`)` +
+      `|(@[A-Za-z_]\\w*|#include\\b|mysql>)` +
+      `|(\\b0x[0-9a-fA-F]+\\b|\\b\\d+(?:\\.\\d+)?\\b)` +
+      `|(\\b[A-Za-z_]\\w*\\b)`,
+    'g',
+  );
+}
+
 export function tokenizeCode(text: string, lang: CodeLang): TokenSpan[] {
   if (!text || text.length > MAX_HIGHLIGHT_CHARS) return [];
   if (lang === 'xml') return tokenizeXML(text);
@@ -437,20 +460,8 @@ export function tokenizeCode(text: string, lang: CodeLang): TokenSpan[] {
   const isSQL = lang === 'sql';
   const isPython = lang === 'python';
 
-  const commentPattern = isSQL
-    ? `--[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|#[^\\n]*`
-    : isPython
-      ? `#[^\\n]*`
-      : `\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/`;
-
-  const re = new RegExp(
-    `(${commentPattern})` +
-      `|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`(?:\\\\.|[^\`\\\\])*\`)` +
-      `|(@[A-Za-z_]\\w*|#include\\b|mysql>)` +
-      `|(\\b0x[0-9a-fA-F]+\\b|\\b\\d+(?:\\.\\d+)?\\b)` +
-      `|(\\b[A-Za-z_]\\w*\\b)`,
-    'g',
-  );
+  const re = isSQL ? SQL_TOKEN_RE : isPython ? PYTHON_TOKEN_RE : DEFAULT_TOKEN_RE;
+  re.lastIndex = 0;
 
   const spans: TokenSpan[] = [];
   for (const m of text.matchAll(re)) {
@@ -470,9 +481,9 @@ export function tokenizeCode(text: string, lang: CodeLang): TokenSpan[] {
       const lookup = isSQL ? raw.toLowerCase() : raw;
       if (keywords.has(lookup)) {
         addToken(spans, start, end, 'kw');
-      } else if (BUILTIN_TYPES.has(raw) || (!isSQL && /^[A-Z][A-Za-z0-9_]*$/.test(raw) && /[a-z]/.test(raw))) {
+      } else if (BUILTIN_TYPES.has(raw) || (!isSQL && PASCAL_CASE_RE.test(raw) && HAS_LOWER_RE.test(raw))) {
         addToken(spans, start, end, 'type');
-      } else if (/^\s*\(/.test(text.slice(end, end + 8))) {
+      } else if (CALL_PAREN_RE.test(text.slice(end, end + 8))) {
         addToken(spans, start, end, 'fn');
       }
     }

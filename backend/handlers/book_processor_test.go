@@ -88,12 +88,15 @@ func TestSaveUploadedBookFileHashesWrittenBytes(t *testing.T) {
 	}
 	defer src.Close()
 
+	dst, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
 	contentHash, writtenSize, err := saveUploadedBookStream(
 		src,
 		nil,
 		"",
-		root,
-		name,
+		dst,
 		maxEPUBExpandedBytes,
 	)
 	if err != nil {

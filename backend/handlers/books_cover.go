@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,7 +140,53 @@ func extractBookCover(file *os.File, format string) ([]byte, string, error) {
 }
 
 func (h *BooksHandler) serveCover(c *gin.Context, name string) {
-	file, info, err := h.openUploadFile(name)
+	if !validUploadName(name) {
+		response.Forbidden(c, "封面访问被拒绝")
+		return
+	}
+	cleaned := filepath.Clean(name)
+	var (
+		file        *os.File
+		info        os.FileInfo
+		rawETag     string
+		notModified bool
+	)
+	err := h.withUploadRoot(func(root *os.Root) error {
+		stat, err := root.Lstat(cleaned)
+		if err != nil {
+			return err
+		}
+		if !stat.Mode().IsRegular() {
+			return fmt.Errorf("upload is not a regular file")
+		}
+		var etagBuf [256]byte
+		buf := append(etagBuf[:0], name...)
+		buf = append(buf, ':')
+		buf = strconv.AppendInt(buf, stat.Size(), 10)
+		buf = append(buf, ':')
+		buf = strconv.AppendInt(buf, stat.ModTime().UnixNano(), 10)
+		sum := sha256.Sum256(buf)
+		rawETag = hex.EncodeToString(sum[:])
+
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.setBookCache(c, bookCoverCacheMaxAge)
+		if checkIfNoneMatch(c, `"`+rawETag+`"`) {
+			notModified = true
+			return nil
+		}
+		opened, err := root.Open(cleaned)
+		if err != nil {
+			return err
+		}
+		current, err := opened.Stat()
+		if err != nil || !os.SameFile(stat, current) {
+			opened.Close()
+			return fmt.Errorf("upload changed while opening file")
+		}
+		file = opened
+		info = current
+		return nil
+	})
 	if os.IsNotExist(err) {
 		response.NotFound(c, "封面不存在")
 		return
@@ -146,11 +195,11 @@ func (h *BooksHandler) serveCover(c *gin.Context, name string) {
 		response.Forbidden(c, "封面访问被拒绝")
 		return
 	}
+	if notModified {
+		return
+	}
 	defer file.Close()
-	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.setBookCache(c, bookCoverCacheMaxAge)
-	etag := hashBytes([]byte(fmt.Sprintf("%s:%d:%d", name, info.Size(), info.ModTime().UnixNano())))
-	serveContentWithETag(c, info.Name(), info.ModTime(), etag, file)
+	serveContentWithETag(c, info.Name(), info.ModTime(), rawETag, file)
 }
 
 func (h *BooksHandler) UploadCover(c *gin.Context) {
@@ -574,7 +623,8 @@ func (h *BooksHandler) createCoverThumbnail(bookID, coverFilename string) (strin
 		return "", err
 	}
 	defer source.Close()
-	config, _, err := image.DecodeConfig(source)
+	reader := bufio.NewReaderSize(source, 32*1024)
+	config, _, err := image.DecodeConfig(reader)
 	if err != nil {
 		// WebP is intentionally served as-is until a thumbnail encoder is
 		// configured; a failed optimization must not reject a valid cover.
@@ -590,7 +640,8 @@ func (h *BooksHandler) createCoverThumbnail(bookID, coverFilename string) (strin
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	decoded, _, err := image.Decode(source)
+	reader.Reset(source)
+	decoded, _, err := image.Decode(reader)
 	if err != nil {
 		return "", nil
 	}

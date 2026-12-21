@@ -908,7 +908,7 @@ func TestHUFFCDICDecodeAndSizeCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildHuffCDICDecompressor valid failed: %v", err)
 	}
-	out, err := decode([]byte{0x00, 0x00})
+	out, err := decode(nil, []byte{0x00, 0x00})
 	if err != nil || string(out) != "hihi" {
 		t.Fatalf("HUFF/CDIC decode = %q, %v; want %q", out, err, "hihi")
 	}

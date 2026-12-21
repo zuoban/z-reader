@@ -166,6 +166,70 @@ func hasASCIIPrefixFoldStr(s, lowerPrefix string) bool {
 	return true
 }
 
+func containsASCIIFold(s, lowerSub string) bool {
+	n := len(lowerSub)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	first := lowerSub[0]
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == first && (n == 1 || hasASCIIPrefixFoldStr(s[i+1:], lowerSub[1:])) {
+			return true
+		}
+	}
+	return false
+}
+
+func countASCIIFold(s, lowerSub string) int {
+	n := len(lowerSub)
+	if n == 0 || len(s) < n {
+		return 0
+	}
+	first := lowerSub[0]
+	count := 0
+	limit := len(s) - n
+	for i := 0; i <= limit; {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == first && (n == 1 || hasASCIIPrefixFoldStr(s[i+1:], lowerSub[1:])) {
+			count++
+			i += n
+			continue
+		}
+		i++
+	}
+	return count
+}
+
+func mayContainCSSColorToken(s string) bool {
+	alphaRun := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '#' || c == '(' {
+			return true
+		}
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
+			alphaRun++
+			if alphaRun >= 3 {
+				return true
+			}
+		} else {
+			alphaRun = 0
+		}
+	}
+	return false
+}
+
 func stripLeadingXMLDecl(raw string) string {
 	i := 0
 	for i < len(raw) && isHTMLSpace(raw[i]) {
@@ -339,7 +403,9 @@ func normalizeChapterBodyMemo(doc *html.Node, opts *SanitizeOptions) (*html.Node
 	wrapMixedInlineRunsMemo(container, true, memo)
 	for _, pre := range preNodes {
 		normalizeSinglePre(pre)
-		delete(memo, pre)
+		if memo[pre] && !hasDescendantBlock(pre) {
+			delete(memo, pre)
+		}
 	}
 	return container, memo
 }
@@ -702,7 +768,7 @@ func SanitizeStylesheet(
 	}
 
 	var imported []string
-	if strings.Contains(strings.ToLower(css), "@import") {
+	if containsASCIIFold(css, "@import") {
 		if idxs := cssImportRe.FindAllStringSubmatchIndex(css, -1); len(idxs) > 0 {
 			var rebuilt strings.Builder
 			rebuilt.Grow(len(css))
@@ -986,6 +1052,9 @@ func collapseRootSelectorChain(sel string) string {
 }
 
 func rewriteStandaloneRootTags(sel string) string {
+	if !containsASCIIFold(sel, "html") && !containsASCIIFold(sel, "body") {
+		return collapseRootSelectorChain(sel)
+	}
 	var b strings.Builder
 	b.Grow(len(sel) + 24)
 	n := len(sel)
@@ -1118,24 +1187,24 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 		if colon <= 0 {
 			continue
 		}
-		prop := strings.ToLower(strings.TrimSpace(decl[:colon]))
-		val := strings.TrimSpace(decl[colon+1:])
-		if !allowedCSSProperties[prop] || val == "" || cssUnsafeValueRe.MatchString(val) {
+		prop := trimLowerASCII(decl[:colon])
+		val := trimASCII(decl[colon+1:])
+		if !allowedCSSProperties[prop] || val == "" ||
+			(strings.ContainsAny(val, "(:@-") && cssUnsafeValueRe.MatchString(val)) {
 			continue
 		}
 
 		// Drop !important so reader theme preferences always win cleanly.
 		if strings.IndexByte(val, '!') >= 0 {
-			val = strings.TrimSpace(cssImportantSuffixRe.ReplaceAllString(val, ""))
+			val = trimASCII(cssImportantSuffixRe.ReplaceAllString(val, ""))
 			if val == "" {
 				continue
 			}
 		}
 
 		// Rewrite url(...) inside safe properties or reject any unresolved/malformed URL token.
-		lowerVal := strings.ToLower(val)
-		if strings.Contains(lowerVal, "url(") {
-			expectedCount := strings.Count(lowerVal, "url(")
+		if containsASCIIFold(val, "url(") {
+			expectedCount := countASCIIFold(val, "url(")
 			idxs := cssURLRe.FindAllStringSubmatchIndex(val, -1)
 			if len(idxs) != expectedCount {
 				continue
@@ -1171,13 +1240,13 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 		}
 
 		// Replace hardcoded border colors with currentColor so dark/sepia themes stay readable.
-		if strings.HasPrefix(prop, "border") {
+		if strings.HasPrefix(prop, "border") && mayContainCSSColorToken(val) {
 			val = cssColorTokenRe.ReplaceAllString(val, "currentColor")
 		}
 
 		// Prevent display:none from accidentally hiding structural roots, keep safe display values.
 		if prop == "display" {
-			lv := strings.ToLower(val)
+			lv := trimLowerASCII(val)
 			switch lv {
 			case "block", "inline", "inline-block", "flex", "inline-flex", "grid",
 				"table", "table-row", "table-cell", "table-caption", "list-item":
@@ -1499,10 +1568,7 @@ func stampBlocksAndCollectMemo(
 		if isLeaf || isCont {
 			hasDesc := false
 			if memo != nil {
-				var ok bool
-				if hasDesc, ok = memo[node]; !ok {
-					hasDesc = hasDescendantBlock(node)
-				}
+				hasDesc = memo[node]
 			} else {
 				hasDesc = hasDescendantBlock(node)
 			}

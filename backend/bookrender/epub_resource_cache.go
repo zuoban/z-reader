@@ -15,11 +15,31 @@ import (
 )
 
 const (
-	maxMemoizedEPUBResourceBooks = 8
-	maxMemoizedMOBIResourceBooks = 8
-	maxMemoizedSearchEntries     = 2048
-	maxMemoizedSearchBytes       = 16 * 1024 * 1024
+	maxMemoizedEPUBResourceBooks     = 8
+	maxMemoizedMOBIResourceBooks     = 8
+	maxMemoizedSearchEntries         = 2048
+	maxMemoizedSearchBytes           = 16 * 1024 * 1024
+	maxMemoizedValidatedCacheEntries = 2048
 )
+
+var epubFlatePool sync.Pool
+
+func acquireFlateReader(r io.Reader) io.ReadCloser {
+	if pooled, ok := epubFlatePool.Get().(io.ReadCloser); ok {
+		if resetter, ok := pooled.(flate.Resetter); ok && resetter.Reset(r, nil) == nil {
+			return pooled
+		}
+		_ = pooled.Close()
+	}
+	return flate.NewReader(r)
+}
+
+func releaseFlateReader(rc io.ReadCloser, reusable bool) {
+	err := rc.Close()
+	if reusable && err == nil {
+		epubFlatePool.Put(rc)
+	}
+}
 
 type epubZipResourceEntry struct {
 	name             string
@@ -150,8 +170,11 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 			return nil, false, nil
 		}
 	case zip.Deflate:
-		rc := flate.NewReader(section)
-		defer rc.Close()
+		rc := acquireFlateReader(section)
+		reusable := false
+		defer func() {
+			releaseFlateReader(rc, reusable)
+		}()
 		var err error
 		if entry.uncompressedSize <= 1<<20 {
 			buf := make([]byte, int(entry.uncompressedSize)+1)
@@ -161,6 +184,7 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 				used += n
 				if readErr == io.EOF {
 					data = buf[:used]
+					reusable = true
 					break
 				}
 				if readErr != nil {
@@ -175,6 +199,7 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 			if err != nil || int64(len(data)) > maxResourceBytes {
 				return nil, false, nil
 			}
+			reusable = true
 		}
 	default:
 		return nil, false, nil
@@ -451,6 +476,102 @@ func (m *searchBlocksMemo) purge(bookID string) {
 			m.order.Remove(el)
 			delete(m.entries, entry.key)
 			m.bytes -= entry.bytes
+		}
+		el = next
+	}
+}
+
+type validatedCacheKind uint8
+
+const (
+	validatedKindManifest validatedCacheKind = iota + 1
+	validatedKindSection
+	validatedKindPDFText
+)
+
+type validatedCacheEntry struct {
+	key          searchBlocksKey
+	bookID       string
+	info         os.FileInfo
+	kind         validatedCacheKind
+	sectionIndex int
+	contentHash  string
+	format       string
+	title        string
+	author       string
+}
+
+type validatedCacheMemo struct {
+	mu      sync.Mutex
+	order   list.List
+	entries map[searchBlocksKey]*list.Element
+}
+
+func (m *validatedCacheMemo) get(cacheKey, filename string, info os.FileInfo) (validatedCacheEntry, bool) {
+	if info == nil {
+		return validatedCacheEntry{}, false
+	}
+	key := searchBlocksKey{cacheKey: cacheKey, filename: filename}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	el, ok := m.entries[key]
+	if !ok {
+		return validatedCacheEntry{}, false
+	}
+	entry := el.Value.(*validatedCacheEntry)
+	if !os.SameFile(entry.info, info) ||
+		entry.info.Size() != info.Size() ||
+		!entry.info.ModTime().Equal(info.ModTime()) {
+		m.order.Remove(el)
+		delete(m.entries, key)
+		return validatedCacheEntry{}, false
+	}
+	m.order.MoveToFront(el)
+	return *entry, true
+}
+
+func (m *validatedCacheMemo) put(entry validatedCacheEntry) {
+	if entry.info == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil {
+		m.entries = make(map[searchBlocksKey]*list.Element)
+	}
+	if el, ok := m.entries[entry.key]; ok {
+		prev := el.Value.(*validatedCacheEntry)
+		*prev = entry
+		m.order.MoveToFront(el)
+		return
+	}
+	copied := entry
+	el := m.order.PushFront(&copied)
+	m.entries[entry.key] = el
+	for len(m.entries) > maxMemoizedValidatedCacheEntries {
+		oldest := m.order.Back()
+		if oldest == nil {
+			break
+		}
+		evicted := m.order.Remove(oldest).(*validatedCacheEntry)
+		delete(m.entries, evicted.key)
+	}
+}
+
+func (m *validatedCacheMemo) purge(bookID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bookID == "" {
+		m.entries = nil
+		m.order.Init()
+		return
+	}
+	for el := m.order.Front(); el != nil; {
+		next := el.Next()
+		entry := el.Value.(*validatedCacheEntry)
+		if entry.bookID == bookID {
+			m.order.Remove(el)
+			delete(m.entries, entry.key)
 		}
 		el = next
 	}

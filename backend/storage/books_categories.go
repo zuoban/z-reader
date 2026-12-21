@@ -172,6 +172,10 @@ func updateBookLibrarySummary(tx *bbolt.Tx, book, oldBook *models.Book) error {
 	if book.UserID == "" {
 		return nil
 	}
+	if categoryForBook(oldBook) == categoryForBook(book) &&
+		tx.Bucket(LibrarySummaryIndex).Get([]byte(book.UserID)) != nil {
+		return nil
+	}
 	summary, err := loadLibrarySummary(tx, book.UserID)
 	if err != nil {
 		return err

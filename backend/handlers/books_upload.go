@@ -53,17 +53,25 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 
 	bookID := uuid.New().String()
 	filename := bookID + ext
-	root, err := os.OpenRoot(h.cfg.UploadDir)
+	var dst *os.File
+	err = h.withUploadRoot(func(root *os.Root) error {
+		opened, openErr := root.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if openErr != nil {
+			return openErr
+		}
+		dst = opened
+		return nil
+	})
 	if err != nil {
 		response.InternalError(c, "保存文件失败")
 		return
 	}
-	defer root.Close()
 
 	writeStartedAt := time.Now()
-	contentHash, writtenSize, err := saveUploadedBookStream(src, epubArchive, epubRoot, root, filename, maxExpandedBytes)
+	contentHash, writtenSize, err := saveUploadedBookStream(src, epubArchive, epubRoot, dst, maxExpandedBytes)
 	telemetry.Observe("book_upload_write", time.Since(writeStartedAt), 1)
 	if err != nil {
+		h.removeUploadFiles(filename)
 		response.InternalError(c, "保存文件失败")
 		return
 	}
@@ -226,16 +234,13 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 }
 
 func saveUploadedBookStream(
-	src multipart.File, archive *zip.Reader, packageRoot string, root *os.Root, name string, expandedLimit int64,
+	src multipart.File, archive *zip.Reader, packageRoot string, dst *os.File, expandedLimit int64,
 ) (string, int64, error) {
-	dst, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return "", 0, err
-	}
 	buffered := bufio.NewWriterSize(dst, 64*1024)
 	hash := sha256.New()
 	var written countingWriter
 	output := io.MultiWriter(buffered, hash, &written)
+	var err error
 	if packageRoot != "" {
 		err = writeNormalizedEPUBZip(archive, packageRoot, output, expandedLimit)
 	} else {
@@ -249,7 +254,7 @@ func saveUploadedBookStream(
 		err = buffered.Flush()
 	}
 	if err := errors.Join(err, dst.Close()); err != nil {
-		return "", 0, errors.Join(err, root.Remove(name))
+		return "", 0, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), written.n, nil
 }

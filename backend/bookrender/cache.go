@@ -244,23 +244,34 @@ func (c *diskCache) withEntryDir(key, filename string, create bool, fn func(*os.
 }
 
 func (c *diskCache) readFromDir(dir *os.Root, filename string, touch bool, valid func([]byte) bool) ([]byte, bool) {
+	var check func([]byte, os.FileInfo) bool
+	if valid != nil {
+		check = func(data []byte, _ os.FileInfo) bool {
+			return valid(data)
+		}
+	}
+	data, _, ok := c.readFromDirWithInfo(dir, filename, touch, check)
+	return data, ok
+}
+
+func (c *diskCache) readFromDirWithInfo(dir *os.Root, filename string, touch bool, valid func([]byte, os.FileInfo) bool) ([]byte, os.FileInfo, bool) {
 	info, err := dir.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
 		info.Size() > c.maxBytes || info.Size() > math.MaxInt {
-		return nil, false
+		return nil, nil, false
 	}
 	file, err := dir.Open(filename)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
-		return nil, false
+		return nil, nil, false
 	}
 	data := make([]byte, info.Size())
-	if _, err := io.ReadFull(file, data); err != nil || (valid != nil && !valid(data)) {
-		return nil, false
+	if _, err := io.ReadFull(file, data); err != nil || (valid != nil && !valid(data, opened)) {
+		return nil, nil, false
 	}
 	if touch {
 		now := time.Now()
@@ -270,22 +281,34 @@ func (c *diskCache) readFromDir(dir *os.Root, filename string, touch bool, valid
 			}
 		}
 	}
-	return data, true
+	return data, opened, true
 }
 
 func (c *diskCache) readEntry(bookKey, filename string, touch bool, valid func([]byte) bool) ([]byte, bool) {
+	var check func([]byte, os.FileInfo) bool
+	if valid != nil {
+		check = func(data []byte, _ os.FileInfo) bool {
+			return valid(data)
+		}
+	}
+	data, _, ok := c.readEntryWithInfo(bookKey, filename, touch, check)
+	return data, ok
+}
+
+func (c *diskCache) readEntryWithInfo(bookKey, filename string, touch bool, valid func([]byte, os.FileInfo) bool) ([]byte, os.FileInfo, bool) {
 	if !c.enabled() {
-		return nil, false
+		return nil, nil, false
 	}
 	var (
-		data []byte
-		ok   bool
+		data   []byte
+		opened os.FileInfo
+		ok     bool
 	)
 	_ = c.withEntryDir(bookKey, filename, false, func(dir *os.Root) error {
-		data, ok = c.readFromDir(dir, filename, touch, valid)
+		data, opened, ok = c.readFromDirWithInfo(dir, filename, touch, valid)
 		return nil
 	})
-	return data, ok
+	return data, opened, ok
 }
 
 // withBookReader holds a single validated book directory handle across a batch of reads.

@@ -60,6 +60,7 @@ type Engine struct {
 	mobiText         mobiSectionMemo
 	mobiResources    mobiResourceMemo
 	searchBlocks     searchBlocksMemo
+	validatedCache   validatedCacheMemo
 	cache            *diskCache
 	pdf              *pdfRuntime
 	manifestSF       singleflight.Group[*BookManifest]
@@ -86,6 +87,7 @@ func (e *Engine) Close() error {
 	e.mobiResources.purge("")
 	e.epubResources.purge("")
 	e.searchBlocks.purge("")
+	e.validatedCache.purge("")
 	e.cache.Close()
 	if e.pdf != nil {
 		return e.pdf.Close()
@@ -101,6 +103,7 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.mobiResources.purge(bookID)
 	e.epubResources.purge(bookID)
 	e.searchBlocks.purge(bookID)
+	e.validatedCache.purge(bookID)
 	if e.cache == nil {
 		return nil
 	}
@@ -116,6 +119,7 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.mobiResources.purge(id)
 		e.epubResources.purge(id)
 		e.searchBlocks.purge(id)
+		e.validatedCache.purge(id)
 	}
 	if e.cache == nil {
 		return nil
@@ -266,8 +270,30 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 		matchedTitle, matchedAuthor string
 		valid                       bool
 	)
-	raw, ok := e.cache.readEntry(cacheKey, "manifest.json", true, func(data []byte) bool {
+	raw, _, ok := e.cache.readEntryWithInfo(cacheKey, "manifest.json", true, func(data []byte, info os.FileInfo) bool {
+		if entry, hit := e.validatedCache.get(cacheKey, "manifest.json", info); hit &&
+			entry.kind == validatedKindManifest &&
+			entry.bookID == bookID &&
+			entry.contentHash == contentHash &&
+			entry.format == format {
+			matchedTitle = entry.title
+			matchedAuthor = entry.author
+			valid = true
+			return true
+		}
 		matchedTitle, matchedAuthor, valid = isValidManifestHeader(data, bookID, contentHash, format)
+		if valid {
+			e.validatedCache.put(validatedCacheEntry{
+				key:         searchBlocksKey{cacheKey: cacheKey, filename: "manifest.json"},
+				bookID:      bookID,
+				info:        info,
+				kind:        validatedKindManifest,
+				contentHash: contentHash,
+				format:      format,
+				title:       matchedTitle,
+				author:      matchedAuthor,
+			})
+		}
 		return valid
 	})
 	if !ok {
@@ -419,12 +445,28 @@ func (e *Engine) GetManifestContext(ctx context.Context, book *models.Book, file
 	return manifest, err
 }
 
-func (e *Engine) readCachedSectionJSON(cacheKey string, sectionIndex int) ([]byte, bool) {
+func (e *Engine) readCachedSectionJSON(cacheKey, bookID string, sectionIndex int) ([]byte, bool) {
 	cacheFile := sectionCacheFilename(sectionIndex)
 	var legacy *RenderedSection
-	raw, ok := e.cache.readEntry(cacheKey, cacheFile, true, func(data []byte) bool {
+	raw, _, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
+		if entry, hit := e.validatedCache.get(cacheKey, cacheFile, info); hit &&
+			entry.kind == validatedKindSection &&
+			entry.bookID == bookID &&
+			entry.sectionIndex == sectionIndex {
+			legacy = nil
+			return true
+		}
 		var valid bool
 		legacy, valid = validateCachedSectionJSON(data, sectionIndex)
+		if valid && legacy == nil {
+			e.validatedCache.put(validatedCacheEntry{
+				key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
+				bookID:       bookID,
+				info:         info,
+				kind:         validatedKindSection,
+				sectionIndex: sectionIndex,
+			})
+		}
 		return valid
 	})
 	if !ok {
@@ -485,12 +527,12 @@ func (e *Engine) GetSectionJSON(book *models.Book, openFile func() (*os.File, er
 		return nil, ErrSectionNotFound
 	}
 	if cacheKey, hasHash := BookCacheKeyForHash(book); hasHash {
-		if raw, ok := e.readCachedSectionJSON(cacheKey, sectionIndex); ok {
+		if raw, ok := e.readCachedSectionJSON(cacheKey, book.ID, sectionIndex); ok {
 			return raw, nil
 		}
 		sfKey := fmt.Sprintf("%s:%d", cacheKey, sectionIndex)
 		return e.sectionRawSF.Do(sfKey, func() ([]byte, error) {
-			if raw, ok := e.readCachedSectionJSON(cacheKey, sectionIndex); ok {
+			if raw, ok := e.readCachedSectionJSON(cacheKey, book.ID, sectionIndex); ok {
 				return raw, nil
 			}
 			file, err := openFile()
@@ -512,12 +554,12 @@ func (e *Engine) GetSectionJSON(book *models.Book, openFile func() (*os.File, er
 	if err != nil {
 		return nil, err
 	}
-	if raw, ok := e.readCachedSectionJSON(cacheKey, sectionIndex); ok {
+	if raw, ok := e.readCachedSectionJSON(cacheKey, book.ID, sectionIndex); ok {
 		return raw, nil
 	}
 	sfKey := fmt.Sprintf("%s:%d", cacheKey, sectionIndex)
 	return e.sectionRawSF.Do(sfKey, func() ([]byte, error) {
-		if raw, ok := e.readCachedSectionJSON(cacheKey, sectionIndex); ok {
+		if raw, ok := e.readCachedSectionJSON(cacheKey, book.ID, sectionIndex); ok {
 			return raw, nil
 		}
 		_, raw, err := e.renderAndCacheSection(book, file, cacheKey, sectionIndex)
@@ -809,9 +851,26 @@ func (e *Engine) GetPDFPageTextJSON(
 	etag := pdfTextETagForTag(cacheVersionTag(cacheKey), pageIndex)
 
 	readRaw := func() ([]byte, bool) {
-		return e.cache.readEntry(cacheKey, cacheFile, true, func(data []byte) bool {
-			return isValidPDFTextJSON(data, pageIndex)
+		raw, _, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
+			if entry, hit := e.validatedCache.get(cacheKey, cacheFile, info); hit &&
+				entry.kind == validatedKindPDFText &&
+				entry.bookID == book.ID &&
+				entry.sectionIndex == pageIndex {
+				return true
+			}
+			valid := isValidPDFTextJSON(data, pageIndex)
+			if valid {
+				e.validatedCache.put(validatedCacheEntry{
+					key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
+					bookID:       book.ID,
+					info:         info,
+					kind:         validatedKindPDFText,
+					sectionIndex: pageIndex,
+				})
+			}
+			return valid
 		})
+		return raw, ok
 	}
 	if raw, ok := readRaw(); ok {
 		if err := ctx.Err(); err != nil {

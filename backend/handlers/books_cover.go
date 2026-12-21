@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -546,19 +547,23 @@ func (h *BooksHandler) writeCoverFile(bookID, suffix string, write func(io.Write
 	if !validUploadName(filename) {
 		return "", fmt.Errorf("invalid cover path")
 	}
-	root, err := os.OpenRoot(h.cfg.UploadDir)
+	cleaned := filepath.Clean(filename)
+	err := h.withUploadRoot(func(root *os.Root) error {
+		target, err := root.OpenFile(cleaned, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		bw := bufio.NewWriterSize(target, 32*1024)
+		writeErr := write(bw)
+		flushErr := bw.Flush()
+		closeErr := target.Close()
+		if writeErr != nil || flushErr != nil || closeErr != nil {
+			return errors.Join(writeErr, flushErr, closeErr, root.Remove(cleaned))
+		}
+		return nil
+	})
 	if err != nil {
 		return "", err
-	}
-	defer root.Close()
-	target, err := root.OpenFile(filepath.Clean(filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return "", err
-	}
-	writeErr := write(target)
-	closeErr := target.Close()
-	if writeErr != nil || closeErr != nil {
-		return "", errors.Join(writeErr, closeErr, root.Remove(filepath.Clean(filename)))
 	}
 	return filename, nil
 }

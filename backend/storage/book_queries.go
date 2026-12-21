@@ -159,6 +159,7 @@ func (db *DB) ListBooksByCursor(userID, cursor string, limit int) ([]models.Book
 
 	books := make([]models.Book, 0, limit+1)
 	prefix := []byte(userID + ":")
+	cursorBytes := []byte(cursor)
 	start := prefix
 	if cursor != "" {
 		start = []byte(userID + ":" + cursor)
@@ -170,12 +171,12 @@ func (db *DB) ListBooksByCursor(userID, cursor string, limit int) ([]models.Book
 		indexCursor := idxB.Cursor()
 
 		for k, _ := indexCursor.Seek(start); k != nil && bytes.HasPrefix(k, prefix); k, _ = indexCursor.Next() {
-			bookID := strings.TrimPrefix(string(k), string(prefix))
-			if bookID == cursor {
+			bookID := bytes.TrimPrefix(k, prefix)
+			if bytes.Equal(bookID, cursorBytes) {
 				continue
 			}
 
-			data := booksB.Get([]byte(bookID))
+			data := booksB.Get(bookID)
 			if data == nil {
 				continue
 			}

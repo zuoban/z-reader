@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@mantine/core';
-import { ArrowUpDown, Check, ChevronDown, LayoutGrid, List, Search, X } from 'lucide-react';
+import { ArrowRight, ArrowUpDown, BookOpen, Check, ChevronDown, LayoutGrid, List, Search, X } from 'lucide-react';
+import { getFallbackCoverPalette } from './constants';
+import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
-import type { BookSort } from '@/lib/api';
+import type { Book, BookSort, ResumeBook } from '@/lib/api';
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
   { value: 'recent_read', label: '最近阅读' },
@@ -12,14 +13,111 @@ const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
   { value: 'author', label: '按作者' },
 ];
 
+export interface ShelfResumeButtonProps {
+  resumeBook: ResumeBook;
+  matchedBook?: Book;
+  resumeLabel: string;
+  resumePercentage: number;
+  onRead: (bookId: string) => void;
+  onPrefetch: (bookId: string) => void;
+}
+
+export function ShelfResumeButton({
+  resumeBook,
+  matchedBook,
+  resumeLabel,
+  resumePercentage,
+  onRead,
+  onPrefetch,
+}: ShelfResumeButtonProps) {
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
+  const hasPotentialCover = Boolean(
+    matchedBook && (
+      matchedBook.cover_thumb_path
+      || matchedBook.cover_path
+      || (
+        !matchedBook.cover_missing
+        && !matchedBook.processing_state
+        && (!matchedBook.format || ['epub', 'mobi', 'azw3'].includes(matchedBook.format.toLowerCase()))
+      )
+    )
+  );
+  const { coverUrl, ref: coverRef } = useCoverUrl(
+    resumeBook.id,
+    matchedBook?.cover_thumb_path || matchedBook?.cover_path,
+    'thumb',
+    hasPotentialCover
+  );
+  const palette = getFallbackCoverPalette(resumeBook.id);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onRead(resumeBook.id)}
+      onPointerEnter={() => onPrefetch(resumeBook.id)}
+      onFocus={() => onPrefetch(resumeBook.id)}
+      aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
+      title={resumeBook.title}
+      className="shelf-resume flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-1.5 text-left lg:min-h-[3.25rem] lg:max-w-[27rem] lg:flex-1 lg:px-3"
+    >
+      <div ref={coverRef} className="shelf-resume-cover" aria-hidden="true">
+        {coverUrl && failedCoverUrl !== coverUrl ? (
+          <img
+            src={coverUrl}
+            alt=""
+            className="size-full object-cover"
+            onError={() => setFailedCoverUrl(coverUrl)}
+          />
+        ) : (
+          <div
+            className="book-cover-fallback flex size-full items-center justify-center"
+            style={{
+              '--cover-color': palette.bg,
+              '--cover-ink': palette.fg,
+              '--cover-dark-color': palette.darkBg,
+              '--cover-dark-ink': palette.darkFg,
+            } as CSSProperties}
+          >
+            <BookOpen className="size-3.5 opacity-80" strokeWidth={1.75} />
+          </div>
+        )}
+      </div>
+
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium leading-4 text-primary">继续阅读</span>
+          <span className="truncate text-sm font-semibold leading-5 text-foreground">
+            {resumeBook.title}
+          </span>
+        </span>
+        <span className="flex items-center gap-2" aria-hidden="true">
+          <span className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
+            <span
+              className="block h-full rounded-full bg-primary"
+              style={{ width: `${resumePercentage}%` }}
+            />
+          </span>
+          <span className="shrink-0 text-[11px] font-medium leading-3 tabular-nums text-muted-foreground">
+            {resumeLabel}
+          </span>
+        </span>
+      </span>
+
+      <ArrowRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
 interface ShelfFindControlsProps {
   searchText: string;
   sort: BookSort;
   viewMode: 'grid' | 'list';
   disabled: boolean;
+  openSearchRef?: RefObject<(() => void) | null>;
   onSearchTextChange: (value: string) => void;
   onSortChange: (sort: BookSort) => void;
   onViewModeChange: (mode: 'grid' | 'list') => void;
+  trailingAction?: ReactNode;
 }
 
 export function ShelfFindControls({
@@ -27,14 +125,28 @@ export function ShelfFindControls({
   sort,
   viewMode,
   disabled,
+  openSearchRef,
   onSearchTextChange,
   onSortChange,
   onViewModeChange,
+  trailingAction,
 }: ShelfFindControlsProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
+
+  useEffect(() => {
+    if (!openSearchRef) return;
+    openSearchRef.current = () => {
+      if (disabled) return;
+      setSearchOpen(true);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    return () => {
+      openSearchRef.current = null;
+    };
+  }, [disabled, openSearchRef]);
 
   function closeSearch() {
     setSearchOpen(false);
@@ -47,7 +159,7 @@ export function ShelfFindControls({
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 lg:shrink-0">
       <button
         ref={searchTriggerRef}
         type="button"
@@ -56,13 +168,13 @@ export function ShelfFindControls({
         aria-label="搜索书架"
         aria-expanded={searchOpen || Boolean(searchText)}
         aria-controls="shelf-search"
-        className={`shelf-find-control w-11 cursor-pointer items-center justify-center sm:hidden ${searchOpen || searchText ? 'hidden' : 'inline-flex'}`}
+        className={`shelf-find-control w-10 shrink-0 cursor-pointer items-center justify-center sm:hidden ${searchOpen || searchText ? 'hidden' : 'inline-flex'}`}
       >
         <Search className="size-[17px]" aria-hidden="true" />
       </button>
       <div
         id="shelf-search"
-        className={`shelf-find-control min-w-0 flex-1 items-center px-3 sm:flex sm:max-w-sm ${searchOpen || searchText ? 'flex' : 'hidden'}`}
+        className={`shelf-find-control min-w-0 flex-1 items-center px-2.5 sm:flex sm:max-w-[16rem] lg:w-52 lg:flex-none ${searchOpen || searchText ? 'flex basis-full sm:basis-auto' : 'hidden'}`}
       >
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
@@ -82,7 +194,7 @@ export function ShelfFindControls({
           }}
           className="min-w-0 flex-1 self-stretch bg-transparent px-2 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
         />
-        {(searchText || searchOpen) && (
+        {(searchText || searchOpen) ? (
           <button
             type="button"
             aria-label={searchText ? '清除搜索' : '关闭搜索'}
@@ -95,18 +207,25 @@ export function ShelfFindControls({
               onSearchTextChange('');
               inputRef.current?.focus();
             }}
-            className={`-mr-2 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring ${searchText ? '' : 'sm:hidden'}`}
+            className={`-mr-1.5 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring ${searchText ? '' : 'sm:hidden'}`}
           >
             <X className="size-4" aria-hidden="true" />
           </button>
+        ) : (
+          <kbd
+            aria-hidden="true"
+            className="hidden shrink-0 rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-muted-foreground lg:inline-flex"
+          >
+            /
+          </kbd>
         )}
       </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         <Menu
           position="bottom-end"
           offset={6}
-          width={168}
+          width={160}
           radius="lg"
           shadow="md"
           zIndex={60}
@@ -119,9 +238,9 @@ export function ShelfFindControls({
               disabled={disabled}
               aria-label={`书库排序：${activeSortLabel}`}
               title="书库排序"
-              className="shelf-find-control inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium sm:text-sm"
+              className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
             >
-              <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
               <span>{activeSortLabel}</span>
               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -176,6 +295,8 @@ export function ShelfFindControls({
             <List className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
+
+        {trailingAction}
       </div>
     </div>
   );
@@ -199,9 +320,9 @@ export function ShelfToolbar({
   resumeAction,
 }: ShelfToolbarProps) {
   return (
-    <div className="shelf-masthead relative mb-3 flex min-w-0 flex-col gap-3 sm:mb-4">
-      <header className="flex min-w-0 items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+    <header className="relative mb-2 flex min-w-0 flex-col gap-2 sm:mb-4 sm:gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+      <div className="flex min-w-0 items-center justify-between gap-3 lg:contents">
+        <div className="flex min-w-0 shrink-0 items-center gap-2.5 lg:order-1">
           <h1 className="font-heading text-2xl font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[1.75rem]">
             我的书库
           </h1>
@@ -214,10 +335,16 @@ export function ShelfToolbar({
             </span>
           )}
         </div>
-        {uploadAction}
-      </header>
+        {uploadAction && (
+          <div className="shrink-0 lg:order-3">{uploadAction}</div>
+        )}
+      </div>
 
-      {resumeAction}
-    </div>
+      {resumeAction && (
+        <div className="min-w-0 lg:order-2 lg:flex lg:flex-1 lg:justify-center">
+          {resumeAction}
+        </div>
+      )}
+    </header>
   );
 }

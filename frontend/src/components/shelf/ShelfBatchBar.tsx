@@ -38,7 +38,7 @@ export function ShelfBatchBar({
     ? selectedCount === MAX_BATCH_BOOKS ? '清空选择' : `选满 ${MAX_BATCH_BOOKS} 本`
     : allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选';
   return (
-    <div className="pointer-events-none fixed left-[max(1rem,env(safe-area-inset-left,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] z-50 mx-auto max-w-[52rem] sm:left-[max(2rem,env(safe-area-inset-left,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))] lg:left-auto lg:right-[max(2.5rem,env(safe-area-inset-right,0px))] lg:max-w-[48rem]">
+    <div className="pointer-events-none fixed left-[max(1rem,env(safe-area-inset-left,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] z-50 mx-auto max-w-[46rem]">
       <div
         role="region"
         aria-label="书籍批量操作"

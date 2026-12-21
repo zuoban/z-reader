@@ -526,4 +526,13 @@ describe('ShelfPage', () => {
     expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('grid');
     expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
   });
+
+  it('focuses the shelf search box when pressing "/" outside inputs', async () => {
+    render(<ShelfPage />);
+    const search = screen.getByRole('searchbox', { name: '搜索书名或作者' });
+    expect(search).not.toHaveFocus();
+
+    fireEvent.keyDown(window, { key: '/' });
+    await waitFor(() => expect(search).toHaveFocus());
+  });
 });

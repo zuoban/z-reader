@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
 import { cn } from '@/lib/utils';
+import { getFallbackCoverPalette } from '@/components/shelf/constants';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
 const BookMetadataDialog = lazyComponent(() => import('@/components/BookMetadataDialog')
@@ -83,17 +84,7 @@ interface BookCoverFaceProps {
   compact?: boolean;
 }
 
-// Clean modern geometric palettes for books without cover art.
-const fallbackCoverPalettes = [
-  { bg: '#eef2ff', fg: '#312e81', darkBg: '#232849', darkFg: '#e0e7ff', bar: '#6366f1' },
-  { bg: '#1e293b', fg: '#f8fafc', darkBg: '#1e293b', darkFg: '#f1f5f9', bar: '#818cf8' },
-  { bg: '#f1f5f9', fg: '#0f172a', darkBg: '#222834', darkFg: '#e2e8f0', bar: '#64748b' },
-  { bg: '#ecfdf5', fg: '#064e3b', darkBg: '#152e27', darkFg: '#d1fae5', bar: '#10b981' },
-  { bg: '#312e81', fg: '#eef2ff', darkBg: '#2e2b6b', darkFg: '#e0e7ff', bar: '#a5b4fc' },
-  { bg: '#fef2f2', fg: '#7f1d1d', darkBg: '#361f24', darkFg: '#fee2e2', bar: '#f87171' },
-  { bg: '#f0f9ff', fg: '#0c4a6e', darkBg: '#172b3d', darkFg: '#e0f2fe', bar: '#38bdf8' },
-  { bg: '#18181b', fg: '#f4f4f5', darkBg: '#242730', darkFg: '#f4f4f5', bar: '#a1a1aa' },
-];
+// Pair each fallback cover deterministically with a palette from constants.ts.
 
 function BookCoverFace({
   coverUrl,
@@ -122,11 +113,7 @@ function BookCoverFace({
   }
 
   // Keep the same color pairing when a book moves between sorts or filters.
-  let hash = 0;
-  for (let i = 0; i < bookId.length; i += 1) {
-    hash = Math.imul(31, hash) + bookId.charCodeAt(i);
-  }
-  const palette = fallbackCoverPalettes[(hash >>> 0) % fallbackCoverPalettes.length];
+  const palette = getFallbackCoverPalette(bookId);
   const coverStyle = {
     '--cover-color': palette.bg,
     '--cover-ink': palette.fg,
@@ -495,15 +482,6 @@ export const BookCard = memo(function BookCard({
                   {selected && <Check className="h-4 w-4" strokeWidth={2} />}
                 </div>
               )}
-              {!selectionMode && progressValue > 0 && progressValue < 100 && book.processing_state !== 'pending' && (
-                <span
-                  aria-hidden="true"
-                  data-reading-badge="true"
-                  className="shelf-book-progress-badge"
-                >
-                  {progressDisplay}
-                </span>
-              )}
               {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
                 <span
                   aria-hidden="true"
@@ -530,9 +508,12 @@ export const BookCard = memo(function BookCard({
             </div>
 
             <div className="shelf-book-details">
-              <div className={cn('min-w-0', !selectionMode && 'pr-10')}>
+              <div className={cn('min-w-0', !selectionMode && 'shelf-book-title-wrap')}>
                 <h2
-                  className="line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-base"
+                  className={cn(
+                    'line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 transition-colors sm:text-[15px]',
+                    selected ? 'text-primary' : 'text-foreground group-hover/card:text-primary'
+                  )}
                   title={titleLabel}
                 >
                   {titleLabel}
@@ -549,15 +530,20 @@ export const BookCard = memo(function BookCard({
               </div>
 
               <div className="min-w-0" title={progressMetaLabel}>
-                <div className="grid h-5 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                <div className="grid h-5 grid-cols-[minmax(0,1fr)_auto] content-end gap-x-2 gap-y-1 text-xs leading-4 text-muted-foreground">
                   <span className="truncate" title={book.category}>{book.category?.trim()}</span>
-                  <span className="shrink-0 text-right tabular-nums">
+                  <span
+                    className={cn(
+                      'shrink-0 text-right tabular-nums',
+                      progressValue > 0 && 'font-medium text-primary'
+                    )}
+                  >
                     {progressValue > 0 ? progressDisplay : progressStatus || '未读'}
                   </span>
                   <div
                     className={cn(
                       'col-span-2 h-0.5 overflow-hidden rounded-full',
-                      progressValue > 0 && progressValue < 100 ? 'bg-border' : 'invisible'
+                      progressValue > 0 ? 'bg-border' : 'bg-border/45'
                     )}
                     aria-hidden="true"
                     data-book-progress=""

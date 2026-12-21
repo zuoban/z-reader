@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAppNavigation } from '@/lib/navigation';
-import { ArrowRight, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import '../styles/mantine-shelf.css';
 import '../styles/shelf.css';
@@ -26,7 +25,7 @@ import {
   ShelfOfflineState,
   ShelfUploadFeedback,
 } from '@/components/shelf/ShelfStateViews';
-import { ShelfFindControls, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
+import { ShelfFindControls, ShelfResumeButton, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
   MAX_BATCH_BOOKS,
   SUPPORTED_FORMATS_ACCEPT,
@@ -85,6 +84,7 @@ export default function ShelfPage() {
   const router = useAppNavigation();
   const prefetchedBookIdsRef = useRef<Set<string>>(new Set());
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openSearchRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     return () => {
       if (prefetchTimerRef.current !== null) {
@@ -195,6 +195,43 @@ export default function ShelfPage() {
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
   const resumePercentage = resumeBook?.percentage ?? 0;
   const resumeLabel = resumePercentage < 1 ? '不足 1%' : `${Math.min(99, Math.round(resumePercentage))}%`;
+  const resumeMatchedBook = useMemo(
+    () => (resumeBook ? books.find((book) => book.id === resumeBook.id) : undefined),
+    [books, resumeBook]
+  );
+
+  useEffect(() => {
+    function handleSearchShortcut(event: KeyboardEvent) {
+      if (
+        event.key !== '/'
+        || event.metaKey
+        || event.ctrlKey
+        || event.altKey
+        || event.isComposing
+        || event.defaultPrevented
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement
+        && (
+          target.tagName === 'INPUT'
+          || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
+          || target.isContentEditable
+          || target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+        )
+      ) {
+        return;
+      }
+      if (!openSearchRef.current) return;
+      event.preventDefault();
+      openSearchRef.current();
+    }
+    window.addEventListener('keydown', handleSearchShortcut);
+    return () => window.removeEventListener('keydown', handleSearchShortcut);
+  }, []);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated && !isOffline) {
@@ -366,7 +403,7 @@ export default function ShelfPage() {
         id="main-content"
         tabIndex={-1}
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-4 outline-none sm:pt-6"
+        className="shelf-main app-container relative z-10 flex-1 pt-3 outline-none sm:pt-6"
         data-batch-active={showBatchBar || undefined}
         data-empty={showEmptyLibrary || undefined}
         onDragEnter={handleShelfDragEnter}
@@ -393,42 +430,14 @@ export default function ShelfPage() {
             />
           )}
           resumeAction={!isOffline && resumeBook && (
-            <button
-              type="button"
-              onClick={() => handleReadBook(resumeBook.id)}
-              onPointerEnter={() => handlePrefetchBook(resumeBook.id)}
-              onFocus={() => handlePrefetchBook(resumeBook.id)}
-              aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
-              title={resumeBook.title}
-              className="shelf-resume flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3.5 text-left sm:min-h-13 sm:px-4"
-            >
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                <BookOpen className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <span className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="shrink-0 text-xs font-medium text-muted-foreground">继续阅读</span>
-                <span className="truncate text-sm font-semibold leading-5 text-foreground">
-                  {resumeBook.title}
-                </span>
-                {resumeBook.author && (
-                  <span className="hidden max-w-[30%] shrink-0 truncate text-xs text-muted-foreground md:inline">
-                    · {resumeBook.author}
-                  </span>
-                )}
-              </span>
-              <span className="flex shrink-0 items-center gap-2.5" aria-hidden="true">
-                <span className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-secondary sm:block">
-                  <span
-                    className="block h-full rounded-full bg-primary"
-                    style={{ width: `${resumePercentage}%` }}
-                  />
-                </span>
-                <span className="min-w-9 text-right text-xs font-medium leading-4 tabular-nums text-primary">
-                  {resumeLabel}
-                </span>
-              </span>
-              <ArrowRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <ShelfResumeButton
+              resumeBook={resumeBook}
+              matchedBook={resumeMatchedBook}
+              resumeLabel={resumeLabel}
+              resumePercentage={resumePercentage}
+              onRead={handleReadBook}
+              onPrefetch={handlePrefetchBook}
+            />
           )}
         />
 
@@ -440,33 +449,6 @@ export default function ShelfPage() {
             onRetry={retryFailedUploads}
             onDismiss={dismissUploadResult}
           />
-        )}
-
-        {!isOffline && (bookCounts.total > 0 || isFiltered || Boolean(searchText)) && (
-          <div className="mb-2 sm:mb-3">
-            <ShelfFindControls
-              searchText={searchText}
-              sort={sort}
-              viewMode={viewMode}
-              disabled={isBatchBusy}
-              onSearchTextChange={(rawValue) => {
-                const value = Array.from(rawValue).slice(0, 200).join('');
-                changeFilters({
-                  q: value || null,
-                  ...(value.trim() && !searchText.trim() ? { category: null } : {}),
-                });
-                if (!value.trim()) setSearchQuery('');
-                if (value.trim() !== searchText.trim()) {
-                  clearSelectionWhenFiltering();
-                }
-              }}
-              onSortChange={(value) => {
-                changeFilters({ sort: value === 'recent_read' ? null : value });
-                clearSelectionWhenFiltering();
-              }}
-              onViewModeChange={persistShelfViewMode}
-            />
-          </div>
         )}
 
         {isOffline ? (
@@ -495,6 +477,36 @@ export default function ShelfPage() {
               isBatchBusy={isBatchBusy}
               onOpenCategoryManager={() => setCategoryManagerOpen(true)}
               onToggleSelectionMode={toggleSelectionMode}
+              renderControls={
+                !isOffline && (bookCounts.total > 0 || isFiltered || Boolean(searchText))
+                  ? (manageAction) => (
+                      <ShelfFindControls
+                        searchText={searchText}
+                        sort={sort}
+                        viewMode={viewMode}
+                        disabled={isBatchBusy}
+                        openSearchRef={openSearchRef}
+                        onSearchTextChange={(rawValue) => {
+                          const value = Array.from(rawValue).slice(0, 200).join('');
+                          changeFilters({
+                            q: value || null,
+                            ...(value.trim() && !searchText.trim() ? { category: null } : {}),
+                          });
+                          if (!value.trim()) setSearchQuery('');
+                          if (value.trim() !== searchText.trim()) {
+                            clearSelectionWhenFiltering();
+                          }
+                        }}
+                        onSortChange={(value) => {
+                          changeFilters({ sort: value === 'recent_read' ? null : value });
+                          clearSelectionWhenFiltering();
+                        }}
+                        onViewModeChange={persistShelfViewMode}
+                        trailingAction={manageAction}
+                      />
+                    )
+                  : undefined
+              }
             />
 
             <ShelfBookGrid

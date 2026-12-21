@@ -414,9 +414,11 @@ describe('BookCard', () => {
     expect(screen.getByRole('textbox', { name: '书名' })).toHaveValue('红楼梦（精校版）');
   });
 
-  it('renders a reading progress badge only for in-progress books outside selection mode', () => {
+  it('shows progress once below the cover and a finished badge only at 100% outside selection mode', () => {
     const { container, rerender } = renderCard();
-    expect(container.querySelector('[data-reading-badge="true"]')).toHaveTextContent('42%');
+    expect(container.querySelector('[data-reading-badge="true"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
+    expect(container.querySelector('[data-finished-badge="true"]')).not.toBeInTheDocument();
 
     rerender(
       <BookCard
@@ -429,11 +431,11 @@ describe('BookCard', () => {
         onUpdate={vi.fn()}
         isDeleting={false}
         formatSize={() => '100 B'}
-        progressPercentage={42}
+        progressPercentage={100}
         selectionMode
       />,
     );
-    expect(container.querySelector('[data-reading-badge="true"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-finished-badge="true"]')).not.toBeInTheDocument();
 
     rerender(
       <BookCard

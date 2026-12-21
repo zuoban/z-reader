@@ -54,6 +54,12 @@ test.describe('background TTS', () => {
     await mockReaderHappyPath(page);
     await gotoStable(page, '/read/book-1');
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible();
+    await page.waitForFunction(() => Boolean(
+      (document.querySelector('[data-zr-reader="reflow"]') as
+        | (HTMLElement & { __zrHandle?: unknown })
+        | null)?.__zrHandle
+    ));
     const result = await page.evaluate(async () => {
       const host = document.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
         __zrHandle: {
@@ -264,11 +270,11 @@ test.describe('background TTS', () => {
       const audio = (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0];
       return audio && !audio.paused && audio.currentTime > 0;
     });
-    await page.getByRole('button', { name: '暂停朗读', exact: true }).click();
+    await page.locator('button[data-reader-tts-trigger="true"][aria-label="暂停朗读"]').click();
     await expect.poll(() => page.evaluate(() => {
       return (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0].paused;
     })).toBe(true);
-    await page.getByRole('button', { name: '继续朗读', exact: true }).click();
+    await page.locator('button[data-reader-tts-trigger="true"][aria-label="继续朗读"]').click();
     await expect.poll(() => page.evaluate(() => {
       return (window as typeof window & { ttsAudios: HTMLAudioElement[] }).ttsAudios[0].paused;
     })).toBe(false);

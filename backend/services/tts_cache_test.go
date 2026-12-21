@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -243,4 +244,90 @@ func TestCleanupDiskTTSCacheEvictsOldestAndHandlesRemoveErrors(t *testing.T) {
 		t.Fatalf("write child file failed: %v", err)
 	}
 	removeStaleDiskCache(nonEmptyDir)
+}
+
+func TestTTSCacheEdgeCasesAndSlotCancellation(t *testing.T) {
+	cache := newTTSAudioCache(ttsCacheConfig{
+		MaxBytes: 6,
+		MaxItems: 2,
+		TTL:      time.Hour,
+	})
+	// Empty and oversized writes are ignored cleanly.
+	cache.set("empty", nil)
+	cache.set("big", []byte("1234567"))
+	cache.setOwned("empty-owned", nil)
+	cache.setOwned("big-owned", []byte("1234567"))
+	if len(cache.items) != 0 {
+		t.Fatalf("expected invalid entries to be skipped, got %d", len(cache.items))
+	}
+
+	// Overwrite and LRU eviction for both set and setOwned.
+	cache.set("a", []byte("111"))
+	cache.set("a", []byte("222"))
+	cache.setOwned("b", []byte("333"))
+	cache.setOwned("b", []byte("444"))
+	cache.set("c", []byte("555"))
+	if _, ok := cache.getShared("a"); ok {
+		t.Fatal("expected oldest entry to be evicted when MaxItems exceeded")
+	}
+	el := cache.items["b"]
+	el.Value.(*ttsCacheEntry).expiresAt = time.Now().Add(-time.Second)
+	if _, ok := cache.getShared("b"); ok {
+		t.Fatal("expected expired getShared entry to miss")
+	}
+
+	// Disk cleanup edge cases: empty dir, missing dir, subdir, non-audio, stale temp file.
+	cleanupDiskTTSCache(ttsCacheConfig{})
+	cleanupDiskTTSCache(ttsCacheConfig{Dir: filepath.Join(t.TempDir(), "missing"), TTL: time.Hour})
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ignore.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleTmp := filepath.Join(dir, ".tts-audio-stale")
+	if err := os.WriteFile(staleTmp, []byte("tmp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(staleTmp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	cleanupDiskTTSCache(ttsCacheConfig{Dir: dir, MaxBytes: 1024, MaxItems: 4, TTL: time.Hour})
+	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
+		t.Fatalf("expected stale temp file to be removed, err=%v", err)
+	}
+
+	// Slot acquisition busy and context cancellation paths.
+	rt := newTTSRuntimeState(ttsCacheConfig{
+		MaxConcurrent: 1,
+		MaxQueued:     1,
+		QueueWait:     time.Second,
+	})
+	release, err := acquireTTSSlot(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Waiting on semaphore with canceled context.
+	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled waiting for semaphore, got %v", err)
+	}
+	// Fill queue slot to hit ErrTTSBusy and canceled queue check.
+	rt.queue <- struct{}{}
+	if _, err := acquireTTSSlot(rt); !errors.Is(err, ErrTTSBusy) {
+		t.Fatalf("expected ErrTTSBusy when queue is full, got %v", err)
+	}
+	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, ErrTTSBusy) {
+		t.Fatalf("expected context.Canceled or ErrTTSBusy, got %v", err)
+	}
+	<-rt.queue
+	release()
+
+	if err := rt.waitDiskWritesContext(nil); err != nil {
+		t.Fatalf("waitDiskWritesContext(nil) failed: %v", err)
+	}
 }

@@ -20,6 +20,18 @@
     @apply flex h-14 items-center justify-between gap-2 sm:h-16 sm:gap-4;
   }
 
+  .entry-header-actions {
+    @apply flex items-center gap-2 sm:gap-4;
+  }
+
+  .entry-header-note {
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    letter-spacing: 0.16em;
+    line-height: 1;
+  }
+
   .entry-title {
     @apply font-display font-semibold leading-tight text-foreground;
   }
@@ -155,19 +167,98 @@
     filter: saturate(0.82) brightness(0.86);
   }
 
+  .landing-hero {
+    min-height: min(52rem, calc(100svh - 4rem));
+    display: flex;
+    align-items: center;
+  }
+
+  .landing-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--primary) 7%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--primary) 5%, transparent) 1px, transparent 1px);
+    background-size: 4rem 4rem;
+    mask-image: linear-gradient(90deg, black, transparent 82%);
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .landing-hero-kicker {
+    position: absolute;
+    z-index: 1;
+    top: clamp(1.25rem, 4vw, 3rem);
+    right: max(1.25rem, calc((100vw - var(--library-width)) / 2 + 2rem));
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.16em;
+    writing-mode: vertical-rl;
+  }
+
   .landing-layout {
-    @apply relative z-10 grid justify-items-center pb-10 pt-9 sm:pt-12;
+    @apply relative z-10 grid w-full items-center gap-8;
+    padding-block: clamp(4.5rem, 12vw, 7rem) clamp(5.5rem, 14vw, 9rem);
   }
 
   .landing-intro {
-    @apply relative z-10 flex min-w-0 flex-col items-center text-center;
-    padding-bottom: clamp(10rem, 31vw, 17rem);
+    @apply relative z-[1] flex min-w-0 flex-col items-center text-center;
+    padding-bottom: clamp(5rem, 16vw, 9rem);
+  }
+
+  .landing-eyebrow,
+  .landing-section-kicker {
+    @apply flex items-center gap-2;
+    color: var(--bookmark);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.13em;
+    line-height: 1.5;
+  }
+
+  .landing-eyebrow-mark {
+    width: 1.5rem;
+    height: 1px;
+    background: currentColor;
   }
 
   .landing-title {
-    font-size: clamp(2.5rem, 12.5vw, 4rem);
-    line-height: 1.25;
-    letter-spacing: 0.035em;
+    max-width: 7em;
+    margin-top: 1.25rem;
+    font-size: clamp(3.25rem, 11vw, 5.75rem);
+    line-height: 1.04;
+    letter-spacing: 0.018em;
+    text-wrap: balance;
+  }
+
+  .landing-title-accent {
+    display: block;
+    color: color-mix(in srgb, var(--foreground) 78%, var(--bookmark));
+  }
+
+  .landing-title-accent::after {
+    content: "";
+    display: block;
+    width: 4rem;
+    height: 2px;
+    margin-top: 1.25rem;
+    background: var(--bookmark);
+  }
+
+  .landing-lede {
+    max-width: 23rem;
+    margin-top: 1.75rem;
+    color: var(--subtle-foreground);
+    font-size: 1rem;
+    line-height: 1.9;
+    text-wrap: balance;
+  }
+
+  .landing-actions {
+    @apply mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-3;
   }
 
   .landing-intro .entry-action {
@@ -175,27 +266,239 @@
     font-size: 1rem;
   }
 
+  .landing-text-link {
+    @apply inline-flex min-h-11 items-center gap-2 text-sm;
+    color: var(--subtle-foreground);
+    transition: color var(--paper-duration-fast) var(--paper-ease-soft),
+      gap var(--paper-duration-fast) var(--paper-ease-soft);
+  }
+
+  .landing-text-link:hover {
+    color: var(--foreground);
+    gap: 0.65rem;
+  }
+
+  .landing-text-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 4px;
+  }
+
+  .landing-proof {
+    @apply mt-10 flex w-full max-w-[30rem] justify-center gap-5 border-t border-border pt-4;
+  }
+
+  .landing-proof-item {
+    @apply flex min-w-0 flex-col gap-1 text-center;
+  }
+
+  .landing-proof-item strong {
+    color: var(--foreground);
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .landing-proof-item span {
+    color: var(--muted-foreground);
+    font-size: 0.68rem;
+    white-space: nowrap;
+  }
+
+  .landing-preview-shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 39rem;
+    justify-self: center;
+  }
+
+  .landing-preview-index {
+    position: absolute;
+    z-index: 2;
+    top: -1.65rem;
+    right: 0.5rem;
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    letter-spacing: 0.14em;
+  }
+
+  .landing-preview-caption {
+    margin-top: 0.85rem;
+    padding-inline: 0.5rem;
+    color: var(--muted-foreground);
+    font-family: var(--font-display);
+    font-size: 0.86rem;
+    letter-spacing: 0.08em;
+    text-align: right;
+  }
+
+  .landing-scroll-hint {
+    display: none;
+  }
+
+  .entry-feature-section {
+    position: relative;
+    border-top: 1px solid var(--border);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--wash) 58%, var(--background)), var(--background));
+  }
+
+  .entry-feature-layout {
+    @apply grid gap-12;
+    padding-block: clamp(4.75rem, 10vw, 8rem) clamp(5rem, 11vw, 9rem);
+  }
+
+  .entry-feature-heading {
+    max-width: 31rem;
+  }
+
+  .entry-feature-heading h2 {
+    margin-top: 1.25rem;
+    font-size: clamp(2rem, 4vw, 3.25rem);
+    line-height: 1.2;
+    letter-spacing: 0.015em;
+  }
+
+  .entry-feature-heading > p:last-child {
+    max-width: 28rem;
+    margin-top: 1.5rem;
+    color: var(--subtle-foreground);
+    font-size: 0.95rem;
+    line-height: 1.9;
+  }
+
+  .entry-feature-content {
+    min-width: 0;
+  }
+
+  .entry-feature-grid {
+    display: grid;
+    gap: 2.25rem 1.5rem;
+  }
+
+  .entry-feature-card {
+    min-width: 0;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .entry-feature-index {
+    color: var(--bookmark);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+  }
+
+  .entry-feature-card h3 {
+    margin-top: 1.75rem;
+    font-size: 1.2rem;
+    letter-spacing: 0.02em;
+  }
+
+  .entry-feature-card p {
+    margin-top: 0.8rem;
+    color: var(--subtle-foreground);
+    font-size: 0.88rem;
+    line-height: 1.85;
+  }
+
+  .entry-format-line {
+    @apply mt-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-border pt-4;
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+  }
+
+  .entry-format-line strong {
+    color: var(--foreground);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+  }
+
+  .entry-footer {
+    border-top: 1px solid var(--border);
+  }
+
+  .entry-footer-row {
+    @apply flex flex-wrap items-center justify-between gap-3 py-5 text-xs;
+    color: var(--muted-foreground);
+  }
+
   @media (width < 56rem) {
     .landing-intro::before {
       mask-image: linear-gradient(transparent, black 30% 87%, transparent);
     }
+
+    .landing-hero-kicker {
+      top: 1.25rem;
+      right: 1.25rem;
+    }
   }
 
   @media (width >= 56rem) {
-    .landing-layout {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-      gap: min(6vw, 6rem);
-      padding-block: clamp(3.25rem, 5vw, 5.75rem) clamp(9rem, 19vw - 5rem, 18rem);
+    .landing-hero {
+      min-height: min(53rem, calc(100svh - 4rem));
     }
 
-    /* Anchor the panorama to the whole spread once the preview sits alongside. */
+    .landing-layout {
+      grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+      gap: min(7vw, 7.25rem);
+      padding-block: clamp(5.5rem, 8vw, 8rem) clamp(6.5rem, 11vw, 10rem);
+    }
+
     .landing-intro {
-      @apply static items-start justify-self-start pt-3 text-left;
+      @apply relative z-[1] items-start justify-self-start pt-3 text-left;
+      max-width: 32rem;
       padding-bottom: 0;
     }
 
     .landing-title {
-      font-size: clamp(3.5rem, 5.55vw, 4.75rem);
+      font-size: clamp(4rem, 5.55vw, 5.75rem);
+    }
+
+    .landing-lede {
+      font-size: 1.05rem;
+    }
+
+    .landing-actions {
+      @apply justify-start;
+    }
+
+    .landing-proof {
+      justify-content: flex-start;
+    }
+
+    .landing-preview-shell {
+      transform: translateY(1.25rem) rotate(0.55deg);
+    }
+
+    .landing-scroll-hint {
+      @apply absolute bottom-7 left-[max(1.25rem,calc((100vw-var(--library-width))/2+2rem))] z-10 flex items-center gap-3 text-xs;
+      color: var(--muted-foreground);
+      writing-mode: vertical-rl;
+    }
+
+    .landing-scroll-hint span {
+      width: 1px;
+      height: 2.75rem;
+      background: var(--bookmark);
+    }
+
+    .entry-feature-layout {
+      grid-template-columns: minmax(15rem, 0.78fr) minmax(0, 1.22fr);
+      align-items: start;
+      gap: min(9vw, 9rem);
+    }
+
+    .entry-feature-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .entry-feature-card {
+      min-height: 15rem;
     }
   }
 
@@ -366,6 +669,31 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
+    .landing-intro {
+      animation: entryRise 700ms var(--paper-ease-soft) both;
+    }
+
+    .landing-preview-shell {
+      animation: previewRise 820ms var(--paper-ease-soft) 80ms both;
+    }
+
+    .entry-feature-card {
+      animation: entryRise 620ms var(--paper-ease-soft) both;
+    }
+
+    .entry-feature-card:nth-child(2) {
+      animation-delay: 80ms;
+    }
+
+    .entry-feature-card:nth-child(3) {
+      animation-delay: 160ms;
+    }
+
+    .landing-scroll-hint span {
+      animation: scrollCue 2.4s ease-in-out infinite;
+      transform-origin: top;
+    }
+
     .reader-desk-leaf[aria-hidden='false'] {
       transform-origin: left center;
       animation: openLeaf 360ms var(--paper-ease-soft);
@@ -392,6 +720,25 @@
     .reader-desk-plate {
       animation: plateReveal 460ms var(--paper-ease-soft) both;
     }
+  }
+
+  @keyframes entryRise {
+    from {
+      opacity: 0;
+      transform: translateY(1rem);
+    }
+  }
+
+  @keyframes previewRise {
+    from {
+      opacity: 0;
+      transform: translateY(2rem) rotate(0.55deg);
+    }
+  }
+
+  @keyframes scrollCue {
+    0%, 100% { transform: scaleY(0.45); opacity: 0.45; }
+    50% { transform: scaleY(1); opacity: 1; }
   }
 
   @keyframes openLeaf {

@@ -35,52 +35,73 @@ func (db *DB) GetBookLibrarySummary(userID string) (BookLibrarySummary, error) {
 	return summary, err
 }
 
+// GetBookLibrarySummaryAndResume fetches shelf counts and the latest unfinished book in one read txn.
+func (db *DB) GetBookLibrarySummaryAndResume(userID string) (BookLibrarySummary, *ResumeBook, error) {
+	summary := BookLibrarySummary{Categories: make(map[string]int)}
+	var resume *ResumeBook
+	err := db.View(func(tx *bbolt.Tx) error {
+		var err error
+		summary, err = loadLibrarySummary(tx, userID)
+		if err != nil {
+			return err
+		}
+		resume, err = loadResumeBookInTx(tx, userID)
+		return err
+	})
+	return summary, resume, err
+}
+
 // GetResumeBook walks saved positions from newest to oldest and stops at the
 // first unfinished book. The result is independent of the current shelf page.
 func (db *DB) GetResumeBook(userID string) (*ResumeBook, error) {
 	var result *ResumeBook
 	err := db.View(func(tx *bbolt.Tx) error {
-		prefix := progressTimeIndexPrefix(userID)
-		end := append([]byte(nil), prefix...)
-		end[len(end)-1]++
-		cursor := tx.Bucket(ProgressTimeIndex).Cursor()
-		key, bookID := cursor.Seek(end)
-		if key == nil {
-			key, bookID = cursor.Last()
-		} else {
-			key, bookID = cursor.Prev()
-		}
-		progressBucket := tx.Bucket(ProgressBucket)
-		for ; bytes.HasPrefix(key, prefix); key, bookID = cursor.Prev() {
-			id := string(bookID)
-			data := progressBucket.Get(progressKey(userID, id))
-			if data == nil {
-				continue
-			}
-			var progress models.Progress
-			if err := json.Unmarshal(data, &progress); err != nil {
-				return err
-			}
-			if progress.CFI == "" || progress.Percentage <= 0 || progress.Percentage >= 100 {
-				continue
-			}
-			book, err := getOwnedBookInTx(tx, id, userID)
-			if err == ErrNotFound {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			title := strings.TrimSpace(book.Title)
-			if title == "" {
-				title = book.Filename
-			}
-			result = &ResumeBook{ID: id, Title: title, Author: book.Author, Percentage: progress.Percentage}
-			break
-		}
-		return nil
+		var err error
+		result, err = loadResumeBookInTx(tx, userID)
+		return err
 	})
 	return result, err
+}
+
+func loadResumeBookInTx(tx *bbolt.Tx, userID string) (*ResumeBook, error) {
+	prefix := progressTimeIndexPrefix(userID)
+	end := append([]byte(nil), prefix...)
+	end[len(end)-1]++
+	cursor := tx.Bucket(ProgressTimeIndex).Cursor()
+	key, bookID := cursor.Seek(end)
+	if key == nil {
+		key, bookID = cursor.Last()
+	} else {
+		key, bookID = cursor.Prev()
+	}
+	progressBucket := tx.Bucket(ProgressBucket)
+	for ; bytes.HasPrefix(key, prefix); key, bookID = cursor.Prev() {
+		id := string(bookID)
+		data := progressBucket.Get(progressKey(userID, id))
+		if data == nil {
+			continue
+		}
+		var progress models.Progress
+		if err := json.Unmarshal(data, &progress); err != nil {
+			return nil, err
+		}
+		if progress.CFI == "" || progress.Percentage <= 0 || progress.Percentage >= 100 {
+			continue
+		}
+		book, err := getOwnedBookInTx(tx, id, userID)
+		if err == ErrNotFound {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		title := strings.TrimSpace(book.Title)
+		if title == "" {
+			title = book.Filename
+		}
+		return &ResumeBook{ID: id, Title: title, Author: book.Author, Percentage: progress.Percentage}, nil
+	}
+	return nil, nil
 }
 
 func (db *DB) UpdateBooksCategory(ids []string, userID string, category *string) ([]models.Book, error) {

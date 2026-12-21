@@ -279,6 +279,7 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 		}
 	}
 
+	h.closeUploadRoot()
 	if h.renderEngine != nil {
 		closeDone := make(chan error, 1)
 		go func() {
@@ -310,7 +311,7 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		return
 	}
 
-	file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	file, _, err := h.openUploadFile(book.Filename)
 	if err != nil {
 		h.markBookProcessingFailed(job, err)
 		return

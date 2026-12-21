@@ -28,7 +28,7 @@ func (h *BooksHandler) openBookForRender(c *gin.Context) (*models.Book, *os.File
 	}
 	book.Format = normalizeBookFormat(book.Format, book.Filename)
 
-	file, info, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	file, info, err := h.openUploadFile(book.Filename)
 	if os.IsNotExist(err) {
 		response.NotFound(c, "文件不存在")
 		return nil, nil, nil, false
@@ -51,7 +51,7 @@ func renderEntityETag(book *models.Book, info os.FileInfo, suffix string) string
 }
 
 func (h *BooksHandler) openBookUpload(c *gin.Context, book *models.Book) (*os.File, os.FileInfo, bool) {
-	file, info, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	file, info, err := h.openUploadFile(book.Filename)
 	if os.IsNotExist(err) {
 		response.NotFound(c, "文件不存在")
 		return nil, nil, false
@@ -139,7 +139,7 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 		}
 		var openErr error
 		raw, err := h.renderEngine.GetManifestJSON(c.Request.Context(), book, func() (*os.File, error) {
-			file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+			file, _, err := h.openUploadFile(book.Filename)
 			openErr = err
 			return file, err
 		})
@@ -202,7 +202,7 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 		}
 		var openErr error
 		raw, err := h.renderEngine.GetSectionJSON(book, func() (*os.File, error) {
-			file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+			file, _, err := h.openUploadFile(book.Filename)
 			openErr = err
 			return file, err
 		}, index)
@@ -295,11 +295,11 @@ func (h *BooksHandler) openPDFPageSource(c *gin.Context) (*models.Book, bookrend
 	}
 	book.Format = normalizeBookFormat(book.Format, book.Filename)
 
-	uploadDir, filename := h.cfg.UploadDir, book.Filename
+	filename := book.Filename
 	if strings.TrimSpace(book.ContentHash) != "" {
 		return book, bookrender.PDFPageSource{
 			Open: func() (*os.File, error) {
-				file, _, err := openUploadFile(uploadDir, filename)
+				file, _, err := h.openUploadFile(filename)
 				return file, err
 			},
 		}, true
@@ -314,7 +314,7 @@ func (h *BooksHandler) openPDFPageSource(c *gin.Context) (*models.Book, bookrend
 	return book, bookrender.PDFPageSource{
 		Info: info,
 		Open: func() (*os.File, error) {
-			file, _, err := openUploadFile(uploadDir, filename)
+			file, _, err := h.openUploadFile(filename)
 			return file, err
 		},
 	}, true

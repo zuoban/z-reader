@@ -166,7 +166,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 
 	format := normalizeBookFormat(book.Format, book.Filename)
 
-	file, _, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	file, _, err := h.openUploadFile(book.Filename)
 	if os.IsNotExist(err) {
 		return nil, &reparseBookError{status: http.StatusNotFound, message: "书籍文件不存在"}
 	}

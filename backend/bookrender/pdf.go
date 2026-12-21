@@ -171,7 +171,7 @@ func (p *pdfRuntime) withDocumentTimeout(
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	sr := io.NewSectionReader(r, 0, size)
+	sr := io.NewSectionReader(newPDFBufferedReaderAt(r, size), 0, size)
 	doc, err := instance.OpenDocument(&requests.OpenDocument{
 		FileReader:     sr,
 		FileReaderSize: size,
@@ -213,6 +213,115 @@ func (p *pdfRuntime) withSearchDocument(
 		return ctx.Err()
 	}
 	return p.withDocument(ctx, r, size, fn)
+}
+
+const (
+	pdfReadBlockSize  = 16 * 1024
+	pdfReadBlockCount = 16
+)
+
+// pdfBufferedReaderAt coalesces PDFium's small random reads into 16 KiB cached blocks.
+// It is scoped to a single OpenDocument session and therefore needs no mutex.
+type pdfBufferedReaderAt struct {
+	r      io.ReaderAt
+	size   int64
+	blocks [pdfReadBlockCount]pdfReadBlock
+	clock  uint64
+}
+
+type pdfReadBlock struct {
+	valid   bool
+	offset  int64
+	lastUse uint64
+	data    []byte
+}
+
+func newPDFBufferedReaderAt(r io.ReaderAt, size int64) io.ReaderAt {
+	if r == nil || size <= 0 {
+		return r
+	}
+	if _, isBytes := r.(*bytes.Reader); isBytes {
+		return r
+	}
+	return &pdfBufferedReaderAt{r: r, size: size}
+}
+
+func (b *pdfBufferedReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if off < 0 {
+		return 0, io.EOF
+	}
+	if off >= b.size {
+		return 0, io.EOF
+	}
+	if len(p) >= pdfReadBlockSize*2 {
+		return b.r.ReadAt(p, off)
+	}
+	total := 0
+	for total < len(p) {
+		pos := off + int64(total)
+		if pos >= b.size {
+			return total, io.EOF
+		}
+		blockOff := (pos / pdfReadBlockSize) * pdfReadBlockSize
+		block, err := b.loadBlock(blockOff)
+		if len(block) == 0 {
+			if total > 0 && err == io.EOF {
+				return total, io.EOF
+			}
+			return total, err
+		}
+		inBlock := int(pos - blockOff)
+		if inBlock >= len(block) {
+			return total, io.EOF
+		}
+		n := copy(p[total:], block[inBlock:])
+		total += n
+		if inBlock+n < pdfReadBlockSize && blockOff+int64(len(block)) >= b.size {
+			if total < len(p) {
+				return total, io.EOF
+			}
+			return total, nil
+		}
+		if err != nil && err != io.EOF {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (b *pdfBufferedReaderAt) loadBlock(blockOff int64) ([]byte, error) {
+	b.clock++
+	evictIdx := 0
+	for i := range b.blocks {
+		blk := &b.blocks[i]
+		if blk.valid && blk.offset == blockOff {
+			blk.lastUse = b.clock
+			return blk.data, nil
+		}
+		if !blk.valid || (b.blocks[evictIdx].valid && blk.lastUse < b.blocks[evictIdx].lastUse) {
+			evictIdx = i
+		}
+	}
+	blk := &b.blocks[evictIdx]
+	want := int(min(int64(pdfReadBlockSize), b.size-blockOff))
+	if cap(blk.data) < want {
+		blk.data = make([]byte, want)
+	} else {
+		blk.data = blk.data[:want]
+	}
+	n, err := b.r.ReadAt(blk.data, blockOff)
+	if n == 0 {
+		blk.valid = false
+		return nil, err
+	}
+	blk.data = blk.data[:n]
+	blk.offset = blockOff
+	blk.lastUse = b.clock
+	blk.valid = true
+	return blk.data, err
 }
 
 func quantizePDFWidth(requested int) int {

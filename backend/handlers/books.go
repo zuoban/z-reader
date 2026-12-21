@@ -72,6 +72,10 @@ type BooksHandler struct {
 	coverCacheStop       chan struct{}
 	coverCacheDone       chan struct{}
 	coverCacheWG         sync.WaitGroup
+	uploadRootMu         sync.RWMutex
+	uploadRoot           *os.Root
+	uploadRootInfo       os.FileInfo
+	uploadRootPath       string
 	renderCloseOnce      sync.Once
 	renderCloseErr       error
 	extractBookPreviewFn func(*os.File, string) (*epubMetadata, []byte, string, error)
@@ -152,15 +156,9 @@ func (h *BooksHandler) List(c *gin.Context) {
 }
 
 func (h *BooksHandler) Summary(c *gin.Context) {
-	summary, err := h.db.GetBookLibrarySummary(storage.PersonalLibrary)
+	summary, resumeBook, err := h.db.GetBookLibrarySummaryAndResume(storage.PersonalLibrary)
 	if err != nil {
 		response.InternalError(c, "获取书架汇总失败")
-		return
-	}
-
-	resumeBook, err := h.db.GetResumeBook(storage.PersonalLibrary)
-	if err != nil {
-		response.InternalError(c, "获取续读书籍失败")
 		return
 	}
 
@@ -302,7 +300,7 @@ func (h *BooksHandler) GetFile(c *gin.Context) {
 	}
 	book.Format = normalizeBookFormat(book.Format, book.Filename)
 
-	file, info, err := openUploadFile(h.cfg.UploadDir, book.Filename)
+	file, info, err := h.openUploadFile(book.Filename)
 	if os.IsNotExist(err) {
 		response.NotFound(c, "文件不存在")
 		return
@@ -530,18 +528,18 @@ func (h *BooksHandler) removePublishedUploadFiles(names ...string) {
 }
 
 func (h *BooksHandler) removeUploadFiles(names ...string) {
-	root, err := os.OpenRoot(h.cfg.UploadDir)
-	if err != nil {
-		logger.Warn("Failed to open upload directory during cleanup", slog.Any("error", err))
-		return
-	}
-	defer root.Close()
-	for _, name := range names {
-		if validUploadName(name) {
-			if err := root.Remove(filepath.Clean(name)); err != nil && !os.IsNotExist(err) {
-				logger.Warn("Failed to remove upload during cleanup", slog.Any("error", err))
+	err := h.withUploadRoot(func(root *os.Root) error {
+		for _, name := range names {
+			if validUploadName(name) {
+				if err := root.Remove(filepath.Clean(name)); err != nil && !os.IsNotExist(err) {
+					logger.Warn("Failed to remove upload during cleanup", slog.Any("error", err))
+				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		logger.Warn("Failed to open upload directory during cleanup", slog.Any("error", err))
 	}
 }
 
@@ -588,24 +586,97 @@ func validUploadName(name string) bool {
 	return strings.TrimSpace(name) != "" && filepath.IsLocal(name) && filepath.Clean(name) != "."
 }
 
-func openUploadFile(uploadDir, name string) (*os.File, os.FileInfo, error) {
+func (h *BooksHandler) withUploadRoot(fn func(*os.Root) error) error {
+	dir := filepath.Clean(h.cfg.UploadDir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("upload directory is not a directory")
+	}
+
+	h.uploadRootMu.RLock()
+	if h.uploadRoot != nil && h.uploadRootPath == dir && os.SameFile(h.uploadRootInfo, info) {
+		err = fn(h.uploadRoot)
+		h.uploadRootMu.RUnlock()
+		return err
+	}
+	h.uploadRootMu.RUnlock()
+
+	h.uploadRootMu.Lock()
+	if h.uploadRoot != nil && (h.uploadRootPath != dir || !os.SameFile(h.uploadRootInfo, info)) {
+		_ = h.uploadRoot.Close()
+		h.uploadRoot = nil
+		h.uploadRootInfo = nil
+		h.uploadRootPath = ""
+	}
+	if h.uploadRoot == nil {
+		opened, openErr := os.OpenRoot(dir)
+		if openErr != nil {
+			h.uploadRootMu.Unlock()
+			return openErr
+		}
+		stat, statErr := opened.Stat(".")
+		if statErr != nil || !os.SameFile(info, stat) {
+			_ = opened.Close()
+			h.uploadRootMu.Unlock()
+			return fmt.Errorf("upload directory changed while opening")
+		}
+		h.uploadRoot = opened
+		h.uploadRootInfo = stat
+		h.uploadRootPath = dir
+	}
+	root := h.uploadRoot
+	h.uploadRootMu.Unlock()
+
+	h.uploadRootMu.RLock()
+	if h.uploadRoot != root {
+		h.uploadRootMu.RUnlock()
+		return h.withUploadRoot(fn)
+	}
+	err = fn(root)
+	h.uploadRootMu.RUnlock()
+	return err
+}
+
+func (h *BooksHandler) closeUploadRoot() {
+	h.uploadRootMu.Lock()
+	if h.uploadRoot != nil {
+		_ = h.uploadRoot.Close()
+		h.uploadRoot = nil
+		h.uploadRootInfo = nil
+		h.uploadRootPath = ""
+	}
+	h.uploadRootMu.Unlock()
+}
+
+func (h *BooksHandler) openUploadFile(name string) (*os.File, os.FileInfo, error) {
 	if !validUploadName(name) {
 		return nil, nil, fmt.Errorf("invalid upload path")
 	}
-	root, err := os.OpenRoot(uploadDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer root.Close()
-	name = filepath.Clean(name)
-	info, err := root.Lstat(name)
+	cleaned := filepath.Clean(name)
+	var (
+		file *os.File
+		info os.FileInfo
+	)
+	err := h.withUploadRoot(func(root *os.Root) error {
+		var openErr error
+		file, info, openErr = openUploadFileFromRoot(root, cleaned)
+		return openErr
+	})
+	return file, info, err
+}
+
+func openUploadFileFromRoot(root *os.Root, cleaned string) (*os.File, os.FileInfo, error) {
+	info, err := root.Lstat(cleaned)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("upload is not a regular file")
 	}
-	file, err := root.Open(name)
+	file, err := root.Open(cleaned)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -615,4 +686,16 @@ func openUploadFile(uploadDir, name string) (*os.File, os.FileInfo, error) {
 		return nil, nil, fmt.Errorf("upload changed while opening file")
 	}
 	return file, current, nil
+}
+
+func openUploadFile(uploadDir, name string) (*os.File, os.FileInfo, error) {
+	if !validUploadName(name) {
+		return nil, nil, fmt.Errorf("invalid upload path")
+	}
+	root, err := os.OpenRoot(uploadDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	return openUploadFileFromRoot(root, filepath.Clean(name))
 }

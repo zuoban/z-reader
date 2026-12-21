@@ -79,7 +79,7 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 	}
 
 	extracted, _ := h.coverExtractFlights.Do(book.ID+":"+book.Filename, func() (extractedCoverResult, error) {
-		file, _, openErr := openUploadFile(h.cfg.UploadDir, book.Filename)
+		file, _, openErr := h.openUploadFile(book.Filename)
 		if os.IsNotExist(openErr) {
 			return extractedCoverResult{status: http.StatusNotFound, message: "封面不存在"}, nil
 		}
@@ -136,7 +136,7 @@ func extractBookCover(file *os.File, format string) ([]byte, string, error) {
 }
 
 func (h *BooksHandler) serveCover(c *gin.Context, name string) {
-	file, info, err := openUploadFile(h.cfg.UploadDir, name)
+	file, info, err := h.openUploadFile(name)
 	if os.IsNotExist(err) {
 		response.NotFound(c, "封面不存在")
 		return
@@ -564,7 +564,7 @@ func (h *BooksHandler) writeCoverFile(bookID, suffix string, write func(io.Write
 }
 
 func (h *BooksHandler) createCoverThumbnail(bookID, coverFilename string) (string, error) {
-	source, _, err := openUploadFile(h.cfg.UploadDir, coverFilename)
+	source, _, err := h.openUploadFile(coverFilename)
 	if err != nil {
 		return "", err
 	}

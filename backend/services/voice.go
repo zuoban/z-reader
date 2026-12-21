@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,8 @@ type Voice struct {
 
 var voiceCache struct {
 	data      []Voice
+	jsonData  []byte
+	jsonETag  string
 	cacheTime int64
 	provider  string
 	mutex     sync.RWMutex
@@ -84,14 +88,38 @@ func cloneVoices(voices []Voice) []Voice {
 func clearVoiceCache() {
 	voiceCache.mutex.Lock()
 	voiceCache.data = nil
+	voiceCache.jsonData = nil
+	voiceCache.jsonETag = ""
 	voiceCache.cacheTime = 0
 	voiceCache.provider = ""
 	voiceCache.mutex.Unlock()
 }
 
-func GetVoiceListContext(ctx context.Context) ([]Voice, error) {
+func encodeVoiceCachePayload(voices []Voice) ([]byte, string) {
+	encoded, err := json.Marshal(voices)
+	if err != nil {
+		return nil, ""
+	}
+	sum := sha256.Sum256(encoded)
+	return encoded, fmt.Sprintf(`"voices-%s"`, hex.EncodeToString(sum[:8]))
+}
+
+// GetVoiceListReadOnlyContext returns the cached voice slice without deep-cloning.
+// Callers must treat the returned slice and nested StyleList slices as immutable.
+func GetVoiceListReadOnlyContext(ctx context.Context) ([]Voice, error) {
+	voices, _, _, err := loadVoiceCacheEntry(ctx)
+	return voices, err
+}
+
+// GetVoiceListJSONContext returns pre-encoded cached JSON and ETag for unfiltered voice lists.
+func GetVoiceListJSONContext(ctx context.Context) ([]byte, string, []Voice, error) {
+	voices, raw, etag, err := loadVoiceCacheEntry(ctx)
+	return raw, etag, voices, err
+}
+
+func loadVoiceCacheEntry(ctx context.Context) ([]Voice, []byte, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 
 	provider := ActiveTTSProvider()
@@ -100,11 +128,13 @@ func GetVoiceListContext(ctx context.Context) ([]Voice, error) {
 	voiceCache.mutex.RLock()
 	if voiceCache.data != nil && voiceCache.cacheTime > 0 && voiceCache.provider == providerName {
 		data := voiceCache.data
+		raw := voiceCache.jsonData
+		etag := voiceCache.jsonETag
 		cacheTime := voiceCache.cacheTime
 		voiceCache.mutex.RUnlock()
 
 		if time.Now().Unix()-cacheTime < VoiceCacheDuration {
-			return cloneVoices(data), nil
+			return data, raw, etag, nil
 		}
 	} else {
 		voiceCache.mutex.RUnlock()
@@ -113,6 +143,23 @@ func GetVoiceListContext(ctx context.Context) ([]Voice, error) {
 	voices, _, _, err := voiceFlights.DoContext(ctx, providerName, voiceFetchTimeout, func(workCtx context.Context) ([]Voice, error) {
 		return refreshVoiceCacheContext(workCtx, provider)
 	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	voiceCache.mutex.RLock()
+	if voiceCache.provider == providerName && len(voiceCache.jsonData) > 0 &&
+		len(voiceCache.data) == len(voices) {
+		raw, etag := voiceCache.jsonData, voiceCache.jsonETag
+		voiceCache.mutex.RUnlock()
+		return voices, raw, etag, nil
+	}
+	voiceCache.mutex.RUnlock()
+	raw, etag := encodeVoiceCachePayload(voices)
+	return voices, raw, etag, nil
+}
+
+func GetVoiceListContext(ctx context.Context) ([]Voice, error) {
+	voices, _, _, err := loadVoiceCacheEntry(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -158,8 +205,11 @@ func refreshVoiceCacheContext(ctx context.Context, provider TTSProvider) ([]Voic
 		return fallbackVoices, nil
 	}
 
+	raw, etag := encodeVoiceCachePayload(voices)
 	voiceCache.mutex.Lock()
 	voiceCache.data = voices
+	voiceCache.jsonData = raw
+	voiceCache.jsonETag = etag
 	voiceCache.cacheTime = time.Now().Unix()
 	voiceCache.provider = providerName
 	voiceCache.mutex.Unlock()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"math/bits"
 	"net/url"
 	"os"
@@ -413,14 +414,11 @@ func (b *mobiBook) initMOBI6() {
 
 	// True for inline references; false for additional destinations from the NCX.
 	positions := make(map[int]bool)
-	for _, m := range mobiFileposAttrRe.FindAllSubmatch(b.rawText, -1) {
-		if len(m) < 2 {
-			continue
-		}
-		if fp, err := strconv.Atoi(string(m[1])); err == nil && fp >= 0 && fp < len(b.rawText) {
+	scanMOBI6FileposAttrs(b.rawText, func(fp int) {
+		if fp >= 0 && fp < len(b.rawText) {
 			positions[fp] = true
 		}
-	}
+	})
 	inlineCount := len(positions)
 	if index := b.readNavigationIndex(); index != nil {
 		b.mobi6TOC = b.indexedTOC(index, positions)
@@ -436,6 +434,79 @@ func (b *mobiBook) initMOBI6() {
 	}
 	sort.Ints(b.mobi6Filepos)
 	sort.Ints(b.mobi6NCXTargets)
+}
+
+func scanMOBI6FileposAttrs(raw []byte, yield func(int)) {
+	n := len(raw)
+	for i := 0; i < n; {
+		lt := bytes.IndexByte(raw[i:], '<')
+		if lt < 0 {
+			return
+		}
+		tagStart := i + lt + 1
+		gt := bytes.IndexByte(raw[tagStart:], '>')
+		if gt < 0 {
+			return
+		}
+		tagEnd := tagStart + gt
+		i = tagEnd + 1
+		tag := raw[tagStart:tagEnd]
+		for j := 0; j+8 <= len(tag); j++ {
+			if tag[j] != ' ' && tag[j] != '\t' && tag[j] != '\n' && tag[j] != '\r' && tag[j] != '\f' {
+				continue
+			}
+			if !hasASCIIPrefixFold(tag[j+1:], "filepos") {
+				continue
+			}
+			p := j + 8
+			for p < len(tag) && (tag[p] == ' ' || tag[p] == '\t' || tag[p] == '\n' || tag[p] == '\r' || tag[p] == '\f') {
+				p++
+			}
+			if p >= len(tag) || tag[p] != '=' {
+				continue
+			}
+			p++
+			for p < len(tag) && (tag[p] == ' ' || tag[p] == '\t' || tag[p] == '\n' || tag[p] == '\r' || tag[p] == '\f') {
+				p++
+			}
+			if p < len(tag) && (tag[p] == '"' || tag[p] == '\'') {
+				p++
+			}
+			if p >= len(tag) || tag[p] < '0' || tag[p] > '9' {
+				continue
+			}
+			val := 0
+			overflow := false
+			for p < len(tag) && tag[p] >= '0' && tag[p] <= '9' {
+				digit := int(tag[p] - '0')
+				if val > (math.MaxInt-digit)/10 {
+					overflow = true
+					break
+				}
+				val = val*10 + digit
+				p++
+			}
+			if !overflow {
+				yield(val)
+			}
+		}
+	}
+}
+
+func hasASCIIPrefixFold(b []byte, lowerPrefix string) bool {
+	if len(b) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *mobiBook) initKF8() error {

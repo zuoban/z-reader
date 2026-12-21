@@ -166,15 +166,18 @@ func normalizeXHTMLSelfClosingTags(raw string) string {
 		}
 		// The pattern cannot cross '>'. Only run it on spans with a self-closing suffix.
 		if slash >= start && raw[slash] == '/' {
-			if match := selfClosingTagRe.FindStringSubmatchIndex(raw[start : closing+1]); match != nil {
-				name := raw[start+match[2] : start+match[3]]
-				tag := strings.ToLower(name)
-				if !voidHTMLTags[tag] && !allowedSVGTags[tag] {
-					out.WriteString(raw[written:slash])
-					out.WriteString("></")
-					out.WriteString(name)
-					out.WriteByte('>')
-					written = closing + 1
+			if tagStart := strings.LastIndexByte(raw[start:slash], '<'); tagStart >= 0 {
+				span := raw[start+tagStart : closing+1]
+				if match := selfClosingTagRe.FindStringSubmatchIndex(span); match != nil {
+					name := span[match[2]:match[3]]
+					tag := trimLowerASCII(name)
+					if !voidHTMLTags[tag] && !allowedSVGTags[tag] {
+						out.WriteString(raw[written:slash])
+						out.WriteString("></")
+						out.WriteString(name)
+						out.WriteByte('>')
+						written = closing + 1
+					}
 				}
 			}
 		}
@@ -404,20 +407,41 @@ func sanitizeChildren(parent *html.Node, inSVG bool, opts *SanitizeOptions) {
 	}
 }
 
+func trimASCII(s string) string {
+	if len(s) == 0 || (s[0] > ' ' && s[len(s)-1] > ' ') {
+		return s
+	}
+	return strings.TrimSpace(s)
+}
+
+func trimLowerASCII(s string) string {
+	s = trimASCII(s)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' || c >= 0x80 {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
 func sanitizeAttributes(
 	tag string,
 	attrs []html.Attribute,
 	inSVG bool,
 	opts SanitizeOptions,
 ) []html.Attribute {
-	var out []html.Attribute
+	if len(attrs) == 0 && tag != "img" {
+		return nil
+	}
+	out := make([]html.Attribute, 0, len(attrs))
 	hasID := false
 	nameFallback := ""
 	aidFallback := ""
 
 	for _, attr := range attrs {
-		key := strings.ToLower(strings.TrimSpace(attr.Key))
-		val := strings.TrimSpace(attr.Val)
+		key := trimLowerASCII(attr.Key)
+		val := trimASCII(attr.Val)
 		if key == "" || strings.HasPrefix(key, "on") {
 			continue
 		}
@@ -506,23 +530,25 @@ func sanitizeAttributes(
 }
 
 func sanitizeLinkAttrs(rawHref string, opts SanitizeOptions) []html.Attribute {
-	href := strings.TrimSpace(rawHref)
+	href := trimASCII(rawHref)
 	if href == "" {
 		return nil
 	}
-	lower := strings.ToLower(href)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
-		return nil
-	}
-	if isExternalHTTPOrMailto(href) {
-		return []html.Attribute{
-			{Key: "href", Val: href},
-			{Key: "target", Val: "_blank"},
-			{Key: "rel", Val: "noopener noreferrer"},
+	if href[0] != '#' && strings.IndexByte(href, ':') >= 0 {
+		lower := strings.ToLower(href)
+		if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "data:") {
+			return nil
+		}
+		if isExternalHTTPOrMailto(href) {
+			return []html.Attribute{
+				{Key: "href", Val: href},
+				{Key: "target", Val: "_blank"},
+				{Key: "rel", Val: "noopener noreferrer"},
+			}
 		}
 	}
 	if opts.ResolveHref != nil {
-		if resolved := strings.TrimSpace(opts.ResolveHref(opts.DocumentPath, href)); resolved != "" {
+		if resolved := trimASCII(opts.ResolveHref(opts.DocumentPath, href)); resolved != "" {
 			return []html.Attribute{
 				{Key: "href", Val: "#zr-link"},
 				{Key: "data-zr-href", Val: resolved},
@@ -533,6 +559,10 @@ func sanitizeLinkAttrs(rawHref string, opts SanitizeOptions) []html.Attribute {
 }
 
 func isExternalHTTPOrMailto(raw string) bool {
+	colon := strings.IndexByte(raw, ':')
+	if colon <= 0 {
+		return false
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
@@ -546,22 +576,24 @@ func isExternalHTTPOrMailto(raw string) bool {
 }
 
 func resolveSafeResource(rawRef, basePath string, opts SanitizeOptions) string {
-	ref := strings.TrimSpace(rawRef)
+	ref := trimASCII(rawRef)
 	if ref == "" {
 		return ""
 	}
-	lower := strings.ToLower(ref)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") {
-		return ""
-	}
-	if strings.HasPrefix(lower, "data:") {
-		if safeDataImageRe.MatchString(ref) {
-			return ref
+	if strings.IndexByte(ref, ':') >= 0 {
+		lower := strings.ToLower(ref)
+		if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "vbscript:") {
+			return ""
 		}
-		return ""
-	}
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return ""
+		if strings.HasPrefix(lower, "data:") {
+			if safeDataImageRe.MatchString(ref) {
+				return ref
+			}
+			return ""
+		}
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			return ""
+		}
 	}
 	if opts.ResolveResource != nil {
 		return opts.ResolveResource(basePath, ref)

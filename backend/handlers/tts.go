@@ -194,9 +194,33 @@ func respondTTSError(c *gin.Context, err error) {
 func (h *TTSHandler) VoiceList(c *gin.Context) {
 	filter := strings.ToLower(c.Query("l"))
 
+	if h.listVoices == nil && filter == "" {
+		raw, etag, voices, err := services.GetVoiceListJSONContext(c.Request.Context())
+		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return
+			}
+			respondTTSError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, max-age=300")
+		if etag != "" {
+			c.Header("ETag", etag)
+			if checkIfNoneMatch(c, etag) {
+				return
+			}
+		}
+		if len(raw) > 0 {
+			c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+			return
+		}
+		c.JSON(http.StatusOK, voices)
+		return
+	}
+
 	listVoices := h.listVoices
 	if listVoices == nil {
-		listVoices = services.GetVoiceListContext
+		listVoices = services.GetVoiceListReadOnlyContext
 	}
 	voices, err := listVoices(c.Request.Context())
 	if err != nil {

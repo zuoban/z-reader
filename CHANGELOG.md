@@ -8,20 +8,24 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-21
+## [0.7.0] - 2026-12-22
 
 ### Added
 
-- Redesigned the landing, sign-in, bookshelf, and reader interfaces with a clean
-  cool-neutral light/dark palette, indigo accents, system color-scheme default,
-  updated brand icons, and paper-harmonized sepia/green reader chrome.
-- Upgraded bookshelf book cards with asymmetric spine styling, three deterministic
-  fallback cover layouts, hover/focus cover action menus, unified filter/search
-  (`/` shortcut)/sort/view controls, and a compact desktop resume banner.
-- Upgraded the reader with direct mobile typography settings (`Aa`), desktop
-  toolbar dividers, bookmarked state indicators, a draggable status-bar progress
-  scrubber, desktop edge navigation controls, and refined chapter transitions,
-  zoom controls, and reduced-motion fallbacks.
+- Introduced a shared design-token, UI primitive (`Button`, `IconButton`, `Badge`,
+  `Card`, `Chip`, `Input`), and appearance layer with unified dialogs and toasts,
+  rebuilding the landing, sign-in, not-found, bookshelf, and reader interfaces on a
+  clean cool-neutral light/dark palette with indigo accents, system color-scheme
+  default, updated brand icons, and paper-harmonized sepia/green reader chrome.
+- Redesigned the bookshelf header, toolbar, category chips, user menu, search
+  controls (`/` shortcut), batch action bar, asymmetric spine book cards with three
+  deterministic fallback cover layouts and hover/focus action menus, and a compact
+  desktop resume banner.
+- Redesigned the reader chrome with unified bottom/side sheets, a floating TTS mini
+  player, direct mobile typography settings (`Aa`), desktop toolbar dividers,
+  bookmarked state indicators, a draggable status-bar progress scrubber, desktop
+  edge navigation controls, and refined chapter transitions, zoom controls, and
+  reduced-motion fallbacks.
 
 ### Changed
 

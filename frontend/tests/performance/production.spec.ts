@@ -239,16 +239,23 @@ libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapt
 
   const readings = await page.locator('[data-zr-reader="reflow"]').evaluate(async (host) => {
     const handle = (host as HTMLElement & { __zrHandle: ReaderViewHandle }).__zrHandle;
-    const results: Array<{ ms: number; prepared: number; text: string[] }> = [];
-    const original = XMLSerializer.prototype.serializeToString;
+    const results: Array<{ ms: number; prepared: number; serialized: number; text: string[] }> = [];
+    const originalSegment = Intl.Segmenter.prototype.segment;
+    const originalSerialize = XMLSerializer.prototype.serializeToString;
     let prepared = 0;
+    let serialized = 0;
+    Intl.Segmenter.prototype.segment = function (input) {
+      if (this.resolvedOptions().granularity === 'sentence') prepared += 1;
+      return originalSegment.call(this, input);
+    };
     XMLSerializer.prototype.serializeToString = function (node) {
-      if (node instanceof Document && node.documentElement.localName === 'speak') prepared += 1;
-      return original.call(this, node);
+      if (node instanceof Document && node.documentElement.localName === 'speak') serialized += 1;
+      return originalSerialize.call(this, node);
     };
     try {
       for (let run = 0; run < 6; run += 1) {
         prepared = 0;
+        serialized = 0;
         const started = performance.now();
         const iterator = handle.getTTSSentences!('zr:v1:sec=0&blk=0&off=0')[Symbol.asyncIterator]();
         const text: string[] = [];
@@ -258,20 +265,22 @@ libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapt
             if (next.done) throw new Error('Speech source ended early');
             text.push(next.value.text);
           }
-          if (run > 0) results.push({ ms: performance.now() - started, prepared, text });
+          if (run > 0) results.push({ ms: performance.now() - started, prepared, serialized, text });
         } finally {
           await iterator.return?.();
         }
       }
     } finally {
-      XMLSerializer.prototype.serializeToString = original;
+      Intl.Segmenter.prototype.segment = originalSegment;
+      XMLSerializer.prototype.serializeToString = originalSerialize;
     }
     return results;
   });
-  console.log('[speech preparation]', readings.map(({ ms, prepared }) => ({ ms, prepared })));
+  console.log('[speech preparation]', readings.map(({ ms, prepared, serialized }) => ({ ms, prepared, serialized })));
   for (const reading of readings) {
     expect(reading.text).toEqual(['这是朗读段落 1。', '这一句也会朗读。', '这是朗读段落 2。']);
-    expect(reading.prepared).toBe(3);
+    expect(reading.prepared).toBe(2);
+    expect(reading.serialized).toBe(0);
   }
 });
 

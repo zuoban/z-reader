@@ -188,8 +188,11 @@ export function ReaderViewport({
           data-reader-chrome-hotzone="true"
           className="absolute inset-x-0 top-0 z-30"
           style={{ height: readerContentInsetTop }}
-          onPointerEnter={(event) => {
-            if (event.pointerType === "mouse") onRevealChrome();
+          onPointerMove={(event) => {
+            // Layout shifts fire synthetic zero-movement events under a resting cursor.
+            if (event.pointerType !== "mouse") return;
+            if (event.movementX === 0 && event.movementY === 0) return;
+            onRevealChrome();
           }}
         />
       )}

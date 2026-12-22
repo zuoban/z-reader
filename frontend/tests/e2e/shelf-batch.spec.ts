@@ -36,6 +36,13 @@ test.describe('shelf batch operations', () => {
       await expect.poll(async () => {
         const box = await manager.boundingBox();
         if (!box) return Infinity;
+        // Phones show dialogs as bottom sheets; larger screens center them.
+        if (width < 640) {
+          return Math.max(
+            Math.abs(box.x + box.width / 2 - width / 2),
+            Math.abs(box.y + box.height - height),
+          );
+        }
         return Math.max(
           Math.abs(box.x + box.width / 2 - width / 2),
           Math.abs(box.y + box.height / 2 - height / 2),

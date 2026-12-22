@@ -83,9 +83,11 @@ describe('ReaderViewport chrome reveal', () => {
 
     const zone = container.querySelector('[data-reader-chrome-hotzone="true"]') as HTMLElement;
     expect(zone).toBeInTheDocument();
-    fireEvent.pointerEnter(zone, { pointerType: 'touch' });
+    fireEvent.pointerMove(zone, { pointerType: 'touch', movementX: 4, movementY: 2 });
     expect(onRevealChrome).not.toHaveBeenCalled();
-    fireEvent.pointerEnter(zone, { pointerType: 'mouse' });
+    fireEvent.pointerMove(zone, { pointerType: 'mouse', movementX: 0, movementY: 0 });
+    expect(onRevealChrome).not.toHaveBeenCalled();
+    fireEvent.pointerMove(zone, { pointerType: 'mouse', movementX: 4, movementY: 2 });
     expect(onRevealChrome).toHaveBeenCalledTimes(1);
   });
 

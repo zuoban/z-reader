@@ -139,7 +139,7 @@ function BookCoverFace({
         <p className="line-clamp-4 wrap-anywhere font-semibold text-pretty leading-snug tracking-[-0.015em]">
           {titleLabel}
         </p>
-        {author && <p className="mt-1.5 truncate text-xs font-medium opacity-70">{author}</p>}
+        {author && <p className="mt-1.5 truncate text-xs font-medium opacity-85">{author}</p>}
       </div>
       <div className="book-cover-footer relative z-[1] shrink-0">
         {variant === 'ruled' && <span className="book-cover-footer-tick" aria-hidden="true" />}

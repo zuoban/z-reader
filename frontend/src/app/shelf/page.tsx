@@ -194,8 +194,10 @@ export default function ShelfPage() {
   const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
   const showShelfControlsSkeleton = !isOffline && !loadError && isLoadingBooks;
   const showHeaderSearch = !isOffline && !loadError && !isLibraryEmpty;
+  // Keep the sort/view controls mounted while a search or filter reloads so open menus survive.
   const showListControls =
-    showCategoryFilters && (bookCounts.total > 0 || isFiltered || Boolean(searchText));
+    !isOffline && !loadError && !isLibraryEmpty
+    && (bookCounts.total > 0 || (!isLoadingBooks && (isFiltered || Boolean(searchText))));
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
   const resumePercentage = resumeBook?.percentage ?? 0;
   const resumeLabel = resumePercentage < 1 ? '不足 1%' : `${Math.min(99, Math.round(resumePercentage))}%`;

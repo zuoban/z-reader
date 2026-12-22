@@ -190,14 +190,14 @@ describe('reader font stylesheets', () => {
 
     expect(darkCss).toContain('color-scheme: dark;');
     expect(darkCss).toContain('a:focus-visible');
-    expect(darkCss).toContain('outline: 2px solid #e4e4e4;');
+    expect(darkCss).toContain('outline: 2px solid #e2e6ec;');
     unmount();
 
     localStorage.setItem('z-reader-theme', JSON.stringify({ preset: 'sepia' }));
     const sepiaHook = renderHook(() => useReaderTheme());
     const sepiaCss = sepiaHook.result.current.getStylesheet();
 
-    expect(sepiaHook.result.current.uiScheme.bg).toBe('#f0e6d2');
+    expect(sepiaHook.result.current.uiScheme.bg).toBe('#f3ead7');
     expect(sepiaCss).toContain('background: #f3ead7 !important;');
     expect(sepiaCss).toContain('color-scheme: light;');
     expect(sepiaCss).toContain('outline: 2px solid #7a4e2a;');
@@ -205,7 +205,7 @@ describe('reader font stylesheets', () => {
 
     localStorage.setItem('z-reader-theme', JSON.stringify({ preset: 'green' }));
     const greenHook = renderHook(() => useReaderTheme());
-    expect(greenHook.result.current.uiScheme.bg).toBe('#e2eae0');
+    expect(greenHook.result.current.uiScheme.bg).toBe('#e6ede1');
     greenHook.unmount();
   });
 
@@ -268,8 +268,8 @@ describe('reader font stylesheets', () => {
     const scrolledHook = renderHook(() => useReaderTheme());
     const scrolledCss = scrolledHook.result.current.getStylesheet();
 
-    expect(scrolledCss).toContain('background: #202020;');
-    expect(scrolledCss).toContain('.zr-tok-kw { color: #f5f5f5; }');
+    expect(scrolledCss).toContain('background: #171a20;');
+    expect(scrolledCss).toContain('.zr-tok-kw { color: #f3f5f8; }');
     expect(scrolledCss).toContain('white-space: pre !important;');
     expect(scrolledCss).toContain('overflow-x: auto !important;');
     scrolledHook.unmount();

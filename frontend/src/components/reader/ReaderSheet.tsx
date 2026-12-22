@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { ActionIcon, Drawer } from '@mantine/core';
-import '@/app/styles/mantine-buttons.css';
+import { Drawer } from '@mantine/core';
 import '@/app/styles/mantine-drawer.css';
 import { X } from 'lucide-react';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
@@ -42,7 +41,8 @@ export interface ReaderSheetProps {
   closeLabel: string;
   uiScheme: ThemeColors;
   overlayContainer?: HTMLElement | null;
-  widthClassName?: string;
+  /** Desktop drawer width: md ≈ 26rem, lg ≈ 31rem. Mobile is always a full-width bottom sheet. */
+  size?: 'md' | 'lg';
   closeOnEscape?: boolean;
   guardComposingEscape?: boolean;
   contentDataAttributes?: Record<string, string | undefined>;
@@ -63,7 +63,7 @@ export function ReaderSheet({
   closeLabel,
   uiScheme,
   overlayContainer,
-  widthClassName = 'sm:w-[480px]',
+  size = 'md',
   closeOnEscape = true,
   guardComposingEscape = false,
   contentDataAttributes,
@@ -104,7 +104,6 @@ export function ReaderSheet({
     return () => window.removeEventListener('keydown', handleEscape, true);
   }, [open, closeOnEscape, onClose]);
 
-  const surface = getModernReaderSurface(uiScheme);
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
 
   return (
@@ -119,36 +118,24 @@ export function ReaderSheet({
       transitionProps={{ transition: 'fade', duration: 160, exitDuration: 0 }}
       classNames={{
         inner: 'reader-sheet-inset',
-        content: cn(
-          'reader-panel flex max-h-[min(42rem,calc(100svh-1.5rem))] w-full flex-col overflow-hidden rounded-2xl border p-0 sm:max-h-[min(78svh,42rem)] sm:max-w-[calc(100vw-2rem)]',
-          widthClassName,
-        ),
+        content: 'reader-panel reader-sheet',
       }}
-      styles={{
-        content: {
-          ...panelThemeVars,
-          flex: '0 1 auto',
-          height: 'auto',
-          background: 'var(--reader-panel-bg)',
-          borderColor: surface.border,
-          color: surface.fg,
-          boxShadow: 'var(--paper-shadow-floating)',
-        },
-      }}
+      styles={{ content: panelThemeVars }}
     >
       <Drawer.Overlay className="reader-sheet-overlay" blur={0} />
-      <Drawer.Content ref={contentRef} data-reader-interactive="true" {...contentDataAttributes}>
+      <Drawer.Content
+        ref={contentRef}
+        data-reader-interactive="true"
+        data-reader-sheet-size={size}
+        {...contentDataAttributes}
+      >
         <div className="reader-sheet-layout min-h-0 flex-1 flex-col" onKeyDown={onContentKeyDown}>
-          <div className={cn('dialog-inset shrink-0 py-3', headerClassName)}>
+          <span aria-hidden="true" className="reader-sheet-grabber" />
+          <div className={cn('reader-pad-x shrink-0 py-3', headerClassName)}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <Drawer.Title
-                    className="dialog-title"
-                    style={{ color: surface.fg }}
-                  >
-                    {title}
-                  </Drawer.Title>
+                  <Drawer.Title className="reader-sheet-title">{title}</Drawer.Title>
                   {titleAddon}
                 </div>
                 {srDescription ? <p className="sr-only">{srDescription}</p> : null}
@@ -157,18 +144,15 @@ export function ReaderSheet({
 
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}
-                <ActionIcon
+                <button
                   type="button"
-                  variant="subtle"
-                  size={44}
-                  radius="md"
                   onClick={onClose}
                   className="reader-panel-icon"
                   aria-label={closeLabel}
                   title="关闭"
                 >
                   <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                </ActionIcon>
+                </button>
               </div>
             </div>
             {headerExtra}

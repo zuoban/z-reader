@@ -143,7 +143,7 @@ export function ReaderShortcutsDialog({
           background: uiScheme.cardBg,
           borderColor: surface.border,
           color: surface.fg,
-          boxShadow: "var(--paper-shadow-floating)",
+          boxShadow: "var(--shadow-3)",
         },
       }}
       data-reader-interactive="true"
@@ -154,8 +154,8 @@ export function ReaderShortcutsDialog({
         blur={0}
       />
       <Modal.Content data-reader-interactive="true">
-        <div className="reader-panel-header dialog-inset flex shrink-0 items-center justify-between gap-3 py-3">
-          <Modal.Title className="dialog-title min-w-0" style={{ color: surface.fg }}>
+        <div className="reader-panel-header reader-pad-x flex shrink-0 items-center justify-between gap-3 py-3">
+          <Modal.Title className="reader-sheet-title min-w-0" style={{ color: surface.fg }}>
             键盘快捷键
           </Modal.Title>
           <button
@@ -170,7 +170,7 @@ export function ReaderShortcutsDialog({
           </button>
         </div>
 
-        <div className="reader-panel-body dialog-inset custom-scrollbar space-y-4 py-4">
+        <div className="reader-panel-body reader-pad-x custom-scrollbar space-y-4 py-4">
           {shortcutGroups.map((group) => (
             <section key={group.title} aria-label={group.title}>
               <h3
@@ -202,7 +202,7 @@ export function ReaderShortcutsDialog({
         </div>
 
         <div
-          className="dialog-inset shrink-0 border-t py-3 text-xs"
+          className="reader-pad-x shrink-0 border-t py-3 text-xs"
           style={{
             borderColor: surface.hairline,
             color: surface.muted,

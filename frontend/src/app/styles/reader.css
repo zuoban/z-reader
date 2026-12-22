@@ -11,7 +11,7 @@
     cursor: pointer;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 0;
     background: transparent;
     padding: 0;
@@ -22,9 +22,9 @@
     --button-height: 2.25rem;
     --button-padding-x: 0;
     color: var(--reader-chrome-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   @media (width < 64rem) {
@@ -51,19 +51,19 @@
     cursor: pointer;
     align-items: center;
     justify-content: center;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 0;
     background: transparent;
     padding: 0;
-    color: var(--muted-foreground);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    color: var(--reader-chrome-muted);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-chrome-icon:hover {
-    color: var(--primary);
-    background: var(--secondary);
+    color: var(--reader-chrome-accent);
+    background: var(--reader-chrome-hover);
   }
 
   .reader-mobile-menu-item {
@@ -78,14 +78,14 @@
     font-size: 0.875rem;
     line-height: 1.25rem;
     font-weight: 500;
-    border-radius: var(--paper-radius-control);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    border-radius: var(--radius-control);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-mobile-menu-item:hover {
-    background: color-mix(in srgb, var(--muted) 65%, transparent);
+    background: color-mix(in srgb, var(--reader-chrome-hover) 72%, transparent);
   }
 
   .reader-mobile-menu-item:disabled {
@@ -118,7 +118,7 @@
   .zr-pdf-page {
     box-shadow: var(--zr-pdf-page-shadow, 0 18px 42px -32px rgb(0 0 0 / 68%));
     transform-origin: center;
-    transition: box-shadow var(--paper-duration-base) var(--paper-ease-soft);
+    transition: box-shadow var(--duration-base) var(--ease-out);
   }
 
   .zr-pdf-page[data-zr-page-transition="enter"][data-zr-page-direction="next"] {
@@ -142,14 +142,14 @@
 
   .zr-pdf-reflow-text span[data-zr-block] {
     border-radius: 0.25rem;
-    transition: background-color 140ms var(--paper-ease-soft),
-      outline-color 140ms var(--paper-ease-soft);
+    transition: background-color 140ms var(--ease-out),
+      outline-color 140ms var(--ease-out);
   }
 
   .zr-pdf-reflow-highlight {
     background: color-mix(in srgb, var(--zr-pdf-text-fg) 20%, transparent);
     outline: 1px solid currentColor;
-    animation: zr-reader-highlight-in 420ms var(--paper-ease-soft) both;
+    animation: zr-reader-highlight-in 420ms var(--ease-out) both;
   }
 
   @keyframes zr-reader-highlight-in {
@@ -176,7 +176,7 @@
     background: rgb(128 128 128 / 28%);
     outline: 1px solid #777;
     border-radius: 2px;
-    animation: zr-reader-highlight-in 420ms var(--paper-ease-soft) both;
+    animation: zr-reader-highlight-in 420ms var(--ease-out) both;
   }
 
   .zr-pdf-scroll {
@@ -186,16 +186,16 @@
   }
 
   .zr-pdf-zoom-bar {
-    box-shadow: 0 12px 28px -22px rgb(0 0 0 / 70%), 0 1px 0 rgb(255 255 255 / 14%) inset;
+    box-shadow: var(--shadow-2);
     backdrop-filter: blur(14px) saturate(120%);
   }
 
   .zr-pdf-zoom-btn,
   .zr-pdf-text-mode {
     border-radius: 0.5rem;
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .zr-pdf-zoom-btn:hover:not(:disabled),
@@ -217,9 +217,9 @@
 
   .zr-pdf-retry {
     box-shadow: 0 10px 24px -18px rgb(0 0 0 / 70%);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .zr-pdf-retry:hover {
@@ -242,7 +242,7 @@
   }
 
   .reader-image-overlay {
-    background: #181818;
+    background: #111317;
     padding: calc(max(0.75rem, env(safe-area-inset-top, 0px)) + 3rem)
       max(0.75rem, env(safe-area-inset-right, 0px))
       max(0.75rem, env(safe-area-inset-bottom, 0px))
@@ -257,7 +257,7 @@
   }
 
   .reader-image-zoom-img {
-    transition: transform 160ms var(--paper-ease-soft);
+    transition: transform 160ms var(--ease-out);
   }
 
   .reader-image-zoom-img[data-interacting="true"] {
@@ -271,14 +271,14 @@
     cursor: pointer;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: rgb(255 255 255 / 0.9);
-    background: #222222;
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    background: #191c22;
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-image-close:hover {
@@ -297,10 +297,10 @@
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-card);
     border: 1px solid rgba(255, 255, 255, 0.16);
     padding: 0.25rem;
-    background: #222222;
+    background: #191c22;
   }
 
   .reader-image-control {
@@ -310,7 +310,7 @@
     cursor: pointer;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 0;
     background: transparent;
     padding-inline: 0.5rem;
@@ -318,10 +318,10 @@
     line-height: 1rem;
     font-weight: 500;
     color: rgb(255 255 255 / 0.85);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-image-control:enabled:hover {
@@ -362,10 +362,11 @@
   }
 
   .reader-chrome-surface {
-    background: color-mix(in srgb, var(--reader-chrome-bg) 88%, transparent);
+    background: color-mix(in srgb, var(--reader-chrome-bg) 90%, transparent);
     border-color: var(--reader-chrome-rule);
     color: var(--reader-chrome-ink);
-    backdrop-filter: blur(12px) saturate(140%);
+    box-shadow: var(--shadow-1);
+    backdrop-filter: blur(14px) saturate(140%);
   }
 
   .reader-toolbar-title {
@@ -420,13 +421,13 @@
     opacity: 0;
     background: color-mix(in srgb, var(--reader-chrome-bg) 84%, transparent);
     color: var(--reader-chrome-ink);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
     backdrop-filter: blur(12px) saturate(130%);
-    transition: opacity var(--paper-duration-base) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: opacity var(--duration-base) var(--ease-out),
+      background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-edge-nav-zone:hover .reader-edge-nav-btn,
@@ -458,7 +459,7 @@
   .reader-chrome .reader-toolbar-edge {
     border: 0;
     background: transparent;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     color: var(--reader-chrome-muted);
     box-shadow: none;
   }
@@ -484,10 +485,10 @@
 
   .reader-toolbar-menu {
     border: 1px solid var(--reader-chrome-rule);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-card);
     background: var(--reader-chrome-menu-bg);
     color: var(--reader-chrome-ink);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
   }
 
   .reader-toolbar-menu-divider {
@@ -500,35 +501,125 @@
     border-bottom: 1px solid var(--reader-panel-rule);
   }
 
+  .reader-pad-x {
+    padding-inline: 1.25rem;
+  }
+
+  .reader-sheet-title {
+    overflow-wrap: break-word;
+    font-size: var(--text-lg);
+    line-height: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--reader-panel-fg);
+  }
+
+  /* One sheet language for TOC / search / bookmarks / settings / read-aloud:
+     bottom sheet on small screens, right-hand drawer from 48rem up. */
   .reader-sheet-overlay {
-    background: rgb(0 0 0 / 28%);
+    background: rgb(15 23 42 / 34%);
   }
 
   .reader-sheet-inset {
-    --reader-sheet-gutter: max(0.75rem, env(safe-area-inset-bottom, 0px));
     align-items: flex-end;
     justify-content: center;
-    padding: max(0.75rem, env(safe-area-inset-top, 0px))
-      max(0.75rem, env(safe-area-inset-right, 0px))
-      var(--reader-sheet-gutter)
-      max(0.75rem, env(safe-area-inset-left, 0px));
+    padding: max(0.5rem, env(safe-area-inset-top, 0px)) 0 0;
   }
 
-  @media (width >= 64rem) and (height >= 36rem) {
+  .reader-sheet {
+    flex: 0 1 auto;
+    height: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(88svh, 46rem);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 0 env(safe-area-inset-bottom, 0px);
+    border: 1px solid var(--reader-panel-border);
+    border-bottom: 0;
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    background: var(--reader-panel-bg);
+    color: var(--reader-panel-fg);
+    box-shadow: var(--shadow-3);
+    animation: reader-sheet-rise var(--duration-slow) var(--ease-out) both;
+  }
+
+  .reader-sheet-grabber {
+    flex-shrink: 0;
+    align-self: center;
+    margin-top: 0.5rem;
+    width: 2.25rem;
+    height: 0.25rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--reader-panel-fg) 22%, transparent);
+  }
+
+  @keyframes reader-sheet-rise {
+    from {
+      opacity: 0;
+      transform: translateY(1.25rem);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes reader-sheet-slide {
+    from {
+      opacity: 0;
+      transform: translateX(1.5rem);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @media (width >= 40rem) {
+    .reader-pad-x {
+      padding-inline: 1.5rem;
+    }
+  }
+
+  @media (width >= 48rem) {
     .reader-sheet-overlay {
-      background: rgb(0 0 0 / 16%);
+      background: rgb(15 23 42 / 20%);
     }
 
     .reader-sheet-inset {
-      align-items: flex-start;
+      align-items: stretch;
       justify-content: flex-end;
-      padding-block-start: calc(var(--reader-toolbar-height) + 1rem + env(safe-area-inset-top, 0px));
-      padding-inline-end: max(2rem, env(safe-area-inset-right, 0px), calc((100vw - 72rem) / 2));
+      padding: 0;
+    }
+
+    .reader-sheet {
+      width: min(var(--reader-sheet-width, 26rem), 100vw);
+      height: 100%;
+      max-height: none;
+      padding-bottom: 0;
+      border: 0;
+      border-inline-start: 1px solid var(--reader-panel-border);
+      border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+      animation-name: reader-sheet-slide;
+    }
+
+    .reader-sheet[data-reader-sheet-size='lg'] {
+      --reader-sheet-width: 31rem;
+    }
+
+    .reader-sheet-grabber {
+      display: none;
     }
   }
 
   .reader-sheet-layout {
     display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
   }
 
   .reader-panel-body {
@@ -539,7 +630,7 @@
   }
 
   .reader-bookmark-menu {
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-card);
     border: 1px solid var(--reader-panel-border);
     padding: 0.25rem;
     background: var(--reader-panel-bg);
@@ -548,7 +639,7 @@
   .reader-bookmark-menu [role="menuitem"] {
     min-height: 2.75rem;
     cursor: pointer;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     padding-inline: 0.625rem;
     font-size: 0.875rem;
     line-height: 1.25rem;
@@ -563,7 +654,7 @@
     display: block;
     width: 100%;
     resize: vertical;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 1px solid var(--reader-panel-border);
     padding: 0.5rem 0.75rem;
     font-size: 1rem;
@@ -588,7 +679,17 @@
     background: var(--reader-panel-bg);
   }
 
+  @media (height <= 30rem) {
+    .reader-sheet-grabber {
+      display: none;
+    }
+  }
+
   @media (width >= 36rem) and (height <= 30rem) {
+    .reader-sheet[data-toc-navigation] {
+      --reader-sheet-width: 42rem;
+    }
+
     [data-toc-navigation] .reader-sheet-layout {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 18rem;
@@ -633,8 +734,8 @@
 
   .reader-panel-slider-thumb {
     cursor: grab;
-    transition: transform var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: transform var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-slider-thumb:active {
@@ -660,12 +761,12 @@
     background: transparent;
     padding: 0;
     box-shadow: none;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-icon:enabled:hover {
@@ -713,15 +814,15 @@
     line-height: 1.25rem;
     font-weight: 500;
     box-shadow: none;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid color-mix(in srgb, var(--reader-panel-accent) 22%, transparent);
     background: color-mix(in srgb, var(--reader-panel-accent) 10%, transparent);
     color: var(--reader-panel-accent);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-action:enabled:hover {
@@ -752,15 +853,15 @@
     line-height: 1.25rem;
     font-weight: 500;
     box-shadow: none;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid var(--reader-panel-border);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-secondary:enabled:hover {
@@ -804,7 +905,7 @@
     background: var(--reader-panel-bg);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
   }
 
   .reader-tts-primary {
@@ -815,7 +916,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     border: 0;
     padding-inline: 0.5rem;
     font-size: 0.875rem;
@@ -823,9 +924,9 @@
     font-weight: 500;
     background: var(--reader-panel-fg);
     color: var(--reader-panel-bg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-tts-primary[data-playing="true"] {
@@ -857,14 +958,14 @@
   }
 
   .reader-tts-status {
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid var(--reader-panel-rule);
     background: color-mix(in srgb, var(--reader-panel-hover) 46%, transparent);
     color: var(--reader-panel-fg);
   }
 
   .reader-tts-alert {
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid color-mix(in srgb, var(--reader-panel-danger) 28%, transparent);
     background: color-mix(in srgb, var(--reader-panel-danger) 9%, transparent);
     color: var(--reader-panel-danger);
@@ -881,12 +982,12 @@
     font-size: 13px;
     font-weight: 500;
     box-shadow: none;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .reader-select-trigger:hover {
@@ -908,7 +1009,7 @@
     background: var(--reader-panel-bg);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
   }
 
   .reader-select-option {
@@ -922,13 +1023,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     padding: 0.5rem 0.75rem;
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
   }
 
   .reader-select-option[data-muted="true"] {
@@ -959,11 +1060,11 @@
     cursor: pointer;
     overflow: hidden;
     text-align: left;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-item:hover {
@@ -1008,12 +1109,12 @@
     background: transparent;
     padding: 0;
     box-shadow: none;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-danger:enabled:hover,
@@ -1033,12 +1134,12 @@
     align-items: center;
     gap: 0.5rem;
     padding-inline: 0.75rem;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border: 1px solid var(--reader-panel-rule);
     background: color-mix(in srgb, var(--reader-panel-hover) 52%, transparent);
     color: var(--reader-panel-fg);
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: border-color var(--duration-fast) var(--ease-out),
+      background-color var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-search:hover {
@@ -1113,9 +1214,9 @@
     border: 0;
     border-bottom: 2px solid transparent;
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-tab:hover {
@@ -1156,9 +1257,9 @@
     border-radius: 999px;
     border: 2px solid var(--reader-panel-accent);
     background: var(--reader-panel-bg);
-    box-shadow: 0 2px 6px -1px rgb(0 0 0 / 22%);
+    box-shadow: var(--shadow-1);
     cursor: grab;
-    transition: transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-range-scrubber::-webkit-slider-thumb:active {
@@ -1171,7 +1272,7 @@
     border-radius: 999px;
     border: 2px solid var(--reader-panel-accent);
     background: var(--reader-panel-bg);
-    box-shadow: 0 2px 6px -1px rgb(0 0 0 / 22%);
+    box-shadow: var(--shadow-1);
     cursor: grab;
   }
 
@@ -1184,13 +1285,13 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     background: var(--reader-panel-hover);
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-panel-stepper:enabled:hover {
@@ -1216,15 +1317,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control);
     padding-inline: 0.75rem;
     text-align: left;
     font-size: 0.75rem;
     line-height: 1rem;
     font-weight: 500;
     color: color-mix(in srgb, var(--reader-preview-fg) 80%, transparent);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
   }
 
   .reader-preview-toggle:hover {
@@ -1271,13 +1372,13 @@
 
   .reader-settings-option {
     cursor: pointer;
-    border-radius: var(--paper-radius-control);
+    border-radius: var(--radius-control);
     border-color: var(--reader-panel-rule);
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-settings-option:enabled:hover {
@@ -1307,9 +1408,9 @@
   .reader-settings-row {
     cursor: pointer;
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-settings-row:hover {
@@ -1337,11 +1438,11 @@
     border-radius: 9999px;
     border: 1px solid color-mix(in srgb, var(--reader-status-rule) 72%, transparent);
     background: color-mix(in srgb, var(--reader-status-bg) 91%, transparent);
-    box-shadow: 0 5px 18px -14px rgb(0 0 0 / 70%), 0 1px 0 rgb(255 255 255 / 12%) inset;
+    box-shadow: var(--shadow-2);
     backdrop-filter: blur(16px) saturate(120%);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .reader-status-pill:hover,
@@ -1365,8 +1466,8 @@
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--reader-status-muted);
-    transition: color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-status-trigger:hover {
@@ -1396,9 +1497,9 @@
     width: var(--ai-size);
     height: var(--ai-size);
     color: var(--reader-status-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -1442,11 +1543,10 @@
     line-height: 1rem;
     background: color-mix(in srgb, var(--reader-status-bg) 94%, transparent);
     color: var(--reader-status-muted);
-    box-shadow: 0 -8px 24px -24px rgb(0 0 0 / 55%);
-    backdrop-filter: blur(16px) saturate(115%);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+        backdrop-filter: blur(16px) saturate(115%);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .reader-status-scrubber {
@@ -1481,11 +1581,11 @@
     border-radius: 999px;
     border: 2px solid var(--reader-status-accent);
     background: var(--reader-status-bg);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+    box-shadow: var(--shadow-1);
     opacity: 0;
     transform: scale(0.75);
-    transition: opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-status-bar-shell:hover .reader-status-scrubber::-webkit-slider-thumb,
@@ -1515,10 +1615,10 @@
     border-radius: 999px;
     border: 2px solid var(--reader-status-accent);
     background: var(--reader-status-bg);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+    box-shadow: var(--shadow-1);
     opacity: 0;
-    transition: opacity var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: opacity var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-status-bar-shell:hover .reader-status-scrubber::-moz-range-thumb,
@@ -1541,7 +1641,7 @@
     background: color-mix(in srgb, var(--reader-status-bg) 90%, transparent);
     border-color: var(--reader-status-rule);
     color: var(--reader-status-fg);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
   }
 
   .reader-status-details {
@@ -1599,7 +1699,7 @@
   @media (prefers-reduced-motion: no-preference) {
     .reader-status-bar svg,
     .reader-status-trigger svg {
-      transition: transform var(--paper-duration-base) var(--paper-ease-soft);
+      transition: transform var(--duration-base) var(--ease-out);
     }
 
     .reader-status-bar:is(:hover, :focus-visible) svg {
@@ -1632,7 +1732,7 @@
     background: color-mix(in srgb, var(--reader-panel-bg) 90%, transparent);
     border: 1px solid var(--reader-panel-border);
     color: var(--reader-panel-fg);
-    box-shadow: var(--paper-shadow-floating);
+    box-shadow: var(--shadow-3);
   }
 
   .reader-jump-back-return {
@@ -1650,9 +1750,9 @@
     font-weight: 500;
     letter-spacing: 0;
     color: var(--reader-panel-fg);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-jump-back-return:hover {
@@ -1671,9 +1771,9 @@
     background: transparent;
     padding: 0;
     color: var(--reader-panel-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-fast) var(--ease-out);
   }
 
   .reader-jump-back-dismiss:hover {
@@ -1728,6 +1828,116 @@
     .reader-panel-search input {
       font-size: 0.875rem;
       line-height: 1.25rem;
+    }
+  }
+
+  /* Collapsed read-aloud player: floats above the status bar, expands to the TTS sheet. */
+  .reader-tts-mini {
+    display: inline-flex;
+    max-width: min(100%, 24rem);
+    align-items: center;
+    gap: 0.125rem;
+    padding: 0.25rem 0.375rem 0.25rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--reader-status-rule) 80%, transparent);
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--reader-status-bg) 92%, transparent);
+    color: var(--reader-status-fg);
+    box-shadow: var(--shadow-3);
+    backdrop-filter: blur(16px) saturate(130%);
+    animation: reader-mini-rise var(--duration-base) var(--ease-out) both;
+  }
+
+  .reader-tts-mini-label {
+    display: inline-flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 0.5rem;
+    padding-right: 0.5rem;
+    font-size: var(--text-xs);
+    line-height: 1.125rem;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--reader-status-fg);
+  }
+
+  .reader-tts-mini-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: var(--reader-status-muted);
+  }
+
+  .reader-tts-mini-dot[data-state='playing'] {
+    background: var(--reader-status-accent);
+  }
+
+  @keyframes reader-mini-rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Higher-contrast preference: opaque surfaces, full-strength rules, no glass. */
+  @media (prefers-contrast: more) {
+    .reader-chrome-surface,
+    .reader-status-pill,
+    .reader-status-bar,
+    .reader-tts-mini,
+    .reader-jump-back-pill,
+    .reader-progress-sync,
+    .reader-edge-nav-btn {
+      background: var(--reader-chrome-bg, var(--reader-status-bg, var(--reader-panel-bg)));
+      backdrop-filter: none;
+    }
+
+    .reader-chrome-surface {
+      border-color: var(--reader-chrome-ink);
+    }
+
+    .reader-status-pill,
+    .reader-status-bar,
+    .reader-tts-mini,
+    .reader-edge-nav-btn {
+      border-color: var(--reader-status-fg, var(--reader-chrome-ink));
+    }
+
+    .reader-sheet,
+    .reader-toolbar-menu,
+    .reader-select-dropdown,
+    .reader-bookmark-menu,
+    .reader-jump-back-pill,
+    .reader-resume-card {
+      border-color: var(--reader-panel-fg, var(--reader-chrome-ink));
+    }
+
+    .reader-sheet-overlay {
+      background: rgb(0 0 0 / 55%);
+    }
+
+    .reader-panel-header,
+    .reader-toolbar-divider,
+    .reader-toolbar-menu-divider {
+      border-color: var(--reader-panel-muted, var(--reader-chrome-muted));
+      background-color: var(--reader-panel-muted, var(--reader-chrome-muted));
+    }
+
+    .reader-panel-header {
+      background-color: transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reader-sheet,
+    .reader-tts-mini {
+      animation: none;
     }
   }
 }

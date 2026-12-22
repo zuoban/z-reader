@@ -1,6 +1,7 @@
 import { memo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
+import { getReaderStatusThemeVars } from "@/lib/reader-ui";
 import { cn } from "@/lib/utils";
 import type { ProgressSyncStatus } from '@/hooks/useProgress';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -62,12 +63,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
   }
 
   const statusThemeVars = {
-    "--reader-status-bg": uiScheme.bg,
-    "--reader-status-fg": uiScheme.fg,
-    "--reader-status-muted": uiScheme.mutedText,
-    "--reader-status-rule": uiScheme.cardBorder,
-    "--reader-status-hover": uiScheme.buttonBg,
-    "--reader-status-accent": uiScheme.link,
+    ...getReaderStatusThemeVars(uiScheme),
     "--scrub-progress": `${activePercentage}%`,
   } as CSSProperties;
 
@@ -93,7 +89,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
           <span
             className={cn(
               showVisibleSync &&
-                "reader-progress-sync rounded-full border px-3 py-1 text-xs font-medium leading-4 shadow-sm backdrop-blur-md",
+                "reader-progress-sync rounded-full border px-3 py-1 text-xs font-medium leading-4",
             )}
           >
             {SYNC_LABELS[syncStatus]}

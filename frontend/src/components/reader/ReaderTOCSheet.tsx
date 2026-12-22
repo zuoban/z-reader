@@ -264,7 +264,7 @@ export function ReaderTOCSheet({
       onClose={handleClose}
       closeOnEscape={!searchQuery}
       guardComposingEscape
-      widthClassName="sm:w-[560px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      size="lg"
       headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
       contentDataAttributes={{ "data-toc-navigation": hasNavigation ? "true" : undefined }}
       uiScheme={uiScheme}
@@ -375,7 +375,7 @@ export function ReaderTOCSheet({
         }
       }}
     >
-      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
+      <div className="reader-panel-body reader-pad-x custom-scrollbar py-3">
         <div
           ref={tocListRef}
           onKeyDown={handleTOCListKeyDown}

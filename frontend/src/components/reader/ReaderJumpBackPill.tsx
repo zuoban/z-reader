@@ -8,6 +8,8 @@ interface ReaderJumpBackPillProps {
   uiScheme: ThemeColors;
   safeAreaPaddingBottom: string;
   isToolbarVisible: boolean;
+  /** Lift the pill when the TTS mini player occupies the bottom slot. */
+  stackedAbovePlayer?: boolean;
   onReturn: () => void;
   onDismiss: () => void;
 }
@@ -17,6 +19,7 @@ export function ReaderJumpBackPill({
   uiScheme,
   safeAreaPaddingBottom,
   isToolbarVisible,
+  stackedAbovePlayer = false,
   onReturn,
   onDismiss,
 }: ReaderJumpBackPillProps) {
@@ -27,9 +30,8 @@ export function ReaderJumpBackPill({
   const clampedPercentage = Math.min(Math.max(percentage, 0), 100);
   const formattedPercentage = `${clampedPercentage.toFixed(1)}%`;
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
-  const bottomOffset = isToolbarVisible
-    ? `calc(3.5rem + ${safeAreaPaddingBottom})`
-    : `calc(3.25rem + ${safeAreaPaddingBottom})`;
+  const baseOffset = isToolbarVisible ? 3.5 : 3.25;
+  const bottomOffset = `calc(${baseOffset + (stackedAbovePlayer ? 3.5 : 0)}rem + ${safeAreaPaddingBottom})`;
 
   return (
     <div

@@ -22,6 +22,7 @@ import {
 } from "@/components/reader/ReaderStateViews";
 import { ReaderToolbar } from "@/components/reader/ReaderToolbar";
 import { ReaderTTSControlTrigger } from "@/components/reader/ReaderTTSControlTrigger";
+import { ReaderTTSMiniPlayer } from "@/components/reader/ReaderTTSMiniPlayer";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
 import "../../styles/app-surfaces.css";
 import "../../styles/reader.css";
@@ -425,6 +426,8 @@ function Reader({ bookId }: { bookId: string }) {
 
   const showTTS = isAuthenticated && reader.isTtsSupported;
   const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
+  const miniPlayerActive = tts.ttsState !== "stopped";
+  const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
   const isCurrentBookmarked = Boolean(
     reader.currentCFI && bookmarks.some((item) => item.cfi === reader.currentCFI),
   );
@@ -612,6 +615,11 @@ function Reader({ bookId }: { bookId: string }) {
             flow={theme.flow}
             onPrev={handlePrev}
             onNext={handleNext}
+            chromeVisible={chrome.isHeaderVisible}
+            onToggleChrome={
+              chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
+            }
+            onRevealChrome={chrome.showHeader}
           />
 
           {!reader.loading && !reader.error && !sheets.hasSheetOpen && (
@@ -620,8 +628,21 @@ function Reader({ bookId }: { bookId: string }) {
               uiScheme={uiScheme}
               safeAreaPaddingBottom={STATUS_BAR_SAFE_AREA_PADDING_BOTTOM}
               isToolbarVisible={chrome.isHeaderVisible}
+              stackedAbovePlayer={showMiniPlayer}
               onReturn={handleReturnToPreviousLocation}
               onDismiss={handleDismissJumpBack}
+            />
+          )}
+
+          {showMiniPlayer && (
+            <ReaderTTSMiniPlayer
+              state={tts.ttsState}
+              isLoading={ttsLoading}
+              uiScheme={uiScheme}
+              safeAreaPaddingBottom={STATUS_BAR_SAFE_AREA_PADDING_BOTTOM}
+              onTogglePlayback={tts.toggleTTSPlayback}
+              onStop={tts.stopTTS}
+              onExpand={tts.requestTTS}
             />
           )}
 
@@ -638,7 +659,7 @@ function Reader({ bookId }: { bookId: string }) {
             }
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             compactTrailingAction={
-              showTTS ? (
+              showTTS && !miniPlayerActive ? (
                 <ReaderTTSControlTrigger
                   slot="status-bar"
                   expanded={tts.ttsOpen}

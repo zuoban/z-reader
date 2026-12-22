@@ -307,7 +307,7 @@ export function ReaderBookmarksSheet({
       onClose={() => handleClose("sheet")}
       closeOnEscape={!editingBookmark && !searchQuery && !exportOpen}
       guardComposingEscape
-      widthClassName="sm:w-[460px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      size="md"
       headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
@@ -508,7 +508,7 @@ export function ReaderBookmarksSheet({
         ) : null
       }
     >
-      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
+      <div className="reader-panel-body reader-pad-x custom-scrollbar py-3">
         {editingBookmark ? (
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
@@ -688,7 +688,7 @@ export function ReaderBookmarksSheet({
         )}
       </div>
       {editingBookmark && (
-        <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-2">
+        <div className="reader-pad-x shrink-0 border-t border-[var(--reader-panel-rule)] py-2">
           {discardTarget ? (
             <>
               <p role="alert" className="mb-1.5 text-sm">笔记有未保存的修改。</p>

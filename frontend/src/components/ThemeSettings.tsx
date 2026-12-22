@@ -452,7 +452,7 @@ export function ThemeSettings({
       closeLabel="关闭阅读偏好"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
-      widthClassName="sm:w-[460px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      size="md"
     >
       <Tabs
         value={activeTab}
@@ -497,7 +497,7 @@ export function ThemeSettings({
           })}
         </Tabs.List>
 
-        <div ref={settingsBodyRef} className="reader-panel-body dialog-inset custom-scrollbar py-3.5">
+        <div ref={settingsBodyRef} className="reader-panel-body reader-pad-x custom-scrollbar py-3.5">
           <Tabs.Panel
             value="basic"
             aria-labelledby={basicPanelLabelId}
@@ -577,7 +577,7 @@ export function ThemeSettings({
             <section className="space-y-2">
               <h3 className="text-sm font-medium">字型选择</h3>
               <div
-                className="divide-y overflow-hidden rounded-[var(--paper-radius-control)] border"
+                className="divide-y overflow-hidden rounded-[var(--radius-control)] border"
                 style={{ borderColor: surface.hairline }}
               >
                 {FONT_ORDER.map((key) => {
@@ -731,7 +731,7 @@ export function ThemeSettings({
           </Tabs.Panel>
         </div>
 
-        <div className="dialog-inset shrink-0 border-t border-[var(--reader-panel-rule)] py-3">
+        <div className="reader-pad-x shrink-0 border-t border-[var(--reader-panel-rule)] py-3">
           <ReaderPreview theme={theme} />
         </div>
       </Tabs>

@@ -1,49 +1,35 @@
 import type { CSSProperties, KeyboardEvent } from "react";
-import type { ReaderThemePreset, ThemeColors } from "@/lib/reader-theme-presets";
+import {
+  PRESET_STYLES,
+  type ReaderThemePreset,
+  type ThemeColors,
+} from "@/lib/reader-theme-presets";
 
-/** Unified modern chrome schemes aligned with global :root / .dark tokens. */
+/** Restrained indigo accent shared by every chrome scheme (matches the app primary). */
+const CHROME_ACCENT = { light: "#4338ca", dark: "#818cf8" } as const;
+
+function deriveChromeScheme(preset: ReaderThemePreset): ThemeColors {
+  const base = PRESET_STYLES[preset];
+  return {
+    ...base,
+    link: preset === "dark" ? CHROME_ACCENT.dark : CHROME_ACCENT.light,
+  };
+}
+
+/** Chrome schemes for the app's light/dark appearance (cool-neutral). */
 export const READER_CHROME_SCHEMES: Record<"light" | "dark", ThemeColors> = {
-  light: {
-    bg: "#f8f9fb",
-    fg: "#111827",
-    link: "#4338ca",
-    cardBg: "#ffffff",
-    cardBorder: "#e2e5ea",
-    buttonBg: "#f1f3f6",
-    mutedText: "#525c6a",
-  },
-  dark: {
-    bg: "#111317",
-    fg: "#f1f3f6",
-    link: "#818cf8",
-    cardBg: "#191c22",
-    cardBorder: "#2b303a",
-    buttonBg: "#232730",
-    mutedText: "#a0a8b5",
-  },
+  light: deriveChromeScheme("light"),
+  dark: deriveChromeScheme("dark"),
 };
 
-/** Paper-harmonized reader chrome presets preserving WCAG AA contrast and restrained indigo accent. */
+/**
+ * Reader chrome (toolbar, panels, status bar) derives its surfaces from the reading
+ * preset so it stays paper-harmonized; only the accent is the shared indigo.
+ */
 export const READER_CHROME_PRESETS: Record<ReaderThemePreset, ThemeColors> = {
   light: READER_CHROME_SCHEMES.light,
-  sepia: {
-    bg: "#f0e6d2",
-    fg: "#2e2419",
-    link: "#4338ca",
-    cardBg: "#faf4e8",
-    cardBorder: "#d9cbb0",
-    buttonBg: "#e7dac0",
-    mutedText: "#5e4c39",
-  },
-  green: {
-    bg: "#e2eae0",
-    fg: "#1a2820",
-    link: "#4338ca",
-    cardBg: "#f0f5ee",
-    cardBorder: "#c5d3c1",
-    buttonBg: "#d4dfd0",
-    mutedText: "#3d5144",
-  },
+  sepia: deriveChromeScheme("sepia"),
+  green: deriveChromeScheme("green"),
   dark: READER_CHROME_SCHEMES.dark,
 };
 
@@ -103,6 +89,31 @@ export function getReaderPanelThemeVars(uiScheme: ThemeColors): CSSProperties {
     "--reader-panel-accent": uiScheme.link,
     "--reader-panel-danger": dark ? "#f87171" : "#b91c1c",
     "--reader-panel-warning": dark ? "#fbbf24" : "#d97706",
+  } as CSSProperties;
+}
+
+/** Toolbar chrome variables, derived from the active reading preset's chrome scheme. */
+export function getReaderChromeThemeVars(uiScheme: ThemeColors): CSSProperties {
+  return {
+    "--reader-chrome-bg": uiScheme.bg,
+    "--reader-chrome-menu-bg": uiScheme.cardBg,
+    "--reader-chrome-rule": uiScheme.cardBorder,
+    "--reader-chrome-ink": uiScheme.fg,
+    "--reader-chrome-muted": uiScheme.mutedText,
+    "--reader-chrome-hover": uiScheme.buttonBg,
+    "--reader-chrome-accent": uiScheme.link,
+  } as CSSProperties;
+}
+
+/** Status bar / mini player variables, derived from the same chrome scheme. */
+export function getReaderStatusThemeVars(uiScheme: ThemeColors): CSSProperties {
+  return {
+    "--reader-status-bg": uiScheme.bg,
+    "--reader-status-fg": uiScheme.fg,
+    "--reader-status-muted": uiScheme.mutedText,
+    "--reader-status-rule": uiScheme.cardBorder,
+    "--reader-status-hover": uiScheme.buttonBg,
+    "--reader-status-accent": uiScheme.link,
   } as CSSProperties;
 }
 

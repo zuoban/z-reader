@@ -61,7 +61,7 @@ test.describe('reader happy path', () => {
       const chapter = page.locator('[data-zr-reader="reflow"] .zr-chapter-body');
       const bookParagraph = chapter.locator('.isolated-book-rule');
       await expect(bookParagraph).toHaveCSS(
-        'color', preset === 'dark' ? 'rgb(238, 238, 238)' : 'rgb(23, 23, 23)',
+        'color', preset === 'dark' ? 'rgb(236, 239, 243)' : 'rgb(17, 24, 39)',
         { timeout: 45_000 },
       );
       await expect(title).toBeVisible();

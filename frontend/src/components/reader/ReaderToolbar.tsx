@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
-import { handleRovingListKeyDown } from "@/lib/reader-ui";
+import { getReaderChromeThemeVars, handleRovingListKeyDown } from "@/lib/reader-ui";
 import { cn } from "@/lib/utils";
 
 interface ReaderToolbarProps {
@@ -252,19 +252,13 @@ export const ReaderToolbar = memo(function ReaderToolbar({
       data-reader-interactive="true"
       aria-hidden={!visible || undefined}
       inert={!visible || undefined}
-      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-200 ease-[var(--paper-ease-soft)] ${
+      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-[var(--duration-base)] ease-[var(--ease-out)] ${
         visible
           ? "translate-y-0 opacity-100"
           : "-translate-y-[calc(100%+env(safe-area-inset-top,0px))] opacity-0"
       }`}
       style={{
-        "--reader-chrome-bg": uiScheme.bg,
-        "--reader-chrome-menu-bg": uiScheme.cardBg,
-        "--reader-chrome-rule": uiScheme.cardBorder,
-        "--reader-chrome-ink": uiScheme.fg,
-        "--reader-chrome-muted": uiScheme.mutedText,
-        "--reader-chrome-hover": uiScheme.buttonBg,
-        "--reader-chrome-accent": uiScheme.link,
+        ...getReaderChromeThemeVars(uiScheme),
         paddingTop: headerSafeAreaPaddingTop,
       } as React.CSSProperties}
     >
@@ -418,7 +412,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               inert={!actionsOpen || undefined}
               aria-label="阅读操作"
               className={cn(
-                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-150 ease-[var(--paper-ease-soft)] scrollbar-none",
+                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] scrollbar-none",
                 actionsOpen
                   ? "visible translate-y-0 opacity-100"
                   : "pointer-events-none invisible -translate-y-1 opacity-0"

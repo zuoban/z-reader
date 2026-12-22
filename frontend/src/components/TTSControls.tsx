@@ -165,14 +165,14 @@ export function TTSControls({
       closeOnEscape={!isVoiceDropdownOpen}
       title="朗读控制"
       headerClassName="[@media(max-height:30rem)]:py-1"
-      widthClassName="sm:w-[480px] sm:[@media(max-height:30rem)]:max-h-[calc(100svh-1.5rem)]"
+      size="md"
       srDescription="播放、调整倍速与设置睡眠定时"
       closeLabel="关闭朗读控制"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       contentDataAttributes={{ 'data-reader-tts-popup': 'true' }}
     >
-      <div className="dialog-inset shrink-0 space-y-2 border-b border-[var(--reader-panel-rule)] pb-3">
+      <div className="reader-pad-x shrink-0 space-y-2 border-b border-[var(--reader-panel-rule)] pb-3">
         <TTSPlaybackButtons
           isActive={isActive}
           isPlaying={isPlaying}
@@ -198,7 +198,7 @@ export function TTSControls({
         )}
       </div>
 
-      <div className="reader-panel-body dialog-inset custom-scrollbar space-y-4 py-4">
+      <div className="reader-panel-body reader-pad-x custom-scrollbar space-y-4 py-4">
         <TTSSection
           title="朗读倍速"
           badge={

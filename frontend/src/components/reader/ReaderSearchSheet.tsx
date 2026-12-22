@@ -351,7 +351,7 @@ export function ReaderSearchSheet({
       onClose={handleClose}
       closeOnEscape={!query}
       guardComposingEscape
-      widthClassName="sm:w-[560px]"
+      size="lg"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       closeLabel="关闭书内搜索"
@@ -573,7 +573,7 @@ export function ReaderSearchSheet({
         }
       }}
     >
-      <div className="reader-panel-body dialog-inset custom-scrollbar py-3">
+      <div className="reader-panel-body reader-pad-x custom-scrollbar py-3">
         {searchError && results.length > 0 && (
           <div role="status" className="mb-3 flex items-center justify-between gap-2 text-sm">
             <span>{searchError}</span>

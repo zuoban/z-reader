@@ -1,10 +1,44 @@
-import type { CSSProperties, RefObject } from "react";
+import type { MouseEvent, RefObject } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ReaderResumePrompt } from "@/components/reader/ReaderResumePrompt";
 import { ReaderLoadingOverlay } from "@/components/reader/ReaderStateViews";
 import type { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
+import { getReaderChromeThemeVars } from "@/lib/reader-ui";
+
+/** Elements inside the reading surface that own their own click behavior. */
+const CHROME_TAP_IGNORE_SELECTOR = [
+  "a",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "summary",
+  "label",
+  "img",
+  "svg",
+  "video",
+  "audio",
+  "table",
+  "pre",
+  '[role="button"]',
+  '[role="link"]',
+  '[data-reader-interactive="true"]',
+].join(", ");
+
+/** Horizontal share of the surface (centered) where a tap toggles the chrome. */
+const CHROME_TAP_CENTER_START = 0.25;
+const CHROME_TAP_CENTER_END = 0.75;
+
+function hasTextSelection(target: Element): boolean {
+  const root = target.getRootNode();
+  const selection =
+    root instanceof ShadowRoot && "getSelection" in root
+      ? (root as unknown as { getSelection(): Selection | null }).getSelection()
+      : window.getSelection();
+  return (selection?.toString().length ?? 0) > 0;
+}
 
 const ReaderShortcutsDialog = lazyComponent(
   () =>
@@ -41,6 +75,9 @@ interface ReaderViewportProps {
   flow?: "paginated" | "scrolled";
   onPrev?: () => void;
   onNext?: () => void;
+  chromeVisible?: boolean;
+  onToggleChrome?: () => void;
+  onRevealChrome?: () => void;
 }
 
 export function ReaderViewport({
@@ -64,16 +101,27 @@ export function ReaderViewport({
   flow = "paginated",
   onPrev,
   onNext,
+  chromeVisible = true,
+  onToggleChrome,
+  onRevealChrome,
 }: ReaderViewportProps) {
   const showDesktopEdgeNav =
     !loading && !isTouchReader && flow === "paginated" && Boolean(onPrev) && Boolean(onNext);
-  const edgeNavThemeVars = {
-    "--reader-chrome-bg": uiScheme.bg,
-    "--reader-chrome-rule": uiScheme.cardBorder,
-    "--reader-chrome-ink": uiScheme.fg,
-    "--reader-chrome-hover": uiScheme.buttonBg,
-    "--reader-chrome-accent": uiScheme.link,
-  } as CSSProperties;
+  const edgeNavThemeVars = getReaderChromeThemeVars(uiScheme);
+
+  function handleSurfaceClick(event: MouseEvent<HTMLDivElement>) {
+    if (!onToggleChrome || loading || event.defaultPrevented) return;
+    if (imageZoom.zoomedImage) return;
+    const target = event.nativeEvent.composedPath()[0];
+    if (!(target instanceof Element)) return;
+    if (target.closest(CHROME_TAP_IGNORE_SELECTOR) || hasTextSelection(target)) return;
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = (event.clientX - rect.left) / rect.width;
+    if (ratio < CHROME_TAP_CENTER_START || ratio > CHROME_TAP_CENTER_END) return;
+    onToggleChrome();
+  }
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -97,6 +145,7 @@ export function ReaderViewport({
         <div
           className="reader-page-frame h-full w-full overflow-hidden"
           style={{ background: "transparent" }}
+          onClick={handleSurfaceClick}
         >
           <div
             ref={containerRef}
@@ -132,6 +181,18 @@ export function ReaderViewport({
           </div>
         )}
       </div>
+
+      {!chromeVisible && !loading && !isTouchReader && onRevealChrome && (
+        <div
+          aria-hidden="true"
+          data-reader-chrome-hotzone="true"
+          className="absolute inset-x-0 top-0 z-30"
+          style={{ height: readerContentInsetTop }}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse") onRevealChrome();
+          }}
+        />
+      )}
 
       {isTouchReader && resumePromptVisible && (
         <ReaderResumePrompt

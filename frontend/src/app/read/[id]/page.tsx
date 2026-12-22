@@ -75,6 +75,16 @@ const ThemeSettings = lazyComponent(
     ),
 );
 
+const CHROME_HINT_KEY = "z-reader-chrome-hint";
+
+function markChromeHintSeen() {
+  try {
+    window.localStorage.setItem(CHROME_HINT_KEY, "seen");
+  } catch {
+    // The hint is optional.
+  }
+}
+
 const HEADER_SAFE_AREA_PADDING_TOP = "env(safe-area-inset-top, 0px)";
 const READER_CONTENT_INSET_TOP =
   "calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height))";
@@ -184,7 +194,7 @@ function Reader({ bookId }: { bookId: string }) {
     };
   }, []);
 
-  const showReaderHud = useCallback((message: string) => {
+  const showReaderHud = useCallback((message: string, duration = 1100) => {
     setHudMessage(message);
     if (hudTimerRef.current !== null) {
       window.clearTimeout(hudTimerRef.current);
@@ -192,8 +202,14 @@ function Reader({ bookId }: { bookId: string }) {
     hudTimerRef.current = window.setTimeout(() => {
       setHudMessage(null);
       hudTimerRef.current = null;
-    }, 1100);
+    }, duration);
   }, []);
+
+  const { toggleHeader } = chrome;
+  const handleToggleChrome = useCallback(() => {
+    markChromeHintSeen();
+    toggleHeader();
+  }, [toggleHeader]);
 
   const handleCyclePreset = useCallback(() => {
     const currentIdx = PRESET_CYCLE.findIndex((item) => item.key === theme.preset);
@@ -231,6 +247,7 @@ function Reader({ bookId }: { bookId: string }) {
     onCyclePreset: handleCyclePreset,
     onStepFontSize: handleStepFontSize,
     onToggleChrome: () => {
+      markChromeHintSeen();
       chrome.toggleHeader();
       showReaderHud(chrome.isHeaderVisible ? "沉浸模式 · 按 H 恢复" : "已显示操作栏");
     },
@@ -371,6 +388,23 @@ function Reader({ bookId }: { bookId: string }) {
           }
         : null;
   }, [handleCreateBookmark, isAuthenticated, isSavingBookmark, reader.currentCFI]);
+
+  // Explain once how to bring the toolbar back after the reader starts immersive.
+  const chromeHidden = !chrome.isHeaderVisible;
+  const readerReady = !reader.loading && !reader.error;
+  useEffect(() => {
+    if (!chromeHidden || !readerReady) return;
+    const timer = window.setTimeout(() => {
+      try {
+        if (window.localStorage.getItem(CHROME_HINT_KEY)) return;
+      } catch {
+        return;
+      }
+      markChromeHintSeen();
+      showReaderHud("点击页面中部可显示操作栏", 3200);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [chromeHidden, readerReady, showReaderHud]);
 
   const { syncChromeState } = chrome;
   const keepHeaderVisible = sheets.hasSheetOpen && !sheets.ttsOpen;
@@ -611,7 +645,7 @@ function Reader({ bookId }: { bookId: string }) {
             onPrev={handlePrev}
             onNext={handleNext}
             chromeVisible={chrome.isHeaderVisible}
-            onToggleChrome={chrome.toggleHeader}
+            onToggleChrome={handleToggleChrome}
             onRevealChrome={chrome.showHeader}
           />
 
@@ -647,7 +681,7 @@ function Reader({ bookId }: { bookId: string }) {
             uiScheme={uiScheme}
             isToolbarVisible={chrome.isHeaderVisible}
             syncStatus={syncStatus}
-            onToggleToolbar={chrome.toggleHeader}
+            onToggleToolbar={handleToggleChrome}
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             compactTrailingAction={
               showTTS && !miniPlayerActive ? (

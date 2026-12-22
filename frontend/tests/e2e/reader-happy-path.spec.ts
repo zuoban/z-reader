@@ -58,6 +58,9 @@ test.describe('reader happy path', () => {
     const expand = page.getByRole('button', { name: '展开操作栏' });
     await expect(expand).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: '返回书库', exact: true })).toBeHidden();
+    await expect(
+      page.getByRole('status').filter({ hasText: '点击页面中部可显示操作栏' }),
+    ).toBeVisible();
 
     await expand.click();
     await expect(page.getByRole('button', { name: '返回书库', exact: true })).toBeVisible();

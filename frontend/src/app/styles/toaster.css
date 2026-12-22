@@ -8,6 +8,7 @@
   --toast-accent: var(--primary);
   --toast-accent-fg: var(--primary-foreground);
   --toast-danger: var(--destructive);
+  --toast-success: var(--success);
   --normal-bg: var(--toast-bg);
   --normal-border: var(--toast-border);
   --normal-text: var(--toast-fg);
@@ -19,8 +20,10 @@
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   gap: 0.5rem;
-  font-size: 0.875rem;
+  padding: 0.75rem 1rem;
+  font-size: var(--text-sm);
   line-height: 1.45;
+  font-weight: 500;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"][data-type="error"] {
@@ -32,18 +35,19 @@
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"][data-type="success"] [data-icon] {
-  color: var(--toast-accent);
+  color: var(--toast-success);
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-description] {
   color: var(--toast-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-xs);
+  font-weight: 400;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
-  min-height: 1.75rem;
-  border-radius: var(--radius-md);
-  padding: 0 0.625rem;
+  min-height: 2rem;
+  border-radius: var(--radius-control);
+  padding: 0 0.75rem;
   background: var(--toast-accent);
   color: var(--toast-accent-fg);
   font-size: 0.75rem;
@@ -77,7 +81,7 @@
   width: 2rem;
   transform: translateY(-50%) !important;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-control);
   background: transparent;
   color: color-mix(in srgb, var(--toast-fg) 54%, transparent);
   box-shadow: none;

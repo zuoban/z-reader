@@ -6,7 +6,7 @@ export interface IconButtonProps
   /** Required accessible name; also used as the native tooltip. */
   label: string;
   icon: ReactNode;
-  variant?: 'ghost' | 'outline' | 'danger';
+  variant?: 'ghost' | 'outline' | 'primary' | 'danger';
   size?: 'sm' | 'md';
   active?: boolean;
 }

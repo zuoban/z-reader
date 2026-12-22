@@ -1,7 +1,8 @@
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, RefObject } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ActionIcon, Button, TextInput } from '@mantine/core';
-import '@/app/styles/mantine-buttons.css';
+import { TextInput } from '@mantine/core';
+import { Button } from '@/components/ui/Button';
+import { IconButton } from '@/components/ui/IconButton';
 import '@mantine/core/styles/Input.layer.css';
 import { toast } from 'sonner';
 import { ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
@@ -77,7 +78,7 @@ function MetadataTextField({
   onChange: (next: string) => void;
 }) {
   return (
-    <div className="app-surface-panel rounded-xl px-4 py-4">
+    <div className="ui-dialog-panel px-4 py-4">
       <div className="mb-2 flex items-center justify-between">
         <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
           {label}
@@ -113,27 +114,15 @@ function MetadataTextField({
         disabled={disabled}
         rightSection={
           value ? (
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size={32}
-              radius="sm"
-              disabled={disabled}
-              onClick={() => {
+            <IconButton label={clearLabel} disabled={disabled} onClick={() => {
                 onChange('');
                 inputRef.current?.focus();
-              }}
-              className="cursor-pointer text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground active:scale-95 motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
-              title={clearLabel}
-              aria-label={clearLabel}
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </ActionIcon>
+              }} title={clearLabel} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
           ) : null
         }
         rightSectionWidth={40}
         classNames={{
-          input: 'category-input h-10 rounded-lg px-3 text-base shadow-none sm:text-sm',
+          input: 'ui-input',
         }}
       />
       {errorMessage && errorId && (
@@ -431,7 +420,7 @@ export function BookMetadataDialog({
           }
         }}
       >
-          <div className="custom-scrollbar dialog-inset min-h-0 flex-1 space-y-4 overflow-y-auto py-4">
+          <div className="custom-scrollbar ui-dialog-inset min-h-0 flex-1 space-y-4 overflow-y-auto py-4">
             <div
               data-cover-dropzone="true"
               data-dragging={isDraggingCover ? 'true' : undefined}
@@ -439,7 +428,7 @@ export function BookMetadataDialog({
               onDragLeave={handleCoverDragLeave}
               onDrop={handleCoverDrop}
               className={cn(
-                'app-surface-panel rounded-xl px-4 py-4 transition-[border-color,background-color,box-shadow] duration-150',
+                'ui-dialog-panel px-4 py-4 transition-[border-color,background-color,box-shadow] duration-150',
                 isDraggingCover && 'border-primary bg-primary/5 ring-2 ring-primary/20'
               )}
             >
@@ -508,64 +497,29 @@ export function BookMetadataDialog({
                       onChange={handleCoverFileChange}
                       className="hidden"
                     />
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="xs"
-                      disabled={saving}
-                      onClick={() => coverInputRef.current?.click()}
-                      leftSection={
+                    <Button variant="secondary" size="sm" type="button" disabled={saving} onClick={() => coverInputRef.current?.click()} icon={
                         <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                      }
-                      className="h-8 rounded-lg border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/75"
-                    >
+                      }>
                       {pendingCoverFile || (hasExistingCover && !pendingRemoveCover) ? '更换封面' : '选择封面'}
                     </Button>
                     {pendingCoverFile && (
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        color="gray"
-                        size="xs"
-                        disabled={saving}
-                        onClick={handleClearPendingCover}
-                        leftSection={
+                      <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleClearPendingCover} icon={
                           <RotateCcw className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
-                        }
-                        className="h-8 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-                      >
+                        }>
                         取消更换
                       </Button>
                     )}
                     {hasExistingCover && !pendingCoverFile && !pendingRemoveCover && (
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        color="gray"
-                        size="xs"
-                        disabled={saving}
-                        onClick={handleRemoveCover}
-                        leftSection={
+                      <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleRemoveCover} icon={
                           <Trash2 className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
-                        }
-                        className="h-8 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
+                        }>
                         移除封面
                       </Button>
                     )}
                     {hasExistingCover && !pendingCoverFile && pendingRemoveCover && (
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        color="gray"
-                        size="xs"
-                        disabled={saving}
-                        onClick={handleRestoreCover}
-                        leftSection={
+                      <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleRestoreCover} icon={
                           <RotateCcw className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
-                        }
-                        className="h-8 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-                      >
+                        }>
                         恢复原封面
                       </Button>
                     )}
@@ -609,7 +563,7 @@ export function BookMetadataDialog({
             />
           </div>
 
-          <div className="app-dialog-footer dialog-inset flex shrink-0 items-center justify-between gap-3 py-3">
+          <div className="ui-dialog-footer">
             <p
               data-metadata-changes={changedFields.length > 0 ? changedFields.join(',') : undefined}
               className={cn(
@@ -620,21 +574,10 @@ export function BookMetadataDialog({
               {changedFields.length > 0 ? `待保存：${changedFields.join('、')}` : '未修改内容'}
             </p>
             <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="subtle"
-                color="gray"
-                disabled={saving}
-                onClick={handleClose}
-                className="h-9 rounded-lg px-3.5 text-sm font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100"
-              >
+              <Button variant="ghost" type="button" disabled={saving} onClick={handleClose}>
                 取消
               </Button>
-              <Button
-                type="submit"
-                disabled={!canSubmit}
-                aria-busy={saving || undefined}
-                leftSection={
+              <Button variant="primary" type="submit" disabled={!canSubmit} aria-busy={saving || undefined} icon={
                   saving ? (
                     <Loader2
                       className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
@@ -642,9 +585,7 @@ export function BookMetadataDialog({
                       aria-hidden="true"
                     />
                   ) : undefined
-                }
-                className="h-9 rounded-lg px-4 text-sm font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100"
-              >
+                }>
                 {saving ? '保存中…' : '保存'}
               </Button>
             </div>

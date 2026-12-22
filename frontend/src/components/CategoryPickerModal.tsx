@@ -1,7 +1,8 @@
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { ActionIcon, Button, TextInput } from '@mantine/core';
-import '@/app/styles/mantine-buttons.css';
+import { TextInput } from '@mantine/core';
+import { Button } from '@/components/ui/Button';
+import { IconButton } from '@/components/ui/IconButton';
 import '@mantine/core/styles/Input.layer.css';
 import { Check, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';
@@ -120,8 +121,8 @@ export function CategoryPickerModal({
       closeDisabled={isBusy}
     >
       <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={handleSubmit}>
-        <div className="dialog-inset custom-scrollbar min-h-0 flex-1 overflow-y-auto py-4">
-          <div className="app-surface-panel rounded-xl p-4">
+        <div className="ui-dialog-inset custom-scrollbar min-h-0 flex-1 overflow-y-auto py-4">
+          <div className="ui-dialog-panel p-4">
             <div className="mb-2 flex items-center justify-between">
               <p className="text-xs font-medium text-muted-foreground">分类名称</p>
               <span
@@ -150,27 +151,15 @@ export function CategoryPickerModal({
               disabled={isBusy}
               rightSection={
                 categoryName ? (
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    size={32}
-                    radius="sm"
-                    disabled={isBusy}
-                    onClick={() => {
+                  <IconButton label="清空输入" disabled={isBusy} onClick={() => {
                       setCategoryName('');
                       inputRef.current?.focus();
-                    }}
-                    className="cursor-pointer text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-secondary hover:text-foreground active:scale-95 motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
-                    title="清空输入"
-                    aria-label="清空输入"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </ActionIcon>
+                    }} title="清空输入" icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
                 ) : null
               }
               rightSectionWidth={40}
               classNames={{
-                input: 'category-input h-10 rounded-lg px-3 text-base shadow-none sm:text-sm',
+                input: 'ui-input',
               }}
             />
             {isNewCategory && (
@@ -287,18 +276,10 @@ export function CategoryPickerModal({
           )}
         </div>
 
-        <div className="app-dialog-footer dialog-inset flex shrink-0 flex-wrap items-center justify-between gap-3 py-3">
+        <div className="ui-dialog-footer">
           <div>
             {showClearButton && (
-              <Button
-                type="button"
-                variant="subtle"
-                color="red"
-                size="xs"
-                onClick={() => void runSave(null, 'clear')}
-                disabled={isBusy}
-                aria-busy={isClearing || undefined}
-                leftSection={
+              <Button variant="danger-soft" size="sm" type="button" onClick={() => void runSave(null, 'clear')} disabled={isBusy} aria-busy={isClearing || undefined} icon={
                   isClearing ? (
                     <Loader2
                       className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
@@ -308,29 +289,16 @@ export function CategoryPickerModal({
                   ) : (
                     <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
                   )
-                }
-                className="h-9 rounded-lg px-2.5 text-xs font-medium text-destructive transition-[background-color,color,transform] duration-150 hover:bg-destructive/10 hover:text-destructive active:scale-[0.98] motion-reduce:active:scale-100"
-              >
+                }>
                 {isClearing ? clearingLabel : clearLabel}
               </Button>
             )}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Button
-              type="button"
-              variant="subtle"
-              color="gray"
-              disabled={isBusy}
-              onClick={handleClose}
-              className="h-9 rounded-lg px-3.5 text-sm font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100"
-            >
+            <Button variant="ghost" type="button" disabled={isBusy} onClick={handleClose}>
               取消
             </Button>
-            <Button
-              type="submit"
-              disabled={isBusy || isSaveDisabled(selectedCategory)}
-              aria-busy={isSaving || undefined}
-              leftSection={
+            <Button variant="primary" type="submit" disabled={isBusy || isSaveDisabled(selectedCategory)} aria-busy={isSaving || undefined} icon={
                 isSaving ? (
                   <Loader2
                     className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
@@ -338,9 +306,7 @@ export function CategoryPickerModal({
                     aria-hidden="true"
                   />
                 ) : undefined
-              }
-              className="h-9 rounded-lg px-4 text-sm font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100"
-            >
+              }>
               {isSaving ? '保存中…' : '保存'}
             </Button>
           </div>

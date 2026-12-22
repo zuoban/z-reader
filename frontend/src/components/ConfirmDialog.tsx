@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Modal } from '@mantine/core';
-import '@/app/styles/mantine-buttons.css';
+import { Modal } from '@mantine/core';
 import '@/app/styles/mantine-modal.css';
-import { Loader2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import '@/app/styles/dialog.css';
+import { Button } from '@/components/ui/Button';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -90,56 +89,39 @@ export function ConfirmDialog({
       opened={open}
       onClose={handleClose}
       centered
-      size={344}
-      radius="lg"
+      size={360}
       padding={0}
       zIndex={95}
       closeOnClickOutside={!isBusy}
       closeOnEscape={!isBusy}
       transitionProps={{ duration: 160, transition: 'fade' }}
       classNames={{
-        inner:
-          'pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))]',
-        content:
-          'app-dialog-shell overscroll-contain rounded-2xl border p-4 sm:p-6 text-sm text-popover-foreground outline-none',
+        inner: 'ui-dialog-inner',
+        content: 'ui-dialog-content ui-dialog-alert app-dialog-shell p-5 text-sm outline-none sm:p-6',
       }}
     >
       <Modal.Overlay backgroundOpacity={0.42} blur={0} />
       <Modal.Content ref={handleContentRef}>
-        <Modal.Title className="dialog-title text-foreground">{title}</Modal.Title>
-        <p id={descriptionId} className="mt-2 break-words text-sm leading-5 text-muted-foreground">
+        <Modal.Title className="ui-dialog-title">{title}</Modal.Title>
+        <p id={descriptionId} className="mt-2 break-words text-sm leading-6 text-muted-foreground">
           {description}
         </p>
         <div className="mt-6 grid grid-cols-2 gap-2">
           <Button
-            type="button"
-            variant="default"
+            variant="secondary"
+            size="lg"
             data-autofocus={isDestructive ? true : undefined}
-            className="h-11 cursor-pointer rounded-lg text-foreground/85 transition-[background-color,border-color,color,transform] hover:bg-secondary active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-55"
             onClick={handleClose}
             disabled={isBusy}
           >
             取消
           </Button>
           <Button
-            type="button"
-            variant="filled"
-            leftSection={
-              isBusy ? (
-                <Loader2
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              ) : undefined
-            }
-            className={cn(
-              'h-11 cursor-pointer rounded-lg font-medium transition-[background-color,border-color,color,transform,opacity] active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-60',
-              isDestructive &&
-                'bg-destructive text-destructive-foreground hover:bg-destructive/90'
-            )}
+            variant={isDestructive ? 'danger' : 'primary'}
+            size="lg"
+            loading={isBusy}
             onClick={() => void handleConfirmClick()}
             disabled={confirmDisabled || isBusy}
-            aria-busy={isBusy || undefined}
           >
             {confirmLabel}
           </Button>

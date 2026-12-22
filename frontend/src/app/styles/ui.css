@@ -169,6 +169,16 @@
     background: var(--card);
   }
 
+  .ui-icon-btn[data-variant='primary'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .ui-icon-btn[data-variant='primary']:enabled:hover {
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
+  }
+
   .ui-icon-btn[data-variant='danger']:enabled:hover {
     background: var(--destructive-soft);
     color: var(--destructive);

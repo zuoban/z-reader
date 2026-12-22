@@ -1,0 +1,116 @@
+/* Shared dialog shell: centered card on desktop, bottom sheet on small screens. */
+
+@layer components {
+  .ui-dialog-inner {
+    padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px))
+      max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
+  }
+
+  .ui-dialog-content.app-dialog-shell {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sheet);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow-3);
+  }
+
+  .ui-dialog-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1rem 0.75rem 0.75rem 1.25rem;
+  }
+
+  .ui-dialog-title {
+    overflow-wrap: break-word;
+    font-size: var(--text-lg);
+    line-height: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--foreground);
+  }
+
+  .ui-dialog-subtitle {
+    margin-top: 0.125rem;
+    overflow-wrap: anywhere;
+    font-size: var(--text-xs);
+    line-height: 1.125rem;
+    color: var(--muted-foreground);
+  }
+
+  .ui-dialog-inset {
+    padding-inline: 1.25rem;
+  }
+
+  .ui-dialog-footer {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.875rem 1.25rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface-subtle);
+  }
+
+  .ui-dialog-footer-actions {
+    display: flex;
+    margin-inline-start: auto;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .ui-dialog-panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--surface-subtle);
+  }
+
+  @media (max-width: 39.99rem) {
+    .ui-dialog-inner {
+      align-items: flex-end;
+      padding: 0;
+    }
+
+    .ui-dialog-content.app-dialog-shell {
+      width: 100%;
+      max-width: none;
+      margin: 0;
+      border-bottom: 0;
+      border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .ui-dialog-content.ui-dialog-alert.app-dialog-shell {
+      border-bottom: 1px solid var(--border);
+      border-radius: var(--radius-sheet);
+      margin: 0 max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px))
+        max(0.75rem, env(safe-area-inset-left, 0px));
+      width: auto;
+      padding-bottom: 0;
+    }
+  }
+}
+
+@layer components {
+  /* Mantine text inputs inside dialogs share the .ui-input look. */
+  .mantine-Input-input.ui-input {
+    height: auto;
+    line-height: 1.5rem;
+  }
+
+  .mantine-Input-input.ui-input[data-with-left-section] {
+    padding-inline-start: 2.25rem;
+  }
+
+  .mantine-Input-input.ui-input[data-with-right-section] {
+    padding-inline-end: 2.75rem;
+  }
+}

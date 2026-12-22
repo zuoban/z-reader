@@ -45,4 +45,20 @@ describe('FileUploadAction', () => {
     expect(button).toHaveTextContent('上传 1/3');
     expect(screen.getByRole('status')).toHaveTextContent('上传 1/3');
   });
+
+  it('keeps the long accessible name while showing a short visible label', () => {
+    render(
+      <FileUploadAction
+        accept=".epub"
+        label="上传书籍"
+        text="上传"
+        collapseOnMobile
+        onChange={vi.fn()}
+      />
+    );
+
+    const button = screen.getByRole('button', { name: '上传书籍' });
+    expect(button).toHaveTextContent('上传');
+    expect(button).toHaveAttribute('data-collapse', 'true');
+  });
 });

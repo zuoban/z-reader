@@ -1,40 +1,6 @@
-/* Shared surfaces and controls used only by authenticated shelf and reader routes. */
+/* Shared surfaces (dialogs, menus, placeholders) used by authenticated shelf and reader routes. */
 
 @layer components {
-  .app-section-tab {
-    position: relative;
-    display: inline-flex;
-    min-height: 2.75rem;
-    flex-shrink: 0;
-    cursor: pointer;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    border-radius: var(--radius-lg);
-    padding-inline: 0.625rem;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 500;
-    color: var(--muted-foreground);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .app-section-tab:hover {
-    background: var(--secondary);
-    color: var(--foreground);
-  }
-
-  .app-section-tab[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--accent-foreground);
-  }
-
-  .app-section-tab:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-  }
-
   .scrollbar-none {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -46,6 +12,18 @@
 
   .paper-placeholder {
     background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .paper-placeholder {
+      animation: paper-placeholder-pulse 1.6s ease-in-out infinite;
+    }
+  }
+
+  @keyframes paper-placeholder-pulse {
+    50% {
+      opacity: 0.55;
+    }
   }
 
   .app-dialog-shell {
@@ -121,67 +99,7 @@
       opacity var(--paper-duration-fast) var(--paper-ease-soft);
   }
 
-  .upload-action-trigger {
-    display: inline-flex;
-    max-width: 100%;
-    flex-shrink: 0;
-    user-select: none;
-    align-items: center;
-    justify-content: center;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    min-width: var(--control-touch-size);
-    height: var(--control-touch-size);
-  }
-
-  .upload-action-trigger:enabled {
-    cursor: pointer;
-  }
-
-  .upload-action-trigger:disabled {
-    cursor: wait;
-  }
-
-  .upload-action-trigger:focus-visible {
-    outline: none;
-  }
-
-  .upload-action-surface {
-    display: inline-flex;
-    width: 100%;
-    min-width: 0;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid transparent;
-    font-weight: 500;
-    line-height: 1;
-    border-radius: var(--paper-radius-control);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .upload-action-surface[data-density="compact"] {
-    height: var(--control-touch-size);
-    gap: 0.5rem;
-    padding-inline: 0.75rem;
-    font-size: 0.875rem;
-  }
-
-  .upload-action-surface[data-density="prominent"] {
-    height: var(--control-touch-size);
-    gap: 0.5rem;
-    padding-inline: 1.125rem 1.25rem;
-    font-size: 0.875rem;
-  }
-
   @media (min-width: 40rem) {
-    .app-section-tab {
-      min-height: 2.25rem;
-    }
-
     .dialog-inset {
       padding-inline: 1.5rem;
     }
@@ -190,62 +108,11 @@
       font-size: 1.125rem;
       line-height: 1.75rem;
     }
-
-    .upload-action-trigger[data-density="compact"],
-    .upload-action-surface[data-density="compact"] {
-      height: 2.25rem;
-    }
-  }
-
-  .upload-action-surface[data-emphasis="primary"] {
-    background: var(--primary);
-    color: var(--primary-foreground);
-  }
-
-  .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="primary"] {
-    background: var(--primary-hover);
-  }
-
-  .upload-action-surface[data-emphasis="secondary"] {
-    border-color: var(--border);
-    background: var(--card);
-    color: var(--foreground);
-  }
-
-  .upload-action-trigger:enabled:hover .upload-action-surface[data-emphasis="secondary"] {
-    border-color: var(--input);
-    background: var(--secondary);
-  }
-
-  .upload-action-trigger:focus-visible .upload-action-surface {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .upload-action-trigger:enabled:active .upload-action-surface {
-      transform: scale(0.98);
-    }
-  }
-
-  .upload-action-trigger:disabled .upload-action-surface {
-    border-color: var(--border);
-    background: var(--secondary);
-    color: var(--secondary-foreground);
-    box-shadow: none;
   }
 }
 
 @media (prefers-contrast: more) {
-  .shelf-book-card,
-  .shelf-book-ledger,
-  .app-dialog-shell,
-  .upload-action-surface {
+  .app-dialog-shell {
     border-width: 1.5px;
-  }
-
-  .upload-action-trigger:focus-visible .upload-action-surface {
-    outline-width: 3px;
-    outline-offset: 3px;
   }
 }

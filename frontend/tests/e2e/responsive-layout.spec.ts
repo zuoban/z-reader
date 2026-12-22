@@ -21,16 +21,17 @@ test.describe('responsive reading and shelf controls', () => {
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
       const upload = page.getByRole('button', { name: '上传书籍', exact: true });
       await expect(upload).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(0);
+      await expect(page.getByRole('banner').getByRole('button', { name: '上传书籍' })).toHaveCount(1);
       const uploadBox = (await upload.boundingBox())!;
       expect(uploadBox.height).toBeGreaterThanOrEqual(44);
+      expect(uploadBox.width).toBeGreaterThanOrEqual(44);
       const resume = page.getByRole('button', { name: '继续阅读：红楼梦（43%）', exact: true });
       await expect(resume).toBeInViewport({ ratio: 1 });
       expect(uploadBox.y + uploadBox.height).toBeLessThan((await resume.boundingBox())!.y);
       expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const firstCover = page.locator('.shelf-book-cover').first();
       await expect(firstCover).toBeInViewport({ ratio: 1 });
-      expect((await firstCover.boundingBox())!.y).toBeLessThan(305);
+      expect((await firstCover.boundingBox())!.y).toBeLessThan(340);
       const category = page.getByRole('group', { name: '书籍分类筛选' });
       await expect(page.getByRole('combobox', { name: '阅读状态' })).toHaveCount(0);
       const organize = page.getByRole('button', { name: '更多书库操作' });
@@ -288,14 +289,16 @@ test.describe('responsive reading and shelf controls', () => {
     const resume = (await page.getByRole('button', { name: /^继续阅读：/ }).boundingBox())!;
     const upload = (await page.getByRole('button', { name: '上传书籍', exact: true }).boundingBox())!;
     expect(heading.x + heading.width).toBeLessThan(resume.x);
-    expect(resume.x + resume.width).toBeLessThan(upload.x);
+    // The primary action lives in the sticky header, above the page content.
+    expect(upload.y + upload.height).toBeLessThan(heading.y);
     await expect(page.getByRole('heading', { name: '红楼梦', exact: true })).toHaveCount(1);
     const read = page.getByRole('button', { name: '阅读《红楼梦》', exact: true });
     await expect(read.locator('.shelf-book-details').getByText('曹雪芹', { exact: true })).toBeVisible();
     const category = (await page.getByRole('group', { name: '书籍分类筛选' }).boundingBox())!;
     const organize = (await page.getByRole('button', { name: '更多书库操作' }).boundingBox())!;
-    expect(Math.abs(category.y - organize.y)).toBeLessThanOrEqual(4);
-    expect(category.x + category.width).toBeLessThan(organize.x);
+    // Category chips sit on their own row; sort, view mode and management share the row below.
+    expect(category.y + category.height).toBeLessThanOrEqual(organize.y + 1);
+    expect(organize.x).toBeGreaterThan(category.x);
     await expect(read).toBeVisible();
     await mockReaderHappyPath(page);
     await read.click();

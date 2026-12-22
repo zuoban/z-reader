@@ -4,6 +4,7 @@ import { LoadingSpinner } from '@/components/AppShell';
 import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
 import { VirtualBookGrid } from '@/components/VirtualBookGrid';
+import { Button } from '@/components/ui';
 import type { Book } from '@/lib/api';
 import type { ShelfAnchor } from '@/lib/shelf-position';
 
@@ -62,10 +63,10 @@ export function ShelfBookGrid({
   );
 
   return (
-    <section className="relative border-t border-border pt-2 sm:pt-4">
+    <section className="shelf-results relative">
       {!isLoadingBooks && isFiltered && (
-        <div className="mb-3 flex items-center justify-between gap-3 text-sm">
-          <p className="min-w-0 truncate text-subtle-foreground" title={resultsLabel}>
+        <div className="shelf-results-bar">
+          <p className="min-w-0 truncate font-medium text-subtle-foreground" title={resultsLabel}>
             {resultsLabel}
           </p>
           <div className="flex shrink-0 items-center gap-2">
@@ -73,14 +74,14 @@ export function ShelfBookGrid({
               {`${hasMoreBooks ? '已显示 ' : '共 '}${filteredBooks.length} 本`}
             </p>
             {filteredBooks.length > 0 && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<X className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 onClick={onClearFilters}
-                className="inline-flex h-11 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8"
               >
-                <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 <span>清除筛选</span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -96,13 +97,7 @@ export function ShelfBookGrid({
           title="未找到相关书籍"
           description="当前筛选条件下没有书籍。"
           action={
-            <button
-              type="button"
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={onClearFilters}
-            >
-              重置所有筛选
-            </button>
+            <Button onClick={onClearFilters}>重置所有筛选</Button>
           }
         />
       ) : viewMode === 'list' ? (
@@ -140,13 +135,7 @@ export function ShelfBookGrid({
               加载中…
             </div>
           ) : (
-            <button
-              type="button"
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() => void onLoadMore()}
-            >
-              加载更多图书
-            </button>
+            <Button onClick={() => void onLoadMore()}>加载更多图书</Button>
           )}
           {!isFiltered && (
             <p className="text-xs tabular-nums text-muted-foreground">

@@ -14,13 +14,13 @@ export function ShelfDropOverlay({ isUploading }: ShelfDropOverlayProps) {
     >
       <div
         className={cn(
-          'w-full max-w-sm rounded-2xl border-2 border-dashed bg-card px-8 py-9 text-center shadow-[var(--paper-shadow-floating)]',
+          'w-full max-w-sm rounded-[var(--radius-sheet)] border-2 border-dashed bg-card px-8 py-9 text-center shadow-[var(--shadow-3)]',
           isUploading ? 'border-border' : 'border-primary/45'
         )}
       >
         <div
           className={cn(
-            'mx-auto flex size-12 items-center justify-center rounded-2xl border',
+            'mx-auto flex size-12 items-center justify-center rounded-[var(--radius-card)] border',
             isUploading
               ? 'border-border bg-surface-subtle text-muted-foreground'
               : 'border-primary/20 bg-accent text-accent-foreground'

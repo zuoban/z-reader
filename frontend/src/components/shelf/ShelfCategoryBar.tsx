@@ -1,7 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { CheckSquare, Settings2, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { UNCATEGORIZED_FILTER_ID } from './constants';
-import { useLazyShelfMenu } from './loadShelfMenu';
+import { Chip } from '@/components/ui';
 import type { BookLibrarySummary } from '@/lib/api';
 
 export interface ShelfCategoryBarProps {
@@ -11,13 +10,12 @@ export interface ShelfCategoryBarProps {
   bookCounts: BookLibrarySummary;
   selectedCategoryId: string | null;
   onSelectCategory: (categoryId: string | null) => void;
-  selectionMode: boolean;
-  isBatchBusy: boolean;
-  onOpenCategoryManager: () => void;
-  onToggleSelectionMode: () => void;
-  renderControls?: (manageAction: ReactNode) => ReactNode;
 }
 
+/**
+ * Category filter chips. Scrolls horizontally with edge fades on narrow screens and wraps
+ * on desktop. Library management lives in the toolbar row below (`ShelfListControls`).
+ */
 export function ShelfCategoryBar({
   showCategoryFilters,
   showShelfControlsSkeleton,
@@ -25,22 +23,8 @@ export function ShelfCategoryBar({
   bookCounts,
   selectedCategoryId,
   onSelectCategory,
-  selectionMode,
-  isBatchBusy,
-  onOpenCategoryManager,
-  onToggleSelectionMode,
-  renderControls,
 }: ShelfCategoryBarProps) {
   const categoryStripRef = useRef<HTMLDivElement>(null);
-  const {
-    MenuComponent: ManageMenu,
-    opened: manageMenuOpened,
-    setOpened: setManageMenuOpened,
-    triggerRef: manageTriggerRef,
-    openLazyMenu: openManageMenu,
-    handleLazyKeyDown: handleManageKeyDown,
-    preloadShelfMenu,
-  } = useLazyShelfMenu();
 
   useEffect(() => {
     const strip = categoryStripRef.current;
@@ -87,125 +71,41 @@ export function ShelfCategoryBar({
       })),
     ].filter(({ id, count }) => id === null || count > 0);
 
-    const manageButtonContent = (
-      <>
-        <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-        <span>
-          <span className="hidden sm:inline">书库</span>管理
-        </span>
-      </>
-    );
-
-    const manageMenu = ManageMenu ? (
-      <ManageMenu
-        opened={manageMenuOpened}
-        onChange={setManageMenuOpened}
-        position="bottom-end"
-        offset={6}
-        width={168}
-        radius="lg"
-        shadow="md"
-        zIndex={60}
-        withinPortal
-        classNames={{ item: 'shelf-settings-item' }}
-      >
-        <ManageMenu.Target>
-          <button
-            ref={manageTriggerRef}
-            type="button"
-            disabled={isBatchBusy}
-            aria-label="更多书库操作"
-            title="书库操作"
-            data-selection-mode={selectionMode}
-            className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-2.5 sm:text-sm"
-            onKeyDown={(event) => {
-              if (!isBatchBusy && !manageMenuOpened) handleManageKeyDown(event);
-            }}
-          >
-            {manageButtonContent}
-          </button>
-        </ManageMenu.Target>
-        <ManageMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
-          <ManageMenu.Item
-            disabled={isBatchBusy}
-            leftSection={<Settings2 strokeWidth={1.6} aria-hidden="true" />}
-            onClick={onOpenCategoryManager}
-          >
-            管理分类
-          </ManageMenu.Item>
-          <ManageMenu.Item
-            disabled={isBatchBusy}
-            leftSection={<CheckSquare strokeWidth={1.6} aria-hidden="true" />}
-            onClick={onToggleSelectionMode}
-          >
-            {selectionMode ? '取消选择' : '批量操作'}
-          </ManageMenu.Item>
-        </ManageMenu.Dropdown>
-      </ManageMenu>
-    ) : (
-      <button
-        ref={manageTriggerRef}
-        type="button"
-        disabled={isBatchBusy}
-        aria-label="更多书库操作"
-        aria-haspopup="menu"
-        aria-expanded={false}
-        title="书库操作"
-        data-selection-mode={selectionMode}
-        className="shelf-organize-trigger inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-2.5 sm:text-sm"
-        onPointerEnter={preloadShelfMenu}
-        onFocus={preloadShelfMenu}
-        onClick={() => {
-          if (!isBatchBusy) openManageMenu();
-        }}
-        onKeyDown={(event) => {
-          if (!isBatchBusy) handleManageKeyDown(event);
-        }}
-      >
-        {manageButtonContent}
-      </button>
-    );
-
     return (
-      <div className="shelf-control-bar">
-        <div className="shelf-category-strip relative min-w-0 lg:flex-1">
-          <div
-            ref={categoryStripRef}
-            role="group"
-            aria-label="书籍分类筛选"
-            className="scrollbar-none flex min-w-0 items-center gap-1 overflow-x-auto lg:flex-wrap lg:overflow-visible"
-          >
-            {shortcuts.map(({ id, label, count }) => (
-              <button
-                key={id === null ? 'all' : `category:${id}`}
-                type="button"
-                onClick={() => onSelectCategory(id)}
-                onFocus={(event) => {
-                  const strip = categoryStripRef.current;
-                  if (strip && strip.scrollWidth > strip.clientWidth) {
-                    event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                  }
-                }}
-                aria-pressed={selectedCategoryId === id}
-                className="app-section-tab max-w-36 sm:max-w-44"
-                title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
-              >
-                <span className="truncate">{label}</span>
-                {count > 0 && (
-                  <span
-                    aria-hidden="true"
-                    data-category-count={count}
-                    className="shrink-0 text-xs tabular-nums opacity-70"
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+      <div className="shelf-category-strip">
+        <div
+          ref={categoryStripRef}
+          role="group"
+          aria-label="书籍分类筛选"
+          className="shelf-category-chips scrollbar-none"
+        >
+          {shortcuts.map(({ id, label, count }) => (
+            <Chip
+              key={id === null ? 'all' : `category:${id}`}
+              selected={selectedCategoryId === id}
+              onClick={() => onSelectCategory(id)}
+              onFocus={(event) => {
+                const strip = categoryStripRef.current;
+                if (strip && strip.scrollWidth > strip.clientWidth) {
+                  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
+              }}
+              className="max-w-44"
+              title={id === null || id === UNCATEGORIZED_FILTER_ID ? undefined : label}
+            >
+              <span className="truncate">{label}</span>
+              {count > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-category-count={count}
+                  className="shrink-0 text-xs tabular-nums opacity-75"
+                >
+                  {count}
+                </span>
+              )}
+            </Chip>
+          ))}
         </div>
-
-        {renderControls ? renderControls(manageMenu) : manageMenu}
       </div>
     );
   }
@@ -213,16 +113,17 @@ export function ShelfCategoryBar({
   if (showShelfControlsSkeleton) {
     return (
       <div
-        className="flex min-w-0 items-center gap-2 sm:gap-3"
+        className="flex min-w-0 items-center gap-2"
         aria-hidden="true"
         data-testid="shelf-category-skeleton"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9" />
-          <div className="paper-placeholder h-11 w-18 shrink-0 rounded-lg sm:h-9" />
-          <div className="paper-placeholder h-11 w-20 shrink-0 rounded-lg sm:h-9" />
-        </div>
-        <div className="paper-placeholder h-11 w-16 shrink-0 rounded-lg sm:h-9 sm:w-24" />
+        {[16, 20, 20, 16].map((width, index) => (
+          <div
+            key={index}
+            className="shelf-skeleton-chip paper-placeholder"
+            style={{ width: `${width * 0.25}rem` }}
+          />
+        ))}
       </div>
     );
   }

@@ -62,7 +62,7 @@ export function ShelfScrollToTop() {
       aria-label="回到顶部"
       title="回到顶部"
       data-scroll-progress={progressPercent}
-      className="paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+var(--shelf-batch-clearance,1.5rem))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-foreground shadow-[var(--paper-shadow-floating)] transition-colors duration-150 hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+      className="paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+var(--shelf-batch-clearance,1.5rem))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-foreground shadow-[var(--shadow-3)] transition-colors duration-150 hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
     >
       <svg
         aria-hidden="true"

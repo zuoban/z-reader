@@ -15,6 +15,7 @@ import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
 import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
 import { ShelfCategoryBar } from '@/components/shelf/ShelfCategoryBar';
+import { ShelfSearch } from '@/components/shelf/ShelfSearch';
 import { ShelfDialogs } from '@/components/shelf/ShelfDialogs';
 import { ShelfDropOverlay } from '@/components/shelf/ShelfDropOverlay';
 import { ShelfScrollToTop } from '@/components/shelf/ShelfScrollToTop';
@@ -25,7 +26,7 @@ import {
   ShelfOfflineState,
   ShelfUploadFeedback,
 } from '@/components/shelf/ShelfStateViews';
-import { ShelfFindControls, ShelfResumeButton, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
+import { ShelfListControls, ShelfResumeButton, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
   MAX_BATCH_BOOKS,
   SUPPORTED_FORMATS_ACCEPT,
@@ -142,7 +143,7 @@ export default function ShelfPage() {
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
   const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
-  const { toggleAppearance: toggleTheme, isDark } = useAppearance();
+  const { appearance, setAppearance } = useAppearance();
   const {
     books,
     progressByBookId,
@@ -192,6 +193,9 @@ export default function ShelfPage() {
   const showEmptyLibrary = !isLoadingBooks && !loadError && isLibraryEmpty;
   const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
   const showShelfControlsSkeleton = !isOffline && !loadError && isLoadingBooks;
+  const showHeaderSearch = !isOffline && !loadError && !isLibraryEmpty;
+  const showListControls =
+    showCategoryFilters && (bookCounts.total > 0 || isFiltered || Boolean(searchText));
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
   const resumePercentage = resumeBook?.percentage ?? 0;
   const resumeLabel = resumePercentage < 1 ? '不足 1%' : `${Math.min(99, Math.round(resumePercentage))}%`;
@@ -379,6 +383,18 @@ export default function ShelfPage() {
     }
   }
 
+  function handleSearchTextChange(rawValue: string) {
+    const value = Array.from(rawValue).slice(0, 200).join('');
+    changeFilters({
+      q: value || null,
+      ...(value.trim() && !searchText.trim() ? { category: null } : {}),
+    });
+    if (!value.trim()) setSearchQuery('');
+    if (value.trim() !== searchText.trim()) {
+      clearSelectionWhenFiltering();
+    }
+  }
+
   function handleLogout() {
     void logout().catch(() => toast.error('退出失败，请重试'));
   }
@@ -394,16 +410,39 @@ export default function ShelfPage() {
     >
       <ShelfHeader
         isOffline={isOffline}
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
+        appearance={appearance}
+        onAppearanceChange={setAppearance}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
+        search={showHeaderSearch ? (
+          <ShelfSearch
+            searchText={searchText}
+            disabled={isBatchBusy}
+            openSearchRef={openSearchRef}
+            onSearchTextChange={handleSearchTextChange}
+          />
+        ) : undefined}
+        action={!isOffline && !showEmptyLibrary ? (
+          <FileUploadAction
+            accept={SUPPORTED_FORMATS_ACCEPT}
+            onChange={handleUpload}
+            disabled={isUploading}
+            label="上传书籍"
+            text="上传"
+            statusLabel={uploadStatusLabel}
+            density="compact"
+            emphasis="primary"
+            collapseOnMobile
+            multiple
+            wrapperClassName="shrink-0"
+          />
+        ) : undefined}
       />
 
       <main
         id="main-content"
         tabIndex={-1}
         aria-label="书库"
-        className="shelf-main app-container relative z-10 flex-1 pt-3 outline-none sm:pt-6"
+        className="shelf-main app-container"
         data-batch-active={showBatchBar || undefined}
         data-empty={showEmptyLibrary || undefined}
         onDragEnter={handleShelfDragEnter}
@@ -416,19 +455,6 @@ export default function ShelfPage() {
           isLoadingBooks={isLoadingBooks}
           loadError={loadError}
           totalBookCount={bookCounts.total}
-          uploadAction={!isOffline && !showEmptyLibrary && (
-            <FileUploadAction
-              accept={SUPPORTED_FORMATS_ACCEPT}
-              onChange={handleUpload}
-              disabled={isUploading}
-              label="上传书籍"
-              statusLabel={uploadStatusLabel}
-              density="compact"
-              emphasis="primary"
-              multiple
-              wrapperClassName="shrink-0"
-            />
-          )}
           resumeAction={!isOffline && resumeBook && (
             <ShelfResumeButton
               resumeBook={resumeBook}
@@ -465,7 +491,7 @@ export default function ShelfPage() {
             onUpload={handleUpload}
           />
         ) : (
-          <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
+          <div className="shelf-browse">
             <ShelfCategoryBar
               showCategoryFilters={showCategoryFilters}
               showShelfControlsSkeleton={showShelfControlsSkeleton}
@@ -473,41 +499,23 @@ export default function ShelfPage() {
               bookCounts={bookCounts}
               selectedCategoryId={selectedCategoryId}
               onSelectCategory={changeSelectedCategory}
-              selectionMode={selectionMode}
-              isBatchBusy={isBatchBusy}
-              onOpenCategoryManager={() => setCategoryManagerOpen(true)}
-              onToggleSelectionMode={toggleSelectionMode}
-              renderControls={
-                !isOffline && (bookCounts.total > 0 || isFiltered || Boolean(searchText))
-                  ? (manageAction) => (
-                      <ShelfFindControls
-                        searchText={searchText}
-                        sort={sort}
-                        viewMode={viewMode}
-                        disabled={isBatchBusy}
-                        openSearchRef={openSearchRef}
-                        onSearchTextChange={(rawValue) => {
-                          const value = Array.from(rawValue).slice(0, 200).join('');
-                          changeFilters({
-                            q: value || null,
-                            ...(value.trim() && !searchText.trim() ? { category: null } : {}),
-                          });
-                          if (!value.trim()) setSearchQuery('');
-                          if (value.trim() !== searchText.trim()) {
-                            clearSelectionWhenFiltering();
-                          }
-                        }}
-                        onSortChange={(value) => {
-                          changeFilters({ sort: value === 'recent_read' ? null : value });
-                          clearSelectionWhenFiltering();
-                        }}
-                        onViewModeChange={persistShelfViewMode}
-                        trailingAction={manageAction}
-                      />
-                    )
-                  : undefined
-              }
             />
+
+            {showListControls && (
+              <ShelfListControls
+                sort={sort}
+                viewMode={viewMode}
+                disabled={isBatchBusy}
+                selectionMode={selectionMode}
+                onSortChange={(value) => {
+                  changeFilters({ sort: value === 'recent_read' ? null : value });
+                  clearSelectionWhenFiltering();
+                }}
+                onViewModeChange={persistShelfViewMode}
+                onOpenCategoryManager={() => setCategoryManagerOpen(true)}
+                onToggleSelectionMode={toggleSelectionMode}
+              />
+            )}
 
             <ShelfBookGrid
               books={books}

@@ -129,10 +129,11 @@ test('logs in and shows the empty shelf', async ({ page }) => {
   await expect(page).toHaveURL(/\/shelf$/);
   await expect(page.getByText('书架还是空的')).toBeVisible();
   await expect(page.getByText('添加第一本书')).toBeVisible();
-  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
+  await page.getByRole('button', { name: '账户与外观' }).click();
+  await expect(page.getByRole('menuitem', { name: '退出登录' })).toBeVisible();
 });
 
-test('opens the shared shelf and its theme toggle on a narrow phone', async ({ page }) => {
+test('opens the shared shelf and its appearance menu on a narrow phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.route('**/api/auth/verify', route => route.fulfill({
     json: { valid: true, password_required: false },
@@ -144,12 +145,12 @@ test('opens the shared shelf and its theme toggle on a narrow phone', async ({ p
   const header = page.getByRole('banner');
   const upload = page.getByRole('button', { name: '添加第一本书', exact: true });
   await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toHaveCount(0);
-  const themeToggle = header.getByRole('button', { name: '切换为暗色模式' });
-  for (const action of [upload, themeToggle]) {
+  const appearanceMenu = header.getByRole('button', { name: '外观设置' });
+  for (const action of [upload, appearanceMenu]) {
     await expect(action).toBeInViewport({ ratio: 1 });
     expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
-  await expect(header.getByRole('button', { name: '退出登录' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: '账户与外观' })).toHaveCount(0);
 
   await upload.focus();
   const [chooser] = await Promise.all([
@@ -158,11 +159,13 @@ test('opens the shared shelf and its theme toggle on a narrow phone', async ({ p
   ]);
   expect(chooser.isMultiple()).toBe(true);
 
-  await themeToggle.click();
+  await appearanceMenu.click();
+  await expect(page.getByRole('menuitem', { name: '退出登录' })).toHaveCount(0);
+  await page.getByRole('menuitemradio', { name: '深色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-reader-preset', 'dark');
-  const lightToggle = header.getByRole('button', { name: '切换为亮色模式' });
-  await expect(lightToggle).toBeVisible();
-  await lightToggle.click();
+  await appearanceMenu.click();
+  await expect(page.getByRole('menuitemradio', { name: '深色' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('menuitemradio', { name: '浅色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-reader-preset', 'light');
 });
 

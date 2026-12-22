@@ -94,9 +94,9 @@ export function BookCardDropdown({
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
   }, [opened, setOpened, triggerRef]);
   const triggerClasses = cn(
-    'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
+    'flex h-10 w-10 min-h-0 min-w-0 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-45 sm:h-8 sm:w-8',
     triggerVariant === 'overlay'
-      ? 'shelf-book-menu-trigger border-foreground/10 bg-card/95 text-foreground shadow-sm hover:border-foreground/15 hover:bg-card data-[expanded]:border-primary/35 data-[expanded]:bg-card dark:border-white/15 dark:bg-popover/95 dark:hover:bg-popover'
+      ? 'shelf-book-menu-trigger border-border bg-card text-foreground shadow-[var(--shadow-1)] hover:bg-secondary data-[expanded]:border-primary/40 data-[expanded]:bg-secondary'
       : 'border-transparent bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground data-[expanded]:bg-secondary data-[expanded]:text-foreground',
     triggerClassName
   );

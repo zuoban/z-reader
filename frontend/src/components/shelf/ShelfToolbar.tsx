@@ -1,7 +1,19 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { ArrowRight, ArrowUpDown, BookOpen, Check, ChevronDown, LayoutGrid, List, Search, X } from 'lucide-react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  ArrowRight,
+  ArrowUpDown,
+  BookOpen,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  LayoutGrid,
+  List,
+  Settings2,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { getFallbackCoverPalette } from './constants';
 import { useLazyShelfMenu } from './loadShelfMenu';
+import { Badge, Button, Segmented, SegmentedItem } from '@/components/ui';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
 import type { Book, BookSort, ResumeBook } from '@/lib/api';
@@ -58,7 +70,7 @@ export function ShelfResumeButton({
       onFocus={() => onPrefetch(resumeBook.id)}
       aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
       title={resumeBook.title}
-      className="shelf-resume flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-1.5 text-left lg:min-h-[3.25rem] lg:max-w-[27rem] lg:flex-1 lg:px-3"
+      className="shelf-resume"
     >
       <div ref={coverRef} className="shelf-resume-cover" aria-hidden="true">
         {coverUrl && failedCoverUrl !== coverUrl ? (
@@ -78,62 +90,60 @@ export function ShelfResumeButton({
               '--cover-dark-ink': palette.darkFg,
             } as CSSProperties}
           >
-            <BookOpen className="size-3.5 opacity-80" strokeWidth={1.75} />
+            <BookOpen className="size-4 opacity-80" strokeWidth={1.75} />
           </div>
         )}
       </div>
 
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 text-[11px] font-medium leading-4 text-primary">继续阅读</span>
-          <span className="truncate text-sm font-semibold leading-5 text-foreground">
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="shrink-0 text-xs font-medium text-primary">继续阅读</span>
+          <span className="truncate text-sm font-semibold text-foreground">
             {resumeBook.title}
           </span>
         </span>
         <span className="flex items-center gap-2" aria-hidden="true">
-          <span className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
-            <span
-              className="block h-full rounded-full bg-primary"
-              style={{ width: `${resumePercentage}%` }}
-            />
+          <span className="shelf-progress-track">
+            <span className="shelf-progress-bar" style={{ width: `${resumePercentage}%` }} />
           </span>
-          <span className="shrink-0 text-[11px] font-medium leading-3 tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
             {resumeLabel}
           </span>
         </span>
       </span>
 
-      <ArrowRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+      <ArrowRight
+        className="shelf-resume-arrow size-4 shrink-0 text-muted-foreground"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
     </button>
   );
 }
 
-interface ShelfFindControlsProps {
-  searchText: string;
+interface ShelfListControlsProps {
   sort: BookSort;
   viewMode: 'grid' | 'list';
+  /** Locks every control while a batch operation is running. */
   disabled: boolean;
-  openSearchRef?: RefObject<(() => void) | null>;
-  onSearchTextChange: (value: string) => void;
+  selectionMode: boolean;
   onSortChange: (sort: BookSort) => void;
   onViewModeChange: (mode: 'grid' | 'list') => void;
-  trailingAction?: ReactNode;
+  onOpenCategoryManager: () => void;
+  onToggleSelectionMode: () => void;
 }
 
-export function ShelfFindControls({
-  searchText,
+/** Secondary toolbar row: sort, view mode and library management. */
+export function ShelfListControls({
   sort,
   viewMode,
   disabled,
-  openSearchRef,
-  onSearchTextChange,
+  selectionMode,
   onSortChange,
   onViewModeChange,
-  trailingAction,
-}: ShelfFindControlsProps) {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  onOpenCategoryManager,
+  onToggleSelectionMode,
+}: ShelfListControlsProps) {
   const {
     MenuComponent: SortMenu,
     opened: sortMenuOpened,
@@ -141,126 +151,152 @@ export function ShelfFindControls({
     triggerRef: sortTriggerRef,
     openLazyMenu: openSortMenu,
     handleLazyKeyDown: handleSortKeyDown,
-    preloadShelfMenu,
+    preloadShelfMenu: preloadSortMenu,
+  } = useLazyShelfMenu();
+  const {
+    MenuComponent: ManageMenu,
+    opened: manageMenuOpened,
+    setOpened: setManageMenuOpened,
+    triggerRef: manageTriggerRef,
+    openLazyMenu: openManageMenu,
+    handleLazyKeyDown: handleManageKeyDown,
+    preloadShelfMenu: preloadManageMenu,
   } = useLazyShelfMenu();
   const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
 
-  useEffect(() => {
-    if (!openSearchRef) return;
-    openSearchRef.current = () => {
-      if (disabled) return;
-      setSearchOpen(true);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    };
-    return () => {
-      openSearchRef.current = null;
-    };
-  }, [disabled, openSearchRef]);
+  const sortContent = (
+    <>
+      <ArrowUpDown
+        className="hidden size-3.5 shrink-0 text-muted-foreground sm:block"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+      <span>{activeSortLabel}</span>
+      <ChevronDown
+        className="size-3.5 shrink-0 text-muted-foreground"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+    </>
+  );
+  const manageContent = (
+    <>
+      <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+      <span>
+        <span className="hidden sm:inline">书库</span>管理
+      </span>
+    </>
+  );
 
-  function closeSearch() {
-    setSearchOpen(false);
-    requestAnimationFrame(() => searchTriggerRef.current?.focus());
-  }
+  const sortTrigger = SortMenu ? (
+    <SortMenu.Target>
+      <Button
+        ref={sortTriggerRef}
+        size="sm"
+        disabled={disabled}
+        aria-label={`书库排序：${activeSortLabel}`}
+        title="书库排序"
+        className="shelf-toolbar-btn"
+        onKeyDown={(event) => {
+          if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
+        }}
+      >
+        {sortContent}
+      </Button>
+    </SortMenu.Target>
+  ) : (
+    <Button
+      ref={sortTriggerRef}
+      size="sm"
+      disabled={disabled}
+      aria-label={`书库排序：${activeSortLabel}`}
+      aria-haspopup="menu"
+      aria-expanded={false}
+      title="书库排序"
+      className="shelf-toolbar-btn"
+      onPointerEnter={preloadSortMenu}
+      onFocus={preloadSortMenu}
+      onClick={() => {
+        if (!disabled) openSortMenu();
+      }}
+      onKeyDown={(event) => {
+        if (!disabled) handleSortKeyDown(event);
+      }}
+    >
+      {sortContent}
+    </Button>
+  );
 
-  function openSearch() {
-    setSearchOpen(true);
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }
+  const manageTrigger = ManageMenu ? (
+    <ManageMenu.Target>
+      <Button
+        ref={manageTriggerRef}
+        size="sm"
+        variant={selectionMode ? 'soft' : 'secondary'}
+        disabled={disabled}
+        aria-label="更多书库操作"
+        title="书库操作"
+        data-selection-mode={selectionMode}
+        className="shelf-toolbar-btn"
+        onKeyDown={(event) => {
+          if (!disabled && !manageMenuOpened) handleManageKeyDown(event);
+        }}
+      >
+        {manageContent}
+      </Button>
+    </ManageMenu.Target>
+  ) : (
+    <Button
+      ref={manageTriggerRef}
+      size="sm"
+      variant={selectionMode ? 'soft' : 'secondary'}
+      disabled={disabled}
+      aria-label="更多书库操作"
+      aria-haspopup="menu"
+      aria-expanded={false}
+      title="书库操作"
+      data-selection-mode={selectionMode}
+      className="shelf-toolbar-btn"
+      onPointerEnter={preloadManageMenu}
+      onFocus={preloadManageMenu}
+      onClick={() => {
+        if (!disabled) openManageMenu();
+      }}
+      onKeyDown={(event) => {
+        if (!disabled) handleManageKeyDown(event);
+      }}
+    >
+      {manageContent}
+    </Button>
+  );
+
+  const menuProps = {
+    position: 'bottom-end' as const,
+    offset: 6,
+    radius: 'lg' as const,
+    shadow: 'md' as const,
+    zIndex: 60,
+    withinPortal: true,
+    classNames: { item: 'shelf-settings-item' },
+  };
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 lg:shrink-0">
-      <button
-        ref={searchTriggerRef}
-        type="button"
-        onClick={openSearch}
-        disabled={disabled}
-        aria-label="搜索书架"
-        aria-expanded={searchOpen || Boolean(searchText)}
-        aria-controls="shelf-search"
-        className={`shelf-find-control w-10 shrink-0 cursor-pointer items-center justify-center sm:hidden ${searchOpen || searchText ? 'hidden' : 'inline-flex'}`}
-      >
-        <Search className="size-[17px]" aria-hidden="true" />
-      </button>
-      <div
-        id="shelf-search"
-        className={`shelf-find-control min-w-0 flex-1 items-center px-2.5 sm:flex sm:max-w-[16rem] lg:w-52 lg:flex-none ${searchOpen || searchText ? 'flex basis-full sm:basis-auto' : 'hidden'}`}
-      >
-        <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <input
-          ref={inputRef}
-          type="search"
-          aria-label="搜索书名或作者"
-          placeholder="搜索书名或作者"
-          maxLength={200}
-          value={searchText}
-          disabled={disabled}
-          onChange={(event) => onSearchTextChange(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !event.nativeEvent.isComposing && searchText) {
-              event.preventDefault();
-              onSearchTextChange('');
-            }
-          }}
-          className="min-w-0 flex-1 self-stretch bg-transparent px-2 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
-        />
-        {(searchText || searchOpen) ? (
-          <button
-            type="button"
-            aria-label={searchText ? '清除搜索' : '关闭搜索'}
-            disabled={disabled}
-            onClick={() => {
-              if (!searchText) {
-                closeSearch();
-                return;
-              }
-              onSearchTextChange('');
-              inputRef.current?.focus();
-            }}
-            className={`-mr-1.5 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring ${searchText ? '' : 'sm:hidden'}`}
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        ) : (
-          <kbd
-            aria-hidden="true"
-            className="hidden shrink-0 rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-muted-foreground lg:inline-flex"
-          >
-            /
-          </kbd>
-        )}
-      </div>
+    <div className="shelf-list-controls">
+      {selectionMode && (
+        <Badge tone="primary" className="shelf-list-mode">
+          批量选择中
+        </Badge>
+      )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="shelf-list-actions">
         {SortMenu ? (
           <SortMenu
             opened={sortMenuOpened}
             onChange={setSortMenuOpened}
-            position="bottom-end"
-            offset={6}
             width={160}
-            radius="lg"
-            shadow="md"
-            zIndex={60}
-            withinPortal
-            classNames={{ item: 'shelf-settings-item' }}
+            {...menuProps}
           >
-            <SortMenu.Target>
-              <button
-                ref={sortTriggerRef}
-                type="button"
-                disabled={disabled}
-                aria-label={`书库排序：${activeSortLabel}`}
-                title="书库排序"
-                className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
-                onKeyDown={(event) => {
-                  if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
-                }}
-              >
-                <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
-                <span>{activeSortLabel}</span>
-                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </SortMenu.Target>
+            {sortTrigger}
             <SortMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
               {SORT_OPTIONS.map(({ value, label }) => {
                 const isSelected = sort === value;
@@ -283,60 +319,58 @@ export function ShelfFindControls({
             </SortMenu.Dropdown>
           </SortMenu>
         ) : (
-          <button
-            ref={sortTriggerRef}
-            type="button"
-            disabled={disabled}
-            aria-label={`书库排序：${activeSortLabel}`}
-            aria-haspopup="menu"
-            aria-expanded={false}
-            title="书库排序"
-            className="shelf-find-control inline-flex cursor-pointer items-center gap-1 whitespace-nowrap px-2 text-xs font-medium sm:gap-1.5 sm:px-3 sm:text-sm"
-            onPointerEnter={preloadShelfMenu}
-            onFocus={preloadShelfMenu}
-            onClick={() => {
-              if (!disabled) openSortMenu();
-            }}
-            onKeyDown={(event) => {
-              if (!disabled) handleSortKeyDown(event);
-            }}
-          >
-            <ArrowUpDown className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" strokeWidth={1.75} aria-hidden="true" />
-            <span>{activeSortLabel}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          sortTrigger
         )}
 
-        <div
-          role="group"
-          aria-label="视图切换"
-          className="shelf-view-toggle inline-flex items-center p-0.5"
-        >
-          <button
-            type="button"
+        <Segmented role="group" aria-label="视图切换" className="shelf-view-toggle">
+          <SegmentedItem
             disabled={disabled}
             aria-label="网格视图"
             title="网格视图"
-            aria-pressed={viewMode === 'grid'}
+            selected={viewMode === 'grid'}
             onClick={() => onViewModeChange('grid')}
-            className="shelf-view-toggle-btn"
           >
             <LayoutGrid className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
+          </SegmentedItem>
+          <SegmentedItem
             disabled={disabled}
             aria-label="列表视图"
             title="列表视图"
-            aria-pressed={viewMode === 'list'}
+            selected={viewMode === 'list'}
             onClick={() => onViewModeChange('list')}
-            className="shelf-view-toggle-btn"
           >
             <List className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        </div>
+          </SegmentedItem>
+        </Segmented>
 
-        {trailingAction}
+        {ManageMenu ? (
+          <ManageMenu
+            opened={manageMenuOpened}
+            onChange={setManageMenuOpened}
+            width={176}
+            {...menuProps}
+          >
+            {manageTrigger}
+            <ManageMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+              <ManageMenu.Item
+                disabled={disabled}
+                leftSection={<Settings2 strokeWidth={1.6} aria-hidden="true" />}
+                onClick={onOpenCategoryManager}
+              >
+                管理分类
+              </ManageMenu.Item>
+              <ManageMenu.Item
+                disabled={disabled}
+                leftSection={<CheckSquare strokeWidth={1.6} aria-hidden="true" />}
+                onClick={onToggleSelectionMode}
+              >
+                {selectionMode ? '取消选择' : '批量操作'}
+              </ManageMenu.Item>
+            </ManageMenu.Dropdown>
+          </ManageMenu>
+        ) : (
+          manageTrigger
+        )}
       </div>
     </div>
   );
@@ -347,44 +381,28 @@ export interface ShelfToolbarProps {
   isLoadingBooks: boolean;
   loadError: string | null;
   totalBookCount: number;
-  uploadAction?: ReactNode;
   resumeAction?: ReactNode;
 }
 
+/** Page heading: title with library size and the continue-reading card. */
 export function ShelfToolbar({
   isOffline,
   isLoadingBooks,
   loadError,
   totalBookCount,
-  uploadAction,
   resumeAction,
 }: ShelfToolbarProps) {
   return (
-    <header className="relative mb-2 flex min-w-0 flex-col gap-2 sm:mb-4 sm:gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-      <div className="flex min-w-0 items-center justify-between gap-3 lg:contents">
-        <div className="flex min-w-0 shrink-0 items-center gap-2.5 lg:order-1">
-          <h1 className="font-heading text-2xl font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[1.75rem]">
-            我的书库
-          </h1>
-          {!isOffline && !isLoadingBooks && !loadError && (
-            <span
-              className="inline-flex h-6 items-center rounded-full border border-border bg-card px-2.5 text-xs font-medium whitespace-nowrap tabular-nums text-muted-foreground"
-              aria-label={`藏书共 ${totalBookCount} 本`}
-            >
-              {totalBookCount} 本
-            </span>
-          )}
-        </div>
-        {uploadAction && (
-          <div className="shrink-0 lg:order-3">{uploadAction}</div>
+    <div className="shelf-page-head">
+      <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+        <h1 className="shelf-page-title">我的书库</h1>
+        {!isOffline && !isLoadingBooks && !loadError && (
+          <Badge className="tabular-nums" aria-label={`藏书共 ${totalBookCount} 本`}>
+            {totalBookCount} 本
+          </Badge>
         )}
       </div>
-
-      {resumeAction && (
-        <div className="min-w-0 lg:order-2 lg:flex lg:flex-1 lg:justify-center">
-          {resumeAction}
-        </div>
-      )}
-    </header>
+      {resumeAction && <div className="shelf-page-head-resume">{resumeAction}</div>}
+    </div>
   );
 }

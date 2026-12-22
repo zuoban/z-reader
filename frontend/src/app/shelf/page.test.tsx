@@ -535,4 +535,29 @@ describe('ShelfPage', () => {
     fireEvent.keyDown(window, { key: '/' });
     await waitFor(() => expect(search).toHaveFocus());
   });
+
+  it('puts search, upload and the appearance menu in the header and filters below', () => {
+    render(<ShelfPage />);
+
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('searchbox', { name: '搜索书名或作者' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: '上传书籍' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: '账户与外观' })).toBeInTheDocument();
+
+    const main = screen.getByRole('main', { name: '书库' });
+    expect(within(main).getByRole('group', { name: '书籍分类筛选' })).toBeInTheDocument();
+    expect(within(main).getByRole('group', { name: '视图切换' })).toBeInTheDocument();
+    expect(within(main).getByRole('button', { name: /^书库排序/ })).toBeInTheDocument();
+    expect(within(main).queryByRole('searchbox')).not.toBeInTheDocument();
+  });
+
+  it('hides header search and upload while offline', () => {
+    mockAuthState.isOffline = true;
+    render(<ShelfPage />);
+
+    const header = screen.getByRole('banner');
+    expect(within(header).queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(within(header).queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
+    expect(within(header).getByRole('status')).toHaveTextContent('离线模式');
+  });
 });

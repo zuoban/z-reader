@@ -4,6 +4,7 @@ import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type Book } from '@/lib/api';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
+import { Badge } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { getFallbackCoverPalette, getFallbackCoverVariant } from '@/components/shelf/constants';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
@@ -266,7 +267,7 @@ export const BookCard = memo(function BookCard({
       }}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
       triggerVariant={isListLayout ? 'ghost' : 'overlay'}
-      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-9 rounded-lg sm:size-8'}
+      triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-9 sm:size-8'}
     />
   );
 
@@ -340,14 +341,14 @@ export const BookCard = memo(function BookCard({
                   {titleLabel}
                 </h2>
                 {book.processing_state === 'pending' && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                  <Badge className="shrink-0">
                     <Loader2
-                      className="h-3 w-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
-                      strokeWidth={1.5}
+                      className="size-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+                      strokeWidth={1.75}
                       aria-hidden="true"
                     />
                     <span>生成封面</span>
-                  </span>
+                  </Badge>
                 )}
               </div>
               <p
@@ -488,7 +489,7 @@ export const BookCard = memo(function BookCard({
                 <span
                   role={isDeleting ? 'status' : undefined}
                   aria-label={isDeleting ? `正在删除：${titleLabel}` : undefined}
-                  className="absolute left-2.5 top-2 z-10 inline-flex max-w-[calc(100%-3rem)] items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground"
+                  className="ui-badge absolute left-2.5 top-2 z-10 max-w-[calc(100%-3rem)] border border-border bg-card text-foreground shadow-[var(--shadow-1)]"
                 >
                   <Loader2
                     className="h-3 w-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"

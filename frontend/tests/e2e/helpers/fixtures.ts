@@ -103,9 +103,9 @@ export async function prepareVisualPage(page: Page) {
  */
 export async function installBrowserStubs(
   page: Page,
-  options: { preset?: ThemePreset; authenticated?: boolean } = {}
+  options: { preset?: ThemePreset; authenticated?: boolean; readerChrome?: 'visible' | 'default' } = {}
 ) {
-  const { preset = 'light', authenticated = false } = options;
+  const { preset = 'light', authenticated = false, readerChrome = 'visible' } = options;
 
   await page.route('**/sw.js', async (route) => {
     await route.fulfill({
@@ -116,7 +116,11 @@ export async function installBrowserStubs(
   });
 
   await page.addInitScript(
-    ({ presetValue, user, isAuthed }) => {
+    ({ presetValue, user, isAuthed, chromeVisible }) => {
+      // The reader starts immersive by default; most specs need the toolbar on screen.
+      if (chromeVisible && !localStorage.getItem('z-reader-chrome')) {
+        localStorage.setItem('z-reader-chrome', 'visible');
+      }
       try {
         const raw = localStorage.getItem('z-reader-theme');
         const current = raw ? JSON.parse(raw) : {};
@@ -147,7 +151,12 @@ export async function installBrowserStubs(
         // ignore
       }
     },
-    { presetValue: preset, user: MOCK_USER, isAuthed: authenticated }
+    {
+      presetValue: preset,
+      user: MOCK_USER,
+      isAuthed: authenticated,
+      chromeVisible: readerChrome === 'visible',
+    }
   );
 }
 

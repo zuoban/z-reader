@@ -208,4 +208,38 @@ describe('useReaderChrome', () => {
     expect(queuedFrames.size).toBe(0);
     expect(window.cancelAnimationFrame).toHaveBeenCalledTimes(2);
   });
+
+  it('starts immersive after loading unless the reader chose to keep the chrome visible', () => {
+    localStorage.removeItem('z-reader-chrome');
+    const { result } = renderHook(() => useReaderChrome());
+    expect(result.current.isHeaderVisible).toBe(true);
+
+    act(() => {
+      result.current.syncChromeState(baseState);
+    });
+    expect(result.current.isHeaderVisible).toBe(false);
+
+    act(() => {
+      result.current.toggleHeader();
+    });
+    expect(result.current.isHeaderVisible).toBe(true);
+    expect(localStorage.getItem('z-reader-chrome')).toBe('visible');
+
+    const next = renderHook(() => useReaderChrome());
+    act(() => {
+      next.result.current.syncChromeState(baseState);
+    });
+    expect(next.result.current.isHeaderVisible).toBe(true);
+    localStorage.removeItem('z-reader-chrome');
+  });
+
+  it('keeps the chrome visible while a sheet is open even when the preference is hidden', () => {
+    localStorage.removeItem('z-reader-chrome');
+    const { result } = renderHook(() => useReaderChrome());
+    act(() => {
+      result.current.syncChromeState({ ...baseState, keepHeaderVisible: true });
+      flushAnimationFrames();
+    });
+    expect(result.current.isHeaderVisible).toBe(true);
+  });
 });

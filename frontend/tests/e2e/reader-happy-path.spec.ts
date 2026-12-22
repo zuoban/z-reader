@@ -45,6 +45,33 @@ test.describe('reader happy path', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
   }
 
+  test('starts immersive, reveals the toolbar on demand and remembers the choice', async ({
+    page,
+  }) => {
+    await installBrowserStubs(page, { authenticated: true, readerChrome: 'default' });
+    await mockReaderHappyPath(page);
+    await gotoStable(page, '/read/book-1');
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible({
+      timeout: 45_000,
+    });
+
+    const expand = page.getByRole('button', { name: '展开操作栏' });
+    await expect(expand).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: '返回书库', exact: true })).toBeHidden();
+
+    await expand.click();
+    await expect(page.getByRole('button', { name: '返回书库', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '收起顶部操作栏' })).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible({
+      timeout: 45_000,
+    });
+    await expect(page.getByRole('button', { name: '收起顶部操作栏' })).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
   for (const preset of ['light', 'dark'] as const) {
     test(`keeps mobile TOC, search, and common preferences within reach in ${preset}`, async ({
       page,

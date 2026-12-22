@@ -8,8 +8,29 @@ interface ReaderChromeState {
   currentChapterHref: string;
 }
 
+const CHROME_PREFERENCE_KEY = "z-reader-chrome";
+
+/** Immersive by default: the chrome starts hidden once loaded unless the reader chose otherwise. */
+function readChromeVisiblePreference() {
+  try {
+    return window.localStorage.getItem(CHROME_PREFERENCE_KEY) === "visible";
+  } catch {
+    return false;
+  }
+}
+
+function writeChromeVisiblePreference(visible: boolean) {
+  try {
+    window.localStorage.setItem(CHROME_PREFERENCE_KEY, visible ? "visible" : "hidden");
+  } catch {
+    // Preference is optional; keep the in-memory state.
+  }
+}
+
 export function useReaderChrome() {
+  // Starts visible so the loading and error states keep their toolbar.
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
+  const preferenceAppliedRef = useRef(false);
   const stateRef = useRef<ReaderChromeState>({
     loading: true,
     tocOpen: false,
@@ -84,8 +105,13 @@ export function useReaderChrome() {
         scheduleCurrentChapterScroll();
       }
 
-      if (nextState.loading || nextState.tocOpen || nextState.keepHeaderVisible) {
+      const mustShow = nextState.loading || nextState.tocOpen || nextState.keepHeaderVisible;
+      if (mustShow) {
         scheduleHeaderShow();
+      } else if (!preferenceAppliedRef.current && previous.loading) {
+        // First time the book is ready: apply the saved chrome preference.
+        preferenceAppliedRef.current = true;
+        if (!readChromeVisiblePreference()) setIsHeaderVisible(false);
       }
     },
     [scheduleCurrentChapterScroll, scheduleHeaderShow],
@@ -101,6 +127,18 @@ export function useReaderChrome() {
 
     setIsHeaderVisible(false);
   }, []);
+
+  const toggleHeader = useCallback(() => {
+    const state = stateRef.current;
+    if (isHeaderVisible) {
+      if (state.loading || state.tocOpen || state.keepHeaderVisible) return;
+      setIsHeaderVisible(false);
+      writeChromeVisiblePreference(false);
+    } else {
+      setIsHeaderVisible(true);
+      writeChromeVisiblePreference(true);
+    }
+  }, [isHeaderVisible]);
 
   useEffect(() => {
     return () => {
@@ -118,6 +156,7 @@ export function useReaderChrome() {
     tocListRef,
     showHeader,
     hideHeader,
+    toggleHeader,
     scrollToCurrentChapter,
     syncChromeState,
   };

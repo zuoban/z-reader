@@ -231,13 +231,8 @@ function Reader({ bookId }: { bookId: string }) {
     onCyclePreset: handleCyclePreset,
     onStepFontSize: handleStepFontSize,
     onToggleChrome: () => {
-      if (chrome.isHeaderVisible) {
-        chrome.hideHeader();
-        showReaderHud("沉浸模式 · 按 H 恢复");
-      } else {
-        chrome.showHeader();
-        showReaderHud("已显示操作栏");
-      }
+      chrome.toggleHeader();
+      showReaderHud(chrome.isHeaderVisible ? "沉浸模式 · 按 H 恢复" : "已显示操作栏");
     },
   });
 
@@ -616,9 +611,7 @@ function Reader({ bookId }: { bookId: string }) {
             onPrev={handlePrev}
             onNext={handleNext}
             chromeVisible={chrome.isHeaderVisible}
-            onToggleChrome={
-              chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
-            }
+            onToggleChrome={chrome.toggleHeader}
             onRevealChrome={chrome.showHeader}
           />
 
@@ -654,9 +647,7 @@ function Reader({ bookId }: { bookId: string }) {
             uiScheme={uiScheme}
             isToolbarVisible={chrome.isHeaderVisible}
             syncStatus={syncStatus}
-            onToggleToolbar={
-              chrome.isHeaderVisible ? chrome.hideHeader : chrome.showHeader
-            }
+            onToggleToolbar={chrome.toggleHeader}
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             compactTrailingAction={
               showTTS && !miniPlayerActive ? (

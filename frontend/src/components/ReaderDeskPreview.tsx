@@ -74,7 +74,7 @@ export function ReaderDeskPreview() {
     <figure
       id="preview"
       aria-label="书页排版与书架续读示例"
-      className="reader-desk min-w-0 scroll-mt-20"
+      className="reader-desk min-w-0 scroll-mt-24"
       data-paper={activePreset}
       style={{
         '--paper-bg': paper.cardBg,

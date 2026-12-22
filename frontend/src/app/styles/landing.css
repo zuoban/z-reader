@@ -1,23 +1,19 @@
-/* Landing-page hero, feature grid, footer, and interactive desk preview. */
+/* Landing page: hero, feature grid and the interactive reader-desk preview. */
 
 @layer utilities {
   .landing-hero {
     position: relative;
-    display: flex;
-    align-items: center;
     background:
-      radial-gradient(ellipse 65% 50% at 50% -10%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 70%),
+      radial-gradient(ellipse 65% 50% at 50% -10%, color-mix(in srgb, var(--primary) 10%, transparent), transparent 70%),
       var(--background);
   }
 
   .landing-layout {
-    position: relative;
-    z-index: 10;
     display: grid;
     width: 100%;
     align-items: center;
     gap: 2.5rem;
-    padding-block: clamp(3rem, 8vw, 5.5rem) clamp(3.5rem, 9vw, 6rem);
+    padding-block: clamp(2.5rem, 7vw, 5rem) clamp(3rem, 8vw, 5.5rem);
   }
 
   .landing-intro {
@@ -29,18 +25,10 @@
   }
 
   .landing-eyebrow {
-    display: inline-flex;
-    align-items: center;
+    min-height: 1.75rem;
     gap: 0.5rem;
-    border-radius: 9999px;
-    border: 1px solid var(--border);
-    background: var(--card);
-    padding: 0.25rem 0.75rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
-    color: var(--subtle-foreground);
-    box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+    padding-inline: 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
   }
 
   .landing-eyebrow-dot {
@@ -50,13 +38,21 @@
     background: var(--primary);
   }
 
+  /* Display serif is reserved for the landing headings. */
+  .landing-title,
+  .landing-heading {
+    font-family: var(--font-serif);
+    font-weight: 700;
+    color: var(--foreground);
+    text-wrap: balance;
+  }
+
   .landing-title {
     max-width: 11em;
     margin-top: 1.25rem;
-    font-size: clamp(2.5rem, 7vw, 4rem);
-    line-height: 1.08;
-    letter-spacing: -0.03em;
-    text-wrap: balance;
+    font-size: clamp(2.25rem, 6.5vw, 3.5rem);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
   }
 
   .landing-title-accent {
@@ -67,7 +63,7 @@
     max-width: 28rem;
     margin-top: 1.25rem;
     color: var(--muted-foreground);
-    font-size: 1rem;
+    font-size: var(--text-base);
     line-height: 1.75;
     text-wrap: pretty;
   }
@@ -81,18 +77,12 @@
     gap: 0.75rem;
   }
 
-  .landing-intro .entry-action {
-    min-height: 2.75rem;
-    font-size: 0.9375rem;
-  }
-
   .landing-proof {
     margin-top: 2.25rem;
     display: flex;
     width: 100%;
     max-width: 26rem;
     justify-content: center;
-    gap: 1.5rem;
     border-top: 1px solid var(--border);
     padding-top: 1.25rem;
   }
@@ -100,178 +90,168 @@
   .landing-proof-item {
     display: flex;
     min-width: 0;
-    flex-direction: column;
+    flex-direction: column-reverse;
     gap: 0.25rem;
+    padding-inline: 1.25rem;
     text-align: center;
   }
 
   .landing-proof-item + .landing-proof-item {
-    padding-inline-start: 1.5rem;
     border-inline-start: 1px solid var(--border);
   }
 
-  .landing-proof-item strong {
+  .landing-proof-item dd {
     color: var(--foreground);
-    font-size: 1.125rem;
+    font-size: var(--text-lg);
     font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
+    line-height: 1.5rem;
+    letter-spacing: -0.015em;
     font-variant-numeric: tabular-nums;
   }
 
-  .landing-proof-item span {
+  .landing-proof-item dt {
     color: var(--muted-foreground);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
     white-space: nowrap;
   }
 
   .landing-preview-shell {
+    position: relative;
+    isolation: isolate;
     width: 100%;
     max-width: 37rem;
     justify-self: center;
   }
 
-  .entry-feature-section {
+  /* Soft indigo halo that lifts the preview off the page. */
+  .landing-preview-shell::before {
+    content: '';
+    position: absolute;
+    inset: 8% 4% -6%;
+    z-index: -1;
+    border-radius: var(--radius-4xl);
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+    filter: blur(48px);
+  }
+
+  .landing-features {
     scroll-margin-top: 4rem;
     border-top: 1px solid var(--border);
     background: var(--surface-subtle);
   }
 
-  .entry-feature-layout {
+  .landing-features-layout {
     display: flex;
     flex-direction: column;
-    gap: 2.5rem;
-    padding-block: clamp(3.5rem, 8vw, 5.5rem);
+    gap: 2.25rem;
+    padding-block: clamp(3rem, 7vw, 5rem);
   }
 
-  .entry-feature-heading {
+  .landing-features-heading {
     max-width: 36rem;
   }
 
-  .entry-feature-heading h2 {
-    margin-top: 0.75rem;
-    font-size: clamp(1.75rem, 3.5vw, 2.25rem);
-    line-height: 1.22;
+  .landing-kicker {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    font-weight: 600;
+    color: var(--accent-foreground);
   }
 
-  .entry-feature-heading > p:last-child {
+  .landing-heading {
+    margin-top: 0.5rem;
+    font-size: var(--text-2xl);
+    line-height: var(--text-2xl--line-height);
+    letter-spacing: -0.015em;
+  }
+
+  .landing-features-heading > p:last-child {
     max-width: 32rem;
     margin-top: 0.75rem;
     color: var(--muted-foreground);
-    font-size: 0.9375rem;
+    font-size: var(--text-sm);
     line-height: 1.7;
   }
 
-  .landing-section-kicker {
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--primary);
-  }
-
-  .entry-feature-grid {
+  .landing-feature-grid {
     display: grid;
     gap: 1rem;
   }
 
-  .entry-feature-card {
+  .landing-feature-card {
     display: flex;
     min-width: 0;
     flex-direction: column;
-    border-radius: var(--radius-2xl);
-    border: 1px solid var(--border);
-    background: var(--card);
-    padding: 1.5rem;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
+    border-radius: var(--radius-sheet);
+    transition: border-color var(--duration-base) var(--ease-out),
+      box-shadow var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-out);
   }
 
-  .entry-feature-card:hover {
+  .landing-feature-card:hover {
     border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
-    box-shadow: 0 8px 24px -16px rgb(15 23 42 / 14%);
+    box-shadow: var(--shadow-2);
   }
 
-  .entry-feature-icon {
-    margin-bottom: 1rem;
+  .landing-feature-icon {
     display: inline-flex;
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-bottom: 1rem;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--accent);
+    border-radius: var(--radius-control);
+    background: var(--primary-soft);
     color: var(--accent-foreground);
   }
 
-  .entry-feature-card h3 {
-    font-size: 1rem;
+  .landing-feature-card h3 {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
     font-weight: 600;
-    line-height: 1.4;
+    color: var(--foreground);
   }
 
-  .entry-feature-card p {
+  .landing-feature-card p {
     margin-top: 0.5rem;
     color: var(--muted-foreground);
-    font-size: 0.875rem;
+    font-size: var(--text-sm);
     line-height: 1.65;
   }
 
-  .entry-format-line {
-    margin-top: 1.5rem;
+  .landing-formats {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem 1.5rem;
-    border-radius: var(--radius-xl);
-    border: 1px solid var(--border);
-    background: var(--card);
-    padding: 0.875rem 1.25rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    gap: 0.75rem 1.5rem;
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
     color: var(--muted-foreground);
   }
 
-  .entry-format-badges {
+  .landing-format-badges {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.375rem;
   }
 
-  .entry-format-badge {
-    border-radius: var(--radius-md);
+  .landing-formats .ui-badge {
     border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 0.125rem 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--subtle-foreground);
+    background: var(--card);
   }
 
-  .entry-footer {
-    border-top: 1px solid var(--border);
-    background: var(--background);
-  }
-
-  .entry-footer-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding-block: 1.25rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    color: var(--muted-foreground);
+  @media (min-width: 40rem) {
+    .landing-heading {
+      font-size: var(--text-3xl);
+      line-height: var(--text-3xl--line-height);
+    }
   }
 
   @media (min-width: 48rem) {
-    .entry-feature-grid {
+    .landing-feature-grid {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
@@ -284,8 +264,8 @@
     .landing-intro {
       align-items: flex-start;
       justify-self: start;
-      text-align: left;
       max-width: 31rem;
+      text-align: left;
     }
 
     .landing-actions,
@@ -296,6 +276,10 @@
     .landing-proof-item {
       text-align: left;
     }
+
+    .landing-proof-item:first-child {
+      padding-inline-start: 0;
+    }
   }
 
   @media (min-width: 64rem) {
@@ -304,6 +288,7 @@
     }
   }
 
+  /* ---------- Reader desk preview (paper-themed, driven by --paper-* inline vars) ---------- */
   .reader-desk {
     --foreground: var(--paper-fg);
     --primary: var(--paper-accent);
@@ -315,14 +300,14 @@
     width: 100%;
     max-width: 37rem;
     overflow: hidden;
-    border-radius: var(--radius-2xl);
+    border-radius: var(--radius-sheet);
     background: var(--paper-bg);
     color: var(--paper-fg);
     border: 1px solid var(--paper-border);
-    box-shadow: var(--paper-shadow-floating);
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft),
-      color var(--paper-duration-base) var(--paper-ease-soft),
-      border-color var(--paper-duration-base) var(--paper-ease-soft);
+    box-shadow: var(--shadow-3);
+    transition: background-color var(--duration-base) var(--ease-out),
+      color var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out);
   }
 
   .reader-desk-tabs,
@@ -332,43 +317,48 @@
     align-items: center;
     gap: 0.25rem;
     padding: 0.5rem var(--gutter);
-    border-color: var(--paper-border);
   }
 
   .reader-desk-tabs {
     border-bottom: 1px solid var(--paper-border);
-    background: color-mix(in srgb, var(--paper-fg) 2.5%, var(--paper-bg));
+    background: color-mix(in srgb, var(--paper-fg) 3%, var(--paper-bg));
   }
 
-  .reader-desk-tab {
+  .reader-desk-tab,
+  .reader-desk-swatch-btn {
     display: inline-flex;
-    min-height: 2.25rem;
+    min-height: var(--control-height-lg);
     flex-shrink: 0;
     cursor: pointer;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-lg);
+    gap: 0.375rem;
+    border-radius: var(--radius-control);
     padding-inline: 0.75rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
     font-weight: 500;
     color: var(--paper-muted);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft);
+    touch-action: manipulation;
+    transition: background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
   }
 
-  .reader-desk-tab:hover {
+  .reader-desk-tab:hover,
+  .reader-desk-swatch-btn:hover {
     background: color-mix(in srgb, var(--paper-fg) 6%, transparent);
     color: var(--paper-fg);
   }
 
-  .reader-desk-tab[aria-pressed='true'] {
+  .reader-desk-tab[aria-pressed='true'],
+  .reader-desk-swatch-btn[aria-pressed='true'] {
     background: color-mix(in srgb, var(--paper-fg) 10%, transparent);
     color: var(--paper-fg);
     font-weight: 600;
   }
 
-  .reader-desk-tab:focus-visible {
+  .reader-desk-tab:focus-visible,
+  .reader-desk-swatch-btn:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
@@ -376,58 +366,28 @@
   .reader-desk-controls {
     justify-content: space-between;
     border-top: 1px solid var(--paper-border);
-    background: color-mix(in srgb, var(--paper-fg) 2.5%, var(--paper-bg));
-  }
-
-  .reader-desk-swatch-btn {
-    display: inline-flex;
-    min-height: 2.5rem;
-    cursor: pointer;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    border-radius: var(--radius-lg);
-    padding-inline: 0.5rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    color: var(--muted-foreground);
-    transition: background-color var(--paper-duration-fast), color var(--paper-duration-fast);
-  }
-
-  .reader-desk-swatch-btn:hover {
-    background: var(--secondary);
-    color: var(--foreground);
-  }
-
-  .reader-desk-swatch-btn[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--paper-fg) 9%, transparent);
-    color: var(--paper-fg);
-    font-weight: 600;
-  }
-
-  .reader-desk-swatch-btn:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    background: color-mix(in srgb, var(--paper-fg) 3%, var(--paper-bg));
   }
 
   .reader-desk-page {
     padding: clamp(1.25rem, 2.5vw, 1.875rem) var(--gutter) 1.5rem;
     background: var(--paper-bg);
-    transition: background-color var(--paper-duration-base) var(--paper-ease-soft);
+    transition: background-color var(--duration-base) var(--ease-out);
   }
 
+  /* Book text, not UI chrome: stays serif so the paper presets read like a page. */
   .reader-desk-chapter {
     font-family: var(--font-serif);
-    font-size: 1.125rem;
+    font-size: var(--text-lg);
     font-weight: 600;
-    line-height: 1.375;
+    line-height: var(--text-lg--line-height);
   }
 
   .reader-desk-excerpt {
     margin-top: 1rem;
     font-family: var(--font-serif);
-    font-size: 15px;
-    line-height: 1.85;
+    font-size: var(--text-sm);
+    line-height: 1.9;
   }
 
   .reader-desk-excerpt p {
@@ -462,7 +422,7 @@
     border-radius: 9999px;
     background: var(--paper-accent);
     transform-origin: left;
-    transition: transform 280ms var(--paper-ease-soft);
+    transition: transform var(--duration-slow) var(--ease-out);
   }
 
   @media (min-width: 40rem) {
@@ -471,31 +431,39 @@
       gap: 0.5rem;
     }
 
-    .reader-desk-tab {
-      font-size: 13px;
+    .reader-desk-tab,
+    .reader-desk-swatch-btn {
+      min-height: var(--control-height);
+      font-size: var(--text-sm);
+      line-height: var(--text-sm--line-height);
     }
 
     .reader-desk-swatch-btn {
-      min-height: 2rem;
-      padding-inline: 0.625rem;
+      font-size: var(--text-xs);
+      line-height: var(--text-xs--line-height);
     }
 
     .reader-desk-chapter {
-      font-size: 1.25rem;
+      font-size: var(--text-xl);
+      line-height: var(--text-xl--line-height);
     }
 
     .reader-desk-excerpt {
-      font-size: 1rem;
+      font-size: var(--text-base);
     }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .landing-intro {
-      animation: entryRise 520ms var(--paper-ease-soft) both;
+      animation: entryRise 520ms var(--ease-out) both;
     }
 
     .landing-preview-shell {
-      animation: entryRise 560ms var(--paper-ease-soft) 70ms both;
+      animation: entryRise 560ms var(--ease-out) 70ms both;
+    }
+
+    .landing-feature-card:hover {
+      transform: translateY(-2px);
     }
   }
 
@@ -503,6 +471,12 @@
     .landing-intro,
     .landing-preview-shell {
       animation: none !important;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .landing-preview-shell::before {
+      display: none;
     }
   }
 

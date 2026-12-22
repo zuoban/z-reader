@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppLink as Link, useAppNavigation } from '@/lib/navigation';
-import { ArrowLeft, ArrowRight, CircleAlert, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleAlert, Eye, EyeOff, Lock } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { AppScreen, BrandLogo, LoadingSpinner, LoadingState } from '@/components/AppShell';
+import { AppScreen, LoadingState } from '@/components/AppShell';
+import { EntryHeader } from '@/components/EntryHeader';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';
+import { Button, Card, Field, IconButton, Input, buttonProps } from '@/components/ui';
 import '../styles/entry.css';
 import '../styles/auth.css';
 
@@ -73,146 +75,126 @@ export default function LoginPage() {
 
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
-      <header className="entry-sticky-header">
-        <div className="app-container entry-header-row">
-          <BrandLogo compact />
-          <div className="flex items-center gap-2 sm:gap-3">
-            <LandingThemeToggle />
-            <Link href="/" className="entry-nav-link inline-flex">
-              <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-              返回首页
-            </Link>
-          </div>
-        </div>
-      </header>
+      <EntryHeader>
+        <LandingThemeToggle />
+        <Link href="/" className="ui-btn" {...buttonProps('ghost', 'sm')}>
+          <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          返回首页
+        </Link>
+      </EntryHeader>
       <main id="main-content" tabIndex={-1} className="auth-main outline-none">
-        <div className="auth-card">
-          <form onSubmit={handleSubmit} className="auth-form-panel">
-            <div className="text-center">
-              <h1 className="entry-title text-2xl sm:text-[1.75rem]">解锁书库</h1>
-              <p className="mt-1.5 text-sm text-muted-foreground">输入访问密码以继续阅读</p>
+        <Card padding="lg" className="auth-card">
+          <form onSubmit={handleSubmit} className="auth-form" noValidate>
+            <div className="auth-intro">
+              <span className="auth-mark" aria-hidden="true">
+                <Lock className="size-5" strokeWidth={1.75} />
+              </span>
+              <h1 className="auth-title">解锁书库</h1>
+              <p className="auth-lede">输入访问密码以继续阅读</p>
             </div>
-          <div className="flex flex-col">
-            <label htmlFor="password" className="mb-2 block text-sm font-medium text-foreground">
-              访问密码
-            </label>
-            <div
-              className="app-field entry-field relative flex items-center"
-              data-disabled={isSubmitting || undefined}
-              data-error={Boolean(passwordError || error) || undefined}
-            >
-              <input
-                id="password"
-                ref={passwordRef}
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                disabled={isSubmitting}
-                autoComplete="current-password"
-                aria-invalid={Boolean(passwordError || error)}
-                aria-describedby={
-                  [capsLockOn ? 'caps-lock-hint' : '', passwordError ? 'password-error' : '']
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                }
-                className="entry-password-input w-full min-w-0 border-0 bg-transparent outline-none"
-                onChange={(e) => {
-                  setPassword(e.currentTarget.value);
-                  if (passwordError) setPasswordError('');
-                  if (error) setError('');
-                }}
-                onKeyDown={(e) => {
-                  updateCapsLockState(e);
-                  if (
-                    e.key === 'Escape' &&
-                    !e.nativeEvent.isComposing &&
-                    (password || error || passwordError)
-                  ) {
-                    e.preventDefault();
-                    setPassword('');
-                    setError('');
-                    setPasswordError('');
-                  }
-                }}
-                onKeyUp={updateCapsLockState}
-                onBlur={() => setCapsLockOn(false)}
-              />
-              <button
-                type="button"
-                disabled={isSubmitting}
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                aria-pressed={showPassword}
-                title={showPassword ? '隐藏密码' : '显示密码'}
-                className="entry-password-toggle absolute inset-y-0 end-0 inline-flex items-center justify-center"
-                onMouseDown={(e) => {
-                  if (e.button !== 0 || isSubmitting) return;
-                  e.preventDefault();
-                  setShowPassword((prev) => !prev);
-                }}
-                onClick={(e) => {
-                  if (e.detail === 0 && !isSubmitting) {
-                    setShowPassword((prev) => !prev);
-                  }
-                }}
-              >
-                {showPassword ? (
-                  <EyeOff size={16} strokeWidth={1.5} aria-hidden="true" />
-                ) : (
-                  <Eye size={16} strokeWidth={1.5} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-            {capsLockOn && (
-              <p id="caps-lock-hint" role="status" aria-live="polite" className="mt-2 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-2">
+
+            <div className="auth-fields">
+              <Field label="访问密码" error={passwordError || error || undefined}>
+                <PasswordInput
+                  id="password"
+                  ref={passwordRef}
+                  visible={showPassword}
+                  onToggleVisible={() => setShowPassword((prev) => !prev)}
+                  value={password}
+                  disabled={isSubmitting}
+                  aria-describedby={capsLockOn ? 'caps-lock-hint' : undefined}
+                  onChange={(e) => {
+                    setPassword(e.currentTarget.value);
+                    if (passwordError) setPasswordError('');
+                    if (error) setError('');
+                  }}
+                  onKeyDown={(e) => {
+                    updateCapsLockState(e);
+                    if (
+                      e.key === 'Escape' &&
+                      !e.nativeEvent.isComposing &&
+                      (password || error || passwordError)
+                    ) {
+                      e.preventDefault();
+                      setPassword('');
+                      setError('');
+                      setPasswordError('');
+                    }
+                  }}
+                  onKeyUp={updateCapsLockState}
+                  onBlur={() => setCapsLockOn(false)}
+                />
+              </Field>
+              {capsLockOn && (
+                <p id="caps-lock-hint" role="status" aria-live="polite" className="auth-hint">
                   <CircleAlert
-                    size={16}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-primary"
+                    className="size-4 shrink-0 text-primary"
+                    strokeWidth={1.75}
                     aria-hidden="true"
                   />
                   <span>大写锁定已开启</span>
-                </span>
-              </p>
-            )}
-            {passwordError && (
-              <p id="password-error" role="alert" className="mt-2 text-sm text-destructive">
-                {passwordError}
-              </p>
-            )}
-          </div>
-
-          {error && (
-            <div
-              id="login-error"
-              role="alert"
-              className="flex items-center gap-2 text-sm text-destructive"
-            >
-              <CircleAlert size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-              <span>{error}</span>
+                </p>
+              )}
             </div>
-          )}
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            aria-busy={isSubmitting || undefined}
-            className="app-primary-link entry-action w-full cursor-pointer"
-          >
-            {isSubmitting ? (
-              <>
-                <LoadingSpinner className="h-4 w-4 border-current/25 border-t-current" />
-                正在进入…
-              </>
-            ) : (
-              <>
-                进入书架
-                <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
-              </>
-            )}
-          </button>
+            <Button type="submit" variant="primary" size="lg" block loading={isSubmitting}>
+              {isSubmitting ? (
+                '正在进入…'
+              ) : (
+                <>
+                  进入书架
+                  <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </>
+              )}
+            </Button>
           </form>
-        </div>
+        </Card>
       </main>
     </AppScreen>
+  );
+}
+
+type PasswordInputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+  visible: boolean;
+  onToggleVisible: () => void;
+  ref?: React.Ref<HTMLInputElement>;
+};
+
+/** Password field with a show/hide toggle that keeps focus in the input. */
+function PasswordInput({ visible, onToggleVisible, disabled, ref, ...rest }: PasswordInputProps) {
+  const label = visible ? '隐藏密码' : '显示密码';
+  return (
+    <div className="auth-password">
+      <Input
+        {...rest}
+        ref={ref}
+        type={visible ? 'text' : 'password'}
+        disabled={disabled}
+        autoComplete="current-password"
+        className="pe-12"
+      />
+      <IconButton
+        label={label}
+        size="sm"
+        disabled={disabled}
+        aria-pressed={visible}
+        className="auth-password-toggle"
+        icon={
+          visible ? (
+            <EyeOff className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Eye className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          )
+        }
+        onMouseDown={(e) => {
+          if (e.button !== 0 || disabled) return;
+          e.preventDefault();
+          onToggleVisible();
+        }}
+        onClick={(e) => {
+          if (e.detail === 0 && !disabled) onToggleVisible();
+        }}
+      />
+    </div>
   );
 }

@@ -1,7 +1,9 @@
 import { ArrowRight, BookMarked, Headphones, Library } from 'lucide-react';
-import { AppScreen, BrandLogo } from '@/components/AppShell';
+import { AppScreen } from '@/components/AppShell';
+import { EntryHeader } from '@/components/EntryHeader';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';
 import { ReaderDeskPreview } from '@/components/ReaderDeskPreview';
+import { Badge, Card, buttonProps } from '@/components/ui';
 import { AppLink as Link } from '@/lib/navigation';
 import './styles/entry.css';
 import './styles/landing.css';
@@ -29,24 +31,28 @@ const FORMATS = ['EPUB', 'MOBI', 'AZW3', 'PDF'] as const;
 export default function LandingPage() {
   return (
     <AppScreen contentClassName="entry-screen flex flex-col">
-      <header className="entry-sticky-header">
-        <div className="app-container entry-header-row">
-          <BrandLogo compact />
-          <div className="entry-header-actions">
-            <LandingThemeToggle />
-          </div>
-        </div>
-      </header>
+      <EntryHeader
+        nav={
+          <a href="#features" className="ui-btn" {...buttonProps('ghost', 'sm')}>
+            功能
+          </a>
+        }
+      >
+        <LandingThemeToggle />
+        <Link href="/shelf" className="ui-btn" {...buttonProps('primary', 'sm')}>
+          进入书架
+        </Link>
+      </EntryHeader>
 
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         <section className="landing-hero">
           <div className="app-container landing-layout">
             <div className="landing-intro">
-              <p className="landing-eyebrow">
+              <Badge tone="primary" className="landing-eyebrow">
                 <span className="landing-eyebrow-dot" aria-hidden="true" />
                 私有自托管电子书阅读器
-              </p>
-              <h1 className="entry-title landing-title">
+              </Badge>
+              <h1 className="landing-title">
                 <span className="sr-only">Z Reader </span>
                 把自己的书，
                 <span className="landing-title-accent">接着读下去</span>
@@ -55,28 +61,28 @@ export default function LandingPage() {
                 把电子书放在自己的服务器，换到手机、平板或电脑，也能从上次停下的段落继续读。
               </p>
               <div className="landing-actions">
-                <Link href="/shelf" className="app-primary-link entry-action px-5">
+                <Link href="/shelf" className="ui-btn" {...buttonProps('primary', 'lg')}>
                   进入书架
-                  <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 </Link>
-                <a href="#preview" className="app-secondary-link entry-action px-5">
+                <a href="#preview" className="ui-btn" {...buttonProps('secondary', 'lg')}>
                   预览阅读体验
                 </a>
               </div>
-              <div className="landing-proof" aria-label="Z Reader 的阅读特性">
+              <dl className="landing-proof" aria-label="Z Reader 的阅读特性">
                 <div className="landing-proof-item">
-                  <strong>4 种</strong>
-                  <span>阅读纸面</span>
+                  <dt>阅读纸面</dt>
+                  <dd>4 种</dd>
                 </div>
                 <div className="landing-proof-item">
-                  <strong>4 种</strong>
-                  <span>支持格式</span>
+                  <dt>支持格式</dt>
+                  <dd>4 种</dd>
                 </div>
                 <div className="landing-proof-item">
-                  <strong>跨设备</strong>
-                  <span>进度实时续读</span>
+                  <dt>进度实时续读</dt>
+                  <dd>跨设备</dd>
                 </div>
-              </div>
+              </dl>
             </div>
             <div className="landing-preview-shell">
               <ReaderDeskPreview />
@@ -84,51 +90,47 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section
-          id="features"
-          aria-labelledby="features-title"
-          className="entry-feature-section"
-        >
-          <div className="app-container entry-feature-layout">
-            <div className="entry-feature-heading">
-              <p className="landing-section-kicker">为专注阅读设计</p>
-              <h2 id="features-title" className="entry-title">
+        <section id="features" aria-labelledby="features-title" className="landing-features">
+          <div className="app-container landing-features-layout">
+            <div className="landing-features-heading">
+              <p className="landing-kicker">为专注阅读设计</p>
+              <h2 id="features-title" className="landing-heading">
                 从书架到书页，每一步都清爽克制
               </h2>
               <p>
                 不追赶信息流，也不替你决定读什么。把界面退到书页之后，留下稳定、专注的阅读空间。
               </p>
             </div>
-            <div>
-              <div className="entry-feature-grid">
-                {FEATURES.map(({ icon: Icon, title, description }) => (
-                  <section key={title} className="entry-feature-card">
-                    <span className="entry-feature-icon" aria-hidden="true">
-                      <Icon size={18} strokeWidth={1.75} />
+            <ul className="landing-feature-grid">
+              {FEATURES.map(({ icon: Icon, title, description }) => (
+                <li key={title} className="contents">
+                  <Card padding="lg" className="landing-feature-card">
+                    <span className="landing-feature-icon" aria-hidden="true">
+                      <Icon className="size-[1.125rem]" strokeWidth={1.75} />
                     </span>
-                    <h3 className="text-foreground">{title}</h3>
+                    <h3>{title}</h3>
                     <p>{description}</p>
-                  </section>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+            <Card tone="subtle" padding="md" className="landing-formats">
+              <span className="font-medium text-foreground">支持主流电子书格式</span>
+              <div className="landing-format-badges">
+                {FORMATS.map((format) => (
+                  <Badge key={format} className="font-mono">
+                    {format}
+                  </Badge>
                 ))}
               </div>
-              <div className="entry-format-line">
-                <span className="font-medium text-foreground">支持主流电子书格式</span>
-                <div className="entry-format-badges">
-                  {FORMATS.map((format) => (
-                    <span key={format} className="entry-format-badge">
-                      {format}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
+            </Card>
           </div>
         </section>
       </main>
 
       <footer className="entry-footer">
         <div className="app-container entry-footer-row">
-          <span>Z Reader</span>
+          <span className="font-medium text-subtle-foreground">Z Reader</span>
           <span>开源自托管书库</span>
         </div>
       </footer>

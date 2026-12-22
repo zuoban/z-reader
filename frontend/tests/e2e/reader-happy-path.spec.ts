@@ -24,6 +24,10 @@ test.describe('reader happy path', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible({
       timeout: 45_000,
     });
+    // Wait for the lazy reflow stage to finish mounting chapter content.
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible({
+      timeout: 45_000,
+    });
     // Status bar is present whether compact or expanded.
     await expect(
       page
@@ -273,10 +277,13 @@ test.describe('reader happy path', () => {
     await ensureToolbarVisible(page);
 
     const baseline = serverProgress;
-    await page.context().setOffline(true);
+    // Open the lazy TOC sheet while online so its module and CSS chunks load before going offline.
     await page.getByRole('button', { name: /目录/ }).first().click();
-    await page.getByRole('dialog', { name: '目录', exact: true })
-      .getByRole('button', { name: /^第二章 续篇/ }).click();
+    const toc = page.getByRole('dialog', { name: '目录', exact: true });
+    const nextChapter = toc.getByRole('button', { name: /^第二章 续篇/ });
+    await expect(nextChapter).toBeVisible();
+    await page.context().setOffline(true);
+    await nextChapter.click();
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     const offlineKey = 'z-reader-offline-progress:book-1';
     await expect.poll(() => page.evaluate(key => Boolean(localStorage.getItem(key)), offlineKey))

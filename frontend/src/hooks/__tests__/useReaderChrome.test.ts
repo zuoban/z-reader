@@ -242,4 +242,42 @@ describe('useReaderChrome', () => {
     });
     expect(result.current.isHeaderVisible).toBe(true);
   });
+
+  it('does not hide the chrome through the toggle while a sheet is open', () => {
+    localStorage.setItem('z-reader-chrome', 'visible');
+    const { result } = renderHook(() => useReaderChrome());
+    act(() => {
+      result.current.syncChromeState({ ...baseState, keepHeaderVisible: true });
+      flushAnimationFrames();
+    });
+    act(() => {
+      result.current.toggleHeader();
+    });
+    expect(result.current.isHeaderVisible).toBe(true);
+    expect(localStorage.getItem('z-reader-chrome')).toBe('visible');
+    localStorage.removeItem('z-reader-chrome');
+  });
+
+  it('falls back to immersive and keeps working when storage is unavailable', () => {
+    vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    const { result } = renderHook(() => useReaderChrome());
+    act(() => {
+      result.current.syncChromeState(baseState);
+    });
+    expect(result.current.isHeaderVisible).toBe(false);
+
+    act(() => {
+      result.current.toggleHeader();
+    });
+    expect(result.current.isHeaderVisible).toBe(true);
+    act(() => {
+      result.current.toggleHeader();
+    });
+    expect(result.current.isHeaderVisible).toBe(false);
+  });
 });

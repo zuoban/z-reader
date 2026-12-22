@@ -8,6 +8,52 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- Started the reader in immersive mode: once a book is ready the top toolbar hides,
+  stays visible while the table of contents, search, bookmarks, settings or read-aloud
+  sheets are open, and remembers your last choice. A one-time hint explains how to bring
+  it back (click the middle of the page, press `H`, or move the pointer to the top edge
+  on desktop).
+- Added an app appearance setting (follow system, light, dark) in the shelf account
+  menu, separate from the reading papers (white, sepia, green, night) that now only
+  affect the reader. Existing theme choices keep working until an appearance is chosen.
+
+### Changed
+
+- Aligned the shelf header upload and account controls to one height, radius and border
+  weight, and pinned the desktop reading-preferences preview to the bottom of the drawer.
+- Replaced the legacy `.app-primary-link`, `.app-secondary-link`, `.app-field` and
+  `.paper-panel` styles with the shared `Button` and `Card` primitives, including the
+  error boundary screen.
+- Refreshed `DESIGN.md` to describe the current indigo design tokens, UI primitives and
+  immersive reader.
+
+### Fixed
+
+- Fixed dialogs that open as bottom sheets on phones (such as category management)
+  overflowing the viewport edges.
+- Kept the shelf sort and view controls mounted while a search or filter reloads, so open
+  menus no longer close unexpectedly.
+- Merged rapid sort, search and category changes made before the router commits instead of
+  overwriting the previous change.
+- Stopped the reader toolbar from reappearing right after it is hidden with the keyboard
+  while the pointer rests in the top edge, and improved text contrast of the author line on
+  generated covers.
+
+### Upgrade notes
+
+- Verify a current backup, keep `/app/data` and `/app/uploads` mounted, and
+  upgrade to `ghcr.io/zuoban/z-reader:v0.8.0`. Refresh open browser tabs so the
+  updated service worker and CSS/JS bundles take effect.
+- Readers now open with the toolbar hidden by default. Click the middle of the page or
+  press `H` once to keep it visible; the choice is remembered per browser.
+- To roll back, restore the previous image and configuration. If data
+  compatibility is uncertain, restore the verified backup to empty directories
+  first. See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.8.0/docs/operations-runbook.md#升级与回滚).
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
@@ -571,7 +617,8 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/zuoban/z-reader/releases/tag/v0.8.0
 [0.7.0]: https://github.com/zuoban/z-reader/releases/tag/v0.7.0
 [0.6.1]: https://github.com/zuoban/z-reader/releases/tag/v0.6.1
 [0.6.0]: https://github.com/zuoban/z-reader/releases/tag/v0.6.0

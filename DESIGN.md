@@ -1,84 +1,91 @@
 ---
 name: Z Reader
-description: A personal library with ink landscapes, bound covers, and four reading papers.
+description: A calm personal library on a cool-neutral base with one indigo accent, a shared UI primitive layer, and an immersive reader with four reading papers.
 colors:
-  background: "#fafafa"
-  foreground: "#171717"
+  background: "#f8f9fb"
+  foreground: "#111827"
   card: "#ffffff"
-  primary: "#202020"
-  primary-hover: "#383838"
+  primary: "#4338ca"
+  primary-hover: "#3730a3"
   primary-foreground: "#ffffff"
-  accent: "#e8e8e8"
-  accent-foreground: "#202020"
-  muted-foreground: "#606060"
-  border: "#dadada"
-  input: "#858585"
-  destructive: "#262626"
-  dark-background: "#171717"
-  dark-foreground: "#eeeeee"
-  dark-card: "#222222"
-  dark-primary: "#e4e4e4"
-  dark-primary-foreground: "#171717"
-  dark-accent: "#343434"
-  dark-accent-foreground: "#eeeeee"
-  dark-muted-foreground: "#b3b3b3"
-  dark-border: "#404040"
-  dark-input: "#828282"
-  dark-destructive: "#e4e4e4"
-  library-ink: "#193e3c"
-  library-wash: "#f7f2ed"
-  dark-library-ink: "#c3e1d6"
-  dark-library-wash: "#082027"
-  bookmark: "#af422d"
+  primary-soft: "color-mix(primary 9% in card)"
+  accent: "#eef2ff"
+  accent-foreground: "#3730a3"
+  muted-foreground: "#525c6a"
+  border: "#e2e5ea"
+  input: "#cbd1da"
+  destructive: "#b91c1c"
+  success: "#15803d"
+  warning: "#a16207"
+  dark-background: "#111317"
+  dark-foreground: "#f1f3f6"
+  dark-card: "#191c22"
+  dark-primary: "#818cf8"
+  dark-primary-foreground: "#0f1117"
+  dark-accent: "#222742"
+  dark-muted-foreground: "#a0a8b5"
+  dark-border: "#2b303a"
+  dark-input: "#434b59"
+  dark-destructive: "#f87171"
+  paper-sepia: "#f3ead7"
+  paper-green: "#e6ede1"
 rounded:
-  control: "8px"
-  panel: "16px"
+  control: "10px"
+  card: "14px"
+  sheet: "20px"
+  pill: "999px"
 spacing:
+  control-height: "40px"
   control-touch-size: "44px"
-  surface-gutter-mobile: "20px"
-  surface-gutter-desktop: "32px"
+  page-gutter-mobile: "16px"
+  page-gutter-desktop: "32px"
+typography:
+  scale: "12 / 14 / 16 / 18 / 20 / 24 / 30 px"
+  ui: "system sans-serif"
+  reading: "reader font packs (serif by default)"
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.primary-foreground}"
     rounded: "{rounded.control}"
-  filter-selected:
-    textColor: "{colors.primary}"
-    borderBottom: "2px solid {colors.primary}"
+  chip-selected:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.primary-foreground}"
+    rounded: "{rounded.pill}"
 ---
 
 ## Overview
 
-Z Reader puts the library and the text first. The landing page demonstrates reading with a switchable excerpt. The library places the continuation action between the title row and category filters. The reader keeps navigation and preferences close to the book.
+Z Reader puts the library and the text first. The shelf header carries only the logo, global search, the upload action and an account menu. The reader starts immersive: the book fills the screen and the chrome appears on demand. The landing page demonstrates reading with a switchable excerpt.
 
 ## Colors
 
-The entry pages and library pair green ink with a warm river landscape by day and a moonlit one at night. Use vermilion for the ribbon and active bookmark. Keep the four reading papers independent of the illustrations. The light and dark papers retain the app's white and graphite base. Runtime colors live in `frontend/src/app/styles/theme.css` and `frontend/src/lib/reader-theme-presets.ts`.
+The app chrome uses a cool-neutral base with a single indigo accent and semantic red, green and amber for danger, success and warning. Surfaces are layered: page, card, raised (menus and floating bars). Runtime values live in `frontend/src/app/styles/theme.css`; reading papers live in `frontend/src/lib/reader-theme-presets.ts`.
+
+Appearance (follow system, light, dark) is chosen from the shelf account menu and applies to the shelf, sign-in, landing and dialogs. Reading papers (white, sepia, green, night) are a separate choice that only affects the reader. The reader toolbar, sheets and status bar derive their colors from the active paper through CSS variables.
 
 ## Typography
 
-Use the app sans stack for controls and metadata. Set fixed Chinese titles in Noto Serif SC and use the system serif stack for book and chapter names. Use tabular numerals for progress and book counts.
+Controls, metadata and dialogs use the system sans stack on a seven-step scale (12, 14, 16, 18, 20, 24, 30 px). Serif faces appear only in book text and in a few large landing headings. Use tabular numerals for progress and counts.
 
 ## Layout
 
-Align the masthead and content with the shared 72rem width on the entry pages and library. Keep the two-column cover grid on narrow screens. Give categories the flexible space in the filter row, with the labeled library actions menu at the end. On narrow screens the categories scroll horizontally. In reading preferences, keep the tabs above the scrollable settings and the preview below them.
+Align the masthead and content with the shared 72rem width. The shelf has two layers: a header (logo, search, upload, account menu) and a body with category chips followed by a secondary row for sort, grid/list view and library management. Categories scroll horizontally on narrow screens. Batch selection shows a floating action bar at the bottom.
 
-Show book import progress and results above the shelf. Distinguish newly added books, duplicates, and file failures. Keep failure details visible until dismissed and retry only recoverable files.
+Dialogs are centered cards on desktop and bottom sheets on phones. In the reader, table of contents, search, bookmarks, preferences and read-aloud share one sheet: a right-hand drawer from 48rem up and a bottom sheet below that. The preferences preview stays pinned to the bottom of the sheet.
 
-On short landscape screens, place the chapter list beside the reading progress and chapter controls. Keep the search summary near its results and make the jump and return controls large enough for touch.
-
-Keep bookmark search and sorting above the list. Put export and copy in the bookmark header menu. In the note editor, give the text its own scroll area and keep save and cancel within reach.
-
-Keep the read-aloud playback controls and status visible while its preferences scroll. Label the playback actions and leave recovery available in the panel when playback fails to start.
+Show import progress and results above the shelf. Keep failure details visible until dismissed.
 
 ## Elevation & Depth
 
-Use fine borders for fields and a subtle fill for the continuation action. Show the book title with numeric and linear progress. Layer the edges of the preview pages and give book covers a narrow spine and a soft shadow. Use a single ink print on books without cover artwork. Reserve the floating shadow for overlays such as menus and the batch-action bar.
+Use fine borders for fields and cards, and reserve shadows for overlays: `shadow-1` for small controls, `shadow-2` for hovered cards and menus, `shadow-3` for dialogs, sheets and toasts. Book covers use a narrow spine and a soft shadow; books without artwork use one of three deterministic fallback layouts.
 
-When switching sample books, open the new passage from the spine. Keep the reader text still. Respect reduced motion for page, cover, and control transitions.
+Motion is brief (120 to 260 ms) and always respects reduced motion. Honor `prefers-contrast` with stronger borders and focus outlines.
 
 ## Components
 
-Use a filled button to enter the library and add the first book. Use an outlined upload button in the library heading. Underline the selected example book, library category, and preference tab. Each paper choice shows the color it applies. Give buttons and fields a visible focus outline. Keep the paper and example-book controls in the landing preview labelled with their pressed state.
+Shared primitives live in `frontend/src/components/ui`: `Button` (primary, secondary, soft, ghost, danger), `IconButton`, `Input` and `Field`, `Card`, `Chip` and `Segmented`, and `Badge`. Business components compose these and do not set colors or radii themselves. Use Mantine only for heavy interactions such as modals, drawers and menus.
 
-The reader footer uses up and down chevrons to indicate whether the action will reveal or hide the toolbar. Keep keyboard focus on the footer toggle as the toolbar changes state.
+Interactive targets are at least 44px on touch screens and 40px on desktop, with a visible focus outline. Controls that sit side by side, such as the upload button and the account menu, share one height, radius and border weight.
+
+The reader toolbar hides once a book is ready, stays visible while a sheet is open, and remembers the last choice. Click the middle of the page, press `H`, use the footer toggle, or move the pointer to the top edge on desktop to bring it back. Keep keyboard focus on the footer toggle as the toolbar changes state. While read-aloud runs, a floating mini player offers pause, stop and expand.

@@ -35,6 +35,13 @@ export const mantineTheme = createTheme({
     fontWeight: '600',
   },
   defaultRadius: 'md',
+  radius: {
+    xs: '0.25rem',
+    sm: '0.375rem',
+    md: '0.625rem',
+    lg: '0.875rem',
+    xl: '1.25rem',
+  },
   components: {
     ModalRoot: {
       defaultProps: {

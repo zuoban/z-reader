@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react';
-import { useShelfTheme } from '@/hooks/useShelfTheme';
+import { useAppearance } from '@/hooks/useAppearance';
 import { PRESET_STYLES, type ReaderThemePreset } from '@/lib/reader-theme-presets';
 
 interface PreviewBook {
@@ -63,7 +63,7 @@ const PAPER_PRESETS = Object.keys(PAPER_LABELS) as ReaderThemePreset[];
 export function ReaderDeskPreview() {
   const [activeBookId, setActiveBookId] = useState<string>(PREVIEW_BOOKS[0].id);
   const [selectedPreset, setSelectedPreset] = useState<ReaderThemePreset | null>(null);
-  const { isDark } = useShelfTheme();
+  const { isDark } = useAppearance();
   const activePreset = selectedPreset ?? (isDark ? 'dark' : 'light');
   const paper = PRESET_STYLES[activePreset];
 

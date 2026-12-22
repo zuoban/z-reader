@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { MantineProvider, type MantineColorSchemeManager } from '@mantine/core';
 import '@/app/styles/mantine.css';
-import { useShelfTheme } from '@/hooks/useShelfTheme';
+import { useEffectiveDark } from '@/components/ThemeProvider';
 import {
   mantineCssVariablesResolver,
   mantineTheme,
@@ -20,7 +20,7 @@ const colorSchemeManager: MantineColorSchemeManager = {
 };
 
 export function MantineAppProvider({ children }: { children: ReactNode }) {
-  const { isDark } = useShelfTheme();
+  const isDark = useEffectiveDark();
 
   return (
     <MantineProvider

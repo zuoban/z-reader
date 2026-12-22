@@ -28,13 +28,41 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card: var(--card);
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
-  --radius-3xl: 1.25rem;
-  --radius-4xl: 1.5rem;
+  --color-primary-soft: var(--primary-soft);
+  --color-surface-raised: var(--surface-raised);
+  --color-border-subtle: var(--border-subtle);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive-soft: var(--destructive-soft);
+  /* Radius scale: controls 10px, cards 14px, sheets/dialogs 20px. */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
+  --radius-4xl: 1.75rem;
+  /* Type scale: seven steps, shared by every surface. */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.625rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 2.25rem;
+  --shadow-xs: var(--shadow-1);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-2);
+  --shadow-lg: var(--shadow-3);
 }
 
 :root {
@@ -72,6 +100,30 @@
   --paper-shadow-floating: 0 12px 32px -8px rgb(15 23 42 / 12%), 0 2px 6px -1px rgb(15 23 42 / 6%);
   --book-shadow: 0 1px 2px rgb(15 23 42 / 7%), 0 6px 14px -6px rgb(15 23 42 / 12%), 0 14px 24px -14px rgb(15 23 42 / 10%);
   --paper-radius-control: var(--radius-lg);
+  --radius-control: var(--radius-lg);
+  --radius-card: var(--radius-xl);
+  --radius-sheet: var(--radius-2xl);
+  /* Semantic layers: page < card < raised (popovers, floating bars). */
+  --surface-raised: #ffffff;
+  --primary-soft: color-mix(in srgb, var(--primary) 9%, var(--card));
+  --border-subtle: #eceef2;
+  --success: #15803d;
+  --success-soft: #ecfdf3;
+  --warning: #a16207;
+  --warning-soft: #fffbeb;
+  --destructive-soft: #fef2f2;
+  --shadow-1: 0 1px 2px rgb(15 23 42 / 6%), 0 1px 1px rgb(15 23 42 / 3%);
+  --shadow-2: 0 4px 12px -2px rgb(15 23 42 / 8%), 0 2px 4px -1px rgb(15 23 42 / 5%);
+  --shadow-3: 0 12px 32px -8px rgb(15 23 42 / 14%), 0 2px 6px -1px rgb(15 23 42 / 6%);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+  --space-page-x: 1rem;
+  --space-section: 1.5rem;
+  --control-height: 2.5rem;
+  --control-height-sm: 2rem;
+  --control-height-lg: 2.75rem;
   --surface-subtle: #f3f4f6;
   --shelf-surface-selected: var(--accent);
   --shelf-app-bg: var(--background);
@@ -103,6 +155,17 @@
   --surface-subtle: #15181e;
   --paper-shadow-floating: 0 16px 36px -8px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 6%);
   --book-shadow: 0 2px 4px rgb(0 0 0 / 32%), 0 10px 22px -8px rgb(0 0 0 / 50%);
+  --surface-raised: #1e222a;
+  --primary-soft: color-mix(in srgb, var(--primary) 14%, var(--card));
+  --border-subtle: #23272f;
+  --success: #4ade80;
+  --success-soft: #0f2a1b;
+  --warning: #fbbf24;
+  --warning-soft: #2a2108;
+  --destructive-soft: #2c1214;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-2: 0 6px 16px -4px rgb(0 0 0 / 45%), 0 0 0 1px rgb(255 255 255 / 4%);
+  --shadow-3: 0 16px 36px -8px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 6%);
 }
 
 @media (prefers-contrast: more) {

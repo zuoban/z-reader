@@ -1,8 +1,8 @@
 import { Moon, Sun } from 'lucide-react';
-import { useShelfTheme } from '@/hooks/useShelfTheme';
+import { useAppearance } from '@/hooks/useAppearance';
 
 export function LandingThemeToggle() {
-  const { toggleTheme } = useShelfTheme();
+  const { toggleAppearance: toggleTheme } = useAppearance();
 
   return (
     <button

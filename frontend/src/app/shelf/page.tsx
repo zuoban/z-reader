@@ -7,7 +7,7 @@ import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthRetry } from '@/hooks/useAuthRetry';
 import { useShelfData } from '@/hooks/useShelfData';
-import { useShelfTheme } from '@/hooks/useShelfTheme';
+import { useAppearance } from '@/hooks/useAppearance';
 import { AppScreen } from '@/components/AppShell';
 import { BookCard } from '@/components/BookCard';
 import { FileUploadAction } from '@/components/FileUploadAction';
@@ -142,7 +142,7 @@ export default function ShelfPage() {
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
   const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
-  const { toggleTheme, isDark } = useShelfTheme();
+  const { toggleAppearance: toggleTheme, isDark } = useAppearance();
   const {
     books,
     progressByBookId,

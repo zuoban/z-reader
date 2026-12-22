@@ -1,5 +1,7 @@
 import { Component, useSyncExternalStore, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
 import { reportClientError } from '@/lib/error-reporting';
 import { LazyLoadError, reloadAfterLazyLoadFailure } from '@/lib/lazy-module';
 
@@ -38,7 +40,7 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
 
   return (
     <main id="main-content" className="flex min-h-[60dvh] flex-col items-center justify-center pl-[max(1.5rem,env(safe-area-inset-left,0px))] pr-[max(1.5rem,env(safe-area-inset-right,0px))] pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] text-center">
-      <div role="alert" className="paper-panel w-full max-w-md rounded-3xl px-6 py-10 sm:px-8">
+      <Card role="alert" padding="none" className="w-full max-w-md rounded-3xl px-6 py-10 shadow-[var(--shadow-2)] sm:px-8">
         <div className="mx-auto mb-5 flex h-13 w-13 items-center justify-center rounded-2xl border border-destructive/20 bg-destructive/10 text-destructive">
           <AlertTriangle className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
         </div>
@@ -46,22 +48,18 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
         <p className="mx-auto mt-2.5 max-w-sm text-sm leading-6 text-muted-foreground">{description}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           {!lazyLoadFailed && (
-            <button
-              type="button"
-              onClick={reset}
-              className="app-secondary-link min-w-[6.5rem] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
+            <Button variant="secondary" onClick={reset} className="min-w-[6.5rem]">
               重试
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            variant="primary"
             onClick={() => window.location.reload()}
             disabled={offlineModule}
-            className="app-primary-link min-w-[6.5rem] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-w-[6.5rem]"
           >
             刷新页面
-          </button>
+          </Button>
         </div>
         <div className="mt-4">
           <a
@@ -72,7 +70,7 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
             <span>{offlineModule ? '返回首页' : '返回书架'}</span>
           </a>
         </div>
-      </div>
+      </Card>
     </main>
   );
 }

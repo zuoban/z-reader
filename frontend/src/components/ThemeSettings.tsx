@@ -463,7 +463,7 @@ export function ThemeSettings({
           if (settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0;
         }}
         keepMounted={false}
-        className="flex h-[30rem] min-h-0 flex-col overflow-hidden"
+        className="flex h-[30rem] min-h-0 flex-col overflow-hidden [@media(min-width:48rem)]:h-auto [@media(min-width:48rem)]:flex-1"
         styles={{ list: { "--tabs-list-border-width": "0px" } }}
       >
         <Tabs.List

@@ -21,82 +21,9 @@
       padding-inline-end: max(2rem, env(safe-area-inset-right, 0px));
     }
   }
-
-  .app-primary-link,
-  .app-secondary-link {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 px-4 text-sm font-medium sm:min-h-10;
-    border-radius: var(--paper-radius-control);
-    transition: background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft),
-      transform var(--paper-duration-fast) var(--paper-ease-soft),
-      opacity var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .app-primary-link:disabled,
-  .app-secondary-link:disabled {
-    @apply cursor-not-allowed opacity-55;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .app-primary-link:not(:disabled):active,
-    .app-secondary-link:not(:disabled):active {
-      transform: scale(0.98);
-    }
-  }
-
-  .app-primary-link {
-    @apply text-primary-foreground;
-    background: var(--primary);
-    box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
-  }
-
-  .app-primary-link:enabled:hover,
-  a.app-primary-link:hover {
-    background: var(--primary-hover);
-  }
-
-  .app-primary-link:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  .app-secondary-link {
-    @apply border border-border bg-card text-foreground hover:border-input hover:bg-secondary;
-  }
-
-  .app-field {
-    @apply h-11 rounded-lg border border-input bg-card text-base shadow-none sm:h-10 sm:text-sm;
-    transition: border-color var(--paper-duration-fast) var(--paper-ease-soft),
-      background-color var(--paper-duration-fast) var(--paper-ease-soft),
-      box-shadow var(--paper-duration-fast) var(--paper-ease-soft);
-  }
-
-  .app-field:hover {
-    border-color: var(--muted-foreground);
-  }
-
-  .app-field::placeholder {
-    color: var(--muted-foreground);
-  }
-
-  .app-field:focus-visible {
-    border-color: var(--primary);
-    outline: 2px solid color-mix(in srgb, var(--ring) 32%, transparent);
-    outline-offset: 0;
-  }
-
-  .paper-panel {
-    @apply border border-border bg-card;
-  }
 }
 
 @media (prefers-contrast: more) {
-  .paper-panel {
-    border-width: 1.5px;
-  }
-
   :where(
     a,
     button,

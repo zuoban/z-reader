@@ -105,7 +105,10 @@ test.describe('shelf to reader', () => {
       });
       await card(76).evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       const open = card(76).getByRole('button', { name: '阅读《测试图书 76》', exact: true });
-      await open.click({ trial: true });
+      await expect(open).toBeVisible();
+      // Do not hover via click({ trial: true }) here: the card's 180ms translateY(-2px) hover
+      // transition can trip Playwright's stability retry scroll (block: end/start -> 208/205px shift)
+      // after `top` is recorded and before click fires rememberShelfPosition().
       const top = await card(76).evaluate(el => el.getBoundingClientRect().top);
       await open.click();
       await expect(page).toHaveURL(/\/read\/book-76$/);

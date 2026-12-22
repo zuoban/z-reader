@@ -100,6 +100,15 @@ export default function ShelfPage() {
   );
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [params, setParams] = useSearchParams();
+  const paramSearch = params.toString();
+  const pendingParamsRef = useRef<{ params: URLSearchParams; seen: Set<string> } | null>(null);
+  useEffect(() => {
+    const pending = pendingParamsRef.current;
+    if (!pending) return;
+    if (paramSearch === pending.params.toString() || !pending.seen.has(paramSearch)) {
+      pendingParamsRef.current = null;
+    }
+  }, [paramSearch]);
   const searchText = Array.from(params.get('q') ?? '').slice(0, 200).join('');
   const selectedCategoryId = params.get('category'); // null = all, empty = uncategorized
   const requestedSort = params.get('sort');
@@ -110,15 +119,21 @@ export default function ShelfPage() {
   const finishRestore = useCallback(() => setAnchor(null), []);
   const changeFilters = useCallback((patch: Partial<Record<'category' | 'sort' | 'q', string | null>>) => {
     finishRestore();
-    setParams(previous => {
-      const next = new URLSearchParams(previous);
-      for (const [key, value] of Object.entries(patch)) {
-        if (value === null) next.delete(key);
-        else next.set(key, value);
-      }
-      return next;
-    }, { replace: true });
-  }, [finishRestore, setParams]);
+    const pending = pendingParamsRef.current;
+    // React Router's setSearchParams does not queue functional updates before commit,
+    // so merge rapid filter patches onto the latest pending snapshot.
+    const next = new URLSearchParams(
+      pending && pending.seen.has(paramSearch) ? pending.params : params
+    );
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+    }
+    const seen = pending && pending.seen.has(paramSearch) ? pending.seen : new Set([paramSearch]);
+    seen.add(next.toString());
+    pendingParamsRef.current = { params: next, seen };
+    setParams(next, { replace: true });
+  }, [finishRestore, paramSearch, params, setParams]);
   const setSelectedCategoryId = useCallback((category: string | null) => {
     changeFilters({ category });
   }, [changeFilters]);

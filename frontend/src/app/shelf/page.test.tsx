@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
@@ -549,6 +549,42 @@ describe('ShelfPage', () => {
     expect(within(main).getByRole('group', { name: '视图切换' })).toBeInTheDocument();
     expect(within(main).getByRole('button', { name: /^书库排序/ })).toBeInTheDocument();
     expect(within(main).queryByRole('searchbox')).not.toBeInTheDocument();
+  });
+
+  it('preserves rapid filter updates made before React Router commits', async () => {
+    mockShelfData = {
+      ...mockShelfData,
+      categories: ['科幻'],
+      bookCounts: { total: 2, uncategorized: 0, categories: { 科幻: 2 } },
+    };
+    function LocationSpy() {
+      return <output data-testid="location-search">{useLocation().search}</output>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/shelf']}>
+        <Shelf />
+        <LocationSpy />
+      </MemoryRouter>
+    );
+
+    const search = screen.getByRole('searchbox', { name: '搜索书名或作者' });
+    fireEvent.click(screen.getByRole('button', { name: /^书库排序/ }));
+    const sortItem = await screen.findByRole('menuitem', { name: '按书名' });
+    const scifiButton = screen.getByRole('button', { name: /^科幻$/ });
+
+    fireEvent.change(search, { target: { value: '测试图书' } });
+    fireEvent.click(sortItem);
+    fireEvent.click(scifiButton);
+
+    await waitFor(() => {
+      const text = screen.getByTestId('location-search').textContent ?? '';
+      expect(Object.fromEntries(new URLSearchParams(text))).toEqual({
+        q: '测试图书',
+        sort: 'title',
+        category: '科幻',
+      });
+    });
   });
 
   it('hides header search and upload while offline', () => {

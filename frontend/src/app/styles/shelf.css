@@ -302,6 +302,19 @@
   }
 
   /* ---------- Upload action ---------- */
+  /* Header actions share one control height, radius and border weight. */
+  .shelf-header-actions .shelf-upload-action {
+    --btn-h: var(--control-height-lg);
+    --btn-px: 1rem;
+    font-size: var(--text-sm);
+  }
+
+  @media (width >= 40rem) {
+    .shelf-header-actions .shelf-upload-action {
+      --btn-h: var(--control-height);
+    }
+  }
+
   @media (width < 40rem) {
     .shelf-upload-action[data-collapse='true'] {
       --btn-px: 0;

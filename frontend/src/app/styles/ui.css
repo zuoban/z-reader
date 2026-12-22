@@ -165,8 +165,10 @@
   }
 
   .ui-icon-btn[data-variant='outline'] {
-    border-color: var(--border);
+    border-color: var(--input);
     background: var(--card);
+    color: var(--subtle-foreground);
+    box-shadow: var(--shadow-1);
   }
 
   .ui-icon-btn[data-variant='primary'] {

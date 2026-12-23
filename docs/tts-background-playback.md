@@ -1,9 +1,13 @@
 # Mobile background reading
 
-The reader uses one `HTMLAudioElement` for its lifetime. Speech synthesis and
-prefetching store MP3 blobs; they do not create additional media players. A new
-chunk replaces the element's source directly. The source is emptied only when
-the user stops reading or leaves the reader.
+The reader uses one `HTMLAudioElement` for its lifetime. Uncached speech synthesis
+streams audio progressively via WebSocket (with pooled idle connections and automatic
+REST fallback) into `MediaSource` when supported, while cached audio is served from
+client `Cache Storage` or zero-copy disk cache as MP3 blobs. A new chunk replaces the
+element's source directly; the source is emptied only when the user stops reading or
+leaves the reader. Conventional speeds (`0.75×–2.0×`) synthesize canonically at
+`rate="+0%"` and apply pitch-preserving `HTMLAudioElement.playbackRate` locally so
+speed changes stay instantaneous and share cache across speeds.
 
 The first chunk is capped at 12 estimated seconds and can end sooner to start
 playing without waiting for the next chapter. Stable text slices of at most
@@ -116,9 +120,11 @@ configured speech provider:
 
 Browser tests cannot reproduce Android's operating-system audio focus or vendor
 battery management. A browser process that is killed or a discarded page cannot
-continue web playback. Word highlighting uses estimated timing because the
-speech endpoint returns audio without word-boundary timestamps; it may drift
-within a chunk. Saved CFIs remain the recovery location.
+continue web playback. When synthesized over WebSocket, word highlighting and
+in-chunk next/previous sentence seeking use provider `WordBoundary` and
+`SentenceBoundary` timestamps cached alongside the audio (`/api/tts/boundaries`);
+REST fallback entries continue to use estimated timing. Saved CFIs remain the
+recovery location.
 
 ## Upgrade
 

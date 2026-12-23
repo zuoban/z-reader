@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -64,6 +65,21 @@ var wsPool struct {
 	conns map[string][]*wsConn
 }
 
+var wsWarmInFlight atomic.Bool
+
+// CloseTTSWSIdleConns closes all pooled idle WebSocket connections during graceful shutdown.
+func CloseTTSWSIdleConns() {
+	wsPool.mu.Lock()
+	conns := wsPool.conns
+	wsPool.conns = nil
+	wsPool.mu.Unlock()
+	for _, list := range conns {
+		for _, c := range list {
+			c.close()
+		}
+	}
+}
+
 func hasIdleWSConn(poolKey string) bool {
 	wsPool.mu.Lock()
 	defer wsPool.mu.Unlock()
@@ -89,6 +105,10 @@ func warmTTSWSConn(ctx context.Context, provider TTSProvider) bool {
 	if hasIdleWSConn(poolKey) {
 		return true
 	}
+	if !wsWarmInFlight.CompareAndSwap(false, true) {
+		return true
+	}
+	defer wsWarmInFlight.Store(false)
 	conn, err := dialTTSWS(ctx, region, headers, poolKey)
 	if err != nil {
 		return false

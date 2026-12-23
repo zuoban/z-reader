@@ -67,8 +67,10 @@ func (h *TTSHandler) Warmup(c *gin.Context) {
 	c.Writer.WriteHeaderNow()
 }
 
-// Close drains any in-flight background TTS disk cache writes bounded by ctx.
+// Close drains any in-flight background TTS disk cache writes bounded by ctx
+// and closes pooled idle WebSocket connections.
 func (h *TTSHandler) Close(ctx context.Context) error {
+	services.CloseTTSWSIdleConns()
 	return services.WaitTTSDiskWrites(ctx)
 }
 

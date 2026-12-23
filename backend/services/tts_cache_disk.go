@@ -38,15 +38,20 @@ func (r *ttsRuntimeState) ensureDiskIndexLocked(dir string) {
 		return
 	}
 	now := time.Now()
+	var boundaryKeys []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		if strings.HasPrefix(name, ".tts-audio-") {
+		if strings.HasPrefix(name, ".tts-audio-") || strings.HasPrefix(name, ".tts-bounds-") {
 			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) > time.Hour {
 				removeStaleDiskCache(filepath.Join(dir, name))
 			}
+			continue
+		}
+		if strings.HasSuffix(name, ".boundaries.json") {
+			boundaryKeys = append(boundaryKeys, strings.TrimSuffix(name, ".boundaries.json"))
 			continue
 		}
 		if filepath.Ext(name) != ".audio" {
@@ -57,12 +62,19 @@ func (r *ttsRuntimeState) ensureDiskIndexLocked(dir string) {
 			continue
 		}
 		key := strings.TrimSuffix(name, ".audio")
+		audioPath := filepath.Join(dir, name)
 		if now.Sub(info.ModTime()) > r.config.TTL || info.Size() <= 0 {
-			removeStaleDiskCache(filepath.Join(dir, name))
+			removeStaleDiskCache(audioPath)
+			removeDiskTTSBoundaries(audioPath)
 			continue
 		}
 		r.diskIndex[key] = diskCacheEntry{size: info.Size(), modTime: info.ModTime()}
 		r.diskTotalBytes += info.Size()
+	}
+	for _, key := range boundaryKeys {
+		if _, ok := r.diskIndex[key]; !ok {
+			removeStaleDiskCache(filepath.Join(dir, key+".boundaries.json"))
+		}
 	}
 }
 
@@ -84,7 +96,9 @@ func (r *ttsRuntimeState) openDiskTTSCache(key string) (*os.File, os.FileInfo, b
 		delete(r.diskIndex, key)
 		r.diskTotalBytes = max(0, r.diskTotalBytes-meta.size)
 		r.diskIndexMu.Unlock()
-		removeStaleDiskCache(diskTTSCachePath(r.config, key))
+		audioPath := diskTTSCachePath(r.config, key)
+		removeStaleDiskCache(audioPath)
+		removeDiskTTSBoundaries(audioPath)
 		return nil, nil, false
 	}
 	r.diskIndexMu.Unlock()
@@ -327,15 +341,21 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 	files := make([]fileInfo, 0, len(entries))
 
 	now := time.Now()
+	liveKeys := make(map[string]struct{}, len(entries))
+	var boundaryKeys []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		if strings.HasPrefix(name, ".tts-audio-") {
+		if strings.HasPrefix(name, ".tts-audio-") || strings.HasPrefix(name, ".tts-bounds-") {
 			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) > time.Hour {
 				removeStaleDiskCache(filepath.Join(config.Dir, name))
 			}
+			continue
+		}
+		if strings.HasSuffix(name, ".boundaries.json") {
+			boundaryKeys = append(boundaryKeys, strings.TrimSuffix(name, ".boundaries.json"))
 			continue
 		}
 		if filepath.Ext(name) != ".audio" {
@@ -351,8 +371,14 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 			removeDiskTTSBoundaries(path)
 			continue
 		}
+		liveKeys[strings.TrimSuffix(name, ".audio")] = struct{}{}
 		total += info.Size()
 		files = append(files, fileInfo{path: path, size: info.Size(), modTime: info.ModTime()})
+	}
+	for _, key := range boundaryKeys {
+		if _, ok := liveKeys[key]; !ok {
+			removeStaleDiskCache(filepath.Join(config.Dir, key+".boundaries.json"))
+		}
 	}
 
 	if total <= int64(config.MaxBytes) && len(files) <= config.MaxItems {

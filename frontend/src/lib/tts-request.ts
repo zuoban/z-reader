@@ -80,10 +80,31 @@ async function writeClientCachedAudio(
     if (meta?.hasBoundaries) headers['X-TTS-Boundaries'] = '1';
     await cache.put(keyUrl, new Response(blob, { headers }));
     const keys = await cache.keys();
-    if (keys.length > MAX_CLIENT_TTS_CACHE_ITEMS) {
-      const overflow = keys.length - MAX_CLIENT_TTS_CACHE_ITEMS;
+    const audioPrefix = `${window.location.origin}/__tts_audio_cache__/`;
+    const boundsPrefix = `${window.location.origin}/__tts_bounds_cache__/`;
+    const audioKeys = keys.filter((req) => req.url.startsWith(audioPrefix));
+    if (audioKeys.length > MAX_CLIENT_TTS_CACHE_ITEMS) {
+      const overflow = audioKeys.length - MAX_CLIENT_TTS_CACHE_ITEMS;
       for (let i = 0; i < overflow; i += 1) {
-        await cache.delete(keys[i]);
+        const entry = await cache.match(audioKeys[i]);
+        const bKey = entry?.headers?.get('X-TTS-Key');
+        await cache.delete(audioKeys[i]);
+        if (bKey) {
+          await cache.delete(`${boundsPrefix}${bKey}`);
+        }
+      }
+    }
+    // Prune orphan boundary entries that have no matching cached audio entry.
+    const liveBoundKeys = new Set<string>();
+    const remainingAudio = audioKeys.slice(Math.max(0, audioKeys.length - MAX_CLIENT_TTS_CACHE_ITEMS));
+    for (const req of remainingAudio) {
+      const entry = await cache.match(req);
+      const bKey = entry?.headers?.get('X-TTS-Key');
+      if (bKey) liveBoundKeys.add(`${boundsPrefix}${bKey}`);
+    }
+    for (const req of keys) {
+      if (req.url.startsWith(boundsPrefix) && !liveBoundKeys.has(req.url)) {
+        await cache.delete(req);
       }
     }
   } catch {
@@ -145,7 +166,12 @@ export async function deleteCachedTTSAudio(ssml: string): Promise<void> {
     const keyUrl = await clientCacheKeyUrl(ssml);
     if (!keyUrl) return;
     const cache = await caches.open(clientCacheName(getAccessGeneration()));
+    const match = await cache.match(keyUrl);
+    const bKey = match?.headers?.get('X-TTS-Key');
     await cache.delete(keyUrl);
+    if (bKey) {
+      await cache.delete(`${window.location.origin}/__tts_bounds_cache__/${bKey}`);
+    }
   } catch {
     // Ignore cache cleanup errors.
   }

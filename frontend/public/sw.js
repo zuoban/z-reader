@@ -1,6 +1,6 @@
 const CACHE_NAME = 'z-reader-spa-dev';
 const BUILD_ASSETS = [];
-const STATIC_ASSETS = ['/', '/login', '/manifest.json', ...BUILD_ASSETS];
+const STATIC_ASSETS = ['/', '/login', '/manifest.json', '/theme-init.js', ...BUILD_ASSETS];
 const STATIC_ASSET_SET = new Set(STATIC_ASSETS);
 let cachePromise = null;
 

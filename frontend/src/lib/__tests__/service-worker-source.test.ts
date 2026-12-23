@@ -150,7 +150,7 @@ describe('shared cache boundaries', () => {
 });
 
 function shellResponse(path: RequestInfo | URL) {
-  if (path === chunk) return publicResponse();
+  if (path === chunk || path === '/theme-init.js') return publicResponse();
   if (path === '/icons/icon.svg') return publicResponse('image/svg+xml');
   return publicResponse(path === '/manifest.json' ? 'application/json' : 'text/html');
 }

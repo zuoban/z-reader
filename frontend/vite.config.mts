@@ -55,8 +55,9 @@ function offlineShell(): Plugin {
         throw new Error('Missing service worker build markers');
       }
       const html = await readFile(resolve(output, 'index.html'));
+      const themeInit = await readFile(resolve(output, 'theme-init.js'));
       const webManifest = await readFile(resolve(output, 'manifest.json'), 'utf8');
-      const hash = createHash('sha256').update(source).update(html).update(webManifest);
+      const hash = createHash('sha256').update(source).update(html).update(themeInit).update(webManifest);
       for (const { src } of JSON.parse(webManifest).icons) {
         if (!/^\/icons\/[\w-]+\.(?:png|svg)$/.test(src)) {
           throw new Error(`Invalid offline icon: ${src}`);

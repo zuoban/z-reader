@@ -3,7 +3,7 @@ package middleware
 import "github.com/gin-gonic/gin"
 
 const defaultContentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self' 'unsafe-inline'; " +
+	"script-src 'self'; " +
 	"style-src 'self' 'unsafe-inline' blob:; " +
 	"img-src 'self' blob: data:; font-src 'self' blob: data:; " +
 	"media-src 'self' blob: data:; connect-src 'self' blob: data:; " +

@@ -27,13 +27,13 @@ type TTSHandler struct {
 }
 
 const (
-	maxTTSTextRunes       = 2000
-	maxSSMLBytes          = 32 * 1024
-	maxSanitizedSSMLBytes = maxSSMLBytes * 2
-	maxSSMLRequestBody    = 64 * 1024
-	maxTTSVoiceLen        = 128
-	maxTTSProsodyLen      = 32
-	maxTTSStyleLen        = 64
+	maxTTSTextRunes        = 2000
+	maxSSMLBytes           = 32 * 1024
+	maxSanitizedSSMLBytes  = maxSSMLBytes * 2
+	maxSSMLRequestBody     = 64 * 1024
+	maxTTSVoiceLen         = 128
+	maxTTSProsodyLen       = 32
+	maxTTSStyleLen         = 64
 	maxTTSOutputFormatLen  = 64
 	defaultTTSOutputFormat = "audio-16khz-32kbitrate-mono-mp3"
 )

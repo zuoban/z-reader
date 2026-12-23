@@ -23,17 +23,17 @@ import (
 )
 
 const (
-	wsGUID              = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-	wsMaxFrameBytes     = 4 * 1024 * 1024
-	wsMaxIdleAge        = 240 * time.Second
-	wsMaxIdleConns      = 4
-	wsConnectTimeout    = 10 * time.Second
-	wsOpContinuation    = 0x0
-	wsOpText            = 0x1
-	wsOpBinary          = 0x2
-	wsOpClose           = 0x8
-	wsOpPing            = 0x9
-	wsOpPong            = 0xA
+	wsGUID           = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	wsMaxFrameBytes  = 4 * 1024 * 1024
+	wsMaxIdleAge     = 240 * time.Second
+	wsMaxIdleConns   = 4
+	wsConnectTimeout = 10 * time.Second
+	wsOpContinuation = 0x0
+	wsOpText         = 0x1
+	wsOpBinary       = 0x2
+	wsOpClose        = 0x8
+	wsOpPing         = 0x9
+	wsOpPong         = 0xA
 )
 
 var (

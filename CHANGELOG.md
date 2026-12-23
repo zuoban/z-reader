@@ -8,7 +8,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-22
+## [0.8.0] - 2026-12-23
 
 ### Added
 
@@ -20,6 +20,15 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 - Added an app appearance setting (follow system, light, dark) in the shelf account
   menu, separate from the reading papers (white, sepia, green, night) that now only
   affect the reader. Existing theme choices keep working until an appearance is chosen.
+- Added WebSocket/REST streaming TTS synthesis with pooled idle connections, TLS
+  session reuse, background connection warmup (`POST /api/tts/warmup`), zero-copy disk
+  cache streaming, and live word/sentence boundary metadata (`/api/tts/boundaries`) with
+  instant in-chunk sentence seeking and pitch-preserving local `playbackRate` changes
+  (no re-synthesis for `0.75×–2.0×`).
+- Added continuous single-`MediaSource` gapless MP3 playback (`TTSGaplessSession`) that
+  concatenates consecutive chunks onto one `HTMLAudioElement` with mid-stream ID3v2
+  stripping, rolling buffer eviction, quota recovery, and cross-chunk sentence seeking
+  (keeping the direct `<audio>` fallback on non-MSE browsers such as iOS Safari).
 
 ### Changed
 
@@ -30,6 +39,21 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   error boundary screen.
 - Refreshed `DESIGN.md` to describe the current indigo design tokens, UI primitives and
   immersive reader.
+- Switched TTS read-aloud highlights in reflow books to a `2px` rounded accent underline
+  (`--zr-tts-underline`) with `prefers-contrast: more` overrides and same-line rect
+  merging while keeping filled box highlights for search-jump range locators.
+- Switched default TTS audio output to `audio-16khz-32kbitrate-mono-mp3`, dropped
+  synthetic punctuation `<break>` injection, added a zero-DOM plain SSML serializer,
+  stepped chunk sizing (`12s → 30s → 90s`), capped background preload concurrency to `1`
+  while streaming, promoted in-flight preloads directly to live streaming on MSE
+  browsers, and tightened live boundary polling to `400/800/1500/2500ms`.
+- Tightened route asset budgets, removed dead CSS rules, and synced operations and
+  performance documentation (including live streaming TTS baselines).
+
+### Security
+
+- Removed `unsafe-inline` from script CSP by moving initial theme bootstrapping into
+  the external `frontend/public/theme-init.js` script.
 
 ### Fixed
 
@@ -42,6 +66,17 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 - Stopped the reader toolbar from reappearing right after it is hidden with the keyboard
   while the pointer rests in the top edge, and improved text contrast of the author line on
   generated covers.
+- Fixed TTS preload stalls, paired boundary cache cleanup, warmup coalescing, idle
+  WebSocket closing on graceful shutdown, client Cache Storage steady-state scans,
+  buffered-range seeking during streaming, and adaptive preload thresholds using
+  `effectiveDuration`.
+- Resolved reader regressions across TTS lifecycle, PDF toolbar, image zoom, and Pretext
+  pagination/scroll layout; preserved failed category edits and stabilized auth/cover
+  caching on the shelf.
+- Prevented panics, file races, and cache/sanitizer bugs in `bookrender`, and hardened
+  rate limits, PDF metadata scans, fsync durability, and TTS service error handling in
+  the backend.
+- Formatted `backend/services/tts_ws.go` and `backend/handlers/tts.go` with `gofmt`.
 
 ### Upgrade notes
 
@@ -50,6 +85,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
   updated service worker and CSS/JS bundles take effect.
 - Readers now open with the toolbar hidden by default. Click the middle of the page or
   press `H` once to keep it visible; the choice is remembered per browser.
+- Default TTS output format changed to `audio-16khz-32kbitrate-mono-mp3`. Previously
+  cached 48 kbps disk entries remain harmlessly until LRU eviction or TTL expiry.
 - To roll back, restore the previous image and configuration. If data
   compatibility is uncertain, restore the verified backup to empty directories
   first. See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.8.0/docs/operations-runbook.md#升级与回滚).

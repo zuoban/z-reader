@@ -168,9 +168,12 @@ func parseProfileLine(line string) (string, int, bool, bool, error) {
 	return module, statements, count > 0, true, nil
 }
 
+const moduleImportPrefix = "z-reader/backend/"
+
 func moduleFor(path string) (string, bool) {
+	trimmed := strings.TrimPrefix(path, moduleImportPrefix)
 	for _, module := range coreModules {
-		if strings.HasPrefix(path, module+"/") || strings.Contains(path, "/"+module+"/") {
+		if strings.HasPrefix(trimmed, module+"/") {
 			return module, true
 		}
 	}

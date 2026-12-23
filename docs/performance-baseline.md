@@ -27,7 +27,7 @@
 本轮实现还包括：
 
 - 书架先显示图书，进度与统计独立补齐；搜索、分类与排序切换取消过时请求，并拒绝旧结果。
-  统计使用独立请求代次，避免修改分类或删除后被旧统计覆盖；处理状态按每批最多 500 本刷新。
+  统计使用独立请求代次，避免修改分类或删除后被旧统计覆盖；处理状态按每批最多 100 本刷新。
 - 服务端分类索引在分页前过滤，搜索也保留相同分类约束。分类改名/清空在同一事务中处理整个
   用户分类，包含未加载的页面；随后刷新书架查询与游标。
 - 下载时最多两批约 1 MiB 缓存写入排队，一个写入会话复用缓存与元数据，每 8 MiB 检查容量。
@@ -473,9 +473,8 @@ go tool pprof ./z-reader-cpu.pprof
 
 ## 前端：首屏 JavaScript 预算
 
-生产构建后，从 Vite manifest 统计入口和各页面首屏依赖的 JavaScript 与 CSS 体积。预算保存在
-[`frontend/performance-budget.json`](../frontend/performance-budget.json)，CI 在
-`frontend-build` 任务中执行检查。
+生产构建后，从 Vite manifest 统计入口和各页面（`home` / `login` / `shelf` / `reader`）首屏依赖的 JavaScript 与 CSS 体积。预算保存在
+[`frontend/performance-budget.json`](../frontend/performance-budget.json)，CI 通过 `reader-smoke` 和 `release-e2e-and-perf` 调用 `scripts/run-production-performance.mjs` 执行检查（`make check-release` 也会直接运行 `npm run test:js-budget`）。
 
 2026-10-18 的 Next.js 构建记录如下。体积包含 HTML 引用的 `nomodule` 脚本，属于原始文件大小，
 不等于现代浏览器的实际下载量；上限保持本轮修改前的值，没有随新记录提高。

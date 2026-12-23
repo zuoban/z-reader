@@ -27,7 +27,7 @@ fetch /login
 [ "$content_type" = text/html ] || fail 'Login response is not HTML'
 entry=$(grep -oE '<script[[:space:]][^>]*>' "$body" |
   grep -E '[[:space:]]type="module"' |
-  grep -oE '[[:space:]]src="/assets/[[:alnum:]_-]+\.js"' |
+  grep -oE '[[:space:]]src="/assets/[[:alnum:]._-]+\.js"' |
   head -n 1)
 [ -n "$entry" ] || fail 'Login response does not reference a Vite entry script'
 entry=${entry#*\"}

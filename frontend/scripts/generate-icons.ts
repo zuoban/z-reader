@@ -13,7 +13,7 @@ const svgPath = join(rootDir, 'public/icons/icon.svg');
 const toFullBleedSvg = (svg: string) =>
   svg
     .replace(/rx="116"/g, 'rx="0"')
-    .replace(/\s*<rect x="4" y="4" width="504" height="504"[^>]*\/>/g, '');
+    .replace(/\s*<rect x="(?:4|14)" y="(?:4|14)" width="(?:504|484)" height="(?:504|484)"[^>]*\/>/g, '');
 
 const generateIcon = async (source: Buffer, size: number, outputPath: string) => {
   await sharp(source)

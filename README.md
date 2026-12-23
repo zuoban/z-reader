@@ -131,6 +131,9 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 | `BACKUP_DIR` | 自动备份目录 | `./backups` |
 | `BACKUP_INTERVAL_HOURS` | 自动备份间隔；设为 `0` 可关闭 | `12` |
 | `BACKUP_RETENTION_DAYS` | 备份保留天数；设为 `0` 不自动清理 | `7` |
+| `REPAIR_VOLUME_OWNERSHIP` | Docker 启动时是否修复旧数据卷属主 | `true` |
+| `AZURE_TTS_KEY` / `AZURE_TTS_REGION` | 可选 Azure 语音服务密钥与区域 | 空 |
+| `TTS_CUSTOM_ENDPOINT` / `TTS_CUSTOM_API_KEY` / `TTS_CUSTOM_VOICES_ENDPOINT` | 可选自定义 TTS 合成与声线端点配置 | 空 |
 
 说明：
 
@@ -210,7 +213,7 @@ z-reader/
 - `CI`（`.github/workflows/ci.yml`）
   - `main` 推送（含仅文档改动）运行前后端基础检查和容器冒烟；代码改动同时运行 `reader-smoke`。发布标签运行完整检查。对应检查在同一提交的 CI 运行中全部通过后，才会发布镜像。
   - **Backend**：`go test` / `go vet` / govulncheck，以及覆盖率和备份恢复检查。
-  - **Frontend**：lint、build、Vitest unit、覆盖率、JS 预算、功能 E2E（含搜索／批量）、性能和 Linux 视觉回归。
+  - **Frontend**：lint、build、Vitest unit；发布标签／手动重检运行覆盖率、功能 E2E（含搜索／批量）、生产性能（含 JS 预算）和 Linux 视觉回归。PR 通过 `reader-smoke` 间接执行 JS 预算。
   - **Docker**：验证 Compose 配置，构建并冒烟测试容器。发布时构建 `linux/amd64` 和 `linux/arm64` 镜像并推送到 GHCR，附带 SBOM 和 provenance attestation。
   - PR 按改动路径运行后端、前端及容器检查，无镜像发布权限。容器相关路径包括 Dockerfile、Compose 配置和 CI／发布工作流。
   - 涉及前后端的 PR 还会运行 `cd frontend && npm run test:reader:smoke`，通过真实 Go 后端验证续读、元数据刷新和旧版 EPUB 位置恢复。

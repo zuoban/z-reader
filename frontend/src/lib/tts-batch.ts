@@ -18,7 +18,7 @@ const encoder = new TextEncoder();
 const WHITESPACE_RE = /\s/g;
 const SPELLING_INTERPRET_RE = /^(characters|spell-out)$/i;
 const UNICODE_ALNUM_RE = /[\p{L}\p{N}]/u;
-const CONSERVATIVE_PUNCT_RE = /[，,、；;：:。.!！？?…\n]/gu;
+const XML_SPECIAL_RE = /[&<>"']/g;
 const PRONUNCIATION_TAG_RE = /<(?:[\w.-]+:)?(?:phoneme|sub|say-as)(?:\s|>)/i;
 
 export interface TTSAudioChunk {
@@ -173,16 +173,16 @@ function isPlainSpeakEntry(entry: BufferedSentence): boolean {
 }
 
 function conservativePlainBytes(text: string): number {
-  const punctuation = text.match(CONSERVATIVE_PUNCT_RE)?.length || 0;
-  return encoder.encode(text).length + punctuation * 64 + 80;
+  const xmlEscapes = text.match(XML_SPECIAL_RE)?.length || 0;
+  return encoder.encode(text).length + xmlEscapes * 5 + 80;
 }
 
-/** Bound raw XML plus every possible added pause/namespace before building the final chunk. */
+/** Bound raw XML plus namespace/attribute overhead and XML escaping before building the final chunk. */
 function conservativeBytes(root: Element, text: string): number {
   const xml = new XMLSerializer().serializeToString(root);
-  const punctuation = text.match(CONSERVATIVE_PUNCT_RE)?.length || 0;
+  const xmlEscapes = text.match(XML_SPECIAL_RE)?.length || 0;
   const marks = root.getElementsByTagNameNS('*', 'mark').length;
-  return encoder.encode(xml).length + punctuation * 64 + root.children.length * 80 + marks * 40;
+  return encoder.encode(xml).length + xmlEscapes * 5 + root.children.length * 80 + marks * 40;
 }
 
 function parseSSMLDocument(ssml: string): Document {

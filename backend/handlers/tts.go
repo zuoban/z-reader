@@ -216,10 +216,15 @@ func (h *TTSHandler) Boundaries(c *gin.Context) {
 		response.BadRequest(c, "参数 'k' 无效")
 		return
 	}
-	raw, ok := services.ReadTTSBoundariesJSON(key)
+	raw, inFlight, ok := services.ReadTTSBoundariesJSONState(key)
 	if !ok {
 		c.Status(http.StatusNoContent)
 		c.Writer.WriteHeaderNow()
+		return
+	}
+	if inFlight {
+		c.Header("Cache-Control", "no-store")
+		c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 		return
 	}
 	etag := `"bounds-` + key[:24] + `"`

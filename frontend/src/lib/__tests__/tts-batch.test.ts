@@ -492,4 +492,16 @@ describe('TTS text buffer', () => {
     expect(chunk?.ssml).toContain('Safe plain fallback text');
     expect(chunk?.ssml).not.toContain('DOCTYPE');
   });
+
+  it('packs dense-punctuation plain text without phantom break-injection byte bloat', async () => {
+    const unit = '甲，乙，丙，丁，戊，己，庚，辛，';
+    async function* gen() {
+      for (let i = 0; i < 60; i += 1) {
+        yield sentence(unit, i);
+      }
+    }
+    const chunk = await new TTSSpeechBuffer(gen()).chunk(0, 600, settings);
+    expect(chunk?.endIndex).toBe(59);
+    expect(new TextEncoder().encode(chunk!.ssml).length).toBeLessThanOrEqual(30 * 1024);
+  });
 });

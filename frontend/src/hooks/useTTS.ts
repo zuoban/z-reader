@@ -484,6 +484,29 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
         flushTTSSession();
         return;
       }
+      // Fast path across chunk boundary: reuse the already-downloaded next chunk
+      // without wiping remaining preloads or blocking on a pending preload request.
+      if (
+        step > 0 &&
+        targetIdx > currentChunk.endIndex &&
+        pendingRef.current[0]?.startIndex === targetIdx &&
+        backendTTS.hasAudio(pendingRef.current[0].ssml)
+      ) {
+        const nextChunk = pendingRef.current.shift()!;
+        const operation = ++operationRef.current;
+        retryControllerRef.current?.abort();
+        retryControllerRef.current = null;
+        chunkTransitionRef.current = operation;
+        resumingRef.current = null;
+        shouldResumeOnForegroundRef.current = true;
+        flushTTSSession();
+        try {
+          await playChunkRef.current(nextChunk, operation);
+        } finally {
+          if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
+        }
+        return;
+      }
     }
     const operation = ++operationRef.current;
     ++generationRef.current;
@@ -509,7 +532,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       }
       const currentIndex = currentMarkRef.current?.sentenceIndex ?? currentChunkRef.current.startIndex;
       const adjacent = await source.adjacentSentenceIndex(currentIndex,
-        direction < 0 ? -1 : 1, settingsRef.current);
+        direction < 0 ? -1 : 1, canonicalSynthesisSettings(settingsRef.current));
       if (operation !== operationRef.current) return;
       if (adjacent === null && direction > 0) { stopRef.current(); return; }
       if (adjacent === null && direction < 0 && !checkedPrevious) {

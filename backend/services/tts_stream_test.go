@@ -197,3 +197,44 @@ func TestOpenTTSAudioStreamSharesSingleUpstreamAcrossWaiters(t *testing.T) {
 		t.Fatalf("expected 1 shared upstream synthesis, got %d", calls.Load())
 	}
 }
+
+func TestReadTTSBoundariesJSONStateLiveAndFinalized(t *testing.T) {
+	runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("unused")
+	})
+	runtime.config.Dir = t.TempDir()
+	key := "b" + string(bytes.Repeat([]byte("0"), 63))
+
+	flight := &ttsStreamFlight{key: key}
+	flight.cond = sync.NewCond(&flight.mu)
+	flight.appendLiveBoundary(TTSBoundary{OffsetMs: 120, DurMs: 300, Text: "你好"}, false)
+	ttsStreams.mu.Lock()
+	if ttsStreams.flights == nil {
+		ttsStreams.flights = make(map[string]*ttsStreamFlight)
+	}
+	ttsStreams.flights[key] = flight
+	ttsStreams.mu.Unlock()
+	t.Cleanup(func() {
+		ttsStreams.mu.Lock()
+		delete(ttsStreams.flights, key)
+		ttsStreams.mu.Unlock()
+	})
+
+	raw, inFlight, ok := ReadTTSBoundariesJSONState(key)
+	if !ok || !inFlight || !bytes.Contains(raw, []byte("你好")) {
+		t.Fatalf("expected live in-flight boundaries, got ok=%v inFlight=%v raw=%q", ok, inFlight, raw)
+	}
+
+	if err := writeDiskTTSBoundariesFile(runtime.config, key, &TTSBoundaries{
+		Words: []TTSBoundary{{OffsetMs: 120, DurMs: 300, Text: "你好"}, {OffsetMs: 500, DurMs: 400, Text: "世界"}},
+	}); err != nil {
+		t.Fatalf("writeDiskTTSBoundariesFile failed: %v", err)
+	}
+	rawFinal, inFlightFinal, okFinal := ReadTTSBoundariesJSONState(key)
+	if !okFinal || inFlightFinal || !bytes.Contains(rawFinal, []byte("世界")) {
+		t.Fatalf("expected finalized disk boundaries, got ok=%v inFlight=%v raw=%q", okFinal, inFlightFinal, rawFinal)
+	}
+	if wsTLSSessionCache == nil {
+		t.Fatal("expected wsTLSSessionCache to be initialized")
+	}
+}

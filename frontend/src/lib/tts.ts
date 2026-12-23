@@ -1,6 +1,6 @@
 import { recordTTSDiagnostic } from '@/lib/tts-diagnostics';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
-import { deleteCachedTTSAudio, fetchTTSBoundaries } from '@/lib/tts-request';
+import { deleteCachedTTSAudio, fetchTTSBoundariesMeta } from '@/lib/tts-request';
 import { alignMarksToBoundaries } from './tts/boundaries';
 import { TTSAudioPlayer } from './tts/audio-player';
 import { TTSAudioFetcher } from './tts/fetcher';
@@ -38,6 +38,7 @@ export class BackendTTS {
   private state: TTSState = 'stopped';
   private playbackRequestId = 0;
   private playbackWaitController: AbortController | null = null;
+  private streamBoundsTimer: ReturnType<typeof setTimeout> | null = null;
   private releaseAudioFocus: (() => void) | null = null;
 
   private onStateChange: ((state: TTSState) => void) | null = null;
@@ -107,25 +108,43 @@ export class BackendTTS {
     return this.player.seekToSentence(sentenceIndex);
   }
 
+  private clearStreamBoundsTimer(): void {
+    if (this.streamBoundsTimer !== null) {
+      clearTimeout(this.streamBoundsTimer);
+      this.streamBoundsTimer = null;
+    }
+  }
+
   private async hydrateBoundaries(
     boundaryKey: string,
     marks: TTSMark[],
     entry: { startTimesSec?: number[] },
     requestId: number,
+    liveCheck?: () => boolean,
   ): Promise<void> {
-    if (entry.startTimesSec?.length === marks.length) {
+    if (!liveCheck && entry.startTimesSec?.length === marks.length) {
       if (requestId === this.playbackRequestId) {
         this.player.setExactMarkTimings(entry.startTimesSec);
       }
       return;
     }
-    const boundaries = await fetchTTSBoundaries(boundaryKey);
-    if (!boundaries) return;
-    const startTimes = alignMarksToBoundaries(marks, boundaries);
-    if (!startTimes) return;
-    entry.startTimesSec = startTimes;
-    if (requestId === this.playbackRequestId) {
-      this.player.setExactMarkTimings(startTimes);
+    const result = await fetchTTSBoundariesMeta(boundaryKey);
+    if (requestId !== this.playbackRequestId) return;
+    if (result?.boundaries) {
+      const startTimes = alignMarksToBoundaries(marks, result.boundaries);
+      if (startTimes) {
+        entry.startTimesSec = startTimes;
+        this.player.setExactMarkTimings(startTimes);
+      }
+    }
+    if (liveCheck && liveCheck() && (!result || !result.complete)) {
+      this.clearStreamBoundsTimer();
+      this.streamBoundsTimer = setTimeout(() => {
+        this.streamBoundsTimer = null;
+        if (requestId === this.playbackRequestId && liveCheck()) {
+          void this.hydrateBoundaries(boundaryKey, marks, entry, requestId, liveCheck);
+        }
+      }, 2500);
     }
   }
 
@@ -184,6 +203,7 @@ export class BackendTTS {
     this.releaseAudioFocus = claimTTSAudioFocus(this, () => this.pause());
 
     const requestId = ++this.playbackRequestId;
+    this.clearStreamBoundsTimer();
     this.playbackWaitController?.abort();
     const waitController = new AbortController();
     this.playbackWaitController = waitController;
@@ -255,7 +275,14 @@ export class BackendTTS {
           boundaryKey,
           hasBoundaries,
         };
+        let streamSettled = false;
+        const canPollBounds = () => !streamSettled && requestId === this.playbackRequestId;
+        if (boundaryKey && hasBoundaries) {
+          void this.hydrateBoundaries(boundaryKey, speechMarks, placeholder, requestId, canPollBounds);
+        }
         void streamSource.complete.then((completedBlob) => {
+          streamSettled = true;
+          if (requestId === this.playbackRequestId) this.clearStreamBoundsTimer();
           if (completedBlob && completedBlob.size > 0) {
             const finalized = {
               blob: completedBlob,
@@ -266,9 +293,12 @@ export class BackendTTS {
             };
             this.preloader.setCached(ssml, finalized);
             if (boundaryKey && hasBoundaries) {
-              void this.hydrateBoundaries(boundaryKey, speechMarks, finalized, requestId);
+              void this.hydrateBoundaries(boundaryKey, speechMarks, finalized, requestId, () => false);
             }
           }
+        }, () => {
+          streamSettled = true;
+          if (requestId === this.playbackRequestId) this.clearStreamBoundsTimer();
         });
         this.logMetric('speak.ready', {
           requestId,
@@ -342,6 +372,7 @@ export class BackendTTS {
   pause(): void {
     this.releaseAudioFocus?.();
     this.releaseAudioFocus = null;
+    this.clearStreamBoundsTimer();
     this.playbackWaitController?.abort();
     ++this.playbackRequestId;
     this.fetcher.abortActive();
@@ -359,6 +390,7 @@ export class BackendTTS {
   stop(): void {
     this.releaseAudioFocus?.();
     this.releaseAudioFocus = null;
+    this.clearStreamBoundsTimer();
     this.playbackWaitController?.abort();
     this.playbackWaitController = null;
     ++this.playbackRequestId;

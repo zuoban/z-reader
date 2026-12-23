@@ -83,28 +83,34 @@ async function writeClientCachedAudio(
     const audioPrefix = `${window.location.origin}/__tts_audio_cache__/`;
     const boundsPrefix = `${window.location.origin}/__tts_bounds_cache__/`;
     const audioKeys = keys.filter((req) => req.url.startsWith(audioPrefix));
+    const boundsKeys = keys.filter((req) => req.url.startsWith(boundsPrefix));
+    let deletedBoundsCount = 0;
     if (audioKeys.length > MAX_CLIENT_TTS_CACHE_ITEMS) {
       const overflow = audioKeys.length - MAX_CLIENT_TTS_CACHE_ITEMS;
       for (let i = 0; i < overflow; i += 1) {
         const entry = await cache.match(audioKeys[i]);
         const bKey = entry?.headers?.get('X-TTS-Key');
         await cache.delete(audioKeys[i]);
-        if (bKey) {
-          await cache.delete(`${boundsPrefix}${bKey}`);
+        if (bKey && await cache.delete(`${boundsPrefix}${bKey}`)) {
+          deletedBoundsCount += 1;
         }
       }
     }
-    // Prune orphan boundary entries that have no matching cached audio entry.
-    const liveBoundKeys = new Set<string>();
-    const remainingAudio = audioKeys.slice(Math.max(0, audioKeys.length - MAX_CLIENT_TTS_CACHE_ITEMS));
-    for (const req of remainingAudio) {
-      const entry = await cache.match(req);
-      const bKey = entry?.headers?.get('X-TTS-Key');
-      if (bKey) liveBoundKeys.add(`${boundsPrefix}${bKey}`);
-    }
-    for (const req of keys) {
-      if (req.url.startsWith(boundsPrefix) && !liveBoundKeys.has(req.url)) {
-        await cache.delete(req);
+    const audioCountAfter = Math.min(audioKeys.length, MAX_CLIENT_TTS_CACHE_ITEMS);
+    // Avoid reading every cached audio entry on steady-state writes; only scan for
+    // orphan boundaries when boundary count exceeds remaining audio entries.
+    if (boundsKeys.length - deletedBoundsCount > audioCountAfter) {
+      const liveBoundKeys = new Set<string>();
+      const remainingAudio = audioKeys.slice(Math.max(0, audioKeys.length - MAX_CLIENT_TTS_CACHE_ITEMS));
+      for (const req of remainingAudio) {
+        const entry = await cache.match(req);
+        const bKey = entry?.headers?.get('X-TTS-Key');
+        if (bKey) liveBoundKeys.add(`${boundsPrefix}${bKey}`);
+      }
+      for (const req of boundsKeys) {
+        if (!liveBoundKeys.has(req.url)) {
+          await cache.delete(req);
+        }
       }
     }
   } catch {
@@ -112,10 +118,10 @@ async function writeClientCachedAudio(
   }
 }
 
-export async function fetchTTSBoundaries(
+export async function fetchTTSBoundariesMeta(
   boundaryKey: string,
   signal?: AbortSignal,
-): Promise<TTSBoundaries | null> {
+): Promise<{ boundaries: TTSBoundaries; complete: boolean } | null> {
   if (!/^[0-9a-f]{64}$/.test(boundaryKey)) return null;
   const generation = getAccessGeneration();
   const cacheUrl = canUseClientCache()
@@ -127,7 +133,9 @@ export async function fetchTTSBoundaries(
       const match = await cache.match(cacheUrl);
       if (match) {
         const parsed = await match.json() as TTSBoundaries;
-        if (parsed && (Array.isArray(parsed.w) || Array.isArray(parsed.s))) return parsed;
+        if (parsed && (Array.isArray(parsed.w) || Array.isArray(parsed.s))) {
+          return { boundaries: parsed, complete: true };
+        }
       }
     } catch {
       // Ignore client boundary cache read errors.
@@ -145,7 +153,8 @@ export async function fetchTTSBoundaries(
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TTSBoundaries;
     if (!parsed || (!Array.isArray(parsed.w) && !Array.isArray(parsed.s))) return null;
-    if (cacheUrl) {
+    const complete = !response.headers?.get('Cache-Control')?.includes('no-store');
+    if (cacheUrl && complete) {
       try {
         const cache = await caches.open(clientCacheName(generation));
         await cache.put(cacheUrl, new Response(raw, {
@@ -155,10 +164,18 @@ export async function fetchTTSBoundaries(
         // Ignore boundary cache write failures.
       }
     }
-    return parsed;
+    return { boundaries: parsed, complete };
   } catch {
     return null;
   }
+}
+
+export async function fetchTTSBoundaries(
+  boundaryKey: string,
+  signal?: AbortSignal,
+): Promise<TTSBoundaries | null> {
+  const result = await fetchTTSBoundariesMeta(boundaryKey, signal);
+  return result?.boundaries ?? null;
 }
 
 export async function deleteCachedTTSAudio(ssml: string): Promise<void> {

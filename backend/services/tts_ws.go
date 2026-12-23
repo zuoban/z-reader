@@ -39,6 +39,8 @@ const (
 var (
 	errWSFallback = errors.New("websocket unavailable; fallback to REST")
 
+	wsTLSSessionCache = tls.NewLRUClientSessionCache(16)
+
 	// Overridable only by tests; production dials TLS directly when sharedHTTPClient uses *http.Transport.
 	ttsWSDialOverride func(ctx context.Context, addr, host string) (net.Conn, error)
 	ttsWSForceEnable  bool
@@ -197,7 +199,11 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 		rawConn, err = ttsWSDialOverride(dialCtx, addr, host)
 	} else {
 		dialer := &tls.Dialer{
-			Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+			Config: &tls.Config{
+				ServerName:         host,
+				MinVersion:         tls.VersionTLS12,
+				ClientSessionCache: wsTLSSessionCache,
+			},
 		}
 		rawConn, err = dialer.DialContext(dialCtx, "tcp", addr)
 	}
@@ -419,7 +425,7 @@ type wsMetadataEnvelope struct {
 	} `json:"Metadata"`
 }
 
-func appendWSBoundaries(dst *TTSBoundaries, body string) {
+func appendWSBoundaries(dst *TTSBoundaries, body string, onBoundary func(TTSBoundary, bool)) {
 	var env wsMetadataEnvelope
 	if err := json.Unmarshal([]byte(body), &env); err != nil {
 		return
@@ -433,8 +439,14 @@ func appendWSBoundaries(dst *TTSBoundaries, body string) {
 		switch item.Type {
 		case "WordBoundary":
 			dst.Words = append(dst.Words, entry)
+			if onBoundary != nil {
+				onBoundary(entry, false)
+			}
 		case "SentenceBoundary":
 			dst.Sentences = append(dst.Sentences, entry)
+			if onBoundary != nil {
+				onBoundary(entry, true)
+			}
 		}
 	}
 }
@@ -468,10 +480,20 @@ func streamSynthesisWS(
 	ssml, outputFormat string,
 	onAudio func([]byte) error,
 ) (*TTSBoundaries, error) {
+	return streamSynthesisWSWithCallback(ctx, provider, ssml, outputFormat, onAudio, nil)
+}
+
+func streamSynthesisWSWithCallback(
+	ctx context.Context,
+	provider TTSProvider,
+	ssml, outputFormat string,
+	onAudio func([]byte) error,
+	onBoundary func(TTSBoundary, bool),
+) (*TTSBoundaries, error) {
 	if !canUseTTSWebSocket(provider) {
 		return nil, errWSFallback
 	}
-	return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, false)
+	return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, false)
 }
 
 func streamSynthesisWSAttempt(
@@ -479,6 +501,7 @@ func streamSynthesisWSAttempt(
 	provider TTSProvider,
 	ssml, outputFormat string,
 	onAudio func([]byte) error,
+	onBoundary func(TTSBoundary, bool),
 	isAuthRetry bool,
 ) (*TTSBoundaries, error) {
 	region, headers, poolKey, cacheRef, err := wsAuthTarget(ctx, provider)
@@ -500,7 +523,7 @@ func streamSynthesisWSAttempt(
 					endpointCache.data = nil
 				}
 				endpointCache.mutex.Unlock()
-				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, true)
+				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, true)
 			}
 			return nil, err
 		}
@@ -514,7 +537,7 @@ func streamSynthesisWSAttempt(
 	if err := sendWSSynthesisMessages(conn, ssml, outputFormat); err != nil {
 		conn.close()
 		if usedPooled && ctx.Err() == nil {
-			return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, isAuthRetry)
+			return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry)
 		}
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
@@ -540,7 +563,7 @@ func streamSynthesisWSAttempt(
 			}
 			if usedPooled && !audioStarted {
 				conn.close()
-				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, isAuthRetry)
+				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry)
 			}
 			if !audioStarted {
 				return nil, fmt.Errorf("%w: %v", errWSFallback, readErr)
@@ -558,7 +581,7 @@ func streamSynthesisWSAttempt(
 			msgPath, body := parseWSPath(string(payload))
 			switch msgPath {
 			case "audio.metadata":
-				appendWSBoundaries(boundaries, body)
+				appendWSBoundaries(boundaries, body, onBoundary)
 			case "turn.end":
 				reusable = true
 				if !audioStarted {

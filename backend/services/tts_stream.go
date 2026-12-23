@@ -52,6 +52,39 @@ type ttsStreamFlight struct {
 	committed  bool
 	err        error
 	readers    int
+	liveBounds *TTSBoundaries
+}
+
+func (f *ttsStreamFlight) appendLiveBoundary(entry TTSBoundary, isSentence bool) {
+	f.mu.Lock()
+	if f.liveBounds == nil {
+		f.liveBounds = &TTSBoundaries{}
+	}
+	if isSentence {
+		f.liveBounds.Sentences = append(f.liveBounds.Sentences, entry)
+	} else {
+		f.liveBounds.Words = append(f.liveBounds.Words, entry)
+	}
+	f.mu.Unlock()
+}
+
+func (f *ttsStreamFlight) snapshotLiveBoundariesJSON() ([]byte, bool) {
+	f.mu.Lock()
+	empty := f.liveBounds.empty()
+	if empty {
+		f.mu.Unlock()
+		return nil, false
+	}
+	snapshot := TTSBoundaries{
+		Words:     append([]TTSBoundary(nil), f.liveBounds.Words...),
+		Sentences: append([]TTSBoundary(nil), f.liveBounds.Sentences...),
+	}
+	f.mu.Unlock()
+	data, err := jsonMarshalBoundaries(&snapshot)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 func (f *ttsStreamFlight) finishWriter(err error, committed bool) {
@@ -59,6 +92,7 @@ func (f *ttsStreamFlight) finishWriter(err error, committed bool) {
 	f.err = err
 	f.committed = committed
 	f.writerDone = true
+	f.liveBounds = nil
 	if !f.ready {
 		f.ready = true
 	}
@@ -441,7 +475,11 @@ func runTTSStreamFlight(
 
 	var boundaries *TTSBoundaries
 	if canUseTTSWebSocket(provider) {
-		wsBounds, wsErr := streamSynthesisWS(ctx, provider, ssml, outputFormat, publishChunk)
+		var onBoundary func(TTSBoundary, bool)
+		if persist {
+			onBoundary = flight.appendLiveBoundary
+		}
+		wsBounds, wsErr := streamSynthesisWSWithCallback(ctx, provider, ssml, outputFormat, publishChunk, onBoundary)
 		if wsErr == nil {
 			boundaries = wsBounds
 			if ctx.Err() != nil {

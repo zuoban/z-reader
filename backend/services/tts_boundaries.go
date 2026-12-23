@@ -42,11 +42,15 @@ func isValidTTSCacheKey(key string) bool {
 	return true
 }
 
+func jsonMarshalBoundaries(boundaries *TTSBoundaries) ([]byte, error) {
+	return json.Marshal(boundaries)
+}
+
 func writeDiskTTSBoundariesFile(config ttsCacheConfig, key string, boundaries *TTSBoundaries) error {
 	if config.Dir == "" || boundaries.empty() || !isValidTTSCacheKey(key) {
 		return nil
 	}
-	data, err := json.Marshal(boundaries)
+	data, err := jsonMarshalBoundaries(boundaries)
 	if err != nil {
 		return err
 	}
@@ -82,6 +86,28 @@ func hasDiskTTSBoundaries(config ttsCacheConfig, key string) bool {
 	}
 	info, err := os.Lstat(diskTTSBoundariesPath(config, key))
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0 && time.Since(info.ModTime()) <= config.TTL
+}
+
+// ReadTTSBoundariesJSONState returns cached boundary JSON from disk (inFlight=false),
+// or partial live boundaries from an active WS synthesis flight (inFlight=true).
+func ReadTTSBoundariesJSONState(key string) (data []byte, inFlight bool, ok bool) {
+	if raw, found := ReadTTSBoundariesJSON(key); found {
+		return raw, false, true
+	}
+	if !isValidTTSCacheKey(key) {
+		return nil, false, false
+	}
+	ttsStreams.mu.Lock()
+	flight := ttsStreams.flights[key]
+	ttsStreams.mu.Unlock()
+	if flight == nil {
+		return nil, false, false
+	}
+	raw, found := flight.snapshotLiveBoundariesJSON()
+	if !found {
+		return nil, false, false
+	}
+	return raw, true, true
 }
 
 // ReadTTSBoundariesJSON returns cached boundary JSON for a 64-hex cache key, or nil if absent.

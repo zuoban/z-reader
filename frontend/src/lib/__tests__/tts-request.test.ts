@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_GENERATION_KEY } from '@/lib/library-access';
 import { TTSAudioFetcher } from '@/lib/tts/fetcher';
 import {
-  classifyTTSError, parseTTSRetryAfter, requestTTSAudio, retryTTSRequest, TTSRequestError,
+  classifyTTSError, fetchTTSBoundariesMeta, parseTTSRetryAfter, requestTTSAudio,
+  retryTTSRequest, TTSRequestError,
 } from '@/lib/tts-request';
 import { deferred } from '@/test/deferred';
 
@@ -186,5 +187,53 @@ describe('speech request recovery policy', () => {
     const refreshed = await requestTTSAudio('<speak>cache-me</speak>', new AbortController().signal, true);
     expect(await refreshed.text()).toBe('fresh-mp3');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips full audio cache scan on steady-state writes and does not persist in-flight boundaries', async () => {
+    const store = new Map<string, Response>();
+    const matchSpy = vi.fn(async (key: string) => store.get(key)?.clone());
+    const fakeCache = {
+      match: matchSpy,
+      put: vi.fn(async (key: string, resp: Response) => { store.set(key, resp.clone()); }),
+      keys: vi.fn(async () => Array.from(store.keys()).map((url) => ({ url }))),
+      delete: vi.fn(async (key: string) => store.delete(key)),
+    };
+    vi.stubGlobal('caches', { open: vi.fn(async () => fakeCache) });
+
+    const bKey = 'c'.repeat(64);
+    store.set(`${window.location.origin}/__tts_audio_cache__/existing`, new Response('old', {
+      headers: { 'Content-Type': 'audio/mpeg', 'X-TTS-Key': bKey },
+    }));
+    store.set(`${window.location.origin}/__tts_bounds_cache__/${bKey}`, new Response('{"w":[]}', {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('new-mp3', {
+        status: 200,
+        headers: { 'Content-Type': 'audio/mpeg', 'X-TTS-Key': 'd'.repeat(64), 'X-TTS-Boundaries': '1' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ w: [{ o: 10, d: 20, t: 'a' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ w: [{ o: 10, d: 20, t: 'a' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=604800, immutable' },
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await requestTTSAudio('<speak>steady-write</speak>', new AbortController().signal);
+    await vi.waitFor(() => expect(fakeCache.put).toHaveBeenCalledTimes(1));
+    // Only the lookup for the new entry itself ran — no rescan of existing audio entries.
+    expect(matchSpy).toHaveBeenCalledTimes(1);
+
+    const live = await fetchTTSBoundariesMeta('d'.repeat(64));
+    expect(live?.complete).toBe(false);
+    expect(store.has(`${window.location.origin}/__tts_bounds_cache__/${'d'.repeat(64)}`)).toBe(false);
+
+    const finalBounds = await fetchTTSBoundariesMeta('d'.repeat(64));
+    expect(finalBounds?.complete).toBe(true);
+    expect(store.has(`${window.location.origin}/__tts_bounds_cache__/${'d'.repeat(64)}`)).toBe(true);
   });
 });

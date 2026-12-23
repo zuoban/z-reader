@@ -397,6 +397,25 @@ v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号�
 `requests success=5 / failure=0`。`tts-batch.ts` 纯文本 40 句组装实现 `0` 次 `DOMParser` 与
 `0` 次 `XMLSerializer` 调用；`getTTSPreviousCFI` 跨章回退改为按允许祖先倒序扫描末尾块。
 
+同日 `7d5e3b9` 移除标点 `<break>` 自动注入（保留句间显式 `<break time="240ms"/>`）并将默认输出
+格式切换为 `audio-16khz-32kbitrate-mono-mp3` 后，在相同本机隔离环境复测（`MediaSource` 验证
+`audio/mpeg` 16 kHz / 32 kbps MP3 流式解码正常，`useMSE: true`）：
+
+| 场景 | `7d5e3b9` 实测（32 kbps MP3） | 备注 |
+| --- | ---: | --- |
+| ~420 字未缓存长块首包 / 首播 | **`688.4 / 1,445.5 ms`**（总流 `18,499.3 ms`） | `310,320 B`（约 `303.0 KiB`；48 kbps 基线约 `468 KiB`） |
+| ~180 字未缓存长块首播（复用 WS 池） | **`1,207.3 ms`**（首包 `1,202.9 ms`，首包→出声 `4.4 ms`） | `152,496 B`（总流 `11,119.2 ms`） |
+| 短块未缓存首播 | **`1,433.8 ms`**（首包 `1,429.3 ms`，首包→出声 `4.5 ms`） | `37,728 B`（总流 `1,828.1 ms`） |
+| 零拷贝磁盘缓存命中（`310,320 B` MP3） | **`21.0 ms`**（首包 **`3.7 ms`**，`X-TTS-Cache: hit`） | `http.ServeContent` 直出 |
+| 客户端 `Cache Storage` 命中起播 | **`5.6 ms`** | 0 网络请求 |
+| 边界 metadata（`/api/tts/boundaries`） | **`7.3 ms`**（`6,383 B` / `If-None-Match` → `304`） | 179 词界 + 13 句界 |
+| 句内精确 Seek（`6.1 s`）/ 倍速切换（`1.5×`，保音高） | **`0 ms` / `0 ms`**（均 `< 1 ms`） | 0 重合成 |
+| 预热接口（`POST /api/tts/warmup`） | **`204` / `1.5 ms`** | 异步预建空闲 WS 连接池 |
+
+复测指标为 `memory hit=0 / miss=0`、`disk hit=2 / miss=3`、`requests success=5 / failure=0 /
+cancelled=0 / busy=0`。注：由于 `outputFormat` 纳入缓存键，升级前写入的 48 kbps 磁盘缓存会自然
+保留至 LRU 淘汰或过期；上述数据为单次隔离样本（含外部网络波动），不是线上 P95。
+
 ## 后端：固定书架数据集
 
 `backend/storage/performance_test.go` 会为 `benchmark-user` 构造确定性的 1,000 本和

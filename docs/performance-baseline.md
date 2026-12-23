@@ -416,6 +416,23 @@ v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号�
 cancelled=0 / busy=0`。注：由于 `outputFormat` 纳入缓存键，升级前写入的 48 kbps 磁盘缓存会自然
 保留至 LRU 淘汰或过期；上述数据为单次隔离样本（含外部网络波动），不是线上 P95。
 
+同日 `0ad30bc` 补齐流式实时边界、TLS 会话复用（`tls.NewLRUClientSessionCache(16)`）、客户端
+`Cache Storage` 写入去全量扫描、SSML 标点冗余清理与跨块预加载复用后，在相同隔离环境复测
+（`liveBoundsProbe` 于流响应头后 `1.5 s` 触发，验证未缓存首播中途即可获取实时边界）：
+
+| 场景 | `0ad30bc` 实测（32 kbps MP3 + 实时边界） | 备注 |
+| --- | ---: | --- |
+| ~420 字未缓存长块首包 / 首播 | **`843.7 / 1,290.6 ms`**（总流 `24,434.6 ms`） | `309,744 B`，`useMSE: true` |
+| 长块中途实时边界（`+1.5 s`） | **`200` / `no-store`**（`6 words, 2 sentences`） | 不写入客户端缓存 |
+| 长块完成后边界 metadata | **`5.4 ms`**（`6,366 B` / `immutable` / `304`） | `179 words, 13 sentences` |
+| ~180 字未缓存长块（复用 WS 池） | **`708.0 ms`**（首包 `703.6 ms`，首包→出声 `4.4 ms`） | 中途边界 `200 / no-store / 1 sentence` |
+| 短块未缓存首播 | **`1,636.2 ms`**（首包 `1,592.0 ms`） | 探针时已完成，自动切 `immutable` |
+| 磁盘零拷贝命中 / 客户端缓存起播 | **`16.7 ms`（首包 `3.3 ms`）/ `7.4 ms`** | `seek` / `1.5×` 倍速均 **`0 ms`** |
+| 预热接口（`POST /api/tts/warmup`） | **`204` / `1.2 ms`** | `disk hit=2 / miss=3`，`failure=0` |
+
+至此云端链路冷合成主要受跨网 RTT 与微软首帧合成时间制约；真机 Android 锁屏/后台切换长时
+验收仍需按[朗读说明](tts-background-playback.md#validation)在物理设备上单独确认。
+
 ## 后端：固定书架数据集
 
 `backend/storage/performance_test.go` 会为 `benchmark-user` 构造确定性的 1,000 本和

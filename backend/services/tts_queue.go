@@ -18,11 +18,11 @@ func callTTSAPIWithCacheContext(ctx context.Context, ssml, outputFormat string) 
 }
 
 func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh bool) (data []byte, err error) {
+	runtime := getTTSRuntime()
+	defer func() { runtime.metrics.recordResult(err) }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	runtime := getTTSRuntime()
-	defer func() { runtime.metrics.recordResult(err) }()
 	provider := ActiveTTSProvider()
 	key := ttsCacheKey(provider.Name(), ssml, outputFormat)
 	if refresh {
@@ -123,8 +123,8 @@ func acquireTTSSlotContext(ctx context.Context, runtime *ttsRuntimeState) (func(
 	select {
 	case runtime.semaphore <- struct{}{}:
 		return func() {
-			<-runtime.semaphore
 			<-runtime.queue
+			<-runtime.semaphore
 		}, nil
 	case <-timer.C:
 		<-runtime.queue

@@ -23,6 +23,7 @@ import (
 	"z-reader/backend/handlers"
 	"z-reader/backend/logger"
 	"z-reader/backend/middleware"
+	"z-reader/backend/response"
 	"z-reader/backend/storage"
 	"z-reader/backend/telemetry"
 )
@@ -121,8 +122,8 @@ func main() {
 		Addr:              net.JoinHostPort(os.Getenv("APP_HOST"), cfg.AppPort),
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       10 * time.Minute,
-		WriteTimeout:      10 * time.Minute,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -302,9 +303,13 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		middleware.RequestLogger(),
 		middleware.HTTPMetrics(),
 		gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
+			route := c.FullPath()
+			if route == "" {
+				route = "unmatched"
+			}
 			logger.Error("Request panic", "request_id", logger.RequestID(c.Request.Context()),
-				"route", c.FullPath(), "stack", string(debug.Stack()))
-			c.AbortWithStatus(http.StatusInternalServerError)
+				"route", route, "stack", string(debug.Stack()))
+			response.InternalError(c, "服务器内部错误")
 		}),
 		middleware.SecurityHeaders(),
 		cors.New(cors.Config{
@@ -328,8 +333,8 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 
 	r.POST(
 		"/api/login",
-		middleware.RateLimitGlobal(middleware.NewRateLimiter(60, 5*time.Minute)),
 		middleware.RateLimit(middleware.NewRateLimiter(5, 5*time.Minute)),
+		middleware.RateLimitGlobal(middleware.NewRateLimiter(60, 5*time.Minute)),
 		authHandler.Login,
 	)
 	r.POST("/api/logout", middleware.RateLimit(middleware.NewRateLimiter(30, 5*time.Minute)), authHandler.Logout)

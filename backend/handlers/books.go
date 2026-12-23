@@ -41,21 +41,24 @@ var supportedBookFormats = map[string]string{
 }
 
 const (
-	maxEPUBMetadataBytes           = 2 * 1024 * 1024
-	maxEPUBCoverBytes              = 10 * 1024 * 1024
-	maxCoverUploadBytes            = 10 * 1024 * 1024
-	maxEPUBArchiveEntries          = 10000
-	maxEPUBExpandedBytes     int64 = 512 * 1024 * 1024
-	multipartOverhead              = 1 * 1024 * 1024
-	bookFileCacheMaxAge            = 60 * 60
-	bookCoverCacheMaxAge           = 24 * 60 * 60
-	coverThumbnailMaxWidth         = 320
-	coverThumbnailMaxPixels        = 40 * 1024 * 1024
-	coverCacheMaxConcurrency       = 4
-	maxBookTitleRunes              = 500
-	maxBookAuthorRunes             = 500
-	maxBatchBookIDs                = 500
-	maxBookSearchQueryRunes        = 200
+	maxEPUBMetadataBytes              = 2 * 1024 * 1024
+	maxEPUBCoverBytes                 = 10 * 1024 * 1024
+	maxCoverUploadBytes               = 10 * 1024 * 1024
+	maxEPUBArchiveEntries             = 10000
+	maxEPUBExpandedBytes        int64 = 512 * 1024 * 1024
+	multipartOverhead                 = 1 * 1024 * 1024
+	bookFileCacheMaxAge               = 60 * 60
+	bookCoverCacheMaxAge              = 24 * 60 * 60
+	coverThumbnailMaxWidth            = 320
+	coverThumbnailMaxPixels           = 40 * 1024 * 1024
+	coverCacheMaxConcurrency          = 4
+	contentSearchMaxConcurrency       = 4
+	contentSearchTimeout              = 2 * time.Minute
+	longRequestTimeout                = 10 * time.Minute
+	maxBookTitleRunes                 = 500
+	maxBookAuthorRunes                = 500
+	maxBatchBookIDs                   = 500
+	maxBookSearchQueryRunes           = 200
 )
 
 type BooksHandler struct {
@@ -69,6 +72,8 @@ type BooksHandler struct {
 	coverCacheMu         sync.Mutex
 	coverCacheClosed     bool
 	coverCacheSem        chan struct{}
+	contentSearchSem     chan struct{}
+	batchReparseSem      chan struct{}
 	coverCacheStop       chan struct{}
 	coverCacheDone       chan struct{}
 	coverCacheWG         sync.WaitGroup
@@ -94,11 +99,13 @@ func NewBooksHandler(cfg *config.Config, db *storage.DB) *BooksHandler {
 		cacheMax = cfg.RenderCacheMaxBytes
 	}
 	handler := &BooksHandler{
-		cfg:            cfg,
-		db:             db,
-		renderEngine:   bookrender.NewEngine(cacheDir, cacheMax),
-		coverCacheSem:  make(chan struct{}, coverCacheMaxConcurrency),
-		coverCacheStop: make(chan struct{}),
+		cfg:              cfg,
+		db:               db,
+		renderEngine:     bookrender.NewEngine(cacheDir, cacheMax),
+		coverCacheSem:    make(chan struct{}, coverCacheMaxConcurrency),
+		contentSearchSem: make(chan struct{}, contentSearchMaxConcurrency),
+		batchReparseSem:  make(chan struct{}, 1),
+		coverCacheStop:   make(chan struct{}),
 	}
 	handler.legacyHashes = newLegacyHashBackfill(handler)
 	handler.processor = newBookProcessor(handler)
@@ -310,6 +317,9 @@ func (h *BooksHandler) GetFile(c *gin.Context) {
 		return
 	}
 	defer file.Close()
+	if rc := http.NewResponseController(c.Writer); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(longRequestTimeout))
+	}
 	h.setBookCache(c, bookFileCacheMaxAge)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
@@ -588,7 +598,7 @@ func validUploadName(name string) bool {
 
 func (h *BooksHandler) withUploadRoot(fn func(*os.Root) error) error {
 	dir := filepath.Clean(h.cfg.UploadDir)
-	info, err := os.Lstat(dir)
+	info, err := os.Stat(dir)
 	if err != nil {
 		return err
 	}

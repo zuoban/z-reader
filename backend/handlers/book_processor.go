@@ -311,7 +311,7 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		return
 	}
 
-	file, _, err := h.openUploadFile(book.Filename)
+	file, info, err := h.openUploadFile(book.Filename)
 	if err != nil {
 		h.markBookProcessingFailed(job, err)
 		return
@@ -336,7 +336,10 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 					logger.Warn("Failed to render first PDF page as cover", slog.Any("error", coverErr))
 				}
 			} else {
-				_, _ = h.renderEngine.GetManifestContext(procCtx, &bookCopy, file)
+				_, _ = h.renderEngine.GetManifestWithOpener(procCtx, &bookCopy, info, func() (*os.File, error) {
+					f, _, openErr := h.openUploadFile(book.Filename)
+					return f, openErr
+				})
 			}
 		} else if needPDFCover {
 			coverData, contentType = h.extractPDFCover(procCtx, file)
@@ -345,6 +348,9 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 	telemetry.Observe("book_preview", time.Since(startedAt), 1)
 	if err != nil {
 		h.markBookProcessingFailed(job, err)
+		return
+	}
+	if (h.processor != nil && h.processor.isClosed()) || h.processorContext().Err() != nil {
 		return
 	}
 

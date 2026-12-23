@@ -223,7 +223,7 @@ func createWithVerifiedDigests(
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(temporaryDir, manifestName), data, 0600); err != nil {
+	if err := writeSyncedFile(filepath.Join(temporaryDir, manifestName), data, 0600); err != nil {
 		return "", err
 	}
 	if err := verifyContextWithDigests(ctx, temporaryDir, verifiedDigests); err != nil {
@@ -237,6 +237,7 @@ func createWithVerifiedDigests(
 	if err := os.Rename(temporaryDir, finalDir); err != nil {
 		return "", err
 	}
+	syncDirBestEffort(config.Dir)
 	if err := removeExpired(config.Dir, config.RetentionDays); err != nil {
 		return finalDir, fmt.Errorf("remove expired backups: %w", err)
 	}
@@ -473,9 +474,16 @@ func writeCopiedFile(ctx context.Context, input io.Reader, destination string, p
 	if copyErr == nil && ctx != nil {
 		copyErr = ctx.Err()
 	}
+	var syncErr error
+	if copyErr == nil {
+		syncErr = output.Sync()
+	}
 	closeErr := output.Close()
 	if copyErr != nil {
 		return "", copyErr
+	}
+	if syncErr != nil {
+		return "", syncErr
 	}
 	if closeErr != nil {
 		return "", closeErr
@@ -484,6 +492,29 @@ func writeCopiedFile(ctx context.Context, input io.Reader, destination string, p
 		return "", nil
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func writeSyncedFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	var syncErr error
+	if writeErr == nil {
+		syncErr = f.Sync()
+	}
+	closeErr := f.Close()
+	return errors.Join(writeErr, syncErr, closeErr)
+}
+
+func syncDirBestEffort(dir string) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }
 
 func fileSHA256WithBuffer(ctx context.Context, path string, buf []byte) (string, error) {

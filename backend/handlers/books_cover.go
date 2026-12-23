@@ -82,7 +82,7 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 		return
 	}
 
-	extracted, _ := h.coverExtractFlights.Do(book.ID+":"+book.Filename, func() (extractedCoverResult, error) {
+	extracted, flightErr := h.coverExtractFlights.Do(book.ID+":"+book.Filename, func() (extractedCoverResult, error) {
 		file, _, openErr := h.openUploadFile(book.Filename)
 		if os.IsNotExist(openErr) {
 			return extractedCoverResult{status: http.StatusNotFound, message: "封面不存在"}, nil
@@ -105,6 +105,10 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 			status:      http.StatusOK,
 		}, nil
 	})
+	if flightErr != nil {
+		response.InternalError(c, "获取封面失败")
+		return
+	}
 	if extracted.status != http.StatusOK {
 		if extracted.status == http.StatusForbidden {
 			response.Forbidden(c, extracted.message)
@@ -115,6 +119,7 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 	}
 
 	h.setBookCache(c, bookCoverCacheMaxAge)
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Type", extracted.contentType)
 	serveContentWithETag(c, "", time.Time{}, hashBytes(extracted.data), bytes.NewReader(extracted.data))
 }
@@ -585,7 +590,15 @@ func (h *BooksHandler) prepareCover(bookID, ext string, source io.Reader) (bookC
 	if err != nil {
 		return bookCover{}, err
 	}
-	thumb, thumbChecked := h.prepareCoverThumbnailChecked(bookID, filename)
+	var thumb string
+	var thumbChecked bool
+	if h.coverCacheSem != nil {
+		h.coverCacheSem <- struct{}{}
+		thumb, thumbChecked = h.prepareCoverThumbnailChecked(bookID, filename)
+		<-h.coverCacheSem
+	} else {
+		thumb, thumbChecked = h.prepareCoverThumbnailChecked(bookID, filename)
+	}
 	return bookCover{path: filename, thumb: thumb, thumbChecked: thumbChecked}, nil
 }
 
@@ -605,9 +618,13 @@ func (h *BooksHandler) writeCoverFile(bookID, suffix string, write func(io.Write
 		bw := bufio.NewWriterSize(target, 32*1024)
 		writeErr := write(bw)
 		flushErr := bw.Flush()
+		var syncErr error
+		if writeErr == nil && flushErr == nil {
+			syncErr = target.Sync()
+		}
 		closeErr := target.Close()
-		if writeErr != nil || flushErr != nil || closeErr != nil {
-			return errors.Join(writeErr, flushErr, closeErr, root.Remove(cleaned))
+		if writeErr != nil || flushErr != nil || syncErr != nil || closeErr != nil {
+			return errors.Join(writeErr, flushErr, syncErr, closeErr, root.Remove(cleaned))
 		}
 		return nil
 	})

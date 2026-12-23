@@ -32,8 +32,11 @@ func extractPDFXMPMetadata(window []byte) (string, string) {
 	return title, author
 }
 
+const pdfMaxXMPScanAttempts = 64
+
 func nextXMPPacket(data []byte) ([]byte, []byte, bool) {
-	for len(data) > 0 {
+	attempts := 0
+	for len(data) > 0 && attempts < pdfMaxXMPScanAttempts {
 		startIdx := -1
 		endMarker := []byte("</x:xmpmeta>")
 		if idx := bytes.Index(data, []byte("<x:xmpmeta")); idx >= 0 {
@@ -48,9 +51,12 @@ func nextXMPPacket(data []byte) ([]byte, []byte, bool) {
 		if startIdx < 0 {
 			return nil, nil, false
 		}
+		attempts++
 
-		segment := data[startIdx:]
-		if len(segment) > pdfMaxXMPPacketBytes {
+		remaining := data[startIdx:]
+		segment := remaining
+		truncated := len(segment) > pdfMaxXMPPacketBytes
+		if truncated {
 			segment = segment[:pdfMaxXMPPacketBytes]
 		}
 
@@ -71,7 +77,11 @@ func nextXMPPacket(data []byte) ([]byte, []byte, bool) {
 			return segment[:packetEnd], data[startIdx+packetEnd:], true
 		}
 
-		data = data[startIdx+1:]
+		// No closing marker exists in the remaining window; retrying later start tokens cannot match.
+		if !truncated {
+			return nil, nil, false
+		}
+		data = data[startIdx+len(segment):]
 	}
 	return nil, nil, false
 }

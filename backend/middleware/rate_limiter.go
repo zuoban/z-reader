@@ -15,7 +15,10 @@ import (
 
 const defaultMaxVisitors = 10_000
 
-var rateLimitRejections atomic.Uint64
+var (
+	rateLimitRejectionsIP     atomic.Uint64
+	rateLimitRejectionsGlobal atomic.Uint64
+)
 
 // RateLimiter 基于固定时间窗口的速率限制器
 type RateLimiter struct {
@@ -126,7 +129,7 @@ func (rl *RateLimiter) allow(ip string) (bool, time.Duration) {
 func RateLimit(rl *RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if allowed, retryAfter := rl.allow(c.ClientIP()); !allowed {
-			rateLimitRejections.Add(1)
+			rateLimitRejectionsIP.Add(1)
 			c.Header("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "请求过于频繁，请稍后再试",
@@ -141,7 +144,7 @@ func RateLimit(rl *RateLimiter) gin.HandlerFunc {
 func RateLimitGlobal(rl *RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if allowed, retryAfter := rl.allow("global"); !allowed {
-			rateLimitRejections.Add(1)
+			rateLimitRejectionsGlobal.Add(1)
 			c.Header("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "请求过于频繁，请稍后再试",
@@ -165,6 +168,11 @@ func appendRateLimitPrometheus(output *strings.Builder) {
 	fmt.Fprintf(
 		output,
 		"z_reader_rate_limit_rejections_total{scope=\"client_ip\"} %d\n",
-		rateLimitRejections.Load(),
+		rateLimitRejectionsIP.Load(),
+	)
+	fmt.Fprintf(
+		output,
+		"z_reader_rate_limit_rejections_total{scope=\"global\"} %d\n",
+		rateLimitRejectionsGlobal.Load(),
 	)
 }

@@ -226,3 +226,29 @@ func TestRegisterPprofRoutesServesGoroutineProfile(t *testing.T) {
 		t.Fatalf("expected goroutine profile, got status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestLoginRateLimiterRunsPerIPBeforeGlobal(t *testing.T) {
+	router, _ := setupTestRouter(t, 1024)
+
+	// One noisy IP hits the per-IP limit (5 / 5m) and keeps hammering past it.
+	for i := range 65 {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"wrong"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "203.0.113.10:12345"
+		router.ServeHTTP(rec, req)
+		if i >= 5 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("request %d from abusive IP got %d, want 429", i, rec.Code)
+		}
+	}
+
+	// A separate IP must NOT be locked out by the global bucket drained by the abusive IP.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"wrong"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.20:12345"
+	router.ServeHTTP(rec, req)
+	if rec.Code == http.StatusTooManyRequests {
+		t.Fatalf("legitimate second IP was locked out with 429")
+	}
+}

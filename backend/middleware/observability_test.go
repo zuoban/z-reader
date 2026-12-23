@@ -101,13 +101,17 @@ func TestMetricsHandlerDoesNotInitializeTTSRuntime(t *testing.T) {
 }
 
 func TestMetricsHandlerReportsRateLimitRejections(t *testing.T) {
-	previousClientIP := rateLimitRejections.Load()
-	rateLimitRejections.Store(0)
+	previousClientIP := rateLimitRejectionsIP.Load()
+	previousGlobal := rateLimitRejectionsGlobal.Load()
+	rateLimitRejectionsIP.Store(0)
+	rateLimitRejectionsGlobal.Store(0)
 	t.Cleanup(func() {
-		rateLimitRejections.Store(previousClientIP)
+		rateLimitRejectionsIP.Store(previousClientIP)
+		rateLimitRejectionsGlobal.Store(previousGlobal)
 	})
 
-	rateLimitRejections.Add(1)
+	rateLimitRejectionsIP.Add(1)
+	rateLimitRejectionsGlobal.Add(2)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/metrics", MetricsHandler)
@@ -115,9 +119,13 @@ func TestMetricsHandlerReportsRateLimitRejections(t *testing.T) {
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
 	body := recorder.Body.String()
-	want := `z_reader_rate_limit_rejections_total{scope="client_ip"} 1`
-	if !strings.Contains(body, want) {
-		t.Fatalf("expected %q in metrics body, got %s", want, body)
+	for _, want := range []string{
+		`z_reader_rate_limit_rejections_total{scope="client_ip"} 1`,
+		`z_reader_rate_limit_rejections_total{scope="global"} 2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in metrics body, got %s", want, body)
+		}
 	}
 }
 

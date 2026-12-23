@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -73,12 +74,15 @@ func refreshEndpointCacheContext(ctx context.Context) (*EndpointCache, error) {
 
 	resp, err := callEndpointAPIContext(ctx)
 	if err != nil {
-		// Retain the existing best-effort endpoint fallback while still unexpired, but never bypass cancellation.
-		if ctx.Err() != nil {
+		// Retain the existing best-effort endpoint fallback while still unexpired, unless the caller canceled.
+		if errors.Is(err, context.Canceled) {
 			return nil, ctx.Err()
 		}
 		if previous != nil && previous.ExpiredAt > time.Now().Unix() {
 			return previous, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		return nil, err
 	}
@@ -128,6 +132,9 @@ func parseJWTExp(token string) (int64, error) {
 	}
 	if err := json.Unmarshal(decoded, &jwtData); err != nil {
 		return 0, fmt.Errorf("读取语音服务令牌失败：%v", err)
+	}
+	if jwtData.Exp <= time.Now().Unix() {
+		return 0, fmt.Errorf("语音服务令牌已过期")
 	}
 
 	return jwtData.Exp, nil

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -167,7 +168,10 @@ func (h *BooksHandler) GetManifest(c *gin.Context) {
 		return
 	}
 
-	manifest, err := h.renderEngine.GetManifest(book, file)
+	manifest, err := h.renderEngine.GetManifestWithOpener(c.Request.Context(), book, info, func() (*os.File, error) {
+		f, _, err := h.openUploadFile(book.Filename)
+		return f, err
+	})
 	if err != nil {
 		respondRenderError(c, err, "解析书籍目录失败")
 		return
@@ -424,15 +428,32 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 		return
 	}
 
-	book, file, _, ok := h.openBookForRender(c)
+	if h.contentSearchSem != nil {
+		select {
+		case h.contentSearchSem <- struct{}{}:
+			defer func() { <-h.contentSearchSem }()
+		case <-c.Request.Context().Done():
+			return
+		}
+	}
+
+	if rc := http.NewResponseController(c.Writer); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(contentSearchTimeout + 30*time.Second))
+	}
+
+	book, file, info, ok := h.openBookForRender(c)
 	if !ok {
 		return
 	}
 	defer file.Close()
 
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), contentSearchTimeout)
+	defer cancel()
 	// Pre-validate manifest before switching to streaming NDJSON headers so errors return proper HTTP status.
-	manifest, err := h.renderEngine.GetManifestContext(ctx, book, file)
+	manifest, err := h.renderEngine.GetManifestWithOpener(ctx, book, info, func() (*os.File, error) {
+		f, _, err := h.openUploadFile(book.Filename)
+		return f, err
+	})
 	if err != nil {
 		respondRenderError(c, err, "搜索书籍内容失败")
 		return

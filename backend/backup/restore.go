@@ -344,12 +344,13 @@ func (t *restoreTransaction) prepare(root *os.Root, manifest Manifest, buf []byt
 		return fmt.Errorf("clear restored sessions: %w", err)
 	}
 	anchor := filepath.Join(t.uploadStage, "anchor")
-	if err := os.WriteFile(anchor, nil, 0600); err != nil {
+	if err := writeSyncedFile(anchor, nil, 0600); err != nil {
 		return err
 	}
 	if err := os.Link(anchor, filepath.Join(t.uploadStage, "tree", t.marker)); err != nil {
 		return err
 	}
+	syncDirBestEffort(filepath.Join(t.uploadStage, "tree"))
 	t.checkpoint(restoreCopied)
 	if err := os.Mkdir(ready, 0700); err != nil {
 		return err
@@ -421,14 +422,17 @@ func publishRestore(uploadTempDir, uploadDir, mainTemp, mainPath, sessionTemp, s
 	if err := publishRestoreLink(mainTemp, mainPath); err != nil {
 		return err
 	}
+	syncDirBestEffort(filepath.Dir(mainPath))
 	checkpoint(restoreMainPublished)
 	if err := publishRestoreLink(sessionTemp, sessionPath); err != nil {
 		return err
 	}
+	syncDirBestEffort(filepath.Dir(sessionPath))
 	checkpoint(restoreSessPublished)
 	if err := renameRestoreNoReplace(uploadTempDir, uploadDir); err != nil {
 		return fmt.Errorf("publish restored uploads: %w", err)
 	}
+	syncDirBestEffort(filepath.Dir(uploadDir))
 	checkpoint(restoreUploadsMoved)
 	return nil
 }

@@ -190,17 +190,25 @@ func lookupXrefObjectOffset(r io.ReaderAt, fileSize, xrefOffset int64, targetObj
 	return 0, false
 }
 
+const pdfMaxInfoDictScanAttempts = 256
+
 func scanWindowForPDFInfoDict(window, tail, head []byte) (string, string) {
 	pos := 0
-	for pos < len(window) {
+	attempts := 0
+	for pos < len(window) && attempts < pdfMaxInfoDictScanAttempts {
 		idx := bytes.Index(window[pos:], []byte("<<"))
 		if idx < 0 {
 			break
 		}
+		attempts++
 		start := pos + idx
 		dict, end, ok := extractPDFDictionaryAt(window, start)
 		if !ok {
-			pos = start + 2
+			if end > start+2 {
+				pos = end
+			} else {
+				pos = start + 2
+			}
 			continue
 		}
 		pos = end

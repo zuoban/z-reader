@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"z-reader/backend/logger"
 )
 
 type Config struct {
@@ -169,6 +171,7 @@ func getEnvInt64(key string, defaultValue int64) int64 {
 
 	parsed, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || parsed <= 0 {
+		logger.Warn("Invalid positive integer environment variable; using default", "key", key, "value", value, "default", defaultValue)
 		return defaultValue
 	}
 
@@ -182,6 +185,7 @@ func getEnvBool(key string, defaultValue bool) bool {
 	}
 	parsed, err := strconv.ParseBool(value)
 	if err != nil {
+		logger.Warn("Invalid boolean environment variable; using default", "key", key, "value", value, "default", defaultValue)
 		return defaultValue
 	}
 	return parsed
@@ -194,6 +198,7 @@ func getEnvInt(key string, defaultValue int) int {
 	}
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed < 0 {
+		logger.Warn("Invalid non-negative integer environment variable; using default", "key", key, "value", value, "default", defaultValue)
 		return defaultValue
 	}
 	return parsed

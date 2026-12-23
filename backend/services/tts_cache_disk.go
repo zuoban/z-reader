@@ -174,18 +174,26 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 		return
 	}
 
+	// Evict down to an 85% low watermark to avoid thrashing on every subsequent write.
+	targetBytes := (int64(config.MaxBytes)/100)*85 + ((int64(config.MaxBytes)%100)*85)/100
+	targetItems := (config.MaxItems * 85) / 100
+	if targetItems < 1 && config.MaxItems > 0 {
+		targetItems = 1
+	}
+
 	// 按修改时间升序排序（最旧的在前），使用 O(n log n) 排序
 	slices.SortFunc(files, func(a, b fileInfo) int {
 		return a.modTime.Compare(b.modTime)
 	})
 
+	remaining := len(files)
 	for _, file := range files {
-		if total <= int64(config.MaxBytes) && len(files) <= config.MaxItems {
+		if total <= targetBytes && remaining <= targetItems {
 			break
 		}
 		removeStaleDiskCache(file.path)
 		total -= file.size
-		files = files[1:]
+		remaining--
 	}
 }
 

@@ -27,6 +27,10 @@ import (
 )
 
 func (h *BooksHandler) Upload(c *gin.Context) {
+	if rc := http.NewResponseController(c.Writer); rc != nil {
+		_ = rc.SetReadDeadline(time.Now().Add(longRequestTimeout))
+		_ = rc.SetWriteDeadline(time.Now().Add(longRequestTimeout))
+	}
 	file, ok := readUploadedFormFile(c, h.cfg.MaxUploadBytes)
 	if !ok {
 		return
@@ -252,6 +256,9 @@ func saveUploadedBookStream(
 	}
 	if err == nil {
 		err = buffered.Flush()
+	}
+	if err == nil {
+		err = dst.Sync()
 	}
 	if err := errors.Join(err, dst.Close()); err != nil {
 		return "", 0, err

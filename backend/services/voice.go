@@ -147,8 +147,9 @@ func loadVoiceCacheEntry(ctx context.Context) ([]Voice, []byte, string, error) {
 		return nil, nil, "", err
 	}
 	voiceCache.mutex.RLock()
-	if voiceCache.provider == providerName && len(voiceCache.jsonData) > 0 &&
-		len(voiceCache.data) == len(voices) {
+	sameSlice := len(voiceCache.data) == len(voices) &&
+		(len(voices) == 0 || &voiceCache.data[0] == &voices[0])
+	if voiceCache.provider == providerName && len(voiceCache.jsonData) > 0 && sameSlice {
 		raw, etag := voiceCache.jsonData, voiceCache.jsonETag
 		voiceCache.mutex.RUnlock()
 		return voices, raw, etag, nil

@@ -44,6 +44,12 @@ func (h *BooksHandler) ReparseMetadata(c *gin.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		logger.Warn("Failed to reparse book metadata",
+			slog.String("book_id", id),
+			slog.Int("status", err.status),
+			slog.String("reason", err.message),
+			slog.Any("error", err.err),
+		)
 		switch err.status {
 		case http.StatusNotFound:
 			response.NotFound(c, err.message)
@@ -71,9 +77,21 @@ func (h *BooksHandler) BatchReparseMetadata(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), longRequestTimeout)
+	defer cancel()
 	if ctx.Err() != nil {
 		return
+	}
+	if h.batchReparseSem != nil {
+		select {
+		case h.batchReparseSem <- struct{}{}:
+			defer func() { <-h.batchReparseSem }()
+		case <-ctx.Done():
+			return
+		}
+	}
+	if rc := http.NewResponseController(c.Writer); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(longRequestTimeout))
 	}
 
 	type batchReparseItem struct {
@@ -114,6 +132,7 @@ func (h *BooksHandler) BatchReparseMetadata(c *gin.Context) {
 							slog.String("book_id", ids[idx]),
 							slog.Int("status", err.status),
 							slog.String("reason", err.message),
+							slog.Any("error", err.err),
 						)
 						continue
 					}
@@ -187,7 +206,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 	file.Close()
 	telemetry.Observe("book_reparse", time.Since(startedAt), 1)
 	if extractErr != nil {
-		return nil, &reparseBookError{status: http.StatusBadRequest, message: "解析书籍元数据失败"}
+		return nil, &reparseBookError{status: http.StatusBadRequest, message: "解析书籍元数据失败", err: extractErr}
 	}
 	if metadata == nil {
 		metadata = &epubMetadata{}

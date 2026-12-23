@@ -1,4 +1,4 @@
-import { enhancePlainProsodyText, enhanceProsodyBreaks } from '@/lib/tts-text';
+import { escapeXmlText, normalizeSpeechTextNodes, normalizeTTSText } from '@/lib/tts-text';
 import { voiceLocale } from './settings';
 import { MAX_BACKEND_SSML_BYTES, type TTSSettings } from './types';
 
@@ -124,7 +124,8 @@ export function buildPlainAzureSSML(
   let body = '';
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
-    body += enhancePlainProsodyText(seg.text);
+    const normalized = normalizeTTSText(seg.text);
+    if (normalized) body += escapeXmlText(normalized);
     if (seg.addBreakAfter) body += '<break time="240ms"/>';
   }
   return (
@@ -207,7 +208,7 @@ export function buildAzureSSML(content: string | Element, settings: TTSSettings)
     language.replaceWith(...Array.from(language.childNodes));
   });
 
-  enhanceProsodyBreaks(doc, prosody);
+  normalizeSpeechTextNodes(prosody);
 
   return (xmlSerializer ??= new XMLSerializer()).serializeToString(doc);
 }

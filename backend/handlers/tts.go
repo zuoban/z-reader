@@ -34,7 +34,8 @@ const (
 	maxTTSVoiceLen        = 128
 	maxTTSProsodyLen      = 32
 	maxTTSStyleLen        = 64
-	maxTTSOutputFormatLen = 64
+	maxTTSOutputFormatLen  = 64
+	defaultTTSOutputFormat = "audio-16khz-32kbitrate-mono-mp3"
 )
 
 func NewTTSHandler() *TTSHandler {
@@ -89,7 +90,7 @@ func (h *TTSHandler) TTS(c *gin.Context) {
 	rate := c.DefaultQuery("r", "0")
 	pitch := c.DefaultQuery("p", "0")
 	style := c.DefaultQuery("s", "general")
-	outputFormat := c.DefaultQuery("o", "audio-24khz-48kbitrate-mono-mp3")
+	outputFormat := c.DefaultQuery("o", defaultTTSOutputFormat)
 	download := c.DefaultQuery("d", "false")
 
 	if !isValidTTSVoice(voiceName) {
@@ -164,7 +165,7 @@ func (h *TTSHandler) SSML(c *gin.Context) {
 
 	outputFormat := req.OutputFormat
 	if outputFormat == "" {
-		outputFormat = "audio-24khz-48kbitrate-mono-mp3"
+		outputFormat = defaultTTSOutputFormat
 	}
 	if !isValidTTSOutputFormat(outputFormat) {
 		response.BadRequest(c, "参数 'output_format' 无效")

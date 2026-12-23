@@ -504,3 +504,36 @@ func TestTTSBoundariesValidationAndMissingKey(t *testing.T) {
 		t.Fatalf("expected 204 for missing boundaries, got %d", recMissing.Code)
 	}
 }
+
+func TestTTSDefaultOutputFormat(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var gotTTSFormat, gotSSMLFormat string
+	handler := &TTSHandler{
+		generateTextAudio: func(_ context.Context, _, _, _, _, _, outputFormat string) ([]byte, error) {
+			gotTTSFormat = outputFormat
+			return []byte("mp3"), nil
+		},
+		generateSSMLAudio: func(_ context.Context, _, outputFormat string, _ bool) ([]byte, error) {
+			gotSSMLFormat = outputFormat
+			return []byte("mp3"), nil
+		},
+	}
+
+	ttsRec := httptest.NewRecorder()
+	ttsCtx, _ := gin.CreateTestContext(ttsRec)
+	ttsCtx.Request = httptest.NewRequest(http.MethodGet, "/api/tts?t=hello", nil)
+	handler.TTS(ttsCtx)
+	if ttsRec.Code != http.StatusOK || gotTTSFormat != "audio-16khz-32kbitrate-mono-mp3" {
+		t.Fatalf("GET /api/tts default format = %q (status=%d), want audio-16khz-32kbitrate-mono-mp3", gotTTSFormat, ttsRec.Code)
+	}
+
+	ssmlRec := httptest.NewRecorder()
+	ssmlCtx, _ := gin.CreateTestContext(ssmlRec)
+	ssmlCtx.Request = httptest.NewRequest(http.MethodPost, "/api/ssml", bytes.NewBufferString(`{"ssml":"<speak>hello</speak>"}`))
+	ssmlCtx.Request.Header.Set("Content-Type", "application/json")
+	handler.SSML(ssmlCtx)
+	if ssmlRec.Code != http.StatusOK || gotSSMLFormat != "audio-16khz-32kbitrate-mono-mp3" {
+		t.Fatalf("POST /api/ssml default format = %q (status=%d), want audio-16khz-32kbitrate-mono-mp3", gotSSMLFormat, ssmlRec.Code)
+	}
+}

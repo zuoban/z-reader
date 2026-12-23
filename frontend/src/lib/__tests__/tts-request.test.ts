@@ -25,11 +25,14 @@ describe('speech response validation', () => {
 
   it('keeps speech on origin and accepts binary audio', async () => {
     const audio = new Blob(['mp3'], { type: 'application/octet-stream' });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => audio }));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, blob: async () => audio });
+    vi.stubGlobal('fetch', fetchMock);
     await expect(requestTTSAudio('text', new AbortController().signal)).resolves.toBe(audio);
-    expect(fetch).toHaveBeenCalledWith('/api/ssml', expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith('/api/ssml', expect.objectContaining({
       credentials: 'same-origin', redirect: 'error',
     }));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.output_format).toBe('audio-16khz-32kbitrate-mono-mp3');
   });
 
   it('preserves the current 401 error even when authentication rotates access', async () => {

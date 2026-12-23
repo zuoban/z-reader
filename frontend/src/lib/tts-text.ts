@@ -1,6 +1,4 @@
-const SSML_NAMESPACE = 'http://www.w3.org/2001/10/synthesis';
 const PRONUNCIATION_ELEMENTS = new Set(['break', 'bookmark', 'mark', 'phoneme', 'say-as', 'sub']);
-const SENTENCE_ELEMENTS = new Set(['s', 'p']);
 const NORMALIZE_INVISIBLE_RE = /[\u00a0\u200b-\u200d\ufeff]/g;
 const NORMALIZE_SPACE_RE = /[ \t]+/g;
 const NORMALIZE_NEWLINE_RE = /\s*\r?\n\s*/g;
@@ -19,8 +17,6 @@ const PAUSE_COMMA_RE = /^[，,、]$/u;
 const PAUSE_SEMI_RE = /^[；;]$/u;
 const PAUSE_COLON_RE = /^[：:]$/u;
 const PAUSE_ELLIPSIS_RE = /^[.…]{2,}$/u;
-const LEADING_PAUSE_RE = /^[\s”’"'）)\]}»]*[，,、；;：:。.!！？?…\n]/u;
-const SPEECH_CHAR_RE = /[\p{L}\p{N}]/u;
 const COMBINING_MARKS_RE = /\p{M}/gu;
 const NON_LETTER_RE = /[^\p{L}]/gu;
 const VOWEL_GROUP_RE = /[aeiouy]+/g;
@@ -34,7 +30,7 @@ interface Pause {
   seconds: number;
 }
 
-function normalizeText(text: string): string {
+export function normalizeTTSText(text: string): string {
   return text
     .replace(NORMALIZE_INVISIBLE_RE, ' ')
     .replace(NORMALIZE_SPACE_RE, ' ')
@@ -83,83 +79,7 @@ function pausesInText(text: string): Pause[] {
   return pauses;
 }
 
-function followingSignal(node: Node): 'speech' | 'pause' | null {
-  if (node.nodeType === 3) {
-    const text = node.textContent || '';
-    if (LEADING_PAUSE_RE.test(text)) return 'pause';
-    return SPEECH_CHAR_RE.test(text) ? 'speech' : null;
-  }
-  if (node.nodeType !== 1) return null;
-  const name = (node as Element).localName.toLowerCase();
-  if (name === 'break' || SENTENCE_ELEMENTS.has(name)) return 'pause';
-  for (const child of node.childNodes) {
-    const signal = followingSignal(child);
-    if (signal) return signal;
-  }
-  return null;
-}
-
-/** Find following speech without crossing an explicit SSML sentence or pause boundary. */
-function hasFollowingSpeech(node: Node, root: Element): boolean {
-  let current: Node | null = node;
-  while (current && current !== root) {
-    for (let next = current.nextSibling; next; next = next.nextSibling) {
-      const signal = followingSignal(next);
-      if (signal) return signal === 'speech';
-    }
-    current = current.parentNode;
-    if (current?.nodeType === 1 && SENTENCE_ELEMENTS.has((current as Element).localName)) {
-      return false;
-    }
-  }
-  return false;
-}
-
-interface SpeechText {
-  node: Text;
-  text: string;
-  start: number;
-  pauses: Pause[];
-}
-
-interface SpeechContext {
-  text: string;
-  entries: SpeechText[];
-}
-
-/** Inline formatting and bookmarks may divide one lexical token into several nodes. */
-function collectSpeechContexts(root: Element): SpeechContext[] {
-  const contexts: SpeechContext[] = [];
-  let current: SpeechContext = { text: '', entries: [] };
-  const flush = () => {
-    if (current.entries.length) contexts.push(current);
-    current = { text: '', entries: [] };
-  };
-  const visit = (node: Node) => {
-    if (node.nodeType === 3) {
-      const text = normalizeText((node as Text).data);
-      if (!text) return;
-      current.entries.push({ node: node as Text, text, start: current.text.length, pauses: [] });
-      current.text += text;
-      return;
-    }
-    if (node.nodeType !== 1) return;
-    const name = (node as Element).localName.toLowerCase();
-    if (PRONUNCIATION_ELEMENTS.has(name)) {
-      if (!['bookmark', 'mark'].includes(name)) flush();
-      return;
-    }
-    const boundary = SENTENCE_ELEMENTS.has(name);
-    if (boundary) flush();
-    for (const child of node.childNodes) visit(child);
-    if (boundary) flush();
-  };
-  visit(root);
-  flush();
-  return contexts;
-}
-
-function escapeXmlText(text: string): string {
+export function escapeXmlText(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -169,63 +89,25 @@ function escapeXmlText(text: string): string {
 }
 
 /**
- * Pure-string equivalent of enhanceProsodyBreaks for plain text segments without
- * nested SSML markup. Mirrors pause suppression before punctuation or breaks.
+ * Normalizes prose text nodes inside SSML without injecting synthetic punctuation
+ * breaks, leaving explicit pronunciation controls intact.
  */
-export function enhancePlainProsodyText(rawText: string): string {
-  const text = normalizeText(rawText);
-  if (!text) return '';
-  const pauses = pausesInText(text);
-  if (!pauses.length) return escapeXmlText(text);
-  let out = '';
-  let start = 0;
-  for (const pause of pauses) {
-    const following = text.slice(pause.end);
-    const speechAfter = SPEECH_CHAR_RE.test(following);
-    const startsWithPause = LEADING_PAUSE_RE.test(following);
-    if (startsWithPause || !speechAfter) continue;
-    if (!text.slice(start, pause.end).trim() && !SPEECH_CHAR_RE.test(text.slice(0, pause.end))) {
-      continue;
-    }
-    out += `${escapeXmlText(text.slice(start, pause.end))}<break time="${Math.round(pause.seconds * 1000)}ms"/>`;
-    start = pause.end;
-  }
-  return out + escapeXmlText(text.slice(start));
-}
-
-/** Add contextual pauses while retaining pronunciation controls and all readable text. */
-export function enhanceProsodyBreaks(doc: XMLDocument, root: Element): void {
-  for (const context of collectSpeechContexts(root)) {
-    let entryIndex = 0;
-    for (const pause of pausesInText(context.text)) {
-      while (entryIndex < context.entries.length - 1 &&
-          pause.end > context.entries[entryIndex].start + context.entries[entryIndex].text.length) {
-        entryIndex += 1;
+export function normalizeSpeechTextNodes(root: Element): void {
+  const visit = (node: Node) => {
+    if (node.nodeType === 3) {
+      const textNode = node as Text;
+      if (!textNode.data.trim()) return;
+      const normalized = normalizeTTSText(textNode.data);
+      if (normalized !== textNode.data) {
+        textNode.data = normalized;
       }
-      const entry = context.entries[entryIndex];
-      const following = context.text.slice(pause.end);
-      // A nearby pause or the end of a sentence already provides this boundary.
-      const speechAfter = SPEECH_CHAR_RE.test(following);
-      const startsWithPause = LEADING_PAUSE_RE.test(following);
-      if (startsWithPause || (!speechAfter && !hasFollowingSpeech(entry.node, root))) continue;
-      if (!entry.text.trim() && !SPEECH_CHAR_RE.test(context.text.slice(0, pause.end))) continue;
-      entry.pauses.push({ ...pause, end: pause.end - entry.start });
+      return;
     }
-    for (const entry of context.entries) {
-      if (!entry.node.data.trim() && !entry.pauses.length) continue;
-      const fragment = doc.createDocumentFragment();
-      let start = 0;
-      for (const pause of entry.pauses) {
-        fragment.appendChild(doc.createTextNode(entry.text.slice(start, pause.end)));
-        const element = doc.createElementNS(SSML_NAMESPACE, 'break');
-        element.setAttribute('time', `${Math.round(pause.seconds * 1000)}ms`);
-        fragment.appendChild(element);
-        start = pause.end;
-      }
-      fragment.appendChild(doc.createTextNode(entry.text.slice(start)));
-      entry.node.replaceWith(fragment);
-    }
-  }
+    if (node.nodeType !== 1) return;
+    if (PRONUNCIATION_ELEMENTS.has((node as Element).localName.toLowerCase())) return;
+    for (const child of node.childNodes) visit(child);
+  };
+  visit(root);
 }
 
 /**
@@ -250,7 +132,7 @@ export function speechSpeed(rate: number): number {
 
 /** Approximate speech time for either a whole sentence or a single highlight token. */
 export function estimateSpokenSeconds(text: string, rate = 0): number {
-  const normalized = normalizeText(text);
+  const normalized = normalizeTTSText(text);
   const cjk = normalized.match(CJK_SCRIPT_RE)?.length || 0;
   const remaining = normalized.replace(CJK_SCRIPT_RE, ' ');
   const words = remaining.match(WORD_TOKEN_RE) || [];

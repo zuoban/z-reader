@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildAzureSSML } from '@/lib/tts';
+import { buildPlainAzureSSML } from '@/lib/tts/ssml';
 import { estimateSpokenSeconds as estimate } from '@/lib/tts-text';
 
 function speakMarkup(markup: string) {
@@ -13,73 +14,63 @@ function speak(text: string | Element) {
   }), 'application/xml');
 }
 
-describe('contextual TTS prosody', () => {
+describe('TTS SSML text normalization without punctuation break injection', () => {
   it.each([
     'Version 1.2.3 costs 3.14 dollars',
     'Dr. Smith met Mr. Jones at 9:30',
     'For example, e.g. the U.S. team',
     'Visit https://example.com/docs?v=1.2 or reader.example.org',
     'There are 1,234 items',
-  ])('keeps lexical punctuation intact in %s', (text) => {
+  ])('keeps lexical punctuation intact without injecting breaks in %s', (text) => {
     const doc = speak(text);
     expect(doc.querySelector('parsererror')).toBeNull();
     expect(doc.querySelector('prosody')?.textContent).toBe(text);
-    const breaks = [...doc.querySelectorAll('break')];
-    expect(breaks).toHaveLength(text.startsWith('For example,') ? 1 : 0);
+    expect(doc.querySelectorAll('break')).toHaveLength(0);
   });
 
-  it('adds one pause for an ellipsis or mixed sentence punctuation', () => {
+  it('does not inject synthetic breaks for ellipsis, mixed punctuation, or inline markup', () => {
     const doc = speak('等等……真的？！好吧...继续。');
     expect(doc.querySelector('prosody')?.textContent).toBe('等等……真的？！好吧...继续。');
-    expect(doc.querySelectorAll('break')).toHaveLength(3);
+    expect(doc.querySelectorAll('break')).toHaveLength(0);
+
+    const inline = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
+      '真的吗？<emphasis>！</emphasis>继续。</speak>');
+    expect(inline.querySelectorAll('break')).toHaveLength(0);
+    expect(inline.querySelector('prosody')?.textContent).toBe('真的吗？！继续。');
   });
 
-  it('uses existing breaks and sentence boundaries without duplicate pauses', () => {
+  it('retains explicit breaks while normalizing prose text nodes', () => {
     const doc = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
-      '<s>第一句。</s><s>第二句！<break time="500ms"/>继续。</s></speak>');
+      '<s>第一句。\u00a0  继续</s><s>第二句！<break time="500ms"/>继续。</s></speak>');
     expect(doc.querySelectorAll('break')).toHaveLength(1);
     expect(doc.querySelector('break')?.getAttribute('time')).toBe('500ms');
+    expect(doc.querySelector('prosody')?.textContent).toBe('第一句。 继续第二句！继续。');
   });
 
-  it('honors a following break nested inside emphasis instead of stacking a new pause', () => {
-    const doc = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
-      '等等！<bookmark mark="position"/><emphasis><break time="500ms"/>' +
-      '继续</emphasis>。</speak>');
-    expect(doc.querySelectorAll('break')).toHaveLength(1);
-    expect(doc.querySelector('prosody')?.textContent).toBe('等等！继续。');
-  });
-
-  it('does not repeat a pause when sentence punctuation spans inline markup', () => {
-    const doc = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
-      '真的吗？<emphasis>！</emphasis>继续。</speak>');
-    expect(doc.querySelectorAll('break')).toHaveLength(1);
-    expect(doc.querySelector('prosody')?.textContent).toBe('真的吗？！继续。');
-  });
-
-  it.each([
-    ['3.<emphasis>14</emphasis> dollars', '3.14 dollars'],
-    ['Version 1.<emphasis>2.</emphasis>3 is ready', 'Version 1.2.3 is ready'],
-    ['Dr<emphasis>.</emphasis> Smith is here', 'Dr. Smith is here'],
-    ['Visit reader<emphasis>.example.</emphasis>org today', 'Visit reader.example.org today'],
-    ['.5 dollars', '.5 dollars'],
-  ])('protects lexical punctuation across inline markup in %s', (markup, text) => {
-    const doc = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
-      markup + '</speak>');
+  it('normalizes whitespace and escapes XML in buildPlainAzureSSML while keeping sentence breaks', () => {
+    const ssml = buildPlainAzureSSML([
+      { text: '第一句，A & B\u00a0  继续。', addBreakAfter: true },
+      { text: '第二句：hello <world>!', addBreakAfter: false },
+    ], {
+      voiceName: 'zh-CN-XiaoyiNeural', rate: 0, highlightMode: 'word',
+    });
+    const doc = new DOMParser().parseFromString(ssml, 'application/xml');
     expect(doc.querySelector('parsererror')).toBeNull();
-    expect(doc.querySelector('prosody')?.textContent).toBe(text);
-    expect(doc.querySelectorAll('break')).toHaveLength(0);
+    const breaks = [...doc.querySelectorAll('break')];
+    expect(breaks).toHaveLength(1);
+    expect(breaks[0].getAttribute('time')).toBe('240ms');
+    expect(doc.querySelector('prosody')?.textContent).toBe('第一句，A & B 继续。第二句：hello <world>!');
   });
 
   it.each([
     'hello,\nworld',
     'hello,<emphasis>\nworld</emphasis>',
     'hello,<emphasis>\n</emphasis>world',
-  ])('uses one newline pause after adjacent punctuation in %s', (markup) => {
+  ])('normalizes newlines without injecting breaks in %s', (markup) => {
     const doc = speakMarkup('<speak xmlns="http://www.w3.org/2001/10/synthesis">' +
       markup + '</speak>');
     expect(doc.querySelector('prosody')?.textContent).toBe('hello,\nworld');
-    expect(doc.querySelectorAll('break')).toHaveLength(1);
-    expect(doc.querySelector('break')?.getAttribute('time')).toBe('360ms');
+    expect(doc.querySelectorAll('break')).toHaveLength(0);
   });
 
   it('preserves pronunciation controls, emphasis and text across markup boundaries', () => {

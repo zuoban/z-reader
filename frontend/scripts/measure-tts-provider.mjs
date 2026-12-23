@@ -95,7 +95,7 @@ try {
         method: 'POST', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(65_000),
         headers: { 'Content-Type': 'application/json', Authorization: authorization },
-        body: JSON.stringify({ ssml, output_format: 'audio-24khz-48kbitrate-mono-mp3',
+        body: JSON.stringify({ ssml, output_format: 'audio-16khz-32kbitrate-mono-mp3',
           refresh_audio: bypassCache || undefined }),
       });
       if (!response.ok) throw new Error('synthesis-failed');

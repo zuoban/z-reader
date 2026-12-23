@@ -17,6 +17,11 @@ import type {
 
 const STREAM_BOUNDS_RETRY_DELAYS_MS = [400, 800, 1500, 2500] as const;
 
+function isMP3Blob(blob: Blob): boolean {
+  const mediaType = blob.type.split(';', 1)[0].trim().toLowerCase();
+  return !mediaType || mediaType === 'audio/mpeg' || mediaType === 'application/octet-stream';
+}
+
 export type {
   TTSHighlightMode,
   TTSMark,
@@ -287,6 +292,7 @@ export class BackendTTS {
     const controller = this.gaplessAppendController ??= new AbortController();
 
     if (blob) {
+      if (!isMP3Blob(blob)) return false;
       const entry = cached ?? { blob, marks: speechMarks, boundaryKey, hasBoundaries };
       if (!cached) this.preloader.setCached(ssml, entry);
       const segId = this.player.appendGaplessChunk({
@@ -415,13 +421,6 @@ export class BackendTTS {
       let blob = cached?.blob ?? preloaded?.blob;
       let boundaryKey = cached?.boundaryKey ?? preloaded?.boundaryKey;
       let hasBoundaries = cached?.hasBoundaries ?? preloaded?.hasBoundaries ?? false;
-      let streamSource: {
-        mediaSource: MediaSource;
-        complete: Promise<Blob | null>;
-        abort: () => void;
-        boundaryKey?: string;
-        hasBoundaries?: boolean;
-      } | null = null;
       let readerSource: {
         reader: ReadableStreamDefaultReader<Uint8Array>;
         abort: () => void;
@@ -460,23 +459,20 @@ export class BackendTTS {
             boundaryKey = fetched.source.boundaryKey;
             hasBoundaries = Boolean(fetched.source.hasBoundaries);
             if (fetched.source.source === 'client-cache') sourceLabel = 'cache';
-          } else {
-            streamSource = fetched.source;
-            boundaryKey = fetched.source.boundaryKey;
-            hasBoundaries = Boolean(fetched.source.hasBoundaries);
           }
         }
       } else {
         this.preloader.recordPreloadHit();
       }
       if (requestId !== this.playbackRequestId) {
-        streamSource?.abort();
         readerSource?.abort();
         throw new DOMException('Playback was cancelled', 'AbortError');
       }
       this.player.setMarks(speechMarks, estimatedDuration, cached?.startTimesSec);
 
-      if (useGapless) {
+      const canUseGaplessHere =
+        useGapless && (readerSource !== null || (blob !== undefined && isMP3Blob(blob)));
+      if (canUseGaplessHere) {
         const entry = cached ?? {
           blob: blob ?? new Blob([], { type: 'audio/mpeg' }),
           marks: speechMarks,
@@ -533,63 +529,6 @@ export class BackendTTS {
             boundaryKey, speechMarks, entry, requestId, liveCheck, segId,
           );
         }
-        return;
-      }
-
-      if (streamSource) {
-        const placeholder: {
-          blob: Blob;
-          marks: TTSMark[];
-          boundaryKey?: string;
-          hasBoundaries?: boolean;
-          startTimesSec?: number[];
-        } = {
-          blob: new Blob([], { type: 'audio/mpeg' }),
-          marks: speechMarks,
-          boundaryKey,
-          hasBoundaries,
-        };
-        let streamSettled = false;
-        this.preloader.setActiveStreaming(true);
-        const canPollBounds = () => !streamSettled && requestId === this.playbackRequestId;
-        if (boundaryKey && hasBoundaries) {
-          void this.hydrateBoundaries(boundaryKey, speechMarks, placeholder, requestId, canPollBounds);
-        }
-        void streamSource.complete.then((completedBlob) => {
-          streamSettled = true;
-          this.preloader.setActiveStreaming(false);
-          if (requestId === this.playbackRequestId) this.clearStreamBoundsTimer(0);
-          if (completedBlob && completedBlob.size > 0) {
-            const finalized = {
-              blob: completedBlob,
-              marks: speechMarks,
-              boundaryKey,
-              hasBoundaries,
-              startTimesSec: placeholder.startTimesSec,
-            };
-            this.preloader.setCached(ssml, finalized);
-            if (boundaryKey && hasBoundaries) {
-              void this.hydrateBoundaries(boundaryKey, speechMarks, finalized, requestId, () => false);
-            }
-          }
-        }, () => {
-          streamSettled = true;
-          this.preloader.setActiveStreaming(false);
-          if (requestId === this.playbackRequestId) this.clearStreamBoundsTimer(0);
-        });
-        this.logMetric('speak.ready', {
-          requestId,
-          continuous: Boolean(isContinuous),
-          source: 'network',
-          bytes: 0,
-        });
-        await this.player.playStream(
-          ssml,
-          placeholder,
-          streamSource.mediaSource,
-          streamSource.abort,
-          requestId,
-        );
         return;
       }
 

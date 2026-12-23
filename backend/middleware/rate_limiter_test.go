@@ -271,3 +271,26 @@ func TestRateLimiterNormalizesIPv6Slash64AndGlobalBucket(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimiterAllowWithRetryAfterTracksRejections(t *testing.T) {
+	previous := rateLimitRejectionsIP.Load()
+	rateLimitRejectionsIP.Store(0)
+	t.Cleanup(func() { rateLimitRejectionsIP.Store(previous) })
+
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	rl := NewRateLimiter(1, 30*time.Second)
+	rl.now = func() time.Time { return now }
+
+	allowed, retryAfter := rl.AllowWithRetryAfter("203.0.113.5")
+	if !allowed || retryAfter != 0 {
+		t.Fatalf("first call got allowed=%v retryAfter=%v, want true/0", allowed, retryAfter)
+	}
+	now = now.Add(12 * time.Second)
+	allowed, retryAfter = rl.AllowWithRetryAfter("203.0.113.5")
+	if allowed || retryAfter != 18*time.Second {
+		t.Fatalf("second call got allowed=%v retryAfter=%v, want false/18s", allowed, retryAfter)
+	}
+	if got := rateLimitRejectionsIP.Load(); got != 1 {
+		t.Fatalf("rateLimitRejectionsIP = %d, want 1", got)
+	}
+}

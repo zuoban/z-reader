@@ -680,6 +680,7 @@ export class TTSAudioPlayer {
     if (!this.isCurrentSource(source) || source.decodeFailed) return;
     source.decodeFailed = true;
     this.replacingSource = false;
+    this.closeGaplessSession();
     this.audio?.pause();
     this.hooks.setState('paused');
     this.hooks.onDecodeError(source.ssml, source.entry);

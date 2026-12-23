@@ -69,6 +69,14 @@ export function ReaderTTSRuntime({
   });
 
   useEffect(() => {
+    void fetch('/api/tts/warmup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     actionsRef.current = {
       stop,
       resume,

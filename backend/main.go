@@ -353,6 +353,7 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 	api := r.Group("/api")
 	api.Use(middleware.AuthRequired(db, cfg.AccessPassword))
 	ttsIPLimiter := middleware.NewRateLimiter(30, time.Minute)
+	ttsHandler.SetSynthesisRateLimiter(ttsIPLimiter.AllowWithRetryAfter)
 	{
 		api.GET("/auth/verify", authHandler.Verify)
 		api.POST("/client-errors", middleware.RateLimit(middleware.NewRateLimiter(30, time.Minute)), clientErrorHandler.Report)
@@ -390,16 +391,10 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		api.GET("/progress/:id", progressHandler.Get)
 		api.POST("/progress/:id", progressHandler.Save)
 
-		api.GET(
-			"/tts",
-			middleware.RateLimit(ttsIPLimiter),
-			ttsHandler.TTS,
-		)
-		api.POST(
-			"/ssml",
-			middleware.RateLimit(ttsIPLimiter),
-			ttsHandler.SSML,
-		)
+		api.GET("/tts", ttsHandler.TTS)
+		api.POST("/ssml", ttsHandler.SSML)
+		api.GET("/tts/boundaries", ttsHandler.Boundaries)
+		api.POST("/tts/warmup", middleware.RateLimit(middleware.NewRateLimiter(10, time.Minute)), ttsHandler.Warmup)
 		api.GET("/voices", ttsHandler.VoiceList)
 	}
 

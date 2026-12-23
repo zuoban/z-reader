@@ -19,7 +19,7 @@ func newSharedHTTPTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 10
 	transport.MaxIdleConnsPerHost = 5
-	transport.IdleConnTimeout = 90 * time.Second
+	transport.IdleConnTimeout = 300 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	return transport
 }

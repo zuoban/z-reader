@@ -214,23 +214,98 @@ func readTTSAudioResponse(resp *http.Response, outputFormat string) ([]byte, err
 
 	// Error documents can arrive with a generic or missing content type.
 	// Raw PCM has no signature, so leave unrecognized bytes alone.
+	if err := validateTTSAudioPrefix(data, outputFormat, true); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func isNonAudioContentType(resp *http.Response) bool {
+	contentType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	contentType = strings.ToLower(strings.TrimSpace(contentType))
+	return strings.HasPrefix(contentType, "text/") || contentType == "application/json" ||
+		contentType == "application/xml" || strings.HasSuffix(contentType, "+json") ||
+		strings.HasSuffix(contentType, "+xml")
+}
+
+// validateTTSAudioPrefix rejects JSON/HTML error documents and mismatched container headers.
+// When complete is false (streaming sniff), a truncated ID3 header returns needMore=true via sniffTTSAudioPrefix.
+func validateTTSAudioPrefix(data []byte, outputFormat string, complete bool) error {
+	if len(data) == 0 {
+		return TTSHTTPError(errors.New("upstream returned an empty audio response"))
+	}
 	body := bytes.TrimLeft(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), " \t\r\n")
 	if len(body) > 0 {
 		switch body[0] {
 		case '{', '[':
-			if json.Valid(body) {
-				return nil, TTSHTTPError(errors.New("upstream returned JSON instead of audio"))
+			if complete && json.Valid(body) {
+				return TTSHTTPError(errors.New("upstream returned JSON instead of audio"))
+			}
+			if !complete && bytes.IndexByte(body, 0) < 0 && (bytes.Contains(body, []byte(`"`)) || bytes.Contains(body, []byte(`:`))) {
+				return TTSHTTPError(errors.New("upstream returned JSON instead of audio"))
 			}
 		case '<':
 			if strings.HasPrefix(http.DetectContentType(body), "text/html;") && bytes.IndexByte(body, 0) < 0 {
-				return nil, TTSHTTPError(errors.New("upstream returned HTML instead of audio"))
+				return TTSHTTPError(errors.New("upstream returned HTML instead of audio"))
 			}
 		}
 	}
 	if !matchesTTSAudioHeader(data, outputFormat) {
-		return nil, TTSHTTPError(errors.New("upstream audio header does not match the requested format"))
+		return TTSHTTPError(errors.New("upstream audio header does not match the requested format"))
 	}
-	return data, nil
+	return nil
+}
+
+// sniffTTSAudioPrefix reads only enough initial bytes from a streaming response to verify
+// that the upstream returned valid audio rather than an error document.
+func sniffTTSAudioPrefix(r io.Reader, outputFormat string) ([]byte, bool, error) {
+	const maxSniffBytes = 64 * 1024
+	const minSniffBytes = 16
+	format := strings.ToLower(outputFormat)
+	isMP3 := format == "mp3" || strings.HasSuffix(format, "-mp3")
+	buf := make([]byte, 0, 4096)
+	tmp := make([]byte, 4096)
+	eof := false
+	for !eof && len(buf) < maxSniffBytes {
+		n, err := r.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+		}
+		if errors.Is(err, io.EOF) {
+			eof = true
+		} else if err != nil {
+			return nil, false, TTSHTTPError(err)
+		}
+		if eof {
+			break
+		}
+		if isMP3 && bytes.HasPrefix(buf, []byte("ID3")) {
+			if len(buf) < 10 {
+				continue
+			}
+			if (buf[6]|buf[7]|buf[8]|buf[9])&0x80 != 0 {
+				return nil, false, TTSHTTPError(errors.New("upstream returned invalid ID3 header"))
+			}
+			tagSize := int(buf[6])<<21 | int(buf[7])<<14 | int(buf[8])<<7 | int(buf[9])
+			need := 10 + tagSize + 4
+			if buf[3] == 4 && buf[5]&0x10 != 0 {
+				need += 10
+			}
+			if need > maxSniffBytes {
+				break
+			}
+			if len(buf) < need {
+				continue
+			}
+		}
+		if len(buf) >= minSniffBytes || (isMP3 && !bytes.HasPrefix(buf, []byte("ID3")) && len(buf) >= 4) {
+			break
+		}
+	}
+	if err := validateTTSAudioPrefix(buf, outputFormat, eof); err != nil {
+		return nil, false, err
+	}
+	return buf, eof, nil
 }
 
 func matchesTTSAudioHeader(data []byte, outputFormat string) bool {
@@ -286,6 +361,95 @@ func (microsoftTranslatorProvider) Synthesize(ctx context.Context, ssml, outputF
 
 func (microsoftTranslatorProvider) ListVoices(ctx context.Context) ([]Voice, error) {
 	return callMicrosoftVoiceListAPI(ctx)
+}
+
+// openSynthesisStream executes the upstream HTTP request for provider and returns
+// an open 200 OK response whose body must be closed by the caller.
+func openSynthesisStream(ctx context.Context, provider TTSProvider, ssml, outputFormat string) (*http.Response, error) {
+	switch p := provider.(type) {
+	case microsoftTranslatorProvider:
+		return openMicrosoftTranslatorStream(ctx, ssml, outputFormat, false)
+	case *azureTTSProvider:
+		if !validTTSRegion(p.region) {
+			return nil, TTSHTTPError(errors.New("invalid Azure speech region"))
+		}
+		endpointURL := fmt.Sprintf("https://%s.tts.speech.microsoft.com/cognitiveservices/v1", p.region)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewBufferString(ssml))
+		if err != nil {
+			return nil, TTSHTTPError(err)
+		}
+		req.Header.Set("Ocp-Apim-Subscription-Key", p.key)
+		req.Header.Set("Content-Type", "application/ssml+xml")
+		req.Header.Set("X-Microsoft-OutputFormat", outputFormat)
+		req.Header.Set("User-Agent", "z-reader")
+		return openSynthesisHTTPResponse(req)
+	case *customTTSProvider:
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewBufferString(ssml))
+		if err != nil {
+			return nil, TTSHTTPError(err)
+		}
+		req.Header.Set("Content-Type", "application/ssml+xml")
+		req.Header.Set("X-Microsoft-OutputFormat", outputFormat)
+		if p.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return openSynthesisHTTPResponse(req)
+	default:
+		return nil, errors.New("provider does not support streaming")
+	}
+}
+
+func openSynthesisHTTPResponse(req *http.Request) (*http.Response, error) {
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return nil, TTSHTTPError(err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
+	}
+	drainResponseBody(resp.Body)
+	_ = resp.Body.Close()
+	return nil, ttsProviderError(resp.StatusCode, resp.Header.Get("Retry-After"), true)
+}
+
+func openMicrosoftTranslatorStream(ctx context.Context, ssml, outputFormat string, isRetry bool) (*http.Response, error) {
+	cache, err := GetEndpointContext(ctx)
+	if err != nil {
+		return nil, TTSHTTPError(err)
+	}
+	if !validTTSRegion(cache.Endpoint) {
+		return nil, TTSHTTPError(errors.New("invalid speech provider region"))
+	}
+	endpointURL := fmt.Sprintf("https://%s.tts.speech.microsoft.com/cognitiveservices/v1", cache.Endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewBufferString(ssml))
+	if err != nil {
+		return nil, TTSHTTPError(err)
+	}
+	req.Header.Set("Authorization", cache.Token)
+	req.Header.Set("Content-Type", "application/ssml+xml")
+	req.Header.Set("User-Agent", "okhttp/4.5.0")
+	req.Header.Set("X-Microsoft-OutputFormat", outputFormat)
+
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return nil, TTSHTTPError(err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
+	}
+	drainResponseBody(resp.Body)
+	retryAfter := resp.Header.Get("Retry-After")
+	status := resp.StatusCode
+	_ = resp.Body.Close()
+	if !isRetry && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+		endpointCache.mutex.Lock()
+		if endpointCache.data == cache {
+			endpointCache.data = nil
+		}
+		endpointCache.mutex.Unlock()
+		return openMicrosoftTranslatorStream(ctx, ssml, outputFormat, true)
+	}
+	return nil, ttsProviderError(status, retryAfter, true)
 }
 
 func callMicrosoftTranslatorTTS(ctx context.Context, ssml, outputFormat string, isRetry bool) ([]byte, error) {

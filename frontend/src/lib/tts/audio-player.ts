@@ -1,4 +1,5 @@
 import { computeMarkBoundaries, findMarkIndexAtProgress } from './audio-cache';
+import { findMarkIndexAtTime, findSentenceStartTime } from './boundaries';
 import type {
   AdaptivePreloadConfig,
   CachedAudio,
@@ -35,6 +36,7 @@ export class TTSAudioPlayer {
   private currentMarkIndex = 0;
   private marks: TTSMark[] = [];
   private markBoundaries: number[] = [];
+  private markStartTimesSec: number[] | null = null;
   private speechId = 0;
   private replacingSource = false;
   private wantsPlayback = false;
@@ -42,6 +44,9 @@ export class TTSAudioPlayer {
   private sessionStartedAt: number | null = null;
   private sessionPlayed = false;
   private lastEndedAt: number | null = null;
+  private playbackRate = 1;
+  private estimatedDuration = 0;
+  private activeStreamAbort: (() => void) | null = null;
 
   constructor(private readonly hooks: TTSAudioPlayerHooks) {}
 
@@ -74,9 +79,60 @@ export class TTSAudioPlayer {
     this.audio?.pause();
   }
 
-  setMarks(marks: TTSMark[]): void {
+  setPlaybackRate(rate: number): void {
+    const clamped = Number.isFinite(rate) ? Math.max(0.25, Math.min(4, rate)) : 1;
+    this.playbackRate = clamped;
+    if (this.audio) this.applyPlaybackRate(this.audio);
+  }
+
+  setMarks(marks: TTSMark[], estimatedDuration = 0, startTimesSec?: number[] | null): void {
     this.marks = marks;
     this.markBoundaries = computeMarkBoundaries(marks);
+    this.markStartTimesSec = startTimesSec && startTimesSec.length === marks.length
+      ? startTimesSec
+      : null;
+    this.estimatedDuration = Number.isFinite(estimatedDuration) && estimatedDuration > 0
+      ? estimatedDuration
+      : 0;
+  }
+
+  setExactMarkTimings(startTimesSec: number[] | null): void {
+    if (!startTimesSec || startTimesSec.length !== this.marks.length) {
+      this.markStartTimesSec = null;
+      return;
+    }
+    this.markStartTimesSec = startTimesSec;
+    if (this.audio && !this.audio.error) {
+      this.updateCurrentMark(this.audio);
+    }
+  }
+
+  seekToSentence(sentenceIndex: number): boolean {
+    const audio = this.audio;
+    if (!audio || !this.hasCurrentAudio() || !this.markStartTimesSec) return false;
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return false;
+    const startSec = findSentenceStartTime(this.marks, this.markStartTimesSec, sentenceIndex);
+    if (startSec === null) return false;
+    const clamped = Math.max(0, Math.min(startSec, Math.max(0, audio.duration - 0.05)));
+    this.preloadTriggered = false;
+    audio.currentTime = clamped;
+    this.updateCurrentMark(audio);
+    return true;
+  }
+
+  private applyPlaybackRate(audio: HTMLAudioElement): void {
+    const media = audio as {
+      playbackRate: number;
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    if ('preservesPitch' in media) media.preservesPitch = true;
+    if ('webkitPreservesPitch' in media) media.webkitPreservesPitch = true;
+    if ('mozPreservesPitch' in media) media.mozPreservesPitch = true;
+    if (media.playbackRate !== this.playbackRate) {
+      media.playbackRate = this.playbackRate;
+    }
   }
 
   clearReplacing(): void {
@@ -114,10 +170,38 @@ export class TTSAudioPlayer {
     entry: CachedAudio,
     requestId: number,
   ): Promise<void> {
+    await this.playObjectSource(ssml, entry, URL.createObjectURL(entry.blob), requestId, null);
+  }
+
+  async playStream(
+    ssml: string,
+    placeholderEntry: CachedAudio,
+    mediaSource: MediaSource,
+    abortStream: () => void,
+    requestId: number,
+  ): Promise<void> {
+    await this.playObjectSource(
+      ssml,
+      placeholderEntry,
+      URL.createObjectURL(mediaSource),
+      requestId,
+      abortStream,
+    );
+  }
+
+  private async playObjectSource(
+    ssml: string,
+    entry: CachedAudio,
+    objectUrl: string,
+    requestId: number,
+    abortStream: (() => void) | null,
+  ): Promise<void> {
     const audio = this.getOrCreateAudio();
     const previousUrl = this.audioSource?.url;
+    const previousAbort = this.activeStreamAbort;
+    this.activeStreamAbort = abortStream;
     const source: PlaybackSource = {
-      url: URL.createObjectURL(entry.blob),
+      url: objectUrl,
       ssml,
       entry,
       speechId: this.speechId,
@@ -181,14 +265,18 @@ export class TTSAudioPlayer {
     audio.ontimeupdate = () => {
       if (!this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
       this.updateCurrentMark(audio);
-      const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-      this.hooks.onTimeUpdate(audio.currentTime, duration);
-      const config = this.hooks.getAdaptivePreloadConfig(duration);
+      const rawDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      const effectiveDuration = rawDuration || this.estimatedDuration;
+      const wallRemaining = effectiveDuration > 0
+        ? Math.max(0, (effectiveDuration - audio.currentTime) / this.playbackRate)
+        : 0;
+      this.hooks.onTimeUpdate(audio.currentTime, rawDuration);
+      const config = this.hooks.getAdaptivePreloadConfig(rawDuration / this.playbackRate);
       if (
         !this.preloadTriggered &&
-        duration > 0 &&
-        (audio.currentTime >= duration * config.progressThreshold ||
-          duration - audio.currentTime <= config.remainingSeconds)
+        effectiveDuration > 0 &&
+        (audio.currentTime >= effectiveDuration * config.progressThreshold ||
+          wallRemaining <= config.remainingSeconds)
       ) {
         this.preloadTriggered = true;
         this.hooks.onPreloadTrigger();
@@ -196,7 +284,9 @@ export class TTSAudioPlayer {
     };
     // Assign the new source directly. Emptying src/load() between sentences
     // tears down Android's active media session and is unnecessary here.
+    previousAbort?.();
     audio.src = source.url;
+    this.applyPlaybackRate(audio);
     if (previousUrl) URL.revokeObjectURL(previousUrl);
     try {
       await this.startAudio(audio, source, requestId);
@@ -245,6 +335,8 @@ export class TTSAudioPlayer {
   stop(): void {
     this.wantsPlayback = false;
     this.replacingSource = false;
+    this.activeStreamAbort?.();
+    this.activeStreamAbort = null;
     const source = this.audioSource;
     this.audioSource = null;
     if (this.audio) {
@@ -262,6 +354,7 @@ export class TTSAudioPlayer {
     this.currentMarkIndex = -1;
     this.marks = [];
     this.markBoundaries = [];
+    this.markStartTimesSec = null;
     this.sessionStartedAt = null;
     this.sessionPlayed = false;
     this.lastEndedAt = null;
@@ -298,11 +391,18 @@ export class TTSAudioPlayer {
 
   private updateCurrentMark(audio: HTMLAudioElement): void {
     if (!this.marks.length) return;
-    const progress =
-      Number.isFinite(audio.duration) && audio.duration > 0
-        ? Math.min(audio.currentTime / audio.duration, 1)
+    let index: number;
+    if (this.markStartTimesSec && this.markStartTimesSec.length === this.marks.length) {
+      index = findMarkIndexAtTime(this.markStartTimesSec, audio.currentTime);
+    } else {
+      const rawDuration = Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : this.estimatedDuration;
+      const progress = rawDuration > 0
+        ? Math.min(audio.currentTime / rawDuration, 1)
         : 0;
-    const index = findMarkIndexAtProgress(this.markBoundaries, this.marks.length, progress);
+      index = findMarkIndexAtProgress(this.markBoundaries, this.marks.length, progress);
+    }
     if (this.currentMarkIndex !== index) {
       this.currentMarkIndex = index;
       this.hooks.onMarkChange(this.marks[index], index);
@@ -314,6 +414,7 @@ export class TTSAudioPlayer {
     source: PlaybackSource,
     requestId: number,
   ): Promise<void> {
+    this.applyPlaybackRate(audio);
     try {
       if (audio.paused) await audio.play();
     } catch (error) {

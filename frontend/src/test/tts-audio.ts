@@ -8,6 +8,8 @@ export class TestAudio {
   error: MediaError | null = null;
   currentTime = 0;
   duration = 30;
+  playbackRate = 1;
+  preservesPitch = true;
   preload = '';
   autoplay = false;
   crossOrigin = '';

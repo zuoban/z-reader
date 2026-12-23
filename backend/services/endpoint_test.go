@@ -168,8 +168,13 @@ func TestBuildSignatureAndEnvOverride(t *testing.T) {
 
 func TestGetEndpointCachedHitAndStaleFallback(t *testing.T) {
 	var requests atomic.Int32
+	refreshDone := make(chan struct{}, 1)
 	installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
 		requests.Add(1)
+		select {
+		case refreshDone <- struct{}{}:
+		default:
+		}
 		return ttsResponse(http.StatusInternalServerError, "upstream down"), nil
 	})
 
@@ -182,7 +187,7 @@ func TestGetEndpointCachedHitAndStaleFallback(t *testing.T) {
 		t.Fatalf("expected 0 upstream calls for fresh cache, got %d", requests.Load())
 	}
 
-	// Expiring soon -> refresh attempted, upstream fails -> falls back to previous cache.
+	// Expiring soon -> returns stale cache immediately while triggering async SWR refresh.
 	stale := &EndpointCache{Endpoint: "stale-region", Token: "old-tok", ExpiredAt: time.Now().Unix() + 10}
 	endpointCache.mutex.Lock()
 	endpointCache.data = stale
@@ -190,10 +195,24 @@ func TestGetEndpointCachedHitAndStaleFallback(t *testing.T) {
 
 	fallback, err := GetEndpointContext(context.Background())
 	if err != nil || fallback != stale {
-		t.Fatalf("expected stale fallback, got (%+v, %v)", fallback, err)
+		t.Fatalf("expected immediate stale fallback, got (%+v, %v)", fallback, err)
+	}
+	select {
+	case <-refreshDone:
+	case <-time.After(time.Second):
+		t.Fatal("expected async background refresh attempt")
+	}
+	deadline := time.After(time.Second)
+	for endpointBgRefresh.Load() {
+		select {
+		case <-deadline:
+			t.Fatal("background refresh did not finish")
+		default:
+			time.Sleep(time.Millisecond)
+		}
 	}
 	if requests.Load() != 1 {
-		t.Fatalf("expected 1 refresh attempt, got %d", requests.Load())
+		t.Fatalf("expected 1 background refresh attempt, got %d", requests.Load())
 	}
 }
 

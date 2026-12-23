@@ -2,8 +2,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +22,8 @@ type TTSHandler struct {
 	listVoices        func(context.Context) ([]services.Voice, error)
 	generateTextAudio func(context.Context, string, string, string, string, string, string) ([]byte, error)
 	generateSSMLAudio func(context.Context, string, string, bool) ([]byte, error)
+	allowSynthesis    func(ip string) (bool, time.Duration)
+	warmup            func(context.Context)
 }
 
 const (
@@ -33,6 +39,32 @@ const (
 
 func NewTTSHandler() *TTSHandler {
 	return &TTSHandler{}
+}
+
+// SetSynthesisRateLimiter restricts upstream synthesis misses without charging cache hits.
+func (h *TTSHandler) SetSynthesisRateLimiter(fn func(ip string) (bool, time.Duration)) {
+	h.allowSynthesis = fn
+}
+
+func (h *TTSHandler) synthesisLimiterFor(c *gin.Context) services.TTSRateLimitFunc {
+	if h.allowSynthesis == nil {
+		return nil
+	}
+	ip := c.ClientIP()
+	return func() (bool, time.Duration) {
+		return h.allowSynthesis(ip)
+	}
+}
+
+// Warmup triggers a non-blocking endpoint token and TLS connection pre-warm.
+func (h *TTSHandler) Warmup(c *gin.Context) {
+	if h.warmup != nil {
+		go h.warmup(context.Background())
+	} else {
+		services.WarmupTTSBackground()
+	}
+	c.Status(http.StatusNoContent)
+	c.Writer.WriteHeaderNow()
 }
 
 // Close drains any in-flight background TTS disk cache writes bounded by ctx.
@@ -79,12 +111,24 @@ func (h *TTSHandler) TTS(c *gin.Context) {
 		return
 	}
 
-	generateText := h.generateTextAudio
-	if generateText == nil {
-		generateText = services.GenerateAudioFromTextContext
+	if h.generateTextAudio != nil {
+		audioData, err := h.generateTextAudio(
+			c.Request.Context(), text, voiceName, rate, pitch, style, outputFormat,
+		)
+		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return
+			}
+			respondTTSError(c, err)
+			return
+		}
+		writeTTSAudioResponse(c, outputFormat, download == "true", audioData)
+		return
 	}
-	audioData, err := generateText(
+
+	result, err := services.OpenTTSAudioFromTextContext(
 		c.Request.Context(), text, voiceName, rate, pitch, style, outputFormat,
+		h.synthesisLimiterFor(c),
 	)
 	if err != nil {
 		if c.Request.Context().Err() != nil {
@@ -93,8 +137,7 @@ func (h *TTSHandler) TTS(c *gin.Context) {
 		respondTTSError(c, err)
 		return
 	}
-
-	writeTTSAudioResponse(c, outputFormat, download == "true", audioData)
+	writeTTSAudioResult(c, outputFormat, download == "true", false, result)
 }
 
 type SSMLRequest struct {
@@ -134,17 +177,23 @@ func (h *TTSHandler) SSML(c *gin.Context) {
 		return
 	}
 
-	var (
-		audioData []byte
-		err       error
-	)
 	if h.generateSSMLAudio != nil {
-		audioData, err = h.generateSSMLAudio(c.Request.Context(), sanitizedSsml, outputFormat, req.RefreshAudio)
-	} else if req.RefreshAudio {
-		audioData, err = services.RefreshAudioFromSsmlContext(c.Request.Context(), sanitizedSsml, outputFormat)
-	} else {
-		audioData, err = services.GenerateAudioFromSsmlContext(c.Request.Context(), sanitizedSsml, outputFormat)
+		audioData, err := h.generateSSMLAudio(c.Request.Context(), sanitizedSsml, outputFormat, req.RefreshAudio)
+		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return
+			}
+			respondTTSError(c, err)
+			return
+		}
+		writeTTSAudioResponse(c, outputFormat, req.Download, audioData)
+		return
 	}
+
+	result, err := services.OpenTTSAudioFromSsmlContext(
+		c.Request.Context(), sanitizedSsml, outputFormat, req.RefreshAudio,
+		h.synthesisLimiterFor(c),
+	)
 	if err != nil {
 		if c.Request.Context().Err() != nil {
 			return
@@ -152,8 +201,100 @@ func (h *TTSHandler) SSML(c *gin.Context) {
 		respondTTSError(c, err)
 		return
 	}
+	writeTTSAudioResult(c, outputFormat, req.Download, req.RefreshAudio, result)
+}
 
-	writeTTSAudioResponse(c, outputFormat, req.Download, audioData)
+// Boundaries returns cached word/sentence boundary timestamps for a synthesized chunk.
+func (h *TTSHandler) Boundaries(c *gin.Context) {
+	key := c.Query("k")
+	if len(key) != 64 || !isASCIIToken(key, 64, func(b byte) bool {
+		return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+	}) {
+		response.BadRequest(c, "参数 'k' 无效")
+		return
+	}
+	raw, ok := services.ReadTTSBoundariesJSON(key)
+	if !ok {
+		c.Status(http.StatusNoContent)
+		c.Writer.WriteHeaderNow()
+		return
+	}
+	etag := `"bounds-` + key[:24] + `"`
+	c.Header("Cache-Control", "private, max-age=604800, immutable")
+	c.Header("ETag", etag)
+	if checkIfNoneMatch(c, etag) {
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+func writeTTSAudioResult(c *gin.Context, outputFormat string, download, refresh bool, result *services.TTSAudioResult) {
+	contentType, ext := ttsAudioFormatInfo(outputFormat)
+	c.Header("Content-Type", contentType)
+	c.Header("X-Accel-Buffering", "no")
+	if result.CacheStatus != "" {
+		c.Header("X-TTS-Cache", result.CacheStatus)
+	}
+	if !refresh && result.CacheKey != "" {
+		c.Header("X-TTS-Key", result.CacheKey)
+		if result.HasBoundaries {
+			c.Header("X-TTS-Boundaries", "1")
+		}
+	}
+	if !refresh {
+		c.Header("Cache-Control", "private, max-age=604800, immutable")
+		if result.ETag != "" {
+			c.Header("ETag", result.ETag)
+			if checkIfNoneMatch(c, result.ETag) {
+				if result.File != nil {
+					_ = result.File.Close()
+				}
+				if result.Reader != nil {
+					_ = result.Reader.Close()
+				}
+				return
+			}
+		}
+	} else {
+		c.Header("Cache-Control", "no-store")
+	}
+	if download {
+		c.Header("Content-Disposition", "attachment; filename=\""+uuid.New().String()+ext+"\"")
+	}
+
+	if result.File != nil {
+		defer result.File.Close()
+		http.ServeContent(c.Writer, c.Request, "audio"+ext, result.FileInfo.ModTime(), result.File)
+		return
+	}
+	if result.MemoryData != nil {
+		c.Data(http.StatusOK, contentType, result.MemoryData)
+		return
+	}
+	if result.Reader != nil {
+		defer result.Reader.Close()
+		c.Status(http.StatusOK)
+		rc := http.NewResponseController(c.Writer)
+		buf := make([]byte, 16*1024)
+		for {
+			n, err := result.Reader.Read(buf)
+			if n > 0 {
+				if rc != nil {
+					_ = rc.SetWriteDeadline(time.Now().Add(60 * time.Second))
+				}
+				if _, wErr := c.Writer.Write(buf[:n]); wErr != nil {
+					return
+				}
+				c.Writer.Flush()
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					return
+				}
+				return
+			}
+		}
+	}
 }
 
 func writeTTSAudioResponse(c *gin.Context, outputFormat string, download bool, audioData []byte) {
@@ -184,6 +325,13 @@ func ttsAudioFormatInfo(outputFormat string) (contentType, ext string) {
 }
 
 func respondTTSError(c *gin.Context, err error) {
+	var rateErr *services.TTSRateLimitError
+	if errors.As(err, &rateErr) {
+		retryAfter := max(int64(1), int64((rateErr.RetryAfter+time.Second-1)/time.Second))
+		c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": rateErr.Error(), "code": "rate_limited"})
+		return
+	}
 	failure := services.TTSHTTPError(err)
 	if failure.RetryAfter != "" {
 		c.Header("Retry-After", failure.RetryAfter)

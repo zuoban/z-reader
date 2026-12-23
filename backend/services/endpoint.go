@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,6 +49,8 @@ var endpointCache struct {
 }
 
 var endpointFlights singleflight.Group[*EndpointCache]
+var endpointBgRefresh atomic.Bool
+var ttsWarmupLastUnix atomic.Int64
 
 func GetEndpointContext(ctx context.Context) (*EndpointCache, error) {
 	if err := ctx.Err(); err != nil {
@@ -56,12 +59,73 @@ func GetEndpointContext(ctx context.Context) (*EndpointCache, error) {
 	endpointCache.mutex.RLock()
 	cache := endpointCache.data
 	endpointCache.mutex.RUnlock()
-	if cache != nil && cache.ExpiredAt-time.Now().Unix() > EndpointRefreshThreshold {
-		return cache, nil
+	if cache != nil {
+		remaining := cache.ExpiredAt - time.Now().Unix()
+		if remaining > EndpointRefreshThreshold {
+			return cache, nil
+		}
+		if remaining > 0 {
+			// Stale-while-revalidate: serve the still-valid token immediately and
+			// refresh in the background so playback never stalls on token renewal.
+			if endpointBgRefresh.CompareAndSwap(false, true) {
+				go func() {
+					defer endpointBgRefresh.Store(false)
+					_, _, _, _ = endpointFlights.DoContext(
+						context.Background(), "endpoint", 10*time.Second, refreshEndpointCacheContext,
+					)
+				}()
+			}
+			return cache, nil
+		}
 	}
 
 	cache, _, _, err := endpointFlights.DoContext(ctx, "endpoint", 10*time.Second, refreshEndpointCacheContext)
 	return cache, err
+}
+
+// WarmupTTSContext pre-fetches the auth token (for the default provider) and
+// warms the HTTP/2 TLS connection pool to the synthesis host without generating audio.
+func WarmupTTSContext(ctx context.Context) {
+	provider := ActiveTTSProvider()
+	var region string
+	switch p := provider.(type) {
+	case microsoftTranslatorProvider:
+		cache, err := GetEndpointContext(ctx)
+		if err != nil || cache == nil {
+			return
+		}
+		region = cache.Endpoint
+	case *azureTTSProvider:
+		region = p.region
+	default:
+		return
+	}
+	if !validTTSRegion(region) {
+		return
+	}
+	warmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	urlStr := fmt.Sprintf("https://%s.tts.speech.microsoft.com/cognitiveservices/v1", region)
+	req, err := http.NewRequestWithContext(warmCtx, http.MethodHead, urlStr, nil)
+	if err != nil {
+		return
+	}
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return
+	}
+	drainResponseBody(resp.Body)
+	_ = resp.Body.Close()
+}
+
+// WarmupTTSBackground triggers a coalesced, non-blocking TTS warmup at most once every 30s.
+func WarmupTTSBackground() {
+	now := time.Now().Unix()
+	last := ttsWarmupLastUnix.Load()
+	if now-last < 30 || !ttsWarmupLastUnix.CompareAndSwap(last, now) {
+		return
+	}
+	go WarmupTTSContext(context.Background())
 }
 
 func refreshEndpointCacheContext(ctx context.Context) (*EndpointCache, error) {

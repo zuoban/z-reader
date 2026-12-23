@@ -1,5 +1,7 @@
 import { recordTTSDiagnostic } from '@/lib/tts-diagnostics';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
+import { deleteCachedTTSAudio, fetchTTSBoundaries } from '@/lib/tts-request';
+import { alignMarksToBoundaries } from './tts/boundaries';
 import { TTSAudioPlayer } from './tts/audio-player';
 import { TTSAudioFetcher } from './tts/fetcher';
 import { TTSPreloadManager } from './tts/preloader';
@@ -64,6 +66,7 @@ export class BackendTTS {
       onEnd: () => this.onEnd?.(),
       onDecodeError: (ssml, entry) => {
         this.preloader.deleteCorruptEntry(ssml, entry);
+        void deleteCachedTTSAudio(ssml);
         this.onDecodeError?.(ssml);
       },
       onTimeUpdate: (time, duration) => this.onTimeUpdate?.(time, duration),
@@ -94,6 +97,36 @@ export class BackendTTS {
 
   getSettings(): TTSSettings {
     return this.settings;
+  }
+
+  setPlaybackRate(rate: number): void {
+    this.player.setPlaybackRate(rate);
+  }
+
+  seekToSentence(sentenceIndex: number): boolean {
+    return this.player.seekToSentence(sentenceIndex);
+  }
+
+  private async hydrateBoundaries(
+    boundaryKey: string,
+    marks: TTSMark[],
+    entry: { startTimesSec?: number[] },
+    requestId: number,
+  ): Promise<void> {
+    if (entry.startTimesSec?.length === marks.length) {
+      if (requestId === this.playbackRequestId) {
+        this.player.setExactMarkTimings(entry.startTimesSec);
+      }
+      return;
+    }
+    const boundaries = await fetchTTSBoundaries(boundaryKey);
+    if (!boundaries) return;
+    const startTimes = alignMarksToBoundaries(marks, boundaries);
+    if (!startTimes) return;
+    entry.startTimesSec = startTimes;
+    if (requestId === this.playbackRequestId) {
+      this.player.setExactMarkTimings(startTimes);
+    }
   }
 
   beginSession(): void {
@@ -145,6 +178,7 @@ export class BackendTTS {
     marks?: TTSMark[],
     isContinuous?: boolean,
     refreshAudio = false,
+    estimatedDuration = 0,
   ): Promise<void> {
     if (isSSMLTooLarge(ssml)) throw new Error('当前段落过长，无法直接朗读');
     this.releaseAudioFocus = claimTTSAudioFocus(this, () => this.pause());
@@ -169,26 +203,99 @@ export class BackendTTS {
       }
       const preloaded = refreshAudio ? undefined : this.preloader.takePreloaded(ssml);
       let blob = cached?.blob ?? preloaded?.blob;
+      let boundaryKey = cached?.boundaryKey ?? preloaded?.boundaryKey;
+      let hasBoundaries = cached?.hasBoundaries ?? preloaded?.hasBoundaries ?? false;
+      let streamSource: {
+        mediaSource: MediaSource;
+        complete: Promise<Blob | null>;
+        abort: () => void;
+        boundaryKey?: string;
+        hasBoundaries?: boolean;
+      } | null = null;
+      let sourceLabel: 'cache' | 'preload' | 'network' = cached
+        ? 'cache'
+        : preloaded
+          ? 'preload'
+          : 'network';
+
       if (!blob) {
         this.preloader.recordPreloadMiss(isContinuous);
         if (this.player.hasEndedRecently()) this.logMetric('buffer-miss');
         const start = performance.now();
-        blob = await this.fetcher.fetchActive(ssml, refreshAudio);
+        const fetched = await this.fetcher.fetchActiveSource(ssml, refreshAudio);
         this.preloader.recordSynthesisLatency(performance.now() - start);
+        if (fetched.source.kind === 'blob') {
+          blob = fetched.source.blob;
+          boundaryKey = fetched.source.boundaryKey;
+          hasBoundaries = Boolean(fetched.source.hasBoundaries);
+          if (fetched.source.source === 'client-cache') sourceLabel = 'cache';
+        } else {
+          streamSource = fetched.source;
+          boundaryKey = fetched.source.boundaryKey;
+          hasBoundaries = Boolean(fetched.source.hasBoundaries);
+        }
       } else {
         this.preloader.recordPreloadHit();
       }
       if (requestId !== this.playbackRequestId) {
+        streamSource?.abort();
         throw new DOMException('Playback was cancelled', 'AbortError');
       }
-      this.player.setMarks(speechMarks);
-      const entry = cached ?? { blob, marks: speechMarks };
+      this.player.setMarks(speechMarks, estimatedDuration, cached?.startTimesSec);
+      if (streamSource) {
+        const placeholder: {
+          blob: Blob;
+          marks: TTSMark[];
+          boundaryKey?: string;
+          hasBoundaries?: boolean;
+          startTimesSec?: number[];
+        } = {
+          blob: new Blob([], { type: 'audio/mpeg' }),
+          marks: speechMarks,
+          boundaryKey,
+          hasBoundaries,
+        };
+        void streamSource.complete.then((completedBlob) => {
+          if (completedBlob && completedBlob.size > 0) {
+            const finalized = {
+              blob: completedBlob,
+              marks: speechMarks,
+              boundaryKey,
+              hasBoundaries,
+              startTimesSec: placeholder.startTimesSec,
+            };
+            this.preloader.setCached(ssml, finalized);
+            if (boundaryKey && hasBoundaries) {
+              void this.hydrateBoundaries(boundaryKey, speechMarks, finalized, requestId);
+            }
+          }
+        });
+        this.logMetric('speak.ready', {
+          requestId,
+          continuous: Boolean(isContinuous),
+          source: 'network',
+          bytes: 0,
+        });
+        await this.player.playStream(
+          ssml,
+          placeholder,
+          streamSource.mediaSource,
+          streamSource.abort,
+          requestId,
+        );
+        return;
+      }
+
+      const entry = cached ?? { blob: blob!, marks: speechMarks, boundaryKey, hasBoundaries };
       if (!cached) this.preloader.setCached(ssml, entry);
+      if (boundaryKey && hasBoundaries) {
+        void this.hydrateBoundaries(boundaryKey, speechMarks, entry, requestId);
+      }
       this.logMetric('speak.ready', {
         requestId,
         continuous: Boolean(isContinuous),
-        source: cached ? 'cache' : preloaded ? 'preload' : 'network',
-        bytes: blob.size,
+        source: sourceLabel,
+        bytes: entry.blob.size,
       });
       await this.player.playEntry(ssml, entry, requestId);
     } catch (error) {

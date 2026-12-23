@@ -37,8 +37,8 @@ func TestSharedHTTPClientTransportDefaults(t *testing.T) {
 	if transport.MaxIdleConnsPerHost != 5 {
 		t.Fatalf("MaxIdleConnsPerHost = %d, want 5", transport.MaxIdleConnsPerHost)
 	}
-	if transport.IdleConnTimeout != 90*time.Second {
-		t.Fatalf("IdleConnTimeout = %v, want 90s", transport.IdleConnTimeout)
+	if transport.IdleConnTimeout != 300*time.Second {
+		t.Fatalf("IdleConnTimeout = %v, want 300s", transport.IdleConnTimeout)
 	}
 	if transport.ResponseHeaderTimeout != 30*time.Second {
 		t.Fatalf("ResponseHeaderTimeout = %v, want 30s", transport.ResponseHeaderTimeout)

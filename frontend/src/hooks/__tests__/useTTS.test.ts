@@ -379,10 +379,18 @@ describe('continuous TTS session', () => {
     await act(async () => { audio.tick(audio.duration - 0.1); });
     expect(result.current.currentMark?.cfi).toBe('word-2');
     await act(async () => { result.current.updateSettings({ rate: 20 }); });
+    expect(result.current.state).toBe('playing');
+    expect(audio.playbackRate).toBe(1.2);
+    expect(view.getTTSSentences).toHaveBeenCalledTimes(1);
+    expect(result.current.currentMark).toMatchObject({ cfi: 'word-2', sentenceCfi: 'sentence' });
+    expect(backendTTS.getSettings().rate).toBe(20);
+
+    // Changing voice (or an out-of-range rate) rebuilds from the current word.
+    await act(async () => { result.current.updateSettings({ voiceName: 'zh-CN-YunxiNeural' }); });
     await waitFor(() => expect(result.current.state).toBe('playing'));
     expect(view.getTTSSentences).toHaveBeenLastCalledWith('word-2');
     expect(result.current.currentMark).toMatchObject({ cfi: 'word-2', sentenceCfi: 'sentence' });
-    expect(backendTTS.getSettings().rate).toBe(20);
+    expect(backendTTS.getSettings().voiceName).toBe('zh-CN-YunxiNeural');
   });
 
   it('navigates immediately while unrelated audio preloads are still pending', async () => {
@@ -965,9 +973,17 @@ describe('continuous TTS session', () => {
       });
       await waitFor(() => expect(result.current.currentMark?.cfi).toBe('cfi-1'));
 
-      // Changing an audio setting while playing must restart from cfi-1, not view.lastLocation.cfi.
+      // Changing a local playback rate updates the audio element without restarting speech.
       await act(async () => {
-        result.current.updateSettings({ rate: 1.25 });
+        result.current.updateSettings({ rate: 25 });
+        await flushMediaEvents();
+      });
+      expect(audio.playbackRate).toBe(1.25);
+      expect(getTTSSentences).toHaveBeenCalledTimes(1);
+
+      // Changing a synthesis setting while playing must restart from cfi-1, not view.lastLocation.cfi.
+      await act(async () => {
+        result.current.updateSettings({ style: 'chat' });
         await flushMediaEvents();
       });
       await waitFor(() => expect(getTTSSentences).toHaveBeenLastCalledWith('cfi-1'));

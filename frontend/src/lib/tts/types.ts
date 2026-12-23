@@ -32,11 +32,16 @@ export interface Voice {
 export interface PreloadedAudio {
   blob: Blob;
   ssml: string;
+  boundaryKey?: string;
+  hasBoundaries?: boolean;
 }
 
 export interface CachedAudio {
   blob: Blob;
   marks: TTSMark[];
+  boundaryKey?: string;
+  hasBoundaries?: boolean;
+  startTimesSec?: number[];
 }
 
 export interface PlaybackSource {

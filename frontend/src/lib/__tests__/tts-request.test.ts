@@ -157,4 +157,31 @@ describe('speech request recovery policy', () => {
     })).rejects.toBe(error);
     expect(attempts).toBe(1);
   });
+
+  it('reuses Cache Storage entries without hitting fetch and bypasses on refresh', async () => {
+    const store = new Map<string, Response>();
+    const fakeCache = {
+      match: vi.fn(async (key: string) => store.get(key)?.clone()),
+      put: vi.fn(async (key: string, resp: Response) => { store.set(key, resp.clone()); }),
+      keys: vi.fn(async () => Array.from(store.keys())),
+      delete: vi.fn(async (key: string) => store.delete(key)),
+    };
+    vi.stubGlobal('caches', { open: vi.fn(async () => fakeCache) });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('first-mp3', { status: 200, headers: { 'Content-Type': 'audio/mpeg' } }))
+      .mockResolvedValueOnce(new Response('fresh-mp3', { status: 200, headers: { 'Content-Type': 'audio/mpeg' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await requestTTSAudio('<speak>cache-me</speak>', new AbortController().signal);
+    expect(await first.text()).toBe('first-mp3');
+    await vi.waitFor(() => expect(fakeCache.put).toHaveBeenCalledTimes(1));
+
+    const hit = await requestTTSAudio('<speak>cache-me</speak>', new AbortController().signal);
+    expect(await hit.text()).toBe('first-mp3');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const refreshed = await requestTTSAudio('<speak>cache-me</speak>', new AbortController().signal, true);
+    expect(await refreshed.text()).toBe('fresh-mp3');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

@@ -18,8 +18,8 @@ import (
 
 const (
 	defaultTTSAudioCacheMaxBytes = 64 * 1024 * 1024
-	defaultTTSAudioCacheMaxItems = 128
-	defaultTTSAudioCacheTTL      = 24 * time.Hour
+	defaultTTSAudioCacheMaxItems = 4096
+	defaultTTSAudioCacheTTL      = 7 * 24 * time.Hour
 	defaultTTSMaxConcurrency     = 3
 	defaultTTSMaxQueued          = 12
 	defaultTTSQueueWait          = 30 * time.Second
@@ -57,6 +57,12 @@ type ttsRuntimeState struct {
 	semaphore chan struct{}
 	queue     chan struct{}
 	metrics   ttsMetrics
+
+	diskIndexMu     sync.Mutex
+	diskIndexLoaded bool
+	diskIndexDir    string
+	diskIndex       map[string]diskCacheEntry
+	diskTotalBytes  int64
 
 	diskMu         sync.Mutex
 	diskClosing    bool

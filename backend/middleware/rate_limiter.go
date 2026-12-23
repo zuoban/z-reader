@@ -81,6 +81,16 @@ func (rl *RateLimiter) Allow(ip string) bool {
 	return allowed
 }
 
+// AllowWithRetryAfter exposes the rate-limit decision and remaining wait time
+// so handlers can charge tokens only for uncached upstream work.
+func (rl *RateLimiter) AllowWithRetryAfter(ip string) (bool, time.Duration) {
+	allowed, retryAfter := rl.allow(ip)
+	if !allowed {
+		rateLimitRejectionsIP.Add(1)
+	}
+	return allowed, retryAfter
+}
+
 func normalizeRateLimitKey(raw string) string {
 	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
 	if err != nil {

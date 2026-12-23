@@ -260,10 +260,12 @@ export class TTSPreloadManager {
     const start = performance.now();
 
     try {
-      const blob = await this.fetcher.fetchWithController(ssml, controller);
+      const { blob, boundaryKey, hasBoundaries } = await this.fetcher.fetchWithControllerMeta(
+        ssml, controller,
+      );
       if (controller.signal.aborted) return;
 
-      this.preloadedQueue.push({ blob, ssml });
+      this.preloadedQueue.push({ blob, ssml, boundaryKey, hasBoundaries });
       this.trimPreloadQueue();
       const latencyMs = Math.round(performance.now() - start);
       this.recordSynthesisLatency(latencyMs);

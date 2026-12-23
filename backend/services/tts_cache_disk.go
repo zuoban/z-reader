@@ -17,6 +17,190 @@ const (
 	diskTTSTouchMaxInterval   = 10 * time.Minute
 )
 
+type diskCacheEntry struct {
+	size    int64
+	modTime time.Time
+}
+
+func (r *ttsRuntimeState) ensureDiskIndexLocked(dir string) {
+	if r.diskIndexLoaded && r.diskIndexDir == dir {
+		return
+	}
+	r.diskIndexDir = dir
+	r.diskIndex = make(map[string]diskCacheEntry)
+	r.diskTotalBytes = 0
+	r.diskIndexLoaded = true
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".tts-audio-") {
+			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) > time.Hour {
+				removeStaleDiskCache(filepath.Join(dir, name))
+			}
+			continue
+		}
+		if filepath.Ext(name) != ".audio" {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		key := strings.TrimSuffix(name, ".audio")
+		if now.Sub(info.ModTime()) > r.config.TTL || info.Size() <= 0 {
+			removeStaleDiskCache(filepath.Join(dir, name))
+			continue
+		}
+		r.diskIndex[key] = diskCacheEntry{size: info.Size(), modTime: info.ModTime()}
+		r.diskTotalBytes += info.Size()
+	}
+}
+
+func (r *ttsRuntimeState) openDiskTTSCache(key string) (*os.File, os.FileInfo, bool) {
+	dir := r.config.Dir
+	if dir == "" {
+		return nil, nil, false
+	}
+
+	r.diskIndexMu.Lock()
+	r.ensureDiskIndexLocked(dir)
+	meta, ok := r.diskIndex[key]
+	if !ok {
+		r.diskIndexMu.Unlock()
+		return nil, nil, false
+	}
+	expired := time.Since(meta.modTime) > r.config.TTL || meta.size <= 0 || meta.size > int64(r.config.MaxBytes)
+	if expired {
+		delete(r.diskIndex, key)
+		r.diskTotalBytes = max(0, r.diskTotalBytes-meta.size)
+		r.diskIndexMu.Unlock()
+		removeStaleDiskCache(diskTTSCachePath(r.config, key))
+		return nil, nil, false
+	}
+	r.diskIndexMu.Unlock()
+
+	path := diskTTSCachePath(r.config, key)
+	file, err := os.Open(path)
+	if err != nil {
+		r.removeDiskIndexEntry(dir, key)
+		return nil, nil, false
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
+		info.Size() > int64(r.config.MaxBytes) || time.Since(info.ModTime()) > r.config.TTL {
+		_ = file.Close()
+		r.removeDiskIndexEntry(dir, key)
+		return nil, nil, false
+	}
+
+	touchInterval := r.config.TTL / 4
+	if touchInterval > diskTTSTouchMaxInterval {
+		touchInterval = diskTTSTouchMaxInterval
+	}
+	if touchInterval <= 0 || time.Since(info.ModTime()) >= touchInterval {
+		now := time.Now()
+		if os.Chtimes(path, now, now) == nil {
+			r.diskIndexMu.Lock()
+			if r.diskIndexDir == dir {
+				if cur, exists := r.diskIndex[key]; exists {
+					cur.modTime = now
+					r.diskIndex[key] = cur
+				}
+			}
+			r.diskIndexMu.Unlock()
+		}
+	}
+	return file, info, true
+}
+
+func (r *ttsRuntimeState) removeDiskIndexEntry(dir, key string) {
+	r.diskIndexMu.Lock()
+	if r.diskIndexDir == dir {
+		if prev, ok := r.diskIndex[key]; ok {
+			delete(r.diskIndex, key)
+			r.diskTotalBytes = max(0, r.diskTotalBytes-prev.size)
+		}
+	}
+	r.diskIndexMu.Unlock()
+}
+
+func (r *ttsRuntimeState) recordAndEvictDiskCache(key string, size int64, modTime time.Time) {
+	dir := r.config.Dir
+	if dir == "" {
+		return
+	}
+	var toRemove []string
+	r.diskIndexMu.Lock()
+	r.ensureDiskIndexLocked(dir)
+	if prev, ok := r.diskIndex[key]; ok {
+		r.diskTotalBytes = max(0, r.diskTotalBytes-prev.size)
+	}
+	r.diskIndex[key] = diskCacheEntry{size: size, modTime: modTime}
+	r.diskTotalBytes += size
+
+	now := time.Now()
+	if r.diskTotalBytes > int64(r.config.MaxBytes) || len(r.diskIndex) > r.config.MaxItems {
+		targetBytes := (int64(r.config.MaxBytes)/100)*85 + ((int64(r.config.MaxBytes)%100)*85)/100
+		targetItems := (r.config.MaxItems * 85) / 100
+		if targetItems < 1 && r.config.MaxItems > 0 {
+			targetItems = 1
+		}
+		type item struct {
+			key     string
+			size    int64
+			modTime time.Time
+		}
+		items := make([]item, 0, len(r.diskIndex))
+		for k, v := range r.diskIndex {
+			if now.Sub(v.modTime) > r.config.TTL {
+				delete(r.diskIndex, k)
+				r.diskTotalBytes = max(0, r.diskTotalBytes-v.size)
+				toRemove = append(toRemove, filepath.Join(dir, k+".audio"))
+				continue
+			}
+			items = append(items, item{key: k, size: v.size, modTime: v.modTime})
+		}
+		if r.diskTotalBytes > targetBytes || len(r.diskIndex) > targetItems {
+			slices.SortFunc(items, func(a, b item) int {
+				return a.modTime.Compare(b.modTime)
+			})
+			for _, it := range items {
+				if r.diskTotalBytes <= targetBytes && len(r.diskIndex) <= targetItems {
+					break
+				}
+				delete(r.diskIndex, it.key)
+				r.diskTotalBytes = max(0, r.diskTotalBytes-it.size)
+				toRemove = append(toRemove, filepath.Join(dir, it.key+".audio"))
+			}
+		}
+	}
+	r.diskIndexMu.Unlock()
+
+	for _, p := range toRemove {
+		removeStaleDiskCache(p)
+		removeDiskTTSBoundaries(p)
+	}
+}
+
+func (r *ttsRuntimeState) commitDiskTTSCacheFile(key, tmpPath string, size int64) error {
+	finalPath := diskTTSCachePath(r.config, key)
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return err
+	}
+	r.recordAndEvictDiskCache(key, size, time.Now())
+	return nil
+}
+
 func diskTTSCachePath(config ttsCacheConfig, key string) string {
 	return filepath.Join(config.Dir, key+".audio")
 }
@@ -164,6 +348,7 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 		path := filepath.Join(config.Dir, name)
 		if now.Sub(info.ModTime()) > config.TTL {
 			removeStaleDiskCache(path)
+			removeDiskTTSBoundaries(path)
 			continue
 		}
 		total += info.Size()
@@ -192,6 +377,7 @@ func cleanupDiskTTSCache(config ttsCacheConfig) {
 			break
 		}
 		removeStaleDiskCache(file.path)
+		removeDiskTTSBoundaries(file.path)
 		total -= file.size
 		remaining--
 	}

@@ -414,3 +414,93 @@ func TestSSMLParameterAndSanitizedSizeValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestTTSWarmupReturnsNoContent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	called := make(chan struct{}, 1)
+	handler := &TTSHandler{
+		warmup: func(context.Context) {
+			called <- struct{}{}
+		},
+	}
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/tts/warmup", nil)
+	handler.Warmup(ctx)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	select {
+	case <-called:
+	default:
+		// Goroutine may run slightly after handler returns.
+	}
+}
+
+func TestWriteTTSAudioResultCacheHeadersAndETag(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/ssml", nil)
+	writeTTSAudioResult(ctx, "audio-24khz-48kbitrate-mono-mp3", false, false, &services.TTSAudioResult{
+		ETag:        `"tts-abc123"`,
+		CacheStatus: "hit",
+		MemoryData:  []byte("mp3-bytes"),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("X-TTS-Cache") != "hit" ||
+		rec.Header().Get("ETag") != `"tts-abc123"` ||
+		rec.Header().Get("Cache-Control") != "private, max-age=604800, immutable" {
+		t.Fatalf("unexpected cache headers: %v", rec.Header())
+	}
+
+	// Matching If-None-Match returns 304 without body.
+	rec304 := httptest.NewRecorder()
+	ctx304, _ := gin.CreateTestContext(rec304)
+	ctx304.Request = httptest.NewRequest(http.MethodPost, "/api/ssml", nil)
+	ctx304.Request.Header.Set("If-None-Match", `"tts-abc123"`)
+	writeTTSAudioResult(ctx304, "audio-24khz-48kbitrate-mono-mp3", false, false, &services.TTSAudioResult{
+		ETag:        `"tts-abc123"`,
+		CacheStatus: "hit",
+		MemoryData:  []byte("mp3-bytes"),
+	})
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("expected 304 empty body, got status=%d len=%d", rec304.Code, rec304.Body.Len())
+	}
+
+	// Refresh requests must never be cached.
+	recRefresh := httptest.NewRecorder()
+	ctxRefresh, _ := gin.CreateTestContext(recRefresh)
+	ctxRefresh.Request = httptest.NewRequest(http.MethodPost, "/api/ssml", nil)
+	writeTTSAudioResult(ctxRefresh, "audio-24khz-48kbitrate-mono-mp3", false, true, &services.TTSAudioResult{
+		CacheStatus: "refresh",
+		MemoryData:  []byte("fresh"),
+	})
+	if recRefresh.Header().Get("Cache-Control") != "no-store" || recRefresh.Header().Get("ETag") != "" {
+		t.Fatalf("unexpected refresh headers: %v", recRefresh.Header())
+	}
+}
+
+func TestTTSBoundariesValidationAndMissingKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler := NewTTSHandler()
+
+	recBad := httptest.NewRecorder()
+	ctxBad, _ := gin.CreateTestContext(recBad)
+	ctxBad.Request = httptest.NewRequest(http.MethodGet, "/api/tts/boundaries?k=../evil", nil)
+	handler.Boundaries(ctxBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid key, got %d", recBad.Code)
+	}
+
+	validMissingKey := strings.Repeat("a", 64)
+	recMissing := httptest.NewRecorder()
+	ctxMissing, _ := gin.CreateTestContext(recMissing)
+	ctxMissing.Request = httptest.NewRequest(http.MethodGet, "/api/tts/boundaries?k="+validMissingKey, nil)
+	handler.Boundaries(ctxMissing)
+	if recMissing.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for missing boundaries, got %d", recMissing.Code)
+	}
+}

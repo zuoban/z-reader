@@ -33,17 +33,18 @@ func qualifiedName(name xml.Name) string {
 }
 
 func writeSpeechAttrs(output *strings.Builder, attrs []xml.Attr, allowed []string) {
-	seen := make(map[string]bool)
+	var seenMask uint64
 	for _, attr := range attrs {
 		key := qualifiedName(attr.Name)
-		if !slices.Contains(allowed, key) || seen[key] {
+		idx := slices.Index(allowed, key)
+		if idx < 0 || (seenMask&(1<<uint(idx))) != 0 {
 			continue
 		}
 		if (key == "xmlns" && attr.Value != "http://www.w3.org/2001/10/synthesis") ||
 			(key == "xmlns:mstts" && attr.Value != "http://www.w3.org/2001/mstts") {
 			continue
 		}
-		seen[key] = true
+		seenMask |= 1 << uint(idx)
 		output.WriteString(" " + key + `="` + EscapeBasicXml(attr.Value) + `"`)
 	}
 }

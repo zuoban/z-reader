@@ -8,6 +8,7 @@ import { buildAzureSSML } from '@/lib/tts';
 import { createAbortController } from '@/lib/config';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { requestTTSAudio } from '@/lib/tts-request';
+import { speechSpeed } from '@/lib/tts-text';
 import { TTS_REQUEST_TIMEOUT_MS } from '@/lib/tts/types';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { getReaderPanelThemeVars } from '@/lib/reader-ui';
@@ -419,12 +420,19 @@ export function VoiceSelector({
       const previewLocale = voices.find(v =>
         (v.ShortName || v.Name) === settings.voiceName || v.Name === settings.voiceName)?.Locale;
       const sampleText = getPreviewSampleText(previewLocale || settings.voiceName);
-      const ssml = buildAzureSSML(sampleText, settings);
+      const useLocalRate = settings.rate >= -25 && settings.rate <= 100;
+      const synthSettings = useLocalRate ? { ...settings, rate: 0 } : settings;
+      const ssml = buildAzureSSML(sampleText, synthSettings);
       const blob = await requestTTSAudio(ssml, controller.signal);
       if (!isActive()) return;
       clearTimeout(timeoutId);
       session.url = URL.createObjectURL(blob);
       const audio = new Audio(session.url);
+      if (useLocalRate) {
+        const media = audio as HTMLAudioElement & { preservesPitch?: boolean };
+        if ('preservesPitch' in media) media.preservesPitch = true;
+        audio.playbackRate = speechSpeed(settings.rate);
+      }
       session.audio = audio;
       audio.onended = () => finishPreview(session);
       audio.onerror = () => {

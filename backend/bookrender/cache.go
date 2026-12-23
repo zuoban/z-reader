@@ -277,7 +277,11 @@ func (c *diskCache) readFromDirWithInfo(dir *os.Root, filename string, touch boo
 		now := time.Now()
 		if now.Sub(opened.ModTime()) >= cacheTouchInterval {
 			if current, err := dir.Lstat(filename); err == nil && os.SameFile(info, current) {
-				_ = dir.Chtimes(filename, now, now)
+				if err := dir.Chtimes(filename, now, now); err == nil {
+					if updated, statErr := dir.Lstat(filename); statErr == nil && os.SameFile(info, updated) {
+						opened = updated
+					}
+				}
 			}
 		}
 	}

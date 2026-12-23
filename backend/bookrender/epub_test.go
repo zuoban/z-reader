@@ -492,3 +492,28 @@ func TestEPUBPackageAndCSSMemoWithImports(t *testing.T) {
 		t.Fatal("expected PurgeBook to evict epubPackages entry")
 	}
 }
+
+func TestDetectSafeResourceTypeSVG(t *testing.T) {
+	if got := detectSafeResourceType("page.xhtml", []byte("<html><body><svg></svg></body></html>")); got != "" {
+		t.Fatalf("HTML containing inline <svg> should not be served as image/svg+xml, got %q", got)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"bare svg", []byte("<svg")},
+		{"svg with attrs", []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")},
+		{"bom + xml prolog", append([]byte{0xEF, 0xBB, 0xBF}, []byte(`<?xml version="1.0"?><svg/>`)...)},
+		{"svg extension", []byte("not-xml")},
+	} {
+		if got := detectSafeResourceType(tc.name+".bin", tc.data); tc.name != "svg extension" && got != "image/svg+xml" {
+			t.Fatalf("%s: got %q, want image/svg+xml", tc.name, got)
+		}
+	}
+	if got := detectSafeResourceType("icon.svg", []byte("not-xml")); got != "image/svg+xml" {
+		t.Fatalf("icon.svg: got %q, want image/svg+xml", got)
+	}
+	if got := detectSafeResourceType("bad.bin", []byte("<?xml version=\"1.0\"")); got != "" {
+		t.Fatalf("unterminated xml prolog: got %q, want empty", got)
+	}
+}

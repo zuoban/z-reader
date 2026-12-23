@@ -753,11 +753,11 @@ func readZipLimited(file *zip.File, maxBytes int64) ([]byte, error) {
 		return nil, zip.ErrFormat
 	}
 
-	data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(rc, min(maxBytes, int64(file.UncompressedSize64))+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > maxBytes {
+	if int64(len(data)) > maxBytes || uint64(len(data)) > file.UncompressedSize64 {
 		return nil, fmt.Errorf("zip entry exceeds limit")
 	}
 	return data, nil
@@ -782,7 +782,7 @@ func detectSafeResourceType(name string, data []byte) string {
 	}
 
 	ext := strings.ToLower(path.Ext(name))
-	if ext == ".svg" || bytes.Contains(bytes.ToLower(data[:min(len(data), 512)]), []byte("<svg")) {
+	if ext == ".svg" || isSVGDocumentRoot(data) {
 		return "image/svg+xml"
 	}
 	if ext == ".bmp" && len(data) >= 2 && data[0] == 'B' && data[1] == 'M' {
@@ -797,6 +797,28 @@ func detectSafeResourceType(name string, data []byte) string {
 		return mt
 	}
 	return ""
+}
+
+func isSVGDocumentRoot(data []byte) bool {
+	head := bytes.TrimSpace(data[:min(len(data), 512)])
+	// Skip optional UTF-8 BOM.
+	head = bytes.TrimPrefix(head, []byte{0xEF, 0xBB, 0xBF})
+	head = bytes.TrimSpace(head)
+	if bytes.HasPrefix(head, []byte("<?xml")) {
+		end := bytes.Index(head, []byte("?>"))
+		if end < 0 {
+			return false
+		}
+		head = bytes.TrimSpace(head[end+2:])
+	}
+	if len(head) < 4 || !bytes.EqualFold(head[:4], []byte("<svg")) {
+		return false
+	}
+	if len(head) == 4 {
+		return true
+	}
+	next := head[4]
+	return next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '>' || next == '/'
 }
 
 func firstNonEmpty(values []string) string {

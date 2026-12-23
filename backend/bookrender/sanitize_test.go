@@ -416,3 +416,20 @@ func TestSanitizeCSSBlocksQuoteBreakoutRootSiblingsAndRootDisplayNone(t *testing
 		t.Fatalf("unsafe inline CSS survived sanitization: %s", inlinePayload.Section.HTML)
 	}
 }
+
+func TestSanitizeStylesheetStripsCommentsInLinkedCSS(t *testing.T) {
+	css := `/* note: contains colon; and } */ p { text-align: center; /* inner */ margin-top: 1em; } .q { content: "keep /* not a comment */ \"quoted\""; }`
+	out := SanitizeStylesheet(css, "style.css", SanitizeOptions{}, map[string]bool{}, 1)
+	if !strings.Contains(out, "text-align: center") || !strings.Contains(out, "margin-top: 1em") {
+		t.Fatalf("expected linked CSS rules to survive comments, got: %q", out)
+	}
+	if strings.Contains(out, "note:") || strings.Contains(out, "inner") {
+		t.Fatalf("expected comments stripped from linked CSS, got: %q", out)
+	}
+	if stripped := stripCSSComments(`a { color: red; } /* unterminated`); !strings.Contains(stripped, "color: red") || strings.Contains(stripped, "unterminated") {
+		t.Fatalf("unexpected unterminated comment strip: %q", stripped)
+	}
+	if preserved := stripCSSComments(`a { content: "/* keep */"; }`); !strings.Contains(preserved, `"/* keep */"`) {
+		t.Fatalf("expected quoted comment marker preserved, got: %q", preserved)
+	}
+}

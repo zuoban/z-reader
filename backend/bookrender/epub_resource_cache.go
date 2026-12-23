@@ -131,7 +131,7 @@ func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.R
 			uncompressedSize: zf.UncompressedSize64,
 			crc32:            zf.CRC32,
 		}
-		if zf.Method == zip.Store || zf.Method == zip.Deflate {
+		if zf.Flags&1 == 0 && (zf.Method == zip.Store || zf.Method == zip.Deflate) {
 			isRes := !isSkippableResourceExt(cleaned) && zf.UncompressedSize64 <= uint64(maxResourceBytes)
 			isText := !isRes && isTextCSSExt(cleaned) && zf.UncompressedSize64 <= uint64(maxEPUBTextEntryBytes)
 			if isRes || isText {
@@ -197,8 +197,9 @@ func (idx *epubResourceIndex) readRawZipEntry(file *os.File, entry epubZipResour
 				return nil, false
 			}
 		} else {
-			data, err = io.ReadAll(io.LimitReader(rc, maxBytes+1))
-			if err != nil || int64(len(data)) > maxBytes {
+			limit := min(maxBytes, int64(entry.uncompressedSize))
+			data, err = io.ReadAll(io.LimitReader(rc, limit+1))
+			if err != nil || int64(len(data)) > limit {
 				return nil, false
 			}
 			reusable = true
@@ -234,9 +235,15 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 	if !ok {
 		return nil, true, ErrResourceNotFound
 	}
-	if !entry.hasDataOffset || entry.isTextOnly {
-		// Defer non-indexed entries (text/CSS/rare extensions or non-Store/Deflate methods) to zip.NewReader.
+	if !entry.hasDataOffset {
+		// Encrypted, unsupported-method, or skipped non-image entries are not served as resources.
+		if isSkippableResourceExt(cleaned) || entry.uncompressedSize > uint64(maxResourceBytes) {
+			return nil, true, ErrResourceNotFound
+		}
 		return nil, false, nil
+	}
+	if entry.isTextOnly {
+		return nil, true, ErrResourceNotFound
 	}
 	if entry.uncompressedSize > uint64(maxResourceBytes) {
 		return nil, true, ErrResourceNotFound

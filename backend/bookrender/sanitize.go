@@ -456,7 +456,17 @@ func collectDocumentStyles(
 		case "link":
 			rel := strings.ToLower(getAttr(node, "rel"))
 			href := strings.TrimSpace(getAttr(node, "href"))
-			if strings.Contains(rel, "stylesheet") && href != "" && opts.LoadStylesheet != nil {
+			relTokens := strings.Fields(rel)
+			isStylesheet := false
+			isAlternate := false
+			for _, tok := range relTokens {
+				if tok == "stylesheet" {
+					isStylesheet = true
+				} else if tok == "alternate" {
+					isAlternate = true
+				}
+			}
+			if isStylesheet && !isAlternate && href != "" && opts.LoadStylesheet != nil {
 				if cssText, resolvedBase, ok := opts.LoadStylesheet(opts.DocumentPath, href); ok {
 					if !visited[resolvedBase] {
 						visited[resolvedBase] = true
@@ -466,6 +476,8 @@ func collectDocumentStyles(
 					}
 				}
 			}
+			return
+		case "noscript":
 			return
 		}
 	}
@@ -753,6 +765,45 @@ func rewriteSrcset(raw, basePath string, opts SanitizeOptions) string {
 	return strings.Join(kept, ", ")
 }
 
+// stripCSSComments removes /* ... */ comments while leaving quoted strings intact.
+func stripCSSComments(css string) string {
+	if !strings.Contains(css, "/*") {
+		return css
+	}
+	var out strings.Builder
+	out.Grow(len(css))
+	var quote byte
+	for i := 0; i < len(css); i++ {
+		ch := css[i]
+		if quote != 0 {
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(css) {
+				i++
+				out.WriteByte(css[i])
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			out.WriteByte(ch)
+			continue
+		}
+		if ch == '/' && i+1 < len(css) && css[i+1] == '*' {
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			i += 2 + end + 1
+			out.WriteByte(' ')
+			continue
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
 // SanitizeStylesheet strips unsafe/theme-breaking CSS while keeping structural book formatting.
 func SanitizeStylesheet(
 	rawCSS string,
@@ -764,10 +815,7 @@ func SanitizeStylesheet(
 	if strings.TrimSpace(rawCSS) == "" || depth > 2 {
 		return ""
 	}
-	css := rawCSS
-	if depth == 0 && strings.Contains(css, "/*") {
-		css = cssCommentRe.ReplaceAllString(css, "")
-	}
+	css := stripCSSComments(rawCSS)
 
 	var imported []string
 	if containsASCIIFold(css, "@import") {

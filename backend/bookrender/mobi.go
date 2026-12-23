@@ -33,7 +33,6 @@ const (
 )
 
 var (
-	mobiFileposAttrRe   = regexp.MustCompile(`(?i)<[^<>]+\bfilepos\s*=\s*['"]?(\d+)['"]?[^<>]*>`)
 	mobiRecindexTagRe   = regexp.MustCompile(`(?i)(<img\b[^>]*?)\brecindex\s*=\s*['"]?(\d+)['"]?([^>]*>)`)
 	mobiFileposAnchorRe = regexp.MustCompile(`(?i)(<a\b[^>]*?)\bfilepos\s*=\s*['"]?(\d+)['"]?([^>]*>)`)
 	kindleResourceRe    = regexp.MustCompile(`kindle:(flow|embed):([0-9A-Za-z]+)(?:\?mime=([a-zA-Z0-9.+/-]+))?`)
@@ -1008,26 +1007,33 @@ func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 	inline := inSection(b.mobi6Filepos)
 	indexed := inSection(b.mobi6NCXTargets)
 	if count := len(inline) + len(indexed); count > 0 {
-		var rebuilt bytes.Buffer
-		rebuilt.Grow(len(raw) + count*len(`<a id="filepos0"></a>`))
-		prev := 0
-		writeTo := func(end int) {
-			for len(inline) > 0 && inline[0]-sec.start <= end {
-				fp := inline[0]
-				off := fp - sec.start
-				rebuilt.Write(raw[prev:off])
-				rebuilt.WriteString(`<a id="` + mobiFileposID(fp) + `"></a>`)
-				prev = off
-				inline = inline[1:]
+		// Merge inline and indexed targets and emit <span id="filepos..."> through
+		// HTML/entity/UTF-8 safe placement so anchors never split tags or nest inside <a>.
+		merged := make([]int, 0, count)
+		i, j := 0, 0
+		for i < len(inline) || j < len(indexed) {
+			if j >= len(indexed) || (i < len(inline) && inline[i] <= indexed[j]) {
+				fp := inline[i]
+				i++
+				if j < len(indexed) && indexed[j] == fp {
+					j++
+				}
+				merged = append(merged, fp)
+				continue
 			}
-			rebuilt.Write(raw[prev:end])
-			prev = end
+			merged = append(merged, indexed[j])
+			j++
 		}
-		placeNCXAnchors(raw, sec.start, b.encoding, indexed, func(at, fp int) {
-			writeTo(at)
+
+		var rebuilt bytes.Buffer
+		rebuilt.Grow(len(raw) + len(merged)*len(`<span id="filepos0"></span>`))
+		prev := 0
+		placeNCXAnchors(raw, sec.start, b.encoding, merged, func(at, fp int) {
+			rebuilt.Write(raw[prev:at])
 			rebuilt.WriteString(`<span id="` + mobiFileposID(fp) + `"></span>`)
+			prev = at
 		})
-		writeTo(len(raw))
+		rebuilt.Write(raw[prev:])
 		raw = rebuilt.Bytes()
 	}
 
@@ -1153,7 +1159,7 @@ func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (stri
 			continue
 		}
 		if raw[m[2]:m[3]] == "flow" {
-			if containsASCIIFold(raw[m[6]:m[7]], "css") {
+			if m[6] >= 0 && m[7] >= 0 && containsASCIIFold(raw[m[6]:m[7]], "css") {
 				if css := b.loadKF8Flow(id); len(css) > 0 {
 					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
 				}
@@ -1734,8 +1740,8 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 	}
 
 	cncx := make(map[int]string)
-	cncxOffset := 0
 	for i := 0; i < numCNCX; i++ {
+		cncxOffset := i * 0x10000
 		crec, err := b.loadRelRecord(indxRecordIdx + numRecords + i + 1)
 		if err != nil {
 			continue
@@ -1750,7 +1756,6 @@ func (b *mobiBook) parseINDX(indxRecordIdx int) (*indxData, error) {
 			cncx[cncxOffset+idx] = mobiparse.DecodeText(crec[pos:pos+valLen], encoding)
 			pos += valLen
 		}
-		cncxOffset += 0x10000
 	}
 
 	type parsedTag struct {

@@ -124,6 +124,18 @@ func (p *pdfRuntime) withDocumentTimeout(
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
+	return p.withDocumentTimeoutKill(ctx, timeout, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument, _ func()) error {
+		return fn(instance, doc)
+	})
+}
+
+func (p *pdfRuntime) withDocumentTimeoutKill(
+	ctx context.Context,
+	timeout time.Duration,
+	r io.ReaderAt,
+	size int64,
+	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument, kill func()) error,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -151,12 +163,18 @@ func (p *pdfRuntime) withDocumentTimeout(
 	done := make(chan struct{})
 	watchDone := make(chan struct{})
 	var killed atomic.Bool
+	var killOnce sync.Once
+	killInstance := func() {
+		killOnce.Do(func() {
+			killed.Store(true)
+			_ = instance.Kill()
+		})
+	}
 	go func() {
 		defer close(watchDone)
 		select {
 		case <-opCtx.Done():
-			killed.Store(true)
-			_ = instance.Kill()
+			killInstance()
 		case <-done:
 		}
 	}()
@@ -191,7 +209,7 @@ func (p *pdfRuntime) withDocumentTimeout(
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	if err := fn(instance, doc); err != nil {
+	if err := fn(instance, doc, killInstance); err != nil {
 		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
 			return ctxErr
 		}
@@ -436,7 +454,7 @@ func (p *pdfRuntime) buildManifestAndCover(
 		cover    []byte
 		coverErr error
 	)
-	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	err := p.withDocumentTimeoutKill(ctx, pdfOperationTimeout, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument, kill func()) error {
 		var buildErr error
 		manifest, buildErr = p.extractManifestFromDoc(ctx, instance, doc, bookID, contentHash, fallbackTitle, fallbackAuthor)
 		if buildErr != nil {
@@ -447,8 +465,28 @@ func (p *pdfRuntime) buildManifestAndCover(
 		}
 		coverCtx, cancel := context.WithTimeout(ctx, pdfCoverOperationTimeout)
 		defer cancel()
+		var coverKilled atomic.Bool
+		coverDone := make(chan struct{})
+		coverWatchDone := make(chan struct{})
+		go func() {
+			defer close(coverWatchDone)
+			select {
+			case <-coverCtx.Done():
+				coverKilled.Store(true)
+				kill()
+			case <-coverDone:
+			}
+		}()
 		first := manifest.Sections[0]
 		cover, coverErr = p.renderPageFromDoc(coverCtx, instance, doc, 0, pdfCoverWidthPx, first.Width, first.Height)
+		close(coverDone)
+		<-coverWatchDone
+		if coverKilled.Load() {
+			cover = nil
+			if coverErr == nil {
+				coverErr = coverCtx.Err()
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -638,6 +676,8 @@ func (p *pdfRuntime) extractPageText(
 	return result, nil
 }
 
+const pdfMaxPlainTextChars = 256 * 1024
+
 func extractPagePlainTextFromDoc(
 	instance pdfium.Pdfium,
 	doc *responses.OpenDocument,
@@ -669,10 +709,11 @@ func extractPagePlainTextFromDoc(
 	if countRes.Count <= 0 {
 		return "", nil
 	}
+	charCount := min(countRes.Count, pdfMaxPlainTextChars)
 	textRes, err := instance.FPDFText_GetText(&requests.FPDFText_GetText{
 		TextPage:   textPage.TextPage,
 		StartIndex: 0,
-		Count:      countRes.Count,
+		Count:      charCount,
 	})
 	if err != nil {
 		return "", err
@@ -709,13 +750,9 @@ func extractPageTextFromDocWithCount(
 		return nil, err
 	}
 
-	sz, err := instance.GetPageSize(&requests.GetPageSize{
-		Page: requests.Page{
-			ByIndex: &requests.PageByIndex{
-				Document: doc.Document,
-				Index:    pageIndex,
-			},
-		},
+	sz, err := instance.FPDF_GetPageSizeByIndex(&requests.FPDF_GetPageSizeByIndex{
+		Document: doc.Document,
+		Index:    pageIndex,
 	})
 	pageW, pageH := pdfDefaultPageWidth, pdfDefaultPageHeight
 	if err == nil && sz != nil && isValidPDFDim(sz.Width) && isValidPDFDim(sz.Height) {

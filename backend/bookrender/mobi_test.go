@@ -990,3 +990,11 @@ func TestParseINDXDeduplicatesIDXTAndCapsTagValues(t *testing.T) {
 		t.Fatalf("expected duplicate IDXT offsets to yield 1 entry, got %d", len(parsed.entries))
 	}
 }
+
+func TestRewriteKF8ResourcesFlowWithoutMimeNoPanic(t *testing.T) {
+	secs := &mobiSections{encoding: 65001}
+	got, extraCSS := secs.rewriteKF8Resources(`<p>kindle:flow:0001</p>`, "book-1", "v1")
+	if len(extraCSS) != 0 || got != `<p></p>` {
+		t.Fatalf("rewriteKF8Resources() = (%q, %v), want (<p></p>, nil)", got, extraCSS)
+	}
+}

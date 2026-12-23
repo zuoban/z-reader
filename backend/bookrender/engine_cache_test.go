@@ -239,6 +239,23 @@ func TestEngineRawJSONAndValidatedCacheMemo(t *testing.T) {
 	if err != nil || warmETag != etag || !bytes.Equal(rawText, warmText) {
 		t.Fatalf("warm GetPDFPageTextJSON mismatch: %v", err)
 	}
+	if parsed, parsedETag, err := engine.GetPDFPageText(context.Background(), pdfBook, noPDFOpen, 0); err != nil || parsed == nil || parsedETag != etag {
+		t.Fatalf("GetPDFPageText with nil Source.Info failed: parsed=%v etag=%q err=%v", parsed, parsedETag, err)
+	}
+	if _, err := engine.GetManifestWithOpener(canceled, epubBook, nil, openEPUB); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetManifestWithOpener canceled error = %v, want context.Canceled", err)
+	}
+	if _, err := engine.GetManifestWithOpener(context.Background(), &noHashBook, nil, openEPUB); err != nil {
+		t.Fatalf("GetManifestWithOpener no-hash failed: %v", err)
+	}
+	if _, err := engine.GetManifestWithOpener(context.Background(), &noHashBook, nil, func() (*os.File, error) {
+		return nil, errors.New("opener failed")
+	}); err == nil {
+		t.Fatal("expected opener error for unhashed GetManifestWithOpener")
+	}
+	if _, err := engine.GetManifestWithOpener(context.Background(), epubBook, nil, openEPUB); err != nil {
+		t.Fatalf("GetManifestWithOpener hashed failed: %v", err)
+	}
 	pdfKey, _ := BookCacheKeyForHash(pdfBook)
 	if err := engine.cache.WriteBytes(pdfKey, "pdf-p0-text.json", []byte("null")); err != nil {
 		t.Fatal(err)

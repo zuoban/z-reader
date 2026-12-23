@@ -415,7 +415,6 @@ export function useReaderTheme(options: { loadFontPack?: boolean } = {}) {
         margin: ${paragraphSpacing}em 0 !important;
         text-align: justify;
         text-justify: inter-character;
-        text-wrap: pretty;
         hanging-punctuation: allow-end;
         hyphens: auto;
         orphans: 3;

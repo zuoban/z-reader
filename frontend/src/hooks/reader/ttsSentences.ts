@@ -408,7 +408,9 @@ export function* iterateSectionTTSSentences(
   sectionIndex: number,
   root: ParentNode,
   startLocator?: ParsedReflowLocator | null,
+  options?: { locatorsOnly?: boolean },
 ): IterableIterator<TTSSentence> {
+  const locatorsOnly = options?.locatorsOnly === true;
   const blocks = root.querySelectorAll('[data-zr-block]');
   const startBlockIdx =
     startLocator && startLocator.section === sectionIndex && startLocator.block !== undefined
@@ -460,6 +462,16 @@ export function* iterateSectionTTSSentences(
       if (!text) continue;
       const start = end - text.length;
       const cfi = locate(start, end);
+      if (locatorsOnly) {
+        yield {
+          ssml: '',
+          text,
+          cfi,
+          sectionIndex,
+          words: [],
+        };
+        continue;
+      }
       const textRanges: NonNullable<TTSSentence['textRanges']> = [];
       while (rangeIndex < ranges.length && ranges[rangeIndex].end <= start) rangeIndex += 1;
       for (let index = rangeIndex; index < ranges.length && ranges[index].start < end; index += 1) {

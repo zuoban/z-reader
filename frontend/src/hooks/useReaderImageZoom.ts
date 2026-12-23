@@ -27,6 +27,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
   const imageZoomSurfaceRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const suppressBackdropCloseRef = useRef(false);
+  const suppressBackdropTimerRef = useRef<number | null>(null);
   const imageMoveFrameRef = useRef<number | null>(null);
   const pendingImageZoomRef = useRef<ReaderImageZoomState | null>(null);
   const imagePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -107,28 +108,54 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     });
   }, []);
 
+  const clearSuppressBackdrop = useCallback(() => {
+    suppressBackdropCloseRef.current = false;
+    if (suppressBackdropTimerRef.current !== null) {
+      window.clearTimeout(suppressBackdropTimerRef.current);
+      suppressBackdropTimerRef.current = null;
+    }
+  }, []);
+
+  const markSuppressBackdrop = useCallback(() => {
+    suppressBackdropCloseRef.current = true;
+    if (suppressBackdropTimerRef.current !== null) {
+      window.clearTimeout(suppressBackdropTimerRef.current);
+    }
+    suppressBackdropTimerRef.current = window.setTimeout(() => {
+      suppressBackdropCloseRef.current = false;
+      suppressBackdropTimerRef.current = null;
+    }, 300);
+  }, []);
+
+  useEffect(() => () => {
+    if (suppressBackdropTimerRef.current !== null) {
+      window.clearTimeout(suppressBackdropTimerRef.current);
+      suppressBackdropTimerRef.current = null;
+    }
+  }, []);
+
   const handleImageSurfaceClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       event.stopPropagation();
       if (suppressBackdropCloseRef.current) {
-        suppressBackdropCloseRef.current = false;
+        clearSuppressBackdrop();
         return;
       }
       if (event.target === event.currentTarget) {
         handleImageClose();
       }
     },
-    [handleImageClose]
+    [clearSuppressBackdrop, handleImageClose]
   );
 
   const handleImageDoubleClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      suppressBackdropCloseRef.current = false;
+      clearSuppressBackdrop();
       toggleImageZoom(event.clientX, event.clientY);
     },
-    [toggleImageZoom]
+    [clearSuppressBackdrop, toggleImageZoom]
   );
 
   const handleImagePointerDown = useCallback(
@@ -158,6 +185,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
         return;
       }
 
+      clearSuppressBackdrop();
       if (imageZoom.scale > 1) {
         imageDragRef.current = {
           pointerId: event.pointerId,
@@ -168,7 +196,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
         };
       }
     },
-    [imageZoom]
+    [clearSuppressBackdrop, imageZoom]
   );
 
   const handleImagePointerMove = useCallback(
@@ -272,7 +300,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
       imageDragRef.current = null;
 
       if (moved || wasGesture) {
-        suppressBackdropCloseRef.current = true;
+        markSuppressBackdrop();
       }
 
       const remaining = Array.from(imagePointersRef.current.entries());
@@ -305,7 +333,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
 
       if (isDoubleTap) {
         imageLastTapRef.current = null;
-        suppressBackdropCloseRef.current = true;
+        markSuppressBackdrop();
         toggleImageZoom(event.clientX, event.clientY);
         return;
       }
@@ -316,7 +344,7 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
         y: event.clientY,
       };
     },
-    [imageZoom, toggleImageZoom]
+    [imageZoom, markSuppressBackdrop, toggleImageZoom]
   );
 
   useEffect(() => {
@@ -391,6 +419,13 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     };
   }, [zoomedImage]);
 
+  const handleImageWheelZoom = useCallback((deltaY: number, clientX: number, clientY: number) => {
+    setImageZoom((state) => {
+      const nextScale = state.scale * Math.exp(-deltaY * 0.0015);
+      return getZoomedState(state, nextScale, clientX, clientY);
+    });
+  }, []);
+
   return {
     zoomedImage,
     imageZoom,
@@ -407,5 +442,6 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     handleImagePointerDown,
     handleImagePointerMove,
     handleImagePointerEnd,
+    handleImageWheelZoom,
   };
 }

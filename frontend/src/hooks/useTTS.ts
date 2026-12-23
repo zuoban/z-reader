@@ -290,16 +290,20 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     } catch (error) {
       if (!active() || decodeRecoveryRef.current !== recovery ||
           classifyTTSError(error) === 'cancelled') return false;
-      logTTS('play-failed', { kind: classifyTTSError(error) });
+      const kind = classifyTTSError(error);
+      logTTS('play-failed', { kind });
       backendTTS.pause();
       flushTTSSession();
-      const message = classifyTTSError(error) === 'timeout'
+      const message = kind === 'timeout'
         ? '语音请求超时，点击继续可从当前片段恢复。'
         : '朗读暂时中断，点击继续可从当前片段恢复。';
       if (recovery?.pending) {
         setTTSStatus({ headline: '无法重新获取音频', detail: message, tone: 'warning' });
       }
-      setResumePrompt({ message, requiresExplicitResume: recovery?.pending });
+      setResumePrompt({
+        message,
+        requiresExplicitResume: Boolean(recovery?.pending || kind !== 'permission'),
+      });
       return false;
     } finally {
       if (retryControllerRef.current === controller) retryControllerRef.current = null;
@@ -366,7 +370,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       if (operation !== operationRef.current) return;
       logTTS('start-error', { message: error instanceof Error ? error.message : 'unknown' });
       backendTTS.pause();
-      setResumePrompt({});
+      setResumePrompt({ requiresExplicitResume: true });
     } finally {
       if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
       if (operation === operationRef.current) setPreparing(false);
@@ -402,7 +406,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       if (operation !== operationRef.current || decodeRecoveryRef.current !== recovery) return;
       logTTS('resume-error', { message: error instanceof Error ? error.message : 'unknown' });
       backendTTS.pause();
-      setResumePrompt({});
+      setResumePrompt({ requiresExplicitResume: true });
     } finally {
       if (resumingRef.current === operation) resumingRef.current = null;
     }
@@ -460,7 +464,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       if (chunk) await playChunkRef.current(chunk, operation);
       else stopRef.current();
     } catch {
-      if (operation === operationRef.current) setResumePrompt({});
+      if (operation === operationRef.current) setResumePrompt({ requiresExplicitResume: true });
     } finally {
       if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
     }

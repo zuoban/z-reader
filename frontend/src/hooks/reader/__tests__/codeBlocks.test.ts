@@ -233,6 +233,42 @@ districts = 10</pre>
       expect(execSpy).toHaveBeenCalledWith('copy');
       expect(document.querySelector('textarea')).toBeNull();
     });
+
+    it('shows error feedback and restores focus when copy fails', async () => {
+      vi.useFakeTimers();
+      Object.defineProperty(navigator, 'clipboard', {
+        value: undefined,
+        configurable: true,
+      });
+      Object.defineProperty(document, 'execCommand', {
+        value: vi.fn().mockReturnValue(false),
+        configurable: true,
+      });
+
+      const root = document.createElement('div');
+      root.innerHTML = `<pre data-zr-block="0">echo hi</pre>`;
+      document.body.append(root);
+      enhanceCodeBlocks(root);
+
+      const copyBtn = root.querySelector('button.zr-code-copy') as HTMLButtonElement;
+      copyBtn.focus();
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'target', { value: copyBtn });
+      Object.defineProperty(event, 'composedPath', { value: () => [copyBtn, root] });
+
+      expect(handleCodeCopyClick(event)).toBe(true);
+      await vi.waitFor(() => {
+        expect(copyBtn.dataset.copyError).toBe('true');
+        expect(copyBtn.getAttribute('aria-label')).toBe('复制失败');
+        expect(copyBtn.textContent).toContain('复制失败');
+      });
+      expect(document.activeElement).toBe(copyBtn);
+
+      vi.advanceTimersByTime(1800);
+      expect(copyBtn.dataset.copyError).toBeUndefined();
+      expect(copyBtn.getAttribute('aria-label')).toBe('复制代码');
+      expect(copyBtn.textContent).toContain('复制');
+    });
   });
 
   describe('br UTF-16 offset alignment', () => {

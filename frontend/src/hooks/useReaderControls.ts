@@ -44,7 +44,6 @@ interface UseReaderControlsOptions {
   onPrev: () => void;
   onNext: () => void;
   onBack: () => void;
-  onStopTTS?: () => void;
   overlayOpen?: boolean;
   shortcutsOpen?: boolean;
   isRtl?: boolean;
@@ -65,7 +64,6 @@ export function useReaderControls({
   onPrev,
   onNext,
   onBack,
-  onStopTTS,
   overlayOpen = false,
   shortcutsOpen = false,
   isRtl = false,
@@ -100,7 +98,6 @@ export function useReaderControls({
     onPrev,
     onNext,
     onBack,
-    onStopTTS,
     overlayOpen,
     shortcutsOpen,
     isRtl,
@@ -121,7 +118,6 @@ export function useReaderControls({
       onPrev,
       onNext,
       onBack,
-      onStopTTS,
       overlayOpen,
       shortcutsOpen,
       isRtl,
@@ -148,7 +144,6 @@ export function useReaderControls({
     onOpenThemeSettings,
     onPrev,
     onStepFontSize,
-    onStopTTS,
     onToggleChrome,
     onToggleShortcuts,
     overlayOpen,
@@ -527,7 +522,6 @@ export function useReaderControls({
       window.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('touchcancel', handleTouchCancel);
       clearSwipe(window);
-      optionsRef.current.onStopTTS?.();
     };
   }, [keyboardHandler, handleTouchStart, handleTouchEnd, handleTouchCancel, clearSwipe]);
 

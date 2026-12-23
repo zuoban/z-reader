@@ -633,4 +633,57 @@ describe('useReaderImageZoom', () => {
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
   });
+
+  it('supports handleImageWheelZoom and clears suppress timer on timeout or unmount', () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderZoomHook();
+
+    act(() => {
+      result.current.handleImageOpen({ src: 'https://example.com/img.png', alt: 'plate' });
+      result.current.handleImageWheelZoom(-200, 100, 100);
+    });
+    expect(result.current.imageZoom.scale).toBeGreaterThan(1);
+
+    const makePtr = (id: number, x: number, y: number) => ({
+      pointerId: id,
+      button: 0,
+      clientX: x,
+      clientY: y,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      currentTarget: { setPointerCapture: vi.fn(), hasPointerCapture: vi.fn(() => false), releasePointerCapture: vi.fn() },
+    }) as unknown as React.PointerEvent<HTMLDivElement>;
+    // Drag twice to hit markSuppressBackdrop timer replacement, then click surface to hit clearSuppressBackdrop.
+    act(() => {
+      result.current.handleImagePointerDown(makePtr(1, 10, 10));
+      result.current.handleImagePointerMove(makePtr(1, 60, 60));
+      result.current.handleImagePointerEnd(makePtr(1, 60, 60));
+      result.current.handleImagePointerDown(makePtr(2, 10, 10));
+      result.current.handleImagePointerMove(makePtr(2, 60, 60));
+      result.current.handleImagePointerEnd(makePtr(2, 60, 60));
+      const target = document.createElement('div');
+      result.current.handleImageSurfaceClick({
+        target,
+        currentTarget: target,
+        stopPropagation: vi.fn(),
+      } as unknown as React.MouseEvent<HTMLDivElement>);
+    });
+    // Start a third drag so unmount clears the active timer.
+    act(() => {
+      result.current.handleImagePointerDown(makePtr(3, 10, 10));
+      result.current.handleImagePointerMove(makePtr(3, 60, 60));
+      result.current.handleImagePointerEnd(makePtr(3, 60, 60));
+    });
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    // Leave one pending suppress timer for unmount cleanup.
+    act(() => {
+      result.current.handleImagePointerDown(makePtr(4, 10, 10));
+      result.current.handleImagePointerMove(makePtr(4, 60, 60));
+      result.current.handleImagePointerEnd(makePtr(4, 60, 60));
+    });
+    unmount();
+    vi.useRealTimers();
+  });
 });

@@ -220,6 +220,7 @@ export function ReaderViewport({
           onPointerDown={imageZoom.handleImagePointerDown}
           onPointerMove={imageZoom.handleImagePointerMove}
           onPointerEnd={imageZoom.handleImagePointerEnd}
+          onWheelZoom={imageZoom.handleImageWheelZoom}
         />
       )}
 

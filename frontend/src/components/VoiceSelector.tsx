@@ -296,7 +296,7 @@ export function VoiceSelector({
 
   // 按语言排序并支持多语言分组筛选
   const sortedVoices = useMemo(
-    () => voices.toSorted(
+    () => [...voices].sort(
       (a, b) => VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(a.Locale))
         - VOICE_LANGUAGE_ORDER.indexOf(getVoiceLanguageBucket(b.Locale)),
     ),
@@ -441,9 +441,18 @@ export function VoiceSelector({
       if (mountedRef.current) {
         setPreviewPhase('playing');
       }
-    } catch {
+    } catch (error) {
       if (isActive()) {
-        setPreviewError('语音试听失败，请重试。');
+        const message = (() => {
+          if (error instanceof DOMException && error.name === 'NotAllowedError') {
+            return '浏览器阻止了自动播放，请再次点击试听。';
+          }
+          if (error && typeof error === 'object' && 'status' in error && (error as { status?: number }).status === 429) {
+            return '语音服务繁忙，请稍后再试。';
+          }
+          return '语音试听失败，请重试。';
+        })();
+        setPreviewError(message);
         finishPreview(session);
       }
     }

@@ -471,8 +471,10 @@ export function useProgress({
         rememberServerVersion(bookId, data, generation);
         if (!pendingSaveRef.current) {
           const cached = readOfflineProgressSnapshot(bookId, generation);
-          const remoteTime = data.updated_at ? Date.parse(data.updated_at) : 0;
-          const cachedTime = cached?.updated_at ? Date.parse(cached.updated_at) : 0;
+          const parsedRemote = data.updated_at ? Date.parse(data.updated_at) : 0;
+          const parsedCached = cached?.updated_at ? Date.parse(cached.updated_at) : 0;
+          const remoteTime = Number.isFinite(parsedRemote) ? parsedRemote : 0;
+          const cachedTime = Number.isFinite(parsedCached) ? parsedCached : 0;
           if (cached && (!data.cfi || cachedTime > remoteTime)) {
             setProgress(cached);
             lastSavedRef.current = cached;
@@ -598,8 +600,10 @@ export function useProgress({
         if (!latest.cfi || !latest.updated_at || readOfflineQueue(offlineQueueKey).includes(bookId)) return;
 
         const lastSaved = lastSavedRef.current;
-        const latestTime = Date.parse(latest.updated_at);
-        const lastSavedTime = lastSaved?.updated_at ? Date.parse(lastSaved.updated_at) : 0;
+        const parsedLatest = Date.parse(latest.updated_at);
+        const parsedLastSaved = lastSaved?.updated_at ? Date.parse(lastSaved.updated_at) : 0;
+        const latestTime = Number.isFinite(parsedLatest) ? parsedLatest : 0;
+        const lastSavedTime = Number.isFinite(parsedLastSaved) ? parsedLastSaved : 0;
         if (
           latestTime > lastSavedTime &&
           latest.device_id !== getDeviceId()

@@ -70,7 +70,6 @@ function ReaderTTSIntegrationHarness({
     onPrev: vi.fn(),
     onNext,
     onBack: vi.fn(),
-    onStopTTS: tts.stopTTS,
     overlayOpen: sheets.hasSheetOpen,
     shortcutsOpen: sheets.shortcutsOpen,
     onToggleShortcuts: sheets.handleToggleShortcuts,
@@ -376,5 +375,54 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('exercises stopTTS, resumeTTS, toggleTTSPlayback, and expanded state helpers', async () => {
+    const hideHeader = vi.fn();
+    const onTtsOpenChange = vi.fn();
+    const stop = vi.fn();
+    const resume = vi.fn(async () => {});
+    const pause = vi.fn();
+
+    function HelperActions({
+      actionsRef,
+    }: {
+      actionsRef: React.RefObject<import('@/components/reader/ReaderTTSRuntime').ReaderTTSBridgeActions | null>;
+    }) {
+      useEffect(() => {
+        actionsRef.current = { stop, resume, pause, restoreCurrentHighlight: vi.fn() };
+      }, [actionsRef]);
+      return null;
+    }
+
+    function HelperHarness() {
+      const bridge = useReaderTTSBridge({ hideHeader, ttsOpen: false, onTtsOpenChange });
+      return (
+        <div>
+          <HelperActions actionsRef={bridge.actionsRef} />
+          <button type="button" onClick={bridge.stopTTS}>stop</button>
+          <button type="button" onClick={bridge.resumeTTS}>resume</button>
+          <button type="button" onClick={bridge.toggleTTSPlayback}>toggle</button>
+          <button type="button" onClick={() => bridge.handleTTSExpandedChange(true)}>expand</button>
+          <button type="button" onClick={() => bridge.handleSyncSummary({ ...DEFAULT_SUMMARY, state: 'playing' })}>play</button>
+          <button type="button" onClick={() => bridge.handleSyncSummary({ ...DEFAULT_SUMMARY, state: 'paused' })}>pause-state</button>
+        </div>
+      );
+    }
+
+    render(<HelperHarness />);
+    fireEvent.click(screen.getByRole('button', { name: 'expand' }));
+    expect(onTtsOpenChange).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'stop' }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'resume' }));
+    expect(resume).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'play' }));
+    expect(hideHeader).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(pause).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'pause-state' }));
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(resume).toHaveBeenCalledTimes(2);
   });
 });

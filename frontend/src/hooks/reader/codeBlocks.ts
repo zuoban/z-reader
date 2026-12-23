@@ -648,6 +648,7 @@ export async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 
   if (typeof document === 'undefined') return false;
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const textarea = document.createElement('textarea');
   textarea.value = text;
   textarea.setAttribute('readonly', '');
@@ -664,6 +665,9 @@ export async function copyTextWithFallback(text: string): Promise<boolean> {
     return false;
   } finally {
     textarea.remove();
+    if (previousFocus && previousFocus.isConnected) {
+      previousFocus.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -686,15 +690,31 @@ export function handleCodeCopyClick(event: MouseEvent): boolean {
   if (!text) return true;
 
   void copyTextWithFallback(text).then((ok) => {
-    if (!ok) return;
     const prevTimer = copyResetTimers.get(copyBtn);
     if (prevTimer) clearTimeout(prevTimer);
 
+    if (!ok) {
+      copyBtn.dataset.copyError = 'true';
+      copyBtn.setAttribute('aria-label', '复制失败');
+      copyBtn.innerHTML = `<span class="zr-code-copy-label">复制失败</span>`;
+      const timer = setTimeout(() => {
+        delete copyBtn.dataset.copyError;
+        copyBtn.setAttribute('aria-label', '复制代码');
+        copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">复制</span>`;
+        copyResetTimers.delete(copyBtn);
+      }, 1800);
+      copyResetTimers.set(copyBtn, timer);
+      return;
+    }
+
+    delete copyBtn.dataset.copyError;
     copyBtn.dataset.copied = 'true';
+    copyBtn.setAttribute('aria-label', '已复制代码');
     copyBtn.innerHTML = `${CHECK_ICON_SVG}<span class="zr-code-copy-label">已复制</span>`;
 
     const timer = setTimeout(() => {
       delete copyBtn.dataset.copied;
+      copyBtn.setAttribute('aria-label', '复制代码');
       copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">复制</span>`;
       copyResetTimers.delete(copyBtn);
     }, 1800);

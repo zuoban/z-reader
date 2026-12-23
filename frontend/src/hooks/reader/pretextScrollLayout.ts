@@ -112,7 +112,7 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
         const el = stack.pop()!;
         const tag = el.tagName;
         if (tag === 'PRE' || tag === 'CODE') continue;
-        if (!el.classList.contains('zr-tok')) {
+        if (!el.classList.contains('zr-code-card') && !el.classList.contains('zr-code-header')) {
           elements.push(el);
         }
         const children = el.children;
@@ -131,6 +131,7 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
         try {
           while (nextElement < elements.length) {
             if (window.getComputedStyle(elements[nextElement++]).cssFloat !== 'none') {
+              paragraphs = [];
               for (const paragraph of enhanced) restoreParagraph(paragraph);
               return;
             }

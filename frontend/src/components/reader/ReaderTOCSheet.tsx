@@ -224,6 +224,12 @@ export function ReaderTOCSheet({
     }
   }
 
+  function cancelScrub() {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    setDraftPercentage(null);
+  }
+
   function handleReturnToPrevious() {
     isDraggingRef.current = false;
     setDraftPercentage(null);
@@ -542,9 +548,9 @@ export function ReaderTOCSheet({
                     handleScrubChange(Number(event.currentTarget.value))
                   }
                   onPointerUp={commitScrub}
-                  onPointerCancel={commitScrub}
+                  onPointerCancel={cancelScrub}
                   onTouchEnd={commitScrub}
-                  onBlur={commitScrub}
+                  onBlur={cancelScrub}
                   className="reader-range-scrubber w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4"
                   style={
                     {

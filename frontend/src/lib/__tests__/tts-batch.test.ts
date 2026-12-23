@@ -469,4 +469,22 @@ describe('TTS text buffer', () => {
     expect(await buffer.chunk(443, 1, settings)).toBeNull();
     expect((await buffer.chunk(699, 1, settings))?.marks[0].cfi).toBe('word-699');
   });
+
+  it('rejects DOCTYPE declarations inside sentence SSML and falls back to plain text', async () => {
+    const poisoned: TTSSentence = {
+      text: 'Safe plain fallback text',
+      ssml: '<!DOCTYPE speak [<!ENTITY x "boom">]><speak xmlns="http://www.w3.org/2001/10/synthesis">' +
+        'x'.repeat(600) + '</speak>',
+      cfi: 'word-0',
+      sectionIndex: 0,
+      words: [{ text: 'Safe', cfi: 'word-0', start: 0, end: 4 }],
+    };
+    async function* gen() {
+      yield poisoned;
+    }
+    const buffer = new TTSSpeechBuffer(gen());
+    const chunk = await buffer.chunk(0, 12, settings);
+    expect(chunk?.ssml).toContain('Safe plain fallback text');
+    expect(chunk?.ssml).not.toContain('DOCTYPE');
+  });
 });

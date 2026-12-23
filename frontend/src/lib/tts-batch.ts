@@ -173,9 +173,19 @@ function conservativeBytes(root: Element, text: string): number {
   return encoder.encode(xml).length + punctuation * 64 + root.children.length * 80 + marks * 40;
 }
 
+function parseSSMLDocument(ssml: string): Document {
+  if (/<!DOCTYPE/i.test(ssml)) {
+    const doc = document.implementation.createDocument(NS, 'speak');
+    const err = doc.createElement('parsererror');
+    doc.documentElement.append(err);
+    return doc;
+  }
+  return new DOMParser().parseFromString(ssml, 'application/xml');
+}
+
 function getRawRoot(entry: BufferedSentence): Element {
   if (entry.rawRoot) return entry.rawRoot;
-  const parsed = new DOMParser().parseFromString(entry.sentence.ssml, 'application/xml');
+  const parsed = parseSSMLDocument(entry.sentence.ssml);
   if (parsed.querySelector('parsererror')) {
     const fallback = document.implementation.createDocument(NS, 'speak');
     fallback.documentElement.textContent = entry.sentence.text;
@@ -242,8 +252,12 @@ export class TTSSpeechBuffer {
         durationAtBaseRate: estimateTTSDuration(sentence.text) });
       return;
     }
-    const parsed = new DOMParser().parseFromString(sentence.ssml, 'application/xml');
-    if (parsed.querySelector('parsererror')) parsed.documentElement.textContent = sentence.text;
+    const parsed = parseSSMLDocument(sentence.ssml);
+    if (parsed.querySelector('parsererror')) {
+      const fallback = document.implementation.createDocument(NS, 'speak');
+      fallback.documentElement.textContent = sentence.text;
+      parsed.replaceChild(fallback.documentElement, parsed.documentElement);
+    }
     const offsets = [0];
     for (const character of sentence.text) offsets.push(offsets.at(-1)! + character.length);
     let searchOffset = 0;

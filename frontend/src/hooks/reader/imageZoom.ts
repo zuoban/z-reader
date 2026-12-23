@@ -39,7 +39,15 @@ export function bindImageZoomRoot(
 
     let resolvedSrc: string;
     try {
-      resolvedSrc = new URL(src, ownerDoc.baseURI).toString();
+      const parsed = new URL(src, ownerDoc.baseURI);
+      const isAllowedProtocol =
+        parsed.protocol === 'blob:' ||
+        ((parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+          parsed.origin === ownerDoc.defaultView?.location.origin) ||
+        (parsed.protocol === 'data:' &&
+          /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i.test(parsed.href));
+      if (!isAllowedProtocol) return null;
+      resolvedSrc = parsed.toString();
     } catch {
       return null;
     }

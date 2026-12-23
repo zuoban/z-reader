@@ -108,6 +108,7 @@ export const MemoizedReaderTOCNode = React.memo(
       prevProps.currentChapter === nextProps.currentChapter &&
       prevProps.currentChapterHref === nextProps.currentChapterHref &&
       prevProps.searchQuery === nextProps.searchQuery &&
+      prevProps.onGoTo === nextProps.onGoTo &&
       prevProps.uiScheme.fg === nextProps.uiScheme.fg &&
       prevProps.uiScheme.link === nextProps.uiScheme.link
     );

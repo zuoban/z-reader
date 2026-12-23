@@ -291,10 +291,12 @@ export function ReaderBookmarksSheet({
     );
 
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("Clipboard API unavailable");
+      const { copyTextWithFallback } = await import("@/hooks/reader/codeBlocks");
+      const copied = await copyTextWithFallback(markdown);
+      if (!copied) {
+        toast.error("复制失败，请重试");
+        return;
       }
-      await navigator.clipboard.writeText(markdown);
       toast.success("已复制 Markdown 书签");
     } catch {
       toast.error("复制失败，请重试");

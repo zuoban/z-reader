@@ -1,5 +1,6 @@
 import {
   formatReflowPoint,
+  parseReaderLocator,
   type ParsedReflowLocator,
 } from '@/lib/reader-locator';
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
@@ -297,6 +298,10 @@ export class ReflowReaderStage {
     return this.currentSection?.index ?? 0;
   }
 
+  get currentAnchors(): Record<string, number> | undefined {
+    return this.currentSection?.anchors;
+  }
+
   get currentPage(): number {
     return this.pageIndex + 1;
   }
@@ -336,6 +341,7 @@ export class ReflowReaderStage {
       this.pretextScrollLayout?.reset();
       this.pretextPagination?.reset();
       this.nativeScrollTables.disable();
+      this.stageEl.scrollTop = 0;
     }
     const layoutChanged = !scrollFontChange && this.updateLayoutCSS();
     if (stylesheetChanged) this.themeStyleEl.textContent = stylesheet;
@@ -700,7 +706,21 @@ export class ReflowReaderStage {
         void loadCodeBlocks()
           .then((mod) => {
             if (this.destroyed || this.currentSection !== targetSection) return;
+            const anchorStr = this.currentAnchor
+              ? computeLocatorFromDomRange(targetSection.index, this.chapterBody, this.currentAnchor)
+              : null;
+            const highlightStr = this.activeHighlightRange
+              ? computeLocatorFromDomRange(targetSection.index, this.chapterBody, this.activeHighlightRange)
+              : null;
             mod.enhanceCodeBlocks(this.chapterBody);
+            const anchorParsed = anchorStr ? parseReaderLocator(anchorStr) : null;
+            if (anchorParsed?.kind === 'reflow') {
+              this.currentAnchor = resolveDomRangeFromLocator(this.chapterBody, anchorParsed) ?? this.currentAnchor;
+            }
+            const highlightParsed = highlightStr ? parseReaderLocator(highlightStr) : null;
+            if (highlightParsed?.kind === 'reflow') {
+              this.activeHighlightRange = resolveDomRangeFromLocator(this.chapterBody, highlightParsed) ?? this.activeHighlightRange;
+            }
             this.scheduleRelayout(true);
           })
           .catch(() => {});
@@ -871,6 +891,7 @@ export class ReflowReaderStage {
     try {
       const trackRect = this.trackEl.getBoundingClientRect();
       const rects = Array.from(this.activeHighlightRange.getClientRects());
+      const fragment = document.createDocumentFragment();
       for (const r of rects) {
         if (r.width <= 0 || r.height <= 0) continue;
         const box = document.createElement('div');
@@ -879,8 +900,9 @@ export class ReflowReaderStage {
         box.style.top = `${r.top - trackRect.top}px`;
         box.style.width = `${r.width}px`;
         box.style.height = `${r.height}px`;
-        this.highlightLayerEl.append(box);
+        fragment.append(box);
       }
+      this.highlightLayerEl.replaceChildren(fragment);
     } catch {
       // Ignore layout queries when detached or in jsdom without rect geometry.
     }

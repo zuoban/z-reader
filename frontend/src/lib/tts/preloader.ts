@@ -176,7 +176,7 @@ export class TTSPreloadManager {
 
     const promise = new Promise<void>((resolve) => {
       this.pendingPreloadTasks.push({ ssml, resolve });
-      this.logMetric('preload.enqueued', { ssmlBytes: ssml.length });
+      this.logMetric('preload.enqueued', { ssmlBytes: getUTF8ByteLength(ssml) });
       this.pumpPreloadQueue();
     });
     this.preloadPromises.set(ssml, promise);
@@ -240,7 +240,7 @@ export class TTSPreloadManager {
       if (!task) return;
 
       this.activePreloadCount += 1;
-      this.logMetric('preload.started', { ssmlBytes: task.ssml.length });
+      this.logMetric('preload.started', { ssmlBytes: getUTF8ByteLength(task.ssml) });
       void this.runPreloadTask(task).finally(() => {
         this.activePreloadCount = Math.max(0, this.activePreloadCount - 1);
         task.resolve();

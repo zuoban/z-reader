@@ -234,7 +234,6 @@ function Reader({ bookId }: { bookId: string }) {
     onPrev: handlePrev,
     onNext: handleNext,
     onBack: handleBack,
-    onStopTTS: tts.stopTTS,
     overlayOpen: sheets.hasSheetOpen,
     shortcutsOpen: sheets.shortcutsOpen,
     onToggleShortcuts: sheets.handleToggleShortcuts,
@@ -337,10 +336,10 @@ function Reader({ bookId }: { bookId: string }) {
 
   const handleJumpToLocation = useCallback(
     (target: string) => {
-      captureJumpBackLocation();
+      captureJumpBackRef.current();
       goTo(target);
     },
-    [captureJumpBackLocation, goTo],
+    [goTo],
   );
 
   const handleSheetJump = useCallback(async (target: string, signal: AbortSignal) => {

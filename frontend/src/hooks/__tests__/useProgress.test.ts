@@ -1261,4 +1261,38 @@ describe('useProgress', () => {
     expect(api.saveProgress).toHaveBeenCalled();
     vi.useRealTimers();
   });
+
+  it('treats invalid updated_at timestamps as 0 without NaN comparison failures', async () => {
+    vi.mocked(api.getProgress)
+      .mockResolvedValueOnce({
+        book_id: 'book-invalid-date',
+        user_id: 'u1',
+        cfi: 'zr:v1:sec=0',
+        percentage: 10,
+        updated_at: 'not-a-date',
+        device_id: 'other-device',
+      })
+      .mockResolvedValueOnce({
+        book_id: 'book-invalid-date',
+        user_id: 'u1',
+        cfi: 'zr:v1:sec=1',
+        percentage: 25,
+        updated_at: '2026-12-23T00:00:00.000Z',
+        device_id: 'other-device',
+      });
+    const { result } = renderHook(() =>
+      useProgress({ bookId: 'book-invalid-date', remoteSyncEnabled: true }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.progress?.cfi).toBe('zr:v1:sec=0');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.progress?.cfi).toBe('zr:v1:sec=1');
+  });
 });

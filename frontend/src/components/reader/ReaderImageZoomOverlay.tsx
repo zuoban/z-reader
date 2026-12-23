@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -27,6 +28,7 @@ interface ReaderImageZoomOverlayProps {
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerEnd: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  onWheelZoom?: (deltaY: number, clientX: number, clientY: number) => void;
 }
 
 export function ReaderImageZoomOverlay({
@@ -43,9 +45,21 @@ export function ReaderImageZoomOverlay({
   onPointerDown,
   onPointerMove,
   onPointerEnd,
+  onWheelZoom,
 }: ReaderImageZoomOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || !onWheelZoom) return;
+    function handleWheel(event: WheelEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+      onWheelZoom?.(event.deltaY, event.clientX, event.clientY);
+    }
+    surface.addEventListener('wheel', handleWheel, { passive: false });
+    return () => surface.removeEventListener('wheel', handleWheel);
+  }, [onWheelZoom, surfaceRef, image.src]);
   const hasLoadError = failedSrc === image.src;
   const isZoomed = imageZoom.scale > READER_MIN_IMAGE_SCALE + 0.01;
   const isMaxZoom = imageZoom.scale >= READER_MAX_IMAGE_SCALE - 0.01;

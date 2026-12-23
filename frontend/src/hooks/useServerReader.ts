@@ -218,6 +218,7 @@ export function useServerReader({
   const sectionCacheRef = useRef(new LRUCache<RenderedSection, number>(MAX_CACHED_SECTIONS));
   const sectionInFlightRef = useRef<Map<number, Promise<RenderedSection>>>(new Map());
   const pdfTextCacheRef = useRef(new LRUCache<RenderedPDFPageText, number>(MAX_CACHED_PDF_TEXTS));
+  const pdfTextInFlightRef = useRef(new Map<number, Promise<RenderedPDFPageText | null>>());
   const navGenerationRef = useRef(0);
   const mountEpochRef = useRef(0);
 
@@ -286,6 +287,7 @@ export function useServerReader({
     sectionCacheRef.current.clear();
     sectionInFlightRef.current.clear();
     pdfTextCacheRef.current.clear();
+    pdfTextInFlightRef.current.clear();
   }, [viewRef]);
 
   const fetchSection = useCallback(
@@ -336,20 +338,25 @@ export function useServerReader({
     async (pageIndex: number, signal?: AbortSignal): Promise<RenderedPDFPageText | null> => {
       const cached = pdfTextCacheRef.current.get(pageIndex);
       if (cached) return cached;
-      try {
-        const epoch = mountEpochRef.current;
-        const text = await api.getBookPDFPageText(
-          bookId,
-          pageIndex,
-          signal ?? controllerRef.current?.signal,
-        );
-        if (epoch === mountEpochRef.current) {
-          pdfTextCacheRef.current.set(pageIndex, text);
-        }
-        return text;
-      } catch {
-        return null;
-      }
+      const inFlight = pdfTextInFlightRef.current.get(pageIndex);
+      if (inFlight) return raceSignal(inFlight, signal);
+      const epoch = mountEpochRef.current;
+      const request = api
+        .getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal)
+        .then((text) => {
+          if (epoch === mountEpochRef.current) {
+            pdfTextCacheRef.current.set(pageIndex, text);
+          }
+          return text;
+        })
+        .catch(() => null)
+        .finally(() => {
+          if (pdfTextInFlightRef.current.get(pageIndex) === request) {
+            pdfTextInFlightRef.current.delete(pageIndex);
+          }
+        });
+      pdfTextInFlightRef.current.set(pageIndex, request);
+      return raceSignal(request, signal);
     },
     [bookId],
   );
@@ -510,10 +517,10 @@ export function useServerReader({
                   const stage = reflowStageRef.current;
                   const cached = sectionCacheRef.current.get(index);
                   // Keep a detached snapshot for playback while the visible reader moves.
-                  if (stage?.sectionIndex === index) {
-                    sentences = openSection(stage.chapterBody.cloneNode(true) as HTMLElement);
-                  } else if (cached) {
+                  if (cached) {
                     sentences = openSection(parseDetachedSection(cached.html));
+                  } else if (stage?.sectionIndex === index) {
+                    sentences = openSection(stage.chapterBody.cloneNode(true) as HTMLElement);
                   } else {
                     return undefined;
                   }
@@ -570,7 +577,7 @@ export function useServerReader({
           const targetBlock = target.block ?? 0;
           const targetOffset = target.offset ?? 0;
           let previous: string | null = null;
-          for (const sentence of iterateSectionTTSSentences(idx, root)) {
+          for (const sentence of iterateSectionTTSSentences(idx, root, null, { locatorsOnly: true })) {
             if (idx === parsed.section) {
               const sParsed = parseReaderLocator(sentence.cfi);
               if (sParsed?.kind !== 'reflow') continue;
@@ -813,11 +820,16 @@ export function useServerReader({
               });
             },
             onRelocate: (detail) => {
+              const stage = reflowStageRef.current;
+              const anchors =
+                stage && stage.sectionIndex === detail.sectionIndex
+                  ? stage.currentAnchors
+                  : sectionCacheRef.current.get(detail.sectionIndex)?.anchors;
               const ch = findChapterForSection(
                 manifest,
                 detail.sectionIndex,
                 detail.blockIndex,
-                sectionCacheRef.current.get(detail.sectionIndex)?.anchors,
+                anchors,
               );
               setPercentage(detail.percentage);
               setCurrentCFI(detail.cfi);

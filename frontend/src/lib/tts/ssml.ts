@@ -149,7 +149,7 @@ export function buildAzureSSML(content: string | Element, settings: TTSSettings)
     content.childNodes.forEach((node) => {
       prosody.appendChild(doc.importNode(node, true));
     });
-    Array.from(prosody.getElementsByTagName('mark')).forEach((mark) => {
+    Array.from(prosody.getElementsByTagNameNS('*', 'mark')).forEach((mark) => {
       const name = mark.getAttribute('name');
       if (!name) return;
 

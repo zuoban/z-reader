@@ -53,7 +53,11 @@ export function createPretextPagination(
   function refresh(pageHeight: number, invalidateFonts = false) {
     fontsChanged ||= invalidateFonts;
     if (!blocks.length) return;
-    const job = generation;
+    if (pending !== undefined) {
+      window.cancelIdleCallback(pending);
+      pending = undefined;
+    }
+    const job = ++generation;
 
     pending = window.requestIdleCallback(() => {
       pending = undefined;

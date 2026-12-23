@@ -24,7 +24,10 @@ export interface ShelfDialogsProps {
   onSaveBatchCategory: (category: string | null) => Promise<void>;
   categoryManagerOpen: boolean;
   onCategoryManagerOpenChange: (open: boolean) => void;
-  onRenameCategory: (category: string, nextCategory: string | null) => Promise<void>;
+  onRenameCategory: (
+    category: string,
+    nextCategory: string | null,
+  ) => Promise<{ successCount: number; failedCount: number }>;
 }
 
 export function ShelfDialogs({

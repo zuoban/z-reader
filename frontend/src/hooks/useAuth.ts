@@ -1,5 +1,5 @@
 import { useAppNavigation } from '@/lib/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
 import { ACCESS_GENERATION_KEY, clearRecentSearches, getAccessGeneration } from '@/lib/library-access';
@@ -48,11 +48,15 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   const isAuthenticated = authStatus === 'authenticated';
   const isOffline = authStatus === 'offline';
 
+  const checkSeqRef = useRef(0);
   const checkAuth = useCallback(async (): Promise<AuthStatus> => {
+    const seq = ++checkSeqRef.current;
     const generation = getAccessGeneration();
     try {
       const res = await authApi.verify();
-      if (generation !== getAccessGeneration()) return 'unauthenticated';
+      if (seq !== checkSeqRef.current || generation !== getAccessGeneration()) {
+        return 'unauthenticated';
+      }
       cachedAuthState = {
         generation,
         passwordRequired: res.password_required,
@@ -62,7 +66,9 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
       setPasswordRequired(res.password_required);
       return 'authenticated';
     } catch (error) {
-      if (generation !== getAccessGeneration()) return 'unauthenticated';
+      if (seq !== checkSeqRef.current || generation !== getAccessGeneration()) {
+        return 'unauthenticated';
+      }
       if (error instanceof ApiError && error.status === 401) {
         clearAuthCache();
         clearCoverUrlCache();
@@ -97,6 +103,10 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
     function handleStorage(event: StorageEvent) {
       if (event.key === ACCESS_GENERATION_KEY && event.oldValue !== event.newValue) {
         clearRecentSearches(event.oldValue);
+        // Ignore a fresh cross-tab sign-in (null -> generation) instead of expiring this tab.
+        if (event.oldValue === null && event.newValue !== null) {
+          return;
+        }
         handleAuthExpired();
       }
     }
@@ -112,11 +122,14 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   async function login(password: string) {
     const res = await authApi.login(password);
     clearCoverUrlCache();
+    const nextPasswordRequired = res?.password_required ?? true;
     cachedAuthState = {
       generation: getAccessGeneration(),
-      passwordRequired: res?.password_required ?? true,
+      passwordRequired: nextPasswordRequired,
       verifiedAt: Date.now(),
     };
+    setAuthStatus('authenticated');
+    setPasswordRequired(nextPasswordRequired);
     router.replace('/shelf');
   }
 

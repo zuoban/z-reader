@@ -88,6 +88,41 @@ describe('useAuth', () => {
     expect(result.current.isAuthenticated).toBe(false);
   });
 
+  it('ignores cross-tab initial sign-in (null -> generation) and stale checkAuth results', async () => {
+    let resolveFirst!: (val: { valid: boolean; password_required: boolean }) => void;
+    let rejectSecond!: (err: unknown) => void;
+    vi.mocked(authApi.verify)
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockImplementationOnce(() => new Promise((_, rej) => { rejectSecond = rej; }))
+      .mockResolvedValueOnce({ valid: true, password_required: false });
+
+    const { result } = renderHook(() => useAuth());
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    let staleRejectPromise!: Promise<string>;
+    act(() => {
+      staleRejectPromise = result.current.checkAuth();
+    });
+    await act(async () => {
+      await result.current.checkAuth();
+    });
+    await act(async () => {
+      resolveFirst({ valid: true, password_required: true });
+      rejectSecond(new Error('stale failure'));
+      await staleRejectPromise;
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.passwordRequired).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: ACCESS_GENERATION_KEY, oldValue: null, newValue: 'fresh-tab',
+      }));
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+  });
+
   it('clears cover cache and marks unauthenticated on HTTP 401', async () => {
     vi.mocked(authApi.verify).mockRejectedValue(new ApiError('Unauthorized', 401));
 

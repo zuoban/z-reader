@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '@/lib/api';
-import { getAccessGeneration } from '@/lib/library-access';
+import { getAccessGeneration, subscribeAccessGeneration } from '@/lib/library-access';
 
 // Global cover fetch queue with concurrency limit to avoid flooding
 // the browser with parallel HTTP requests (browser limit ~6 per domain).
@@ -221,9 +221,9 @@ function setCachedCoverUrl(bookKeyPrefix: string, cacheKey: string, url: string)
       }
     }
     if (!evictKey) {
-      evictKey = coverUrlCache.keys().next().value as string | undefined;
+      // Keep active covers mounted to avoid an eviction/refetch thrashing loop.
+      break;
     }
-    if (!evictKey) break;
     const evictedUrl = coverUrlCache.get(evictKey);
     coverUrlCache.delete(evictKey);
     removeKeyIndex(coverKeysByBook, coverBookPrefixByKey, evictKey);
@@ -265,7 +265,11 @@ export function useCoverUrl(
   coverUrl: string | null;
   ref: React.RefObject<HTMLDivElement | null>;
 } {
-  const [generation] = useState(getAccessGeneration);
+  const generation = useSyncExternalStore(
+    subscribeAccessGeneration,
+    getAccessGeneration,
+    () => null,
+  );
   const bookKeyPrefix = `${generation ?? ''}:${bookId}:${size ?? 'full'}:`;
   const cacheKey = `${bookKeyPrefix}${coverVersion ?? ''}`;
   const ref = useRef<HTMLDivElement | null>(null);
@@ -337,6 +341,8 @@ export function useCoverUrl(
 
           const url = URL.createObjectURL(blob);
           setCachedCoverUrl(bookKeyPrefix, cacheKey, url);
+        } catch {
+          // Transient failures (including 401 while rotating access) must not mark the cover missing.
         } finally {
           if (pendingRequest === request) {
             pendingRequest = undefined;

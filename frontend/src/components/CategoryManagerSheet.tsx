@@ -8,13 +8,21 @@ import { AppModal } from '@/components/AppModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { cn } from '@/lib/utils';
 
+export interface CategoryMutationResult {
+  successCount: number;
+  failedCount: number;
+}
+
 interface CategoryManagerSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   categories: string[];
   bookCounts: Record<string, number>;
   loading?: boolean;
-  onRenameCategory: (category: string, nextCategory: string | null) => void | Promise<void>;
+  onRenameCategory: (
+    category: string,
+    nextCategory: string | null,
+  ) => void | CategoryMutationResult | Promise<void | CategoryMutationResult>;
 }
 
 export function CategoryManagerSheet({
@@ -156,10 +164,14 @@ export function CategoryManagerSheet({
     ) {
       return;
     }
+    const currentCategory = editingCategory;
     const nextCategory = trimmedEditValue;
     setPendingAction('rename');
     try {
-      await onRenameCategory(editingCategory, nextCategory);
+      const result = await onRenameCategory(currentCategory, nextCategory);
+      if (result && (result.failedCount > 0 || result.successCount === 0)) {
+        return;
+      }
       setEditingCategory('');
       setEditValue('');
       focusRenameButton(nextCategory);
@@ -172,7 +184,10 @@ export function CategoryManagerSheet({
     if (isBusy) return;
     setPendingAction('delete');
     try {
-      await onRenameCategory(category, null);
+      const result = await onRenameCategory(category, null);
+      if (result && (result.failedCount > 0 || result.successCount === 0)) {
+        return;
+      }
       setDeleteConfirmCategory('');
     } finally {
       setPendingAction(null);

@@ -201,4 +201,36 @@ describe('CategoryManagerSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
     expect(screen.getByText('历史')).toBeInTheDocument();
   });
+
+  it('keeps inline edit and delete confirmation open when mutation fails', async () => {
+    const onRenameCategory = vi.fn().mockResolvedValue({ successCount: 0, failedCount: 1 });
+    render(
+      <CategoryManagerSheet
+        open
+        onOpenChange={vi.fn()}
+        categories={['科幻']}
+        bookCounts={{ 科幻: 2 }}
+        onRenameCategory={onRenameCategory}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '重命名 科幻' }));
+    const input = screen.getByRole('textbox', { name: '新分类名称' });
+    fireEvent.change(input, { target: { value: '幻想' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onRenameCategory).toHaveBeenCalledWith('科幻', '幻想');
+      expect(screen.getByRole('textbox', { name: '新分类名称' })).toHaveValue('幻想');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除 科幻' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(onRenameCategory).toHaveBeenCalledWith('科幻', null);
+      expect(screen.getByRole('button', { name: '确认删除' })).toBeInTheDocument();
+    });
+  });
 });

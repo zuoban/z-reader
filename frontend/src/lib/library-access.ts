@@ -3,6 +3,30 @@ export const ACCESS_GENERATION_KEY = 'z-reader-library-access-generation';
 
 let inMemoryGeneration: string | null = null;
 let generationWriteFailed = false;
+const generationListeners = new Set<() => void>();
+
+function notifyGenerationListeners(): void {
+  for (const listener of generationListeners) {
+    listener();
+  }
+}
+
+export function subscribeAccessGeneration(listener: () => void): () => void {
+  generationListeners.add(listener);
+  if (typeof window === 'undefined') {
+    return () => {
+      generationListeners.delete(listener);
+    };
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === ACCESS_GENERATION_KEY) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    generationListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
 
 export function getAccessGeneration(): string | null {
   if (typeof window === 'undefined') return null;
@@ -24,6 +48,7 @@ export function setAccessGeneration(generation: string): void {
   } catch {
     generationWriteFailed = true;
   }
+  notifyGenerationListeners();
 }
 
 export function getOfflineLibrary(generation = getAccessGeneration()): string {

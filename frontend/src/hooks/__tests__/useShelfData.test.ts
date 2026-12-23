@@ -1076,9 +1076,12 @@ describe('useShelfData', () => {
   it('formats file sizes correctly', async () => {
     const { result } = renderHook(() => useShelfData(true));
 
+    expect(result.current.formatFileSize(0)).toBe('0 B');
+    expect(result.current.formatFileSize(Number.NaN)).toBe('0 B');
     expect(result.current.formatFileSize(500)).toBe('500 B');
     expect(result.current.formatFileSize(1500)).toBe('1.5K');
     expect(result.current.formatFileSize(1500000)).toBe('1.4M');
+    expect(result.current.formatFileSize(2 * 1024 * 1024 * 1024)).toBe('2.00G');
   });
 
   it('loads progress data and maps by book ID', async () => {

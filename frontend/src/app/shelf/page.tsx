@@ -382,7 +382,7 @@ export default function ShelfPage() {
   }
 
   async function saveManagedCategory(category: string, nextCategory: string | null) {
-    await handleRenameCategory(category, nextCategory);
+    return handleRenameCategory(category, nextCategory);
   }
 
   async function handleBatchReparse() {

@@ -75,6 +75,24 @@ export function useLazyShelfMenu() {
   );
 
   useEffect(() => {
+    if (MenuComponent || !opened) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setOpened(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && triggerRef.current?.contains(target)) return;
+      setOpened(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [MenuComponent, opened]);
+
+  useEffect(() => {
     if (!MenuComponent || !opened) return;
     if (document.activeElement === document.body) {
       triggerRef.current?.focus({ preventScroll: true });

@@ -228,7 +228,7 @@ func OpenTTSAudioFromSsmlContext(
 				runtime.metrics.recordCache(1, true)
 				runtime.metrics.recordResult(nil)
 				logger.Info("TTS cache hit", "source", "disk-stream", "key", key, "bytes", info.Size())
-				_, hasBounds := ReadTTSBoundariesJSON(key)
+				hasBounds := hasDiskTTSBoundaries(runtime.config, key)
 				return &TTSAudioResult{
 					ETag:          etag,
 					CacheKey:      key,

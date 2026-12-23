@@ -1,4 +1,4 @@
-import { enhanceProsodyBreaks } from '@/lib/tts-text';
+import { enhancePlainProsodyText, enhanceProsodyBreaks } from '@/lib/tts-text';
 import { voiceLocale } from './settings';
 import { MAX_BACKEND_SSML_BYTES, type TTSSettings } from './types';
 
@@ -95,6 +95,45 @@ export function isSkippableTTSText(text: string): boolean {
   const lines = getSignificantLines(text);
   if (lines.length < 2) return false;
   return isTableLikeLines(lines) || isCodeLikeLines(lines);
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
+/**
+ * Zero-DOM SSML serializer for chunks composed solely of plain text sentences.
+ * Produces the same structure and namespaces as buildAzureSSML(speak, settings).
+ */
+export function buildPlainAzureSSML(
+  segments: readonly { text: string; addBreakAfter: boolean }[],
+  settings: TTSSettings,
+  langOverride?: string,
+): string {
+  const rateStr = settings.rate >= 0 ? `+${settings.rate}%` : `${settings.rate}%`;
+  const lang = langOverride || voiceLocale(settings.voiceName) || 'zh-CN';
+  const styleOpen = settings.style
+    ? `<mstts:express-as style="${escapeXmlAttr(settings.style)}" styledegree="1.0">`
+    : '';
+  const styleClose = settings.style ? '</mstts:express-as>' : '';
+  let body = '';
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    body += enhancePlainProsodyText(seg.text);
+    if (seg.addBreakAfter) body += '<break time="240ms"/>';
+  }
+  return (
+    `<speak xmlns="http://www.w3.org/2001/10/synthesis" version="1.0" ` +
+    `xmlns:mstts="http://www.w3.org/2001/mstts" xml:lang="${escapeXmlAttr(lang)}">` +
+    `<voice name="${escapeXmlAttr(settings.voiceName)}">${styleOpen}` +
+    `<prosody rate="${escapeXmlAttr(rateStr)}">${body}</prosody>` +
+    `${styleClose}</voice></speak>`
+  );
 }
 
 // Only the speech buffer supplies structured XML. Decoded book text stays literal on retries.

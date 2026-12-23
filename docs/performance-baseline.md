@@ -376,6 +376,27 @@ v0.1.5 的可选 `npm run test:tts:provider` 在临时数据库、临时账号�
 [朗读说明](tts-background-playback.md#real-provider-measurement)。确定性 CI 夹具仍用于
 前端性能门槛，不能用它推断外部语音服务延迟。
 
+### 2026-12-23 流式 WebSocket、零拷贝缓存、WS 预热与本地倍速实测
+
+以独立临时 Go 二进制、隔离临时数据库/缓存与本机 Google Chrome（headless，
+`MediaSource` + `Cache Storage`）实测真实微软 `eastasia` 端点（正文取自真实章节样本，
+未写入任何书籍正文或凭证）。对照原 `2026-10-20` 样本（首播 `2,555.2 ms`，首包后播放开销 `472.6 ms`）：
+
+| 场景 | `f521aef`（WS 预热前） | 补齐 WS 预热与零读 sidecar 后 | 关键机制 |
+| --- | ---: | ---: | --- |
+| 81 s 未缓存长块首包 / 首播 | `1,876.0 / 2,637.8 ms` | **`820.4 / 1,370.9 ms`**（总流 `20,447.9 ms`） | WS 预热 + `MediaSource` 边收边播 |
+| 38 s 未缓存长块首播（复用 WS 池） | `893.8 ms` | **`970.9 ms`**（首包→出声 `10.4 ms`） | 复用空闲长连接，省握手开销 |
+| 零拷贝磁盘缓存命中（468 KiB MP3） | `296.3 ms`（首包 `210.3 ms`） | **`16.4 ms`**（首包 **`4.7 ms`**，`X-TTS-Cache: hit`） | `http.ServeContent` 直出，零堆复制 |
+| 客户端 `Cache Storage` 命中起播 | `17.8 ms` | **`6.9 ms`** | 0 网络请求，跨刷新复用 |
+| 边界 metadata（`/api/tts/boundaries`） | `105.7 ms` | **`4.2 ms`**（`6,413 B` / `304`） | 180 词界 + 13 句界（音频 1.37%） |
+| 句内精确 Seek（跳至句首） | `0 ms`（`< 1 ms`） | **`0 ms`**（`< 1 ms`） | `WordBoundary`/`SentenceBoundary` |
+| 倍速切换（`1× → 1.5×`，保音高） | `0 ms`（`< 1 ms`） | **`0 ms`**（`< 1 ms`） | `audio.playbackRate`，0 重合成 |
+| 预热接口（`POST /api/tts/warmup`） | `204` / `1.2 ms` | **`204` / `0.9 ms`** | 异步预建空闲 WS 连接池 |
+
+同机指标显示 `z_reader_tts_cache_requests_total{layer="memory"}` 为 `0`，`disk hit=2 / miss=3`，
+`requests success=5 / failure=0`。`tts-batch.ts` 纯文本 40 句组装实现 `0` 次 `DOMParser` 与
+`0` 次 `XMLSerializer` 调用；`getTTSPreviousCFI` 跨章回退改为按允许祖先倒序扫描末尾块。
+
 ## 后端：固定书架数据集
 
 `backend/storage/performance_test.go` 会为 `benchmark-user` 构造确定性的 1,000 本和

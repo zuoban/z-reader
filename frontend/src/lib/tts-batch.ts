@@ -1,4 +1,5 @@
 import { buildAzureSSML, isSkippableTTSText } from '@/lib/tts';
+import { buildPlainAzureSSML } from '@/lib/tts/ssml';
 import { estimateSpokenSeconds, speechSpeed } from '@/lib/tts-text';
 import { firstEndingAfter, sliceReaderLocator } from '@/lib/reader-locator';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
@@ -163,6 +164,17 @@ function sliceSentence(
   }
   return { ...source, text: source.text.slice(start, end), cfi: sliceReaderLocator(source, start, end),
     ssml: new XMLSerializer().serializeToString(rawRoot), words, textRanges };
+}
+
+const PLAIN_SPEAK_RE = /^<speak(?:\s[^>]*)?>([^<]*)<\/speak>$/;
+
+function isPlainSpeakEntry(entry: BufferedSentence): boolean {
+  return entry.rawRoot === null && PLAIN_SPEAK_RE.test(entry.sentence.ssml);
+}
+
+function conservativePlainBytes(text: string): number {
+  const punctuation = text.match(CONSERVATIVE_PUNCT_RE)?.length || 0;
+  return encoder.encode(text).length + punctuation * 64 + 80;
 }
 
 /** Bound raw XML plus every possible added pause/namespace before building the final chunk. */
@@ -420,9 +432,9 @@ export class TTSSpeechBuffer {
     const keepFrom = Math.max(this.baseIndex, startIndex - 256);
     this.sentences.splice(0, keepFrom - this.baseIndex);
     this.baseIndex = keepFrom;
-    const doc = document.implementation.createDocument(NS, 'speak');
-    const speak = doc.documentElement;
     const batch: BufferedSentence[] = [];
+    const pausesAfter: boolean[] = [];
+    let allPlain = true;
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
     for (let index = startIndex; ; index += 1) {
@@ -432,20 +444,21 @@ export class TTSSpeechBuffer {
       const seconds = entry.durationAtBaseRate / speechSpeed(settings.rate) +
         (addPause ? SENTENCE_PAUSE_SECONDS : 0);
       if (batch.length && estimatedSeconds + seconds > targetSeconds) break;
-      const rawRoot = getRawRoot(entry);
-      const nodes = Array.from(rawRoot.childNodes);
-      entry.rawBytes ??= conservativeBytes(rawRoot, entry.sentence.text);
+      const plain = isPlainSpeakEntry(entry);
+      if (plain) {
+        entry.rawBytes ??= conservativePlainBytes(entry.sentence.text);
+      } else {
+        allPlain = false;
+        const rawRoot = getRawRoot(entry);
+        entry.rawBytes ??= conservativeBytes(rawRoot, entry.sentence.text);
+      }
       const addedBytes = entry.rawBytes + (addPause ? 21 : 0);
       if (bytes + addedBytes > MAX_CHUNK_BYTES) {
         if (!batch.length) throw new Error('朗读片段超出语音服务限制');
         break;
       }
-      if (addPause) {
-        const pause = doc.createElementNS(NS, 'break');
-        pause.setAttribute('time', '240ms');
-        speak.appendChild(pause);
-      }
-      for (const node of nodes) speak.appendChild(doc.importNode(node, true));
+      if (addPause) pausesAfter[pausesAfter.length - 1] = true;
+      pausesAfter.push(false);
       bytes += addedBytes;
       batch.push(entry);
       estimatedSeconds += seconds;
@@ -471,7 +484,28 @@ export class TTSSpeechBuffer {
             end < 0 ? sentence.text.length : end), settings.rate) });
       });
     });
-    const ssml = buildAzureSSML(speak, settings);
+    let ssml: string;
+    if (allPlain) {
+      ssml = buildPlainAzureSSML(
+        batch.map((entry, idx) => ({ text: entry.sentence.text, addBreakAfter: pausesAfter[idx] })),
+        settings,
+      );
+    } else {
+      const doc = document.implementation.createDocument(NS, 'speak');
+      const speak = doc.documentElement;
+      for (let idx = 0; idx < batch.length; idx += 1) {
+        const rawRoot = getRawRoot(batch[idx]);
+        for (const node of Array.from(rawRoot.childNodes)) {
+          speak.appendChild(doc.importNode(node, true));
+        }
+        if (pausesAfter[idx]) {
+          const pause = doc.createElementNS(NS, 'break');
+          pause.setAttribute('time', '240ms');
+          speak.appendChild(pause);
+        }
+      }
+      ssml = buildAzureSSML(speak, settings);
+    }
     if (encoder.encode(ssml).length > MAX_CHUNK_BYTES)
       throw new Error('朗读片段超出语音服务限制');
     return { ssml, marks, startIndex, endIndex: startIndex + batch.length - 1, estimatedSeconds };

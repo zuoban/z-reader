@@ -75,6 +75,15 @@ func writeDiskTTSBoundariesFile(config ttsCacheConfig, key string, boundaries *T
 	return nil
 }
 
+// hasDiskTTSBoundaries checks sidecar existence without reading the file into memory.
+func hasDiskTTSBoundaries(config ttsCacheConfig, key string) bool {
+	if config.Dir == "" || !isValidTTSCacheKey(key) {
+		return false
+	}
+	info, err := os.Lstat(diskTTSBoundariesPath(config, key))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0 && time.Since(info.ModTime()) <= config.TTL
+}
+
 // ReadTTSBoundariesJSON returns cached boundary JSON for a 64-hex cache key, or nil if absent.
 func ReadTTSBoundariesJSON(key string) ([]byte, bool) {
 	if !isValidTTSCacheKey(key) {

@@ -24,6 +24,7 @@ import type { ReflowReaderStage, ReflowSectionMountOptions } from './reader/refl
 import { MAX_BOOK_SEARCH_RESULTS } from './reader/search-constants';
 import {
   computeLocatorFromDomRange,
+  hasAllowedTTSAncestors,
   iterateSectionTTSSentences,
   resolveDomRangeFromLocator,
 } from './reader/ttsSentences';
@@ -576,15 +577,29 @@ export function useServerReader({
           }
           const targetBlock = target.block ?? 0;
           const targetOffset = target.offset ?? 0;
+          // Fast path for previous chapters: scan blocks in reverse and segment only
+          // the trailing block that yields a sentence instead of the entire chapter.
+          if (idx < parsed.section) {
+            const blocks = root.querySelectorAll('[data-zr-block]');
+            for (let b = blocks.length - 1; b >= 0; b -= 1) {
+              if (!hasAllowedTTSAncestors(blocks[b], root)) continue;
+              let last: string | null = null;
+              const holder = document.createDocumentFragment();
+              holder.appendChild(blocks[b].cloneNode(true));
+              for (const sentence of iterateSectionTTSSentences(idx, holder, null, { locatorsOnly: true })) {
+                last = sentence.cfi;
+              }
+              if (last) return last;
+            }
+            continue;
+          }
           let previous: string | null = null;
           for (const sentence of iterateSectionTTSSentences(idx, root, null, { locatorsOnly: true })) {
-            if (idx === parsed.section) {
-              const sParsed = parseReaderLocator(sentence.cfi);
-              if (sParsed?.kind !== 'reflow') continue;
-              const sBlk = sParsed.block ?? 0;
-              const sOff = sParsed.offset ?? 0;
-              if (sBlk > targetBlock || (sBlk === targetBlock && sOff >= targetOffset)) break;
-            }
+            const sParsed = parseReaderLocator(sentence.cfi);
+            if (sParsed?.kind !== 'reflow') continue;
+            const sBlk = sParsed.block ?? 0;
+            const sOff = sParsed.offset ?? 0;
+            if (sBlk > targetBlock || (sBlk === targetBlock && sOff >= targetOffset)) break;
             previous = sentence.cfi;
           }
           if (previous) return previous;

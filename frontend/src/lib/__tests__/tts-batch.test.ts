@@ -232,11 +232,16 @@ describe('TTS text buffer', () => {
       for (let index = 0; index < 40; index++) yield sentence('Small text.', index);
     }
     const parser = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const serializer = vi.spyOn(XMLSerializer.prototype, 'serializeToString');
     try {
       const chunk = await new TTSSpeechBuffer(short()).chunk(0, 90, settings);
       expect(chunk?.endIndex).toBe(39);
-      expect(parser.mock.calls.length).toBeLessThan(200);
-    } finally { parser.mockRestore(); }
+      expect(parser).not.toHaveBeenCalled();
+      expect(serializer).not.toHaveBeenCalled();
+    } finally {
+      parser.mockRestore();
+      serializer.mockRestore();
+    }
   });
 
   it('does not insert pauses in the middle of a sliced sentence', async () => {

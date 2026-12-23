@@ -64,6 +64,39 @@ var wsPool struct {
 	conns map[string][]*wsConn
 }
 
+func hasIdleWSConn(poolKey string) bool {
+	wsPool.mu.Lock()
+	defer wsPool.mu.Unlock()
+	now := time.Now()
+	for _, c := range wsPool.conns[poolKey] {
+		if !c.closed && now.Sub(c.lastUsed) < wsMaxIdleAge {
+			return true
+		}
+	}
+	return false
+}
+
+// warmTTSWSConn establishes and pools one idle WebSocket connection when none is available,
+// shifting the full TCP+TLS+Upgrade handshake off the first synthesis request.
+func warmTTSWSConn(ctx context.Context, provider TTSProvider) bool {
+	if !canUseTTSWebSocket(provider) {
+		return false
+	}
+	region, headers, poolKey, _, err := wsAuthTarget(ctx, provider)
+	if err != nil {
+		return false
+	}
+	if hasIdleWSConn(poolKey) {
+		return true
+	}
+	conn, err := dialTTSWS(ctx, region, headers, poolKey)
+	if err != nil {
+		return false
+	}
+	putIdleWSConn(conn)
+	return true
+}
+
 func canUseTTSWebSocket(provider TTSProvider) bool {
 	if ttsWSForceEnable || ttsWSDialOverride != nil {
 		return true

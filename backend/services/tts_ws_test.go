@@ -251,3 +251,55 @@ func TestTTSWebSocketFallsBackToRESTOnDialError(t *testing.T) {
 		t.Fatalf("expected 1 REST fallback call, got %d", restCalls.Load())
 	}
 }
+
+func TestWarmupTTSContextPoolsWebSocketForFirstSynthesis(t *testing.T) {
+	var dials, turns atomic.Int32
+	prevDial := ttsWSDialOverride
+	prevForce := ttsWSForceEnable
+	wsPool.mu.Lock()
+	wsPool.conns = nil
+	wsPool.mu.Unlock()
+	ttsWSDialOverride = func(_ context.Context, _, _ string) (net.Conn, error) {
+		dials.Add(1)
+		client, server := net.Pipe()
+		go serveMockSpeechWS(t, server, &turns)
+		return client, nil
+	}
+	ttsWSForceEnable = true
+	t.Cleanup(func() {
+		ttsWSDialOverride = prevDial
+		ttsWSForceEnable = prevForce
+		wsPool.mu.Lock()
+		for _, list := range wsPool.conns {
+			for _, c := range list {
+				c.close()
+			}
+		}
+		wsPool.conns = nil
+		wsPool.mu.Unlock()
+	})
+
+	runtime := installTTSTestRuntime(t, func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("REST should not be called")
+	})
+	runtime.config.Dir = t.TempDir()
+
+	// Calling warmup twice should only dial once.
+	WarmupTTSContext(context.Background())
+	WarmupTTSContext(context.Background())
+	if dials.Load() != 1 {
+		t.Fatalf("expected 1 pooled WS dial during warmup, got %d", dials.Load())
+	}
+
+	// First synthesis reuses the warmed connection with zero additional dials.
+	res, err := OpenTTSAudioFromSsmlContext(context.Background(), "<speak>warm-first</speak>", "audio-24khz-48kbitrate-mono-mp3", false, nil)
+	if err != nil {
+		t.Fatalf("first synthesis after warmup failed: %v", err)
+	}
+	_, _ = io.ReadAll(res.Reader)
+	_ = res.Reader.Close()
+	runtime.waitDiskWrites()
+	if dials.Load() != 1 || turns.Load() != 1 {
+		t.Fatalf("expected first synthesis to reuse warmed WS socket, got dials=%d turns=%d", dials.Load(), turns.Load())
+	}
+}

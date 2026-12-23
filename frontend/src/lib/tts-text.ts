@@ -159,6 +159,40 @@ function collectSpeechContexts(root: Element): SpeechContext[] {
   return contexts;
 }
 
+function escapeXmlText(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
+/**
+ * Pure-string equivalent of enhanceProsodyBreaks for plain text segments without
+ * nested SSML markup. Mirrors pause suppression before punctuation or breaks.
+ */
+export function enhancePlainProsodyText(rawText: string): string {
+  const text = normalizeText(rawText);
+  if (!text) return '';
+  const pauses = pausesInText(text);
+  if (!pauses.length) return escapeXmlText(text);
+  let out = '';
+  let start = 0;
+  for (const pause of pauses) {
+    const following = text.slice(pause.end);
+    const speechAfter = SPEECH_CHAR_RE.test(following);
+    const startsWithPause = LEADING_PAUSE_RE.test(following);
+    if (startsWithPause || !speechAfter) continue;
+    if (!text.slice(start, pause.end).trim() && !SPEECH_CHAR_RE.test(text.slice(0, pause.end))) {
+      continue;
+    }
+    out += `${escapeXmlText(text.slice(start, pause.end))}<break time="${Math.round(pause.seconds * 1000)}ms"/>`;
+    start = pause.end;
+  }
+  return out + escapeXmlText(text.slice(start));
+}
+
 /** Add contextual pauses while retaining pronunciation controls and all readable text. */
 export function enhanceProsodyBreaks(doc: XMLDocument, root: Element): void {
   for (const context of collectSpeechContexts(root)) {

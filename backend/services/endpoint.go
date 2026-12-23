@@ -105,6 +105,11 @@ func WarmupTTSContext(ctx context.Context) {
 	}
 	warmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if canUseTTSWebSocket(provider) {
+		if warmTTSWSConn(warmCtx, provider) {
+			return
+		}
+	}
 	urlStr := fmt.Sprintf("https://%s.tts.speech.microsoft.com/cognitiveservices/v1", region)
 	req, err := http.NewRequestWithContext(warmCtx, http.MethodHead, urlStr, nil)
 	if err != nil {

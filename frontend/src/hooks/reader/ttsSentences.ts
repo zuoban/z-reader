@@ -400,6 +400,14 @@ function buildSentenceSSML(
   return new XMLSerializer().serializeToString(ssmlDoc);
 }
 
+export function hasAllowedTTSAncestors(block: Element, root: ParentNode): boolean {
+  let ancestor: Element | null = block;
+  while (ancestor && ancestor !== root && isElementAllowedForTTS(ancestor)) {
+    ancestor = ancestor.parentElement;
+  }
+  return !(ancestor && ancestor !== root);
+}
+
 /**
  * Yields TTS sentences and their zr:v1 locators on demand. Callers that pause
  * between reads should supply a detached snapshot of the section.
@@ -424,11 +432,7 @@ export function* iterateSectionTTSSentences(
   for (const block of blocks) {
     const blockIdx = Number.parseInt(block.getAttribute('data-zr-block') ?? '', 10);
     if (!Number.isFinite(blockIdx) || blockIdx < startBlockIdx) continue;
-    let ancestor: Element | null = block;
-    while (ancestor && ancestor !== root && isElementAllowedForTTS(ancestor)) {
-      ancestor = ancestor.parentElement;
-    }
-    if (ancestor && ancestor !== root) continue;
+    if (!hasAllowedTTSAncestors(block, root)) continue;
 
     const { text: fullText, ranges, pronunciations } = collectSpeechText(block);
     if (!fullText.trim()) continue;

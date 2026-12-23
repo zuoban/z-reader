@@ -193,6 +193,60 @@ describe('useServerReader', () => {
     expect(viewRef.current).toBeNull();
   });
 
+  it('uses underline highlights for renderer TTS sync and keeps boxes for range locator jumps', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(REFLOW_MANIFEST);
+    vi.spyOn(api, 'getBookSection').mockImplementation(async (_id, idx) => REFLOW_SECTIONS[idx]);
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const getStylesheet = () => '';
+    const updateProgress = vi.fn();
+    const bindReaderDocument = () => () => {};
+    const onInternalJump = vi.fn();
+    const { result, unmount } = renderHook(() => useServerReader({
+      bookId: 'epub-1', containerRef, viewRef, isAuthenticated: true,
+      progressLoading: false, progress: null, theme: DEFAULT_READER_THEME,
+      getStylesheet, updateProgress, bindReaderDocument, onInternalJump,
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+
+    const host = container.querySelector('[data-zr-reader="reflow"]') as HTMLElement;
+    const layer = host.shadowRoot!.querySelector<HTMLElement>('.zr-highlight-layer')!;
+    const rangeLocator = 'zr:v1:sec=0&blk=1&off=0&eblk=1&eoff=5';
+    const resolved = viewRef.current!.resolveCFI!(rangeLocator);
+    const content = viewRef.current!.renderer!.getContents!()[0];
+    const range = resolved.anchor(content.doc, content.root)!;
+    const rects = [new DOMRect(10, 40, 60, 20)] as unknown as DOMRectList;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      'getClientRects',
+    );
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => rects,
+    });
+    try {
+      act(() => {
+        viewRef.current!.renderer!.scrollToAnchor!(range, true);
+      });
+      expect(layer.querySelectorAll('.zr-highlight-underline')).toHaveLength(1);
+      expect(layer.querySelectorAll('.zr-highlight-box')).toHaveLength(0);
+
+      await act(async () => {
+        await viewRef.current!.goTo!(rangeLocator);
+      });
+      expect(layer.querySelectorAll('.zr-highlight-box')).toHaveLength(1);
+      expect(layer.querySelectorAll('.zr-highlight-underline')).toHaveLength(0);
+    } finally {
+      if (originalGetClientRects) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalGetClientRects);
+      } else {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects');
+      }
+    }
+
+    unmount();
+  });
+
   it('retries the same chapter on the active speech iterator after a failed section request', async () => {
     vi.spyOn(api, 'getBookManifest').mockResolvedValue(REFLOW_MANIFEST);
     const firstRequest = deferred<RenderedSection>();

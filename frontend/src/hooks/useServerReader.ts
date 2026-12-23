@@ -639,7 +639,7 @@ export function useServerReader({
         },
         renderer: {
           scrollToAnchor: (range: Range, highlight?: boolean) => {
-            reflowStageRef.current?.scrollToAnchor(range, Boolean(highlight), true);
+            reflowStageRef.current?.scrollToAnchor(range, highlight ? 'tts' : false, true);
           },
           clearHighlight: () => {
             reflowStageRef.current?.clearHighlight();

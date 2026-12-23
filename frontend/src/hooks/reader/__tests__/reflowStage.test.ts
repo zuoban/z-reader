@@ -268,4 +268,112 @@ describe('ReflowReaderStage layout', () => {
     vi.advanceTimersByTime(80);
     expect(onRelocate).toHaveBeenCalledTimes(2);
   });
+
+  it('renders TTS highlights as merged underlines while keeping search highlights as boxes', () => {
+    const track = stage.shadow.querySelector<HTMLElement>('.zr-track')!;
+    const layer = stage.shadow.querySelector<HTMLElement>('.zr-highlight-layer')!;
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 600, 720));
+
+    const range = stage.resolveLocator({
+      kind: 'reflow',
+      section: 0,
+      block: 0,
+      offset: 0,
+      endOffset: 7,
+    })!;
+    const rects = [
+      // Same visual line with adjacent inline span + lower subscript bottom + bridge rect
+      new DOMRect(10, 50, 80, 20),
+      new DOMRect(100, 52, 60, 24),
+      new DOMRect(88, 54, 14, 16),
+      // Separate column on the same y coordinate (gap >= 32px) must NOT merge
+      new DOMRect(350, 50, 90, 20),
+      // Second line right below line 1
+      new DOMRect(10, 78, 120, 20),
+      // Empty rect ignored
+      new DOMRect(10, 110, 0, 20),
+    ] as unknown as DOMRectList;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      'getClientRects',
+    );
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => rects,
+    });
+    try {
+      stage.scrollToAnchor(range, 'tts', false, false);
+
+      expect(layer.querySelectorAll('.zr-highlight-box')).toHaveLength(0);
+      const underlines = Array.from(layer.querySelectorAll<HTMLElement>('.zr-highlight-underline'));
+      expect(underlines).toHaveLength(3);
+      expect(underlines[0].style.left).toBe('0px');
+      expect(underlines[0].style.width).toBe('150px');
+      expect(underlines[0].style.top).toBe('58px'); // max bottom 76 - trackTop 20 + 2
+      expect(underlines[1].style.left).toBe('340px');
+      expect(underlines[1].style.width).toBe('90px');
+      expect(underlines[1].style.top).toBe('52px');
+      expect(underlines[2].style.left).toBe('0px');
+      expect(underlines[2].style.width).toBe('120px');
+      expect(underlines[2].style.top).toBe('80px');
+
+      stage.scrollToAnchor(range, true, false, false);
+      expect(layer.querySelectorAll('.zr-highlight-underline')).toHaveLength(0);
+      expect(layer.querySelectorAll('.zr-highlight-box')).toHaveLength(5);
+
+      stage.clearHighlight();
+      expect(layer.children).toHaveLength(0);
+    } finally {
+      if (originalGetClientRects) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalGetClientRects);
+      } else {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects');
+      }
+    }
+  });
+
+  it('clamps TTS underlines inside paginated frames and updates preset accent tokens', () => {
+    const track = stage.shadow.querySelector<HTMLElement>('.zr-track')!;
+    const layer = stage.shadow.querySelector<HTMLElement>('.zr-highlight-layer')!;
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 728));
+
+    const range = stage.resolveLocator({
+      kind: 'reflow',
+      section: 0,
+      block: 0,
+      offset: 0,
+      endOffset: 7,
+    })!;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      'getClientRects',
+    );
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(12, 708, 100, 20)] as unknown as DOMRectList,
+    });
+    try {
+      stage.scrollToAnchor(range, 'tts', false, false);
+      const underline = layer.querySelector<HTMLElement>('.zr-highlight-underline')!;
+      // contentHeightPx = 800 - 18 - (18 + 36) = 728, clamped to 728 - 2 = 726
+      expect(underline.style.top).toBe('726px');
+
+      const lightCss = stage.shadow.getElementById('zr-layout-style')?.textContent ?? '';
+      expect(lightCss).toContain('--zr-tts-underline: #4338cad1;');
+      expect(lightCss).toContain('@media (prefers-contrast: more)');
+      expect(lightCss).toContain('--zr-tts-underline: #3730a3;');
+
+      stage.applyTheme({ ...DEFAULT_READER_THEME, preset: 'dark' }, stylesheet);
+      const darkCss = stage.shadow.getElementById('zr-layout-style')?.textContent ?? '';
+      expect(darkCss).toContain('--zr-tts-underline: #818cf8e0;');
+      expect(darkCss).toContain('--zr-tts-underline: #a5b4fc;');
+      expect(layer.querySelectorAll('.zr-highlight-underline')).toHaveLength(1);
+    } finally {
+      if (originalGetClientRects) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalGetClientRects);
+      } else {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects');
+      }
+    }
+  });
 });

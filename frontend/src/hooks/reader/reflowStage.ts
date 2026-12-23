@@ -5,7 +5,7 @@ import {
 } from '@/lib/reader-locator';
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
 import { PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
-import { withOpacity } from '@/lib/reader-ui';
+import { READER_CHROME_PRESETS, withOpacity } from '@/lib/reader-ui';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { bindImageZoomRoot } from './imageZoom';
@@ -35,6 +35,52 @@ function loadCodeBlocks(): Promise<CodeBlocksModule> {
       });
   }
   return codeBlocksPromise;
+}
+
+export type ReflowHighlightKind = 'search' | 'tts';
+
+const UNDERLINE_HEIGHT_PX = 2;
+const UNDERLINE_OFFSET_PX = 2;
+const UNDERLINE_MERGE_GAP_PX = 4;
+
+interface UnderlineSegment {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function rectsShareLineSegment(a: UnderlineSegment, b: UnderlineSegment): boolean {
+  const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  const minHeight = Math.min(a.bottom - a.top, b.bottom - b.top);
+  if (minHeight <= 0 || overlapY <= minHeight * 0.25) return false;
+  return b.left <= a.right + UNDERLINE_MERGE_GAP_PX && a.left <= b.right + UNDERLINE_MERGE_GAP_PX;
+}
+
+function mergeUnderlineRects(rects: readonly DOMRect[]): UnderlineSegment[] {
+  const segments: UnderlineSegment[] = [];
+  for (const r of rects) {
+    if (r.width <= 0 || r.height <= 0) continue;
+    let merged: UnderlineSegment = {
+      left: r.left,
+      right: r.right,
+      top: r.top,
+      bottom: r.bottom,
+    };
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const candidate = segments[i];
+      if (!rectsShareLineSegment(merged, candidate)) continue;
+      merged = {
+        left: Math.min(merged.left, candidate.left),
+        right: Math.max(merged.right, candidate.right),
+        top: Math.min(merged.top, candidate.top),
+        bottom: Math.max(merged.bottom, candidate.bottom),
+      };
+      segments.splice(i, 1);
+    }
+    segments.push(merged);
+  }
+  return segments;
 }
 
 export interface ReflowRelocateDetail {
@@ -112,6 +158,7 @@ export class ReflowReaderStage {
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
   private sectionTransitionTimer: number | null = null;
   private activeHighlightRange: Range | null = null;
+  private activeHighlightKind: ReflowHighlightKind = 'search';
   private reducedMotionQuery: MediaQueryList | null = null;
   private prefersReducedMotion = false;
   private readonly handleReducedMotionChange = (event: MediaQueryListEvent): void => {
@@ -403,6 +450,9 @@ export class ReflowReaderStage {
     const isDark = this.theme.preset === 'dark';
     const highlightBg = withOpacity(preset.link, isDark ? 0.32 : 0.2);
     const highlightRing = withOpacity(preset.link, isDark ? 0.55 : 0.35);
+    const chromeAccent = READER_CHROME_PRESETS[this.theme.preset].link;
+    const ttsUnderline = withOpacity(chromeAccent, isDark ? 0.88 : 0.82);
+    const ttsUnderlineHighContrast = isDark ? '#a5b4fc' : '#3730a3';
     const borderCol = withOpacity(preset.fg, isDark ? 0.16 : 0.14);
     const hoverBg = withOpacity(preset.fg, isDark ? 0.08 : 0.05);
     const { padX, padTop, padBottom, contentW, contentH, gapPx } =
@@ -420,6 +470,12 @@ export class ReflowReaderStage {
         overflow: hidden;
         --zr-highlight-bg: ${highlightBg};
         --zr-highlight-ring: ${highlightRing};
+        --zr-tts-underline: ${ttsUnderline};
+      }
+      @media (prefers-contrast: more) {
+        :host {
+          --zr-tts-underline: ${ttsUnderlineHighContrast};
+        }
       }
       .zr-stage {
         position: relative;
@@ -512,6 +568,13 @@ export class ReflowReaderStage {
         background: var(--zr-highlight-bg);
         box-shadow: 0 0 0 1px var(--zr-highlight-ring);
         border-radius: 3px;
+        pointer-events: none;
+      }
+      .zr-highlight-underline {
+        position: absolute;
+        height: ${UNDERLINE_HEIGHT_PX}px;
+        background: var(--zr-tts-underline);
+        border-radius: 999px;
         pointer-events: none;
       }
       .zr-scroll-footer {
@@ -841,7 +904,12 @@ export class ReflowReaderStage {
     return false;
   }
 
-  scrollToAnchor(range: Range, highlight = false, animated = true, report = true): void {
+  scrollToAnchor(
+    range: Range,
+    highlight: boolean | ReflowHighlightKind = false,
+    animated = true,
+    report = true,
+  ): void {
     if (!this.currentSection) return;
     if (this.theme.flow === 'paginated') {
       const targetPage = this.findPageForRange(range);
@@ -875,6 +943,7 @@ export class ReflowReaderStage {
 
     if (highlight) {
       this.activeHighlightRange = range.cloneRange();
+      this.activeHighlightKind = highlight === 'tts' ? 'tts' : 'search';
       this.redrawHighlight();
     }
     if (report) this.emitRelocate(range);
@@ -882,6 +951,7 @@ export class ReflowReaderStage {
 
   clearHighlight(): void {
     this.activeHighlightRange = null;
+    this.activeHighlightKind = 'search';
     this.highlightLayerEl.replaceChildren();
   }
 
@@ -892,15 +962,29 @@ export class ReflowReaderStage {
       const trackRect = this.trackEl.getBoundingClientRect();
       const rects = Array.from(this.activeHighlightRange.getClientRects());
       const fragment = document.createDocumentFragment();
-      for (const r of rects) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        const box = document.createElement('div');
-        box.className = 'zr-highlight-box';
-        box.style.left = `${r.left - trackRect.left}px`;
-        box.style.top = `${r.top - trackRect.top}px`;
-        box.style.width = `${r.width}px`;
-        box.style.height = `${r.height}px`;
-        fragment.append(box);
+      if (this.activeHighlightKind === 'tts') {
+        const maxTop = this.theme.flow === 'paginated'
+          ? Math.max(0, this.contentHeightPx - UNDERLINE_HEIGHT_PX)
+          : Number.POSITIVE_INFINITY;
+        for (const seg of mergeUnderlineRects(rects)) {
+          const line = document.createElement('div');
+          line.className = 'zr-highlight-underline';
+          line.style.left = `${seg.left - trackRect.left}px`;
+          line.style.top = `${Math.min(seg.bottom - trackRect.top + UNDERLINE_OFFSET_PX, maxTop)}px`;
+          line.style.width = `${seg.right - seg.left}px`;
+          fragment.append(line);
+        }
+      } else {
+        for (const r of rects) {
+          if (r.width <= 0 || r.height <= 0) continue;
+          const box = document.createElement('div');
+          box.className = 'zr-highlight-box';
+          box.style.left = `${r.left - trackRect.left}px`;
+          box.style.top = `${r.top - trackRect.top}px`;
+          box.style.width = `${r.width}px`;
+          box.style.height = `${r.height}px`;
+          fragment.append(box);
+        }
       }
       this.highlightLayerEl.replaceChildren(fragment);
     } catch {

@@ -1,5 +1,12 @@
 import { createAbortController } from '@/lib/config';
-import { requestTTSAudio, requestTTSAudioSource, TTSRequestError, type TTSAudioSource } from '@/lib/tts-request';
+import {
+  requestTTSAudio,
+  requestTTSAudioSource,
+  requestTTSChunkSource,
+  TTSRequestError,
+  type TTSAudioSource,
+  type TTSChunkStreamSource,
+} from '@/lib/tts-request';
 import { TTS_REQUEST_TIMEOUT_MS } from './types';
 
 export class TTSAudioFetcher {
@@ -22,6 +29,39 @@ export class TTSAudioFetcher {
       if (this.activeAbortController === controller) {
         this.activeAbortController = null;
       }
+    }
+  }
+
+  private recordCooldown(error: unknown): void {
+    if (error instanceof TTSRequestError && [429, 503].includes(error.status) &&
+        error.retryAfterMs > 0) {
+      const retryNotBefore = Date.now() + error.retryAfterMs;
+      if (retryNotBefore > this.providerRetryNotBefore) {
+        this.providerRetryNotBefore = retryNotBefore;
+        this.providerRetryError = error;
+      }
+    }
+  }
+
+  async fetchChunkSource(
+    ssml: string,
+    controller: AbortController,
+    refreshAudio = false,
+  ): Promise<TTSChunkStreamSource> {
+    controller.signal.throwIfAborted();
+    const remaining = this.providerRetryNotBefore - Date.now();
+    if (this.providerRetryError && remaining > 0) {
+      throw new TTSRequestError(
+        this.providerRetryError.status,
+        this.providerRetryError.code,
+        remaining,
+      );
+    }
+    try {
+      return await requestTTSChunkSource(ssml, controller.signal, refreshAudio);
+    } catch (error) {
+      this.recordCooldown(error);
+      throw error;
     }
   }
 

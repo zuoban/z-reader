@@ -194,7 +194,24 @@ export async function deleteCachedTTSAudio(ssml: string): Promise<void> {
   }
 }
 
-function canUseMP3MediaSource(): boolean {
+export type TTSChunkStreamSource =
+  | {
+      kind: 'blob';
+      blob: Blob;
+      source: 'client-cache' | 'network';
+      boundaryKey?: string;
+      hasBoundaries?: boolean;
+    }
+  | {
+      kind: 'reader';
+      reader: ReadableStreamDefaultReader<Uint8Array>;
+      abort: () => void;
+      boundaryKey?: string;
+      hasBoundaries?: boolean;
+      finalize: (blob: Blob) => void;
+    };
+
+export function canUseMP3MediaSource(): boolean {
   return (
     typeof MediaSource !== 'undefined' &&
     typeof MediaSource.isTypeSupported === 'function' &&
@@ -413,6 +430,67 @@ export async function requestTTSAudioSource(
   if (!refreshAudio && cacheHeader !== 'hit' && isMP3 && canUseMP3MediaSource()) {
     const stream = createStreamingAudioSource(response, ssml, generation, signal, ensureCurrent, meta);
     if (stream) return stream;
+  }
+
+  const blob = await readValidatedAudioBlob(response, ensureCurrent);
+  void writeClientCachedAudio(ssml, blob, generation, meta);
+  return { kind: 'blob', blob, source: 'network', boundaryKey, hasBoundaries };
+}
+
+/**
+ * Fetches raw audio bytes (cached blob or live ReadableStream reader) for appending
+ * directly into a continuous MediaSource SourceBuffer without per-chunk MediaSource setup.
+ */
+export async function requestTTSChunkSource(
+  ssml: string,
+  signal: AbortSignal,
+  refreshAudio = false,
+): Promise<TTSChunkStreamSource> {
+  signal.throwIfAborted();
+  const generation = getAccessGeneration();
+  if (!refreshAudio && canUseClientCache()) {
+    const cached = await readClientCachedAudio(ssml, generation);
+    signal.throwIfAborted();
+    if (cached && generation === getAccessGeneration()) {
+      return {
+        kind: 'blob',
+        blob: cached.blob,
+        source: 'client-cache',
+        boundaryKey: cached.boundaryKey,
+        hasBoundaries: cached.hasBoundaries,
+      };
+    }
+  }
+
+  const { response, ensureCurrent } = await fetchTTSResponse(ssml, signal, refreshAudio, generation);
+  const cacheHeader = response.headers?.get('X-TTS-Cache');
+  const boundaryKey = response.headers?.get('X-TTS-Key') || undefined;
+  const hasBoundaries = response.headers?.get('X-TTS-Boundaries') === '1';
+  const meta = { boundaryKey, hasBoundaries };
+  const contentType = response.headers?.get('Content-Type')?.split(';', 1)[0].trim() ?? '';
+  const isMP3 = !contentType || contentType === 'audio/mpeg' || contentType === 'application/octet-stream';
+  const reader = !refreshAudio && cacheHeader !== 'hit' && isMP3 ? response.body?.getReader() : null;
+  if (reader) {
+    let aborted = false;
+    const abort = () => {
+      if (aborted) return;
+      aborted = true;
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    return {
+      kind: 'reader',
+      reader,
+      abort,
+      boundaryKey,
+      hasBoundaries,
+      finalize: (blob: Blob) => {
+        signal.removeEventListener('abort', abort);
+        if (generation === getAccessGeneration() && blob.size > 0) {
+          void writeClientCachedAudio(ssml, blob, generation, meta);
+        }
+      },
+    };
   }
 
   const blob = await readValidatedAudioBlob(response, ensureCurrent);

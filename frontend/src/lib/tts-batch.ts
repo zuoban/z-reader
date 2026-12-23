@@ -6,6 +6,7 @@ import type { TTSMark, TTSSettings } from '@/lib/tts';
 import type { TTSSentence, TTSSentenceIterator, TTSSentenceSource } from '@/lib/types';
 
 export const TTS_FIRST_CHUNK_SECONDS = 12;
+export const TTS_SECOND_CHUNK_SECONDS = 30;
 export const TTS_CHUNK_SECONDS = 90;
 export const TTS_BUFFER_SECONDS = 180;
 const MAX_CHUNK_BYTES = 30 * 1024;

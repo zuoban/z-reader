@@ -1,5 +1,12 @@
 import { computeMarkBoundaries, findMarkIndexAtProgress } from './audio-cache';
 import { findMarkIndexAtTime, findSentenceStartTime } from './boundaries';
+import {
+  findGaplessSegmentIndexAtTime,
+  getBufferedRangeEnd,
+  isTimeBuffered,
+  TTSGaplessSession,
+  type GaplessChunkSegment,
+} from './mse-gapless';
 import type {
   AdaptivePreloadConfig,
   CachedAudio,
@@ -28,6 +35,9 @@ export interface TTSAudioPlayerHooks {
   onDecodeError: (ssml: string, entry: CachedAudio) => void;
   onTimeUpdate: (currentTime: number, duration: number) => void;
   onPreloadTrigger: () => void;
+  onSegmentChange?: (ssml: string, marks: TTSMark[]) => void;
+  onGaplessReady?: () => void;
+  onGaplessAppendFailed?: (ssml: string, hadPartialBytes: boolean) => void;
 }
 
 export class TTSAudioPlayer {
@@ -47,6 +57,10 @@ export class TTSAudioPlayer {
   private playbackRate = 1;
   private estimatedDuration = 0;
   private activeStreamAbort: (() => void) | null = null;
+  private gaplessSession: TTSGaplessSession | null = null;
+  private gaplessSegments: GaplessChunkSegment[] = [];
+  private activeSegmentIndex = -1;
+  private nextSegmentId = 1;
 
   constructor(private readonly hooks: TTSAudioPlayerHooks) {}
 
@@ -102,18 +116,85 @@ export class TTSAudioPlayer {
       return;
     }
     this.markStartTimesSec = startTimesSec;
+    if (this.gaplessSession && this.activeSegmentIndex >= 0) {
+      const seg = this.gaplessSegments[this.activeSegmentIndex];
+      if (seg && seg.marks.length === startTimesSec.length) {
+        seg.markStartTimesSec = startTimesSec;
+      }
+    }
     if (this.audio && !this.audio.error) {
       this.updateCurrentMark(this.audio);
     }
   }
 
+  setExactMarkTimingsForSegment(segmentId: number, startTimesSec: number[] | null): void {
+    if (!this.gaplessSession) {
+      this.setExactMarkTimings(startTimesSec);
+      return;
+    }
+    const segIndex = this.gaplessSegments.findIndex((item) => item.id === segmentId);
+    if (segIndex < 0) return;
+    const seg = this.gaplessSegments[segIndex];
+    if (!startTimesSec || startTimesSec.length !== seg.marks.length) return;
+    seg.markStartTimesSec = startTimesSec;
+    seg.entry.startTimesSec = startTimesSec;
+    if (segIndex === this.activeSegmentIndex) {
+      this.markStartTimesSec = startTimesSec;
+      if (this.audio && !this.audio.error) {
+        this.updateCurrentMark(this.audio);
+      }
+    }
+  }
+
+  hasGaplessSession(): boolean {
+    return this.gaplessSession !== null && !this.gaplessSession.isClosed && !this.gaplessSession.isEnded;
+  }
+
+  isGaplessActive(): boolean {
+    return this.gaplessSession !== null && !this.gaplessSession.isClosed;
+  }
+
+  getActiveSegmentId(): number | null {
+    if (!this.gaplessSession || this.activeSegmentIndex < 0) return null;
+    return this.gaplessSegments[this.activeSegmentIndex]?.id ?? null;
+  }
+
   seekToSentence(sentenceIndex: number): boolean {
     const audio = this.audio;
-    if (!audio || !this.hasCurrentAudio() || !this.markStartTimesSec) return false;
-    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return false;
+    if (!audio || !this.hasCurrentAudio()) return false;
+    if (this.gaplessSession && this.gaplessSegments.length > 0) {
+      const order: number[] = [];
+      if (this.activeSegmentIndex >= 0) order.push(this.activeSegmentIndex);
+      for (let i = 0; i < this.gaplessSegments.length; i += 1) {
+        if (i !== this.activeSegmentIndex) order.push(i);
+      }
+      for (const idx of order) {
+        const seg = this.gaplessSegments[idx];
+        if (!seg.markStartTimesSec) continue;
+        const localStart = findSentenceStartTime(seg.marks, seg.markStartTimesSec, sentenceIndex);
+        if (localStart === null) continue;
+        const targetSec = seg.startOffsetSec + localStart;
+        const maxEnd = seg.endOffsetSec !== null
+          ? seg.endOffsetSec
+          : getBufferedRangeEnd(audio.buffered);
+        if (maxEnd <= 0 || targetSec > maxEnd - 0.05) continue;
+        if (!isTimeBuffered(audio.buffered, targetSec)) continue;
+        audio.currentTime = Math.max(0, targetSec);
+        this.syncActiveGaplessSegment(audio.currentTime);
+        this.updateCurrentMark(audio);
+        return true;
+      }
+      return false;
+    }
+    if (!this.markStartTimesSec) return false;
     const startSec = findSentenceStartTime(this.marks, this.markStartTimesSec, sentenceIndex);
     if (startSec === null) return false;
-    const clamped = Math.max(0, Math.min(startSec, Math.max(0, audio.duration - 0.05)));
+    const maxSeekable = Number.isFinite(audio.duration) && audio.duration > 0
+      ? audio.duration
+      : getBufferedRangeEnd(audio.buffered);
+    if (maxSeekable <= 0) return false;
+    if (!Number.isFinite(audio.duration) && startSec > maxSeekable - 0.1) return false;
+    const clamped = Math.max(0, Math.min(startSec, Math.max(0, maxSeekable - 0.05)));
     this.preloadTriggered = false;
     audio.currentTime = clamped;
     this.updateCurrentMark(audio);
@@ -165,11 +246,215 @@ export class TTSAudioPlayer {
     return this.hasCurrentAudio() && Boolean(this.audio?.paused);
   }
 
+  async playGaplessChunk(options: {
+    ssml: string;
+    entry: CachedAudio;
+    marks: TTSMark[];
+    estimatedDuration: number;
+    blob?: Blob;
+    reader?: ReadableStreamDefaultReader<Uint8Array>;
+    abortStream?: () => void;
+    requestId: number;
+    onChunkCompleted: (blob: Blob) => void;
+  }): Promise<number> {
+    const {
+      ssml, entry, marks, estimatedDuration, blob, reader, abortStream, requestId,
+      onChunkCompleted,
+    } = options;
+    this.closeGaplessSession();
+    const segmentId = this.nextSegmentId++;
+    const segment: GaplessChunkSegment = {
+      id: segmentId,
+      ssml,
+      entry,
+      marks,
+      markBoundaries: computeMarkBoundaries(marks),
+      markStartTimesSec: entry.startTimesSec && entry.startTimesSec.length === marks.length
+        ? entry.startTimesSec
+        : null,
+      estimatedDuration: Number.isFinite(estimatedDuration) && estimatedDuration > 0
+        ? estimatedDuration
+        : 0,
+      startOffsetSec: 0,
+      endOffsetSec: null,
+      appending: false,
+      bytesAppended: 0,
+      streamAborter: null,
+    };
+    const completedCallbacks = new Map<number, (b: Blob) => void>();
+    completedCallbacks.set(segmentId, onChunkCompleted);
+    let rejectInitial: ((err: unknown) => void) | null = null;
+    const initialFailure = new Promise<never>((_resolve, reject) => {
+      rejectInitial = reject;
+    });
+    let initialSettled = false;
+    const session = new TTSGaplessSession(
+      () => this.audio?.currentTime ?? 0,
+      {
+        onError: (err, failedSeg) => {
+          if (this.gaplessSession !== session) return;
+          if (!failedSeg || (failedSeg.id === segmentId && failedSeg.bytesAppended === 0)) {
+            this.hooks.logMetric('gapless.initial-error', { requestId });
+            if (!initialSettled) {
+              initialSettled = true;
+              session.close();
+              rejectInitial?.(err);
+            } else {
+              void session.finish();
+            }
+            return;
+          }
+          const idx = this.gaplessSegments.findIndex((item) => item.id === failedSeg.id);
+          if (idx > this.activeSegmentIndex && failedSeg.bytesAppended === 0) {
+            this.gaplessSegments.splice(idx, 1);
+          }
+          void session.finish();
+          this.hooks.onGaplessAppendFailed?.(failedSeg.ssml, failedSeg.bytesAppended > 0);
+        },
+        onSegmentAppended: () => {
+          if (this.gaplessSession !== session) return;
+          this.hooks.onGaplessReady?.();
+        },
+        onChunkCompleted: (seg, completedBlob) => {
+          const cb = completedCallbacks.get(seg.id);
+          completedCallbacks.delete(seg.id);
+          cb?.(completedBlob);
+        },
+      },
+      (cutoffSec) => {
+        if (this.gaplessSession !== session) return;
+        let removed = 0;
+        while (
+          removed < this.activeSegmentIndex &&
+          this.gaplessSegments[removed]?.endOffsetSec !== null &&
+          (this.gaplessSegments[removed].endOffsetSec ?? 0) <= cutoffSec
+        ) {
+          removed += 1;
+        }
+        if (removed > 0) {
+          this.gaplessSegments.splice(0, removed);
+          this.activeSegmentIndex -= removed;
+        }
+      },
+    );
+    this.gaplessSession = session;
+    this.gaplessSegments = [segment];
+    this.activeSegmentIndex = 0;
+    this.registerGaplessCallback(session, completedCallbacks);
+    void session.enqueueChunk({ segment, blob, reader, abortStream });
+
+    try {
+      await Promise.race([
+        this.playObjectSource(
+          ssml,
+          entry,
+          session.objectUrl,
+          requestId,
+          () => session.close(),
+          true,
+        ),
+        initialFailure,
+      ]);
+      initialSettled = true;
+    } catch (err) {
+      initialSettled = true;
+      if (this.gaplessSession === session) this.closeGaplessSession();
+      throw err;
+    }
+    return segmentId;
+  }
+
+  private gaplessCompletedCallbacks = new WeakMap<
+    TTSGaplessSession,
+    Map<number, (blob: Blob) => void>
+  >();
+
+  private registerGaplessCallback(
+    session: TTSGaplessSession,
+    map: Map<number, (blob: Blob) => void>,
+  ): void {
+    this.gaplessCompletedCallbacks.set(session, map);
+  }
+
+  appendGaplessChunk(options: {
+    ssml: string;
+    entry: CachedAudio;
+    marks: TTSMark[];
+    estimatedDuration: number;
+    blob?: Blob;
+    reader?: ReadableStreamDefaultReader<Uint8Array>;
+    abortStream?: () => void;
+    onChunkCompleted: (blob: Blob) => void;
+  }): number | null {
+    const session = this.gaplessSession;
+    if (!session || session.isClosed || session.isEnded) return null;
+    const { ssml, entry, marks, estimatedDuration, blob, reader, abortStream, onChunkCompleted } =
+      options;
+    const segmentId = this.nextSegmentId++;
+    const segment: GaplessChunkSegment = {
+      id: segmentId,
+      ssml,
+      entry,
+      marks,
+      markBoundaries: computeMarkBoundaries(marks),
+      markStartTimesSec: entry.startTimesSec && entry.startTimesSec.length === marks.length
+        ? entry.startTimesSec
+        : null,
+      estimatedDuration: Number.isFinite(estimatedDuration) && estimatedDuration > 0
+        ? estimatedDuration
+        : 0,
+      startOffsetSec: 0,
+      endOffsetSec: null,
+      appending: false,
+      bytesAppended: 0,
+      streamAborter: null,
+    };
+    this.gaplessSegments.push(segment);
+    this.gaplessCompletedCallbacks.get(session)?.set(segmentId, onChunkCompleted);
+    void session.enqueueChunk({ segment, blob, reader, abortStream });
+    return segmentId;
+  }
+
+  finishGaplessStream(): void {
+    void this.gaplessSession?.finish();
+  }
+
+  private closeGaplessSession(): void {
+    const session = this.gaplessSession;
+    this.gaplessSession = null;
+    this.gaplessSegments = [];
+    this.activeSegmentIndex = -1;
+    session?.close();
+  }
+
+  private syncActiveGaplessSegment(timeSec: number): GaplessChunkSegment | null {
+    if (!this.gaplessSession || !this.gaplessSegments.length) return null;
+    const nextIdx = findGaplessSegmentIndexAtTime(this.gaplessSegments, timeSec);
+    if (nextIdx < 0) return null;
+    const seg = this.gaplessSegments[nextIdx];
+    if (nextIdx !== this.activeSegmentIndex) {
+      this.activeSegmentIndex = nextIdx;
+      this.marks = seg.marks;
+      this.markBoundaries = seg.markBoundaries;
+      this.markStartTimesSec = seg.markStartTimesSec;
+      this.estimatedDuration = seg.estimatedDuration;
+      this.currentMarkIndex = -1;
+      this.preloadTriggered = false;
+      if (this.audioSource) {
+        this.audioSource.ssml = seg.ssml;
+        this.audioSource.entry = seg.entry;
+      }
+      this.hooks.onSegmentChange?.(seg.ssml, seg.marks);
+    }
+    return seg;
+  }
+
   async playEntry(
     ssml: string,
     entry: CachedAudio,
     requestId: number,
   ): Promise<void> {
+    this.closeGaplessSession();
     await this.playObjectSource(ssml, entry, URL.createObjectURL(entry.blob), requestId, null);
   }
 
@@ -180,6 +465,7 @@ export class TTSAudioPlayer {
     abortStream: () => void,
     requestId: number,
   ): Promise<void> {
+    this.closeGaplessSession();
     await this.playObjectSource(
       ssml,
       placeholderEntry,
@@ -195,6 +481,7 @@ export class TTSAudioPlayer {
     objectUrl: string,
     requestId: number,
     abortStream: (() => void) | null,
+    isGapless = false,
   ): Promise<void> {
     const audio = this.getOrCreateAudio();
     const previousUrl = this.audioSource?.url;
@@ -264,18 +551,26 @@ export class TTSAudioPlayer {
     };
     audio.ontimeupdate = () => {
       if (!this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
+      const seg = isGapless ? this.syncActiveGaplessSegment(audio.currentTime) : null;
       this.updateCurrentMark(audio);
-      const rawDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-      const effectiveDuration = rawDuration || this.estimatedDuration;
+      const localTime = seg ? Math.max(0, audio.currentTime - seg.startOffsetSec) : audio.currentTime;
+      const rawDuration = seg
+        ? seg.endOffsetSec !== null
+          ? Math.max(0, seg.endOffsetSec - seg.startOffsetSec)
+          : 0
+        : Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : 0;
+      const effectiveDuration = rawDuration || (seg ? seg.estimatedDuration : this.estimatedDuration);
       const wallRemaining = effectiveDuration > 0
-        ? Math.max(0, (effectiveDuration - audio.currentTime) / this.playbackRate)
+        ? Math.max(0, (effectiveDuration - localTime) / this.playbackRate)
         : 0;
-      this.hooks.onTimeUpdate(audio.currentTime, rawDuration);
-      const config = this.hooks.getAdaptivePreloadConfig(rawDuration / this.playbackRate);
+      this.hooks.onTimeUpdate(localTime, rawDuration);
+      const config = this.hooks.getAdaptivePreloadConfig(effectiveDuration / this.playbackRate);
       if (
         !this.preloadTriggered &&
         effectiveDuration > 0 &&
-        (audio.currentTime >= effectiveDuration * config.progressThreshold ||
+        (localTime >= effectiveDuration * config.progressThreshold ||
           wallRemaining <= config.remainingSeconds)
       ) {
         this.preloadTriggered = true;
@@ -335,6 +630,7 @@ export class TTSAudioPlayer {
   stop(): void {
     this.wantsPlayback = false;
     this.replacingSource = false;
+    this.closeGaplessSession();
     this.activeStreamAbort?.();
     this.activeStreamAbort = null;
     const source = this.audioSource;
@@ -391,15 +687,23 @@ export class TTSAudioPlayer {
 
   private updateCurrentMark(audio: HTMLAudioElement): void {
     if (!this.marks.length) return;
+    const seg = this.gaplessSession && this.activeSegmentIndex >= 0
+      ? this.gaplessSegments[this.activeSegmentIndex]
+      : null;
+    const localTime = seg ? Math.max(0, audio.currentTime - seg.startOffsetSec) : audio.currentTime;
     let index: number;
     if (this.markStartTimesSec && this.markStartTimesSec.length === this.marks.length) {
-      index = findMarkIndexAtTime(this.markStartTimesSec, audio.currentTime);
+      index = findMarkIndexAtTime(this.markStartTimesSec, localTime);
     } else {
-      const rawDuration = Number.isFinite(audio.duration) && audio.duration > 0
-        ? audio.duration
-        : this.estimatedDuration;
+      const rawDuration = seg
+        ? seg.endOffsetSec !== null
+          ? Math.max(0, seg.endOffsetSec - seg.startOffsetSec)
+          : seg.estimatedDuration
+        : Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : this.estimatedDuration;
       const progress = rawDuration > 0
-        ? Math.min(audio.currentTime / rawDuration, 1)
+        ? Math.min(localTime / rawDuration, 1)
         : 0;
       index = findMarkIndexAtProgress(this.markBoundaries, this.marks.length, progress);
     }

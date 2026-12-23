@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { backendTTS, buildAzureSSML, getTextFromSSML, loadTTSSettings } from '@/lib/tts';
 import {
-  TTS_BUFFER_SECONDS, TTS_CHUNK_SECONDS, TTS_FIRST_CHUNK_SECONDS, TTSSpeechBuffer,
+  TTS_BUFFER_SECONDS,
+  TTS_CHUNK_SECONDS,
+  TTS_FIRST_CHUNK_SECONDS,
+  TTS_SECOND_CHUNK_SECONDS,
+  TTSSpeechBuffer,
 } from '@/lib/tts-batch';
 import { formatRemainingTime, normalizeMetadataText } from '@/lib/tts-helpers';
 import { classifyTTSError, retryTTSRequest } from '@/lib/tts-request';
@@ -41,6 +45,16 @@ function effectivePlaybackRate(rate: number): number {
   return isLocalPlaybackRate(rate) ? speechSpeed(rate) : 1;
 }
 
+function nextChunkTargetSeconds(
+  lastChunk: TTSAudioChunk | null,
+  isFirstFollowUp: boolean,
+): number {
+  if (isFirstFollowUp && (lastChunk?.estimatedSeconds ?? 0) <= TTS_FIRST_CHUNK_SECONDS + 0.5) {
+    return TTS_SECOND_CHUNK_SECONDS;
+  }
+  return TTS_CHUNK_SECONDS;
+}
+
 export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions) {
   const [state, setState] = useState<TTSState>('stopped');
   const stateRef = useRef<TTSState>('stopped');
@@ -65,6 +79,11 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     pending: boolean;
   } | null>(null);
   const pendingRef = useRef<TTSAudioChunk[]>([]);
+  const appendedChunksRef = useRef<TTSAudioChunk[]>([]);
+  const playedChunksRef = useRef<TTSAudioChunk[]>([]);
+  const appendingGaplessRef = useRef(false);
+  const gaplessRetryChunkRef = useRef<TTSAudioChunk | null>(null);
+  const sourceExhaustedRef = useRef(false);
   const generationRef = useRef(0);
   const operationRef = useRef(0);
   const fillingRef = useRef<{ generation: number; next: Promise<void> } | null>(null);
@@ -83,6 +102,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     async () => false,
   );
   const preloadRef = useRef<() => Promise<void>>(async () => {});
+  const tryAppendGaplessRef = useRef<() => Promise<void>>(async () => {});
   const advanceRef = useRef<() => Promise<void>>(async () => {});
   const highlightRef = useRef<() => Promise<void>>(async () => {});
   const isLikelyIOS = useMemo(() => typeof navigator !== 'undefined' &&
@@ -167,6 +187,11 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     currentChunkRef.current = null;
     decodeRecoveryRef.current = null;
     pendingRef.current = [];
+    appendedChunksRef.current = [];
+    playedChunksRef.current = [];
+    appendingGaplessRef.current = false;
+    gaplessRetryChunkRef.current = null;
+    sourceExhaustedRef.current = false;
     fillingRef.current = null;
     measuredChunkRef.current = null;
     lastHighlightCFIRef.current = null;
@@ -213,6 +238,41 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     void releaseWakeLock();
   }, [dismissResumePrompt, releaseWakeLock, flushTTSSession]);
 
+  const tryAppendGapless = useCallback(async () => {
+    if (appendingGaplessRef.current || !backendTTS.canAppendGapless() ||
+        !shouldResumeOnForegroundRef.current || decodeRecoveryRef.current?.pending) {
+      return;
+    }
+    if (appendedChunksRef.current.length >= 1) return;
+    const nextChunk = pendingRef.current[0];
+    if (!nextChunk) {
+      if (sourceExhaustedRef.current) backendTTS.finishGapless();
+      return;
+    }
+    const generation = generationRef.current;
+    appendingGaplessRef.current = true;
+    pendingRef.current.shift();
+    appendedChunksRef.current.push(nextChunk);
+    try {
+      const ok = await backendTTS.appendGaplessChunk(
+        nextChunk.ssml, nextChunk.marks, nextChunk.estimatedSeconds,
+      );
+      if (generation !== generationRef.current) return;
+      if (!ok) {
+        const idx = appendedChunksRef.current.indexOf(nextChunk);
+        if (idx >= 0) appendedChunksRef.current.splice(idx, 1);
+        if (!pendingRef.current.includes(nextChunk)) {
+          pendingRef.current.unshift(nextChunk);
+        }
+      }
+    } finally {
+      if (generation === generationRef.current) {
+        appendingGaplessRef.current = false;
+      }
+    }
+  }, []);
+  useEffect(() => { tryAppendGaplessRef.current = tryAppendGapless; }, [tryAppendGapless]);
+
   const preloadBuffer = useCallback(async () => {
     const source = sourceRef.current;
     const chunk = currentChunkRef.current;
@@ -226,22 +286,40 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     const bufferSeconds = (chunks: TTSAudioChunk[]) =>
       chunks.reduce((sum, item) => sum + item.estimatedSeconds * ratio, 0);
     const preloadPending = () => {
+      // Shift chunk N+1 into the active continuous MediaSource first so we don't
+      // fire a duplicate background full-blob download that gets cancelled immediately.
+      void tryAppendGaplessRef.current();
       const pending = pendingRef.current.map(item => item.ssml);
-      void backendTTS.preloadMultiple(pending).then(() => {
-        if (generation !== generationRef.current) return;
-        const ready = pendingRef.current.filter(item => backendTTS.hasAudio(item.ssml));
-        logTTS('buffer-ready', { seconds: Math.round(bufferSeconds(ready)), chunks: ready.length });
-      });
+      if (pending.length) {
+        void backendTTS.preloadMultiple(pending).then(() => {
+          if (generation !== generationRef.current) return;
+          const ready = pendingRef.current.filter(item => backendTTS.hasAudio(item.ssml));
+          logTTS('buffer-ready', { seconds: Math.round(bufferSeconds(ready)), chunks: ready.length });
+        });
+      }
     };
     try {
       preloadPending();
       const synthSettings = canonicalSynthesisSettings(settingsRef.current);
-      while (generation === generationRef.current && bufferSeconds(pendingRef.current) < targetBufferSeconds) {
-        const from = (pendingRef.current.at(-1) ?? currentChunkRef.current)?.endIndex;
+      while (generation === generationRef.current &&
+          bufferSeconds([...appendedChunksRef.current, ...pendingRef.current]) < targetBufferSeconds) {
+        const lastQueued = pendingRef.current.at(-1) ??
+          appendedChunksRef.current.at(-1) ?? currentChunkRef.current;
+        const from = lastQueued?.endIndex;
         if (from === undefined) break;
-        const read = source.chunk(from + 1, TTS_CHUNK_SECONDS, synthSettings)
+        const isFirstFollowUp =
+          pendingRef.current.length === 0 && appendedChunksRef.current.length === 0;
+        const chunkTarget = nextChunkTargetSeconds(currentChunkRef.current, isFirstFollowUp);
+        const read = source.chunk(from + 1, chunkTarget, synthSettings)
           .then(next => {
-            if (generation !== generationRef.current || !next) return false;
+            if (generation !== generationRef.current) return false;
+            if (!next) {
+              sourceExhaustedRef.current = true;
+              if (pendingRef.current.length === 0 && backendTTS.canAppendGapless()) {
+                backendTTS.finishGapless();
+              }
+              return false;
+            }
             pendingRef.current.push(next);
             preloadPending();
             return true;
@@ -342,14 +420,24 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     chunkTransitionRef.current = operation;
     try {
       // Wait only for an already running buffer fill, never for reader layout.
-      if (!pendingRef.current.length) await fillingRef.current?.next;
+      const retryChunk = gaplessRetryChunkRef.current;
+      gaplessRetryChunkRef.current = null;
+      if (retryChunk) {
+        await playChunkRef.current(retryChunk, operation);
+        return;
+      }
+      if (!pendingRef.current.length && !appendedChunksRef.current.length) {
+        await fillingRef.current?.next;
+      }
       if (operation !== operationRef.current || !shouldResumeOnForegroundRef.current) return;
       const chunk = pendingRef.current.shift() ?? await sourceRef.current?.chunk(
-        (currentChunkRef.current?.endIndex ?? -1) + 1, TTS_CHUNK_SECONDS,
+        (appendedChunksRef.current.at(-1)?.endIndex ?? currentChunkRef.current?.endIndex ?? -1) + 1,
+        nextChunkTargetSeconds(currentChunkRef.current, true),
         canonicalSynthesisSettings(settingsRef.current),
       );
       if (operation !== operationRef.current || !shouldResumeOnForegroundRef.current) return;
       if (!chunk) { stopRef.current(); return; }
+      appendedChunksRef.current = [];
       await playChunkRef.current(chunk, operation);
     } catch (error) {
       if (operation !== operationRef.current) return;
@@ -475,24 +563,28 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
           }
         }
       }
+      const seekableStart = playedChunksRef.current[0]?.startIndex ?? currentChunk.startIndex;
+      const seekableEnd = appendedChunksRef.current.at(-1)?.endIndex ?? currentChunk.endIndex;
       if (
-        targetIdx >= currentChunk.startIndex &&
-        targetIdx <= currentChunk.endIndex &&
+        targetIdx >= seekableStart &&
+        targetIdx <= seekableEnd &&
         backendTTS.seekToSentence(targetIdx)
       ) {
         shouldResumeOnForegroundRef.current = true;
         flushTTSSession();
         return;
       }
-      // Fast path across chunk boundary: reuse the already-downloaded next chunk
-      // without wiping remaining preloads or blocking on a pending preload request.
+      // Fast path across chunk boundary: reuse the already-downloaded or in-flight
+      // next chunk without wiping remaining preloads or blocking on a full blob.
       if (
         step > 0 &&
         targetIdx > currentChunk.endIndex &&
         pendingRef.current[0]?.startIndex === targetIdx &&
-        backendTTS.hasAudio(pendingRef.current[0].ssml)
+        backendTTS.hasAudioOrInFlight(pendingRef.current[0].ssml)
       ) {
         const nextChunk = pendingRef.current.shift()!;
+        appendedChunksRef.current = [];
+        gaplessRetryChunkRef.current = null;
         const operation = ++operationRef.current;
         retryControllerRef.current?.abort();
         retryControllerRef.current = null;
@@ -519,6 +611,11 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     shouldResumeOnForegroundRef.current = true;
     backendTTS.pause();
     pendingRef.current = [];
+    appendedChunksRef.current = [];
+    playedChunksRef.current = [];
+    appendingGaplessRef.current = false;
+    gaplessRetryChunkRef.current = null;
+    sourceExhaustedRef.current = false;
     backendTTS.clearPreloadQueueOnly();
     flushTTSSession();
     try {
@@ -623,6 +720,54 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       setResumePrompt({ message, requiresExplicitResume: true });
     });
     backendTTS.onPreloadTriggerCallback(() => { void preloadRef.current(); });
+    backendTTS.onSegmentChangeCallback((ssml) => {
+      const forwardIdx = appendedChunksRef.current.findIndex(item => item.ssml === ssml);
+      if (forwardIdx >= 0) {
+        if (currentChunkRef.current) {
+          playedChunksRef.current.push(currentChunkRef.current);
+          for (let i = 0; i < forwardIdx; i += 1) {
+            playedChunksRef.current.push(appendedChunksRef.current[i]);
+          }
+          if (playedChunksRef.current.length > 4) {
+            playedChunksRef.current.splice(0, playedChunksRef.current.length - 4);
+          }
+        }
+        const entered = appendedChunksRef.current[forwardIdx];
+        appendedChunksRef.current.splice(0, forwardIdx + 1);
+        currentChunkRef.current = entered;
+        measuredChunkRef.current = null;
+        gaplessRetryChunkRef.current = null;
+        void preloadRef.current();
+        return;
+      }
+      const backIdx = playedChunksRef.current.findIndex(item => item.ssml === ssml);
+      if (backIdx >= 0) {
+        const entered = playedChunksRef.current[backIdx];
+        const movedBack = playedChunksRef.current.splice(backIdx + 1);
+        playedChunksRef.current.splice(backIdx, 1);
+        if (currentChunkRef.current) {
+          appendedChunksRef.current.unshift(...movedBack, currentChunkRef.current);
+        } else if (movedBack.length) {
+          appendedChunksRef.current.unshift(...movedBack);
+        }
+        currentChunkRef.current = entered;
+        measuredChunkRef.current = null;
+      }
+    });
+    backendTTS.onGaplessReadyCallback(() => {
+      void tryAppendGaplessRef.current();
+    });
+    backendTTS.onGaplessAppendFailedCallback((ssml, hadPartialBytes) => {
+      const idx = appendedChunksRef.current.findIndex(item => item.ssml === ssml);
+      if (idx >= 0) {
+        const [failed] = appendedChunksRef.current.splice(idx, 1);
+        if (hadPartialBytes) {
+          gaplessRetryChunkRef.current = failed;
+        } else if (!pendingRef.current.includes(failed)) {
+          pendingRef.current.unshift(failed);
+        }
+      }
+    });
     backendTTS.onTimeUpdateCallback((time, duration) => {
       const chunk = currentChunkRef.current;
       if (chunk && measuredChunkRef.current !== chunk && duration > 0 && chunk.estimatedSeconds > 0) {

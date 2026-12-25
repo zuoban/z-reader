@@ -11,6 +11,8 @@ interface ShelfHeaderProps {
   appearance: Appearance;
   onAppearanceChange: (appearance: Appearance) => void;
   onLogout?: () => void;
+  onStats?: () => void;
+  onDownloads?: () => void;
   /** Global search; omitted while the library is empty, offline or failed to load. */
   search?: ReactNode;
   /** Primary call to action (upload). */
@@ -23,6 +25,8 @@ export function ShelfHeader({
   appearance,
   onAppearanceChange,
   onLogout,
+  onStats,
+  onDownloads,
   search,
   action,
 }: ShelfHeaderProps) {
@@ -52,6 +56,8 @@ export function ShelfHeader({
             appearance={appearance}
             onAppearanceChange={onAppearanceChange}
             onLogout={onLogout}
+            onStats={onStats}
+            onDownloads={onDownloads}
           />
         </div>
       </div>

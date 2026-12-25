@@ -217,9 +217,19 @@ export const BookCard = memo(function BookCard({
   const progressValue = status === automatic ? percentage : 0;
   const progressStatus = status === 'reading' && book.last_read_at && !book.reading_status
     ? formatRelativeTime(book.last_read_at) : statusLabel;
+  const seriesLabel = book.series && (book.series_index
+    ? `${book.series} 第 ${book.series_index} 册` : book.series);
+  const tagLabel = book.tags?.length ? `#${book.tags.join(' #')}` : '';
+  const collections = [seriesLabel, tagLabel].filter(Boolean).join(' · ');
+  const collectionDetails = collections && (
+    <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground" title={collections}>
+      {collections}
+    </p>
+  );
   const progressMetaLabel = [
     book.favorite && '已收藏', statusLabel, progressPercentage != null && `进度 ${progressDisplay}`,
     progressStatus !== statusLabel && progressStatus,
+    seriesLabel && `系列「${seriesLabel}」`, tagLabel && `标签 ${tagLabel}`,
   ].filter(Boolean).join(' · ');
   const favoriteIcon = book.favorite && (
     <Star className="inline-block size-3.5 shrink-0 fill-current text-primary" aria-hidden="true" />
@@ -298,6 +308,7 @@ export const BookCard = memo(function BookCard({
 
   const dropdownMenu = !selectionMode && (
     <BookCardDropdown
+      bookId={book.id}
       bookTitle={titleLabel}
       categoryLabel={categoryLabel}
       favorite={Boolean(book.favorite)}
@@ -413,6 +424,7 @@ export const BookCard = memo(function BookCard({
               >
                 {authorLabel}
               </p>
+              {collectionDetails}
             </div>
 
             <div className="flex min-w-0 items-center" style={{ gridArea: 'category' }}>
@@ -560,7 +572,8 @@ export const BookCard = memo(function BookCard({
               <div className="min-w-0">
                 <h2
                   className={cn(
-                    'line-clamp-2 wrap-anywhere font-sans text-sm font-semibold leading-5 transition-colors sm:text-[15px]',
+                    'wrap-anywhere font-sans text-sm font-semibold leading-5 transition-colors sm:text-[15px]',
+                    collections ? 'truncate' : 'line-clamp-2',
                     selected ? 'text-primary' : 'text-foreground group-hover/card:text-primary'
                   )}
                   title={titleLabel}
@@ -577,6 +590,7 @@ export const BookCard = memo(function BookCard({
                 >
                   {authorLabel}
                 </p>
+                {collectionDetails}
               </div>
 
               <div className="min-w-0" title={progressMetaLabel}>
@@ -623,6 +637,9 @@ export const BookCard = memo(function BookCard({
         bookId={book.id}
         currentTitle={book.title}
         currentAuthor={book.author}
+        currentSeries={book.series}
+        currentSeriesIndex={book.series_index}
+        currentTags={book.tags}
         currentCoverUrl={coverUrl}
         onUpdate={onUpdate}
         open={editDialogOpen}

@@ -678,6 +678,8 @@ func (p *pdfRuntime) extractPageText(
 
 const pdfMaxPlainTextChars = 256 * 1024
 
+var errPDFSearchPageTooLarge = fmt.Errorf("PDF page exceeds plain text prefilter limit")
+
 func extractPagePlainTextFromDoc(
 	instance pdfium.Pdfium,
 	doc *responses.OpenDocument,
@@ -709,11 +711,14 @@ func extractPagePlainTextFromDoc(
 	if countRes.Count <= 0 {
 		return "", nil
 	}
-	charCount := min(countRes.Count, pdfMaxPlainTextChars)
+	// A partial page cannot safely rule out matches or populate the plain-text cache.
+	if countRes.Count > pdfMaxPlainTextChars {
+		return "", errPDFSearchPageTooLarge
+	}
 	textRes, err := instance.FPDFText_GetText(&requests.FPDFText_GetText{
 		TextPage:   textPage.TextPage,
 		StartIndex: 0,
-		Count:      charCount,
+		Count:      countRes.Count,
 	})
 	if err != nil {
 		return "", err

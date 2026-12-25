@@ -1,9 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { BookDown } from 'lucide-react';
+import { lazyComponent } from '@/lib/lazy-component';
 import { Check, Download, Loader2, MoreVertical, Pencil, RefreshCw, Star, Tag, Trash2 } from 'lucide-react';
 import { READING_STATUSES } from '@/components/shelf/constants';
 import type { ReadingStatus } from '@/lib/api';
 import { useLazyShelfMenu } from '@/components/shelf/loadShelfMenu';
 import { cn } from '@/lib/utils';
+
+const SaveOfflineDialog = lazyComponent(() => import('@/components/shelf/OfflineBooks')
+  .then(module => module.SaveOfflineDialog));
 
 const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -21,6 +26,7 @@ function formatUploadedAt(dateString: string): string {
 }
 
 interface BookCardDropdownProps {
+  bookId?: string;
   bookTitle?: string;
   categoryLabel?: string;
   favorite: boolean;
@@ -57,6 +63,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 }
 
 export function BookCardDropdown({
+  bookId,
   bookTitle,
   categoryLabel,
   favorite,
@@ -89,6 +96,7 @@ export function BookCardDropdown({
     handleLazyKeyDown,
     preloadShelfMenu,
   } = useLazyShelfMenu();
+  const [savingOffline, setSavingOffline] = useState(false);
   const isBusy = isDeleting || isReparsing || savingStatus;
   const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
   const currentCategoryText = categoryLabel || '未分类';
@@ -160,6 +168,10 @@ export function BookCardDropdown({
   const Menu = MenuComponent;
 
   return (
+    <>
+    {savingOffline && bookId && (
+      <SaveOfflineDialog bookId={bookId} onClose={() => setSavingOffline(false)} />
+    )}
     <Menu
       opened={opened}
       onChange={setOpened}
@@ -306,6 +318,10 @@ export function BookCardDropdown({
             <span className="shrink-0">{isReparsing ? '解析中…' : '重新解析元数据'}</span>
           </Menu.Item>
 
+          {bookId && <Menu.Item disabled={isBusy} onClick={() => setSavingOffline(true)}
+            leftSection={<BookDown strokeWidth={1.5} aria-hidden="true" />}>
+            保存到本机
+          </Menu.Item>}
           {downloadUrl && (
             <Menu.Item
               component="a"
@@ -349,5 +365,6 @@ export function BookCardDropdown({
         </div>
       </Menu.Dropdown>
     </Menu>
+    </>
   );
 }

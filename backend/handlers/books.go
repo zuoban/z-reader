@@ -57,6 +57,10 @@ const (
 	longRequestTimeout                = 10 * time.Minute
 	maxBookTitleRunes                 = 500
 	maxBookAuthorRunes                = 500
+	maxSeriesRunes                    = 100
+	maxSeriesIndex                    = 999999
+	maxTagRunes                       = 50
+	maxBookTags                       = 20
 	maxBatchBookIDs                   = 500
 	maxBookSearchQueryRunes           = 200
 )
@@ -126,7 +130,13 @@ func validReadingStatus(value string) bool {
 func requestedBookFilter(c *gin.Context) (storage.BookFilter, bool) {
 	filter := storage.BookFilter{
 		Category:      requestedBookCategory(c),
+		Series:        strings.TrimSpace(c.Query("series")),
+		Tag:           strings.TrimSpace(c.Query("tag")),
 		ReadingStatus: c.Query("reading_status"),
+	}
+	if !validSeries(filter.Series) || filter.Tag != "" && !validTag(filter.Tag) {
+		response.BadRequest(c, "系列或标签筛选无效")
+		return filter, false
 	}
 	if !validReadingStatus(filter.ReadingStatus) {
 		response.BadRequest(c, "阅读状态无效")
@@ -266,7 +276,7 @@ func (h *BooksHandler) Update(c *gin.Context) {
 
 	if !req.Title.trimAndValidate(c, maxBookTitleRunes, "书名") ||
 		!req.Author.trimAndValidate(c, maxBookAuthorRunes, "作者") ||
-		!req.Category.normalizeCategory(c) {
+		!req.Category.normalizeCategory(c) || !req.normalizeCollections(c) {
 		return
 	}
 
@@ -275,7 +285,27 @@ func (h *BooksHandler) Update(c *gin.Context) {
 		return
 	}
 
+	missingSeries := false
 	book, err := h.db.UpdateBook(id, storage.PersonalLibrary, func(book *models.Book) bool {
+		if req.Series.Set {
+			book.Series = req.Series.Value
+			if book.Series == "" {
+				book.SeriesIndex = 0
+			}
+		}
+		if req.SeriesIndex.Set {
+			book.SeriesIndex = 0
+			if req.SeriesIndex.Value != nil {
+				if book.Series == "" {
+					missingSeries = true
+					return false
+				}
+				book.SeriesIndex = *req.SeriesIndex.Value
+			}
+		}
+		if req.Tags.Set {
+			book.Tags = req.Tags.Value
+		}
 		pending := book.ProcessingState == models.BookProcessingPending
 		if req.Title.Value != nil {
 			book.Title = *req.Title.Value
@@ -303,6 +333,10 @@ func (h *BooksHandler) Update(c *gin.Context) {
 		return true
 	})
 	if respondStorageError(c, err, "书籍不存在", "保存书籍失败") {
+		return
+	}
+	if missingSeries {
+		response.BadRequest(c, "填写系列序号前请先设置系列")
 		return
 	}
 	c.JSON(http.StatusOK, book)
@@ -455,9 +489,18 @@ func bookFormatContentType(format string) string {
 	}
 }
 
-type optionalString struct {
+type optionalField[T any] struct {
 	Set   bool
-	Value *string
+	Value T
+}
+
+func (o *optionalField[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	return json.Unmarshal(data, &o.Value)
+}
+
+type optionalString struct {
+	optionalField[*string]
 }
 
 func (field *optionalString) trimAndValidate(c *gin.Context, limit int, label string) bool {
@@ -473,29 +516,54 @@ func (field *optionalString) trimAndValidate(c *gin.Context, limit int, label st
 	return true
 }
 
-func (o *optionalString) UnmarshalJSON(data []byte) error {
-	o.Set = true
-
-	if string(data) == "null" {
-		o.Value = nil
-		return nil
-	}
-
-	var value string
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
-
-	o.Value = &value
-	return nil
+type bookUpdateRequest struct {
+	Title         optionalString          `json:"title"`
+	Author        optionalString          `json:"author"`
+	Category      optionalString          `json:"category"`
+	Series        optionalField[string]   `json:"series"`
+	SeriesIndex   optionalField[*int]     `json:"series_index"`
+	Tags          optionalField[[]string] `json:"tags"`
+	ReadingStatus optionalString          `json:"reading_status"`
+	Favorite      *bool                   `json:"favorite"`
 }
 
-type bookUpdateRequest struct {
-	Title         optionalString `json:"title"`
-	Author        optionalString `json:"author"`
-	Category      optionalString `json:"category"`
-	ReadingStatus optionalString `json:"reading_status"`
-	Favorite      *bool          `json:"favorite"`
+func validSeries(value string) bool {
+	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= maxSeriesRunes &&
+		strings.IndexFunc(value, unicode.IsControl) < 0
+}
+
+func validTag(value string) bool {
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= maxTagRunes &&
+		strings.IndexFunc(value, unicode.IsControl) < 0 && !strings.ContainsAny(value, ",，、")
+}
+
+func (req *bookUpdateRequest) normalizeCollections(c *gin.Context) bool {
+	req.Series.Value = strings.TrimSpace(req.Series.Value)
+	if !validSeries(req.Series.Value) {
+		response.BadRequest(c, "系列名不能超过 100 个字符或包含控制字符")
+		return false
+	}
+	if n := req.SeriesIndex.Value; n != nil && (*n < 1 || *n > maxSeriesIndex) {
+		response.BadRequest(c, "系列序号须为 1 到 999999 的整数")
+		return false
+	}
+	tags := req.Tags.Value[:0]
+	for _, tag := range req.Tags.Value {
+		tag = strings.TrimSpace(tag)
+		if !validTag(tag) {
+			response.BadRequest(c, "标签须为 1 到 50 个字符，不能包含逗号、顿号或控制字符")
+			return false
+		}
+		if !slices.Contains(tags, tag) {
+			if len(tags) == maxBookTags {
+				response.BadRequest(c, "每本书最多可设置 20 个标签")
+				return false
+			}
+			tags = append(tags, tag)
+		}
+	}
+	req.Tags.Value = tags
+	return true
 }
 
 type batchBookIDsRequest struct {

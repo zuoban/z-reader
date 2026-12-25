@@ -91,6 +91,58 @@ describe('BookMetadataDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('validates series order and sends unique trimmed tags without marking title or author', async () => {
+    vi.mocked(api.updateBook).mockResolvedValue({} as never);
+    render(<BookMetadataDialog bookId="a" currentTitle="黑暗森林" currentAuthor="刘慈欣"
+      onUpdate={vi.fn()} open onOpenChange={vi.fn()} />);
+    const save = screen.getByRole('button', { name: '保存' });
+    const index = screen.getByLabelText('系列序号');
+    expect(index).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('系列'), { target: { value: ' 地球往事 ' } });
+    expect(index).toBeEnabled();
+    fireEvent.change(index, { target: { value: '2.5' } });
+    expect(index).toHaveAttribute('aria-invalid', 'true');
+    expect(save).toBeDisabled();
+    fireEvent.change(index, { target: { value: '2' } });
+    const tags = screen.getByLabelText('标签');
+    fireEvent.change(tags, { target: { value: '科'.repeat(51) } });
+    expect(tags).toHaveAttribute('aria-invalid', 'true');
+    expect(save).toBeDisabled();
+    fireEvent.change(tags, { target: { value: ' 科幻，获奖作品、科幻, , ' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.updateBook).toHaveBeenCalledWith('a', {
+      series: '地球往事', series_index: 2, tags: ['科幻', '获奖作品'],
+    }));
+  });
+
+  it('does not send stale title or author when parsing finishes during a tag edit', async () => {
+    vi.mocked(api.updateBook).mockResolvedValue({} as never);
+    const props = { bookId: 'a', onUpdate: vi.fn(), open: true, onOpenChange: vi.fn() };
+    const { rerender } = render(<BookMetadataDialog {...props} currentTitle="book.epub" />);
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '科幻' } });
+    rerender(<BookMetadataDialog {...props} currentTitle="黑暗森林" currentAuthor="刘慈欣" />);
+    expect(screen.getByLabelText('书名')).toHaveValue('黑暗森林');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(api.updateBook).toHaveBeenCalledWith('a', { tags: ['科幻'] }));
+  });
+
+  it('removes series, order and tags together', async () => {
+    vi.mocked(api.updateBook).mockResolvedValue({} as never);
+    render(<BookMetadataDialog bookId="a" currentTitle="黑暗森林" currentSeries="地球往事"
+      currentSeriesIndex={2} currentTags={['科幻', '获奖作品']}
+      onUpdate={vi.fn()} open onOpenChange={vi.fn()} />);
+    const save = screen.getByRole('button', { name: '保存' });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('系列序号')).toHaveValue('2');
+    fireEvent.change(screen.getByLabelText('系列'), { target: { value: '' } });
+    expect(screen.getByLabelText('系列序号')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('标签'), { target: { value: '' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.updateBook).toHaveBeenCalledWith('a', {
+      series: null, series_index: null, tags: [],
+    }));
+  });
+
   it('blocks empty title and allows clearing author to empty string', async () => {
     vi.mocked(api.updateBook).mockResolvedValue({} as never);
     const onUpdate = vi.fn();

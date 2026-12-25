@@ -5,6 +5,7 @@ import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';
 import type { Book, BookLibrarySummary, BookSort, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
+import { removeOfflineBook } from '@/lib/offline-books';
 
 const BOOK_PAGE_SIZE = 50;
 const MAX_CONCURRENT_UPLOADS = 3;
@@ -35,6 +36,10 @@ function areBooksEqual(a: Book, b: Book): boolean {
   const keys = Object.keys(aObj);
   if (keys.length !== Object.keys(bObj).length) return false;
   for (const key of keys) {
+    if (key === 'tags' && a.tags && b.tags) {
+      if (a.tags.length !== b.tags.length || a.tags.some((tag, i) => tag !== b.tags?.[i])) return false;
+      continue;
+    }
     if (!Object.is(aObj[key], bObj[key])) return false;
   }
   return true;
@@ -62,6 +67,7 @@ export function useShelfData(
   isAuthenticated: boolean, query: string, sort: BookSort,
   selectedCategoryId: string | null, setSelectedCategoryId: (category: string | null) => void,
   readingStatus?: ReadingStatus, favorite = false,
+  series = '', tag = '',
 ) {
   const [books, setBooks] = useState<Book[]>([]);
   const [progressByBookId, setProgressByBookId] = useState<Record<string, number>>({});
@@ -89,7 +95,9 @@ export function useShelfData(
     ...(query ? { query } : {}),
     ...(readingStatus ? { readingStatus } : {}),
     ...(favorite ? { favorite } : {}),
-  }), [query, selectedCategoryId, readingStatus, favorite]);
+    ...(series ? { series } : {}),
+    ...(tag ? { tag } : {}),
+  }), [query, selectedCategoryId, readingStatus, favorite, series, tag]);
 
   const loadLibrarySummary = useCallback(async ({
     signal, clearOnError = true,
@@ -398,8 +406,10 @@ export function useShelfData(
   }, [loadLibrarySummary]);
 
   const filteredBooks = useMemo(() => {
-    if (selectedCategoryId === null && !readingStatus && !favorite) return books;
+    if (selectedCategoryId === null && !readingStatus && !favorite && !series && !tag) return books;
     return books.filter((book) => {
+      if (series && book.series !== series) return false;
+      if (tag && !book.tags?.includes(tag)) return false;
       if (selectedCategoryId !== null && (book.category?.trim() ?? '') !== selectedCategoryId) {
         return false;
       }
@@ -410,29 +420,33 @@ export function useShelfData(
       const percentage = progressByBookId[book.id];
       return percentage === undefined || automaticReadingStatus(percentage) === readingStatus;
     });
-  }, [books, selectedCategoryId, readingStatus, favorite, progressByBookId]);
+  }, [books, selectedCategoryId, readingStatus, favorite, series, tag, progressByBookId]);
 
   // An empty grid has no virtualized end sentinel to request the next page.
   useEffect(() => {
-    if ((!favorite && !readingStatus) || filteredBooks.length || !nextCursor ||
+    if (filteredBooks.length || !nextCursor ||
       nextCursor === failedCursor || isLoadingBooks || isLoadingMoreBooks ||
       loadAbortRef.current?.signal.aborted) return;
     const timer = window.setTimeout(() => void loadMoreBooks(), 0);
     return () => window.clearTimeout(timer);
-  }, [favorite, readingStatus, filteredBooks.length, nextCursor, failedCursor,
+  }, [filteredBooks.length, nextCursor, failedCursor,
     isLoadingBooks, isLoadingMoreBooks, loadMoreBooks]);
 
-  const bookCounts = useMemo(() => {
+  const bookCounts = useMemo<BookLibrarySummary>(() => {
     if (librarySummary) return librarySummary;
 
     const categories: Record<string, number> = Object.create(null);
+    const series: Record<string, number> = Object.create(null);
+    const tags: Record<string, number> = Object.create(null);
     let uncategorized = 0;
     for (const book of books) {
+      if (book.series) series[book.series] = (series[book.series] ?? 0) + 1;
+      book.tags?.forEach((tag) => { tags[tag] = (tags[tag] ?? 0) + 1; });
       const category = book.category?.trim();
       if (category) categories[category] = (categories[category] ?? 0) + 1;
       else uncategorized++;
     }
-    return { total: books.length, uncategorized, categories };
+    return { total: books.length, uncategorized, categories, series, tags };
   }, [books, librarySummary]);
 
   const runUpload = useCallback(async (files: readonly File[], prior?: UploadResult) => {
@@ -517,6 +531,7 @@ export function useShelfData(
     setDeletingId(id);
     try {
       await api.deleteBook(id);
+      void removeOfflineBook(id);
       setBooks((prev) => prev.filter((book) => book.id !== id));
       omitProgressIds([id]);
       void loadLibrarySummary();
@@ -537,6 +552,7 @@ export function useShelfData(
       const result = await api.deleteBooks(uniqueIds);
       const deletedIds = result.deleted_ids ?? uniqueIds;
       const deletedSet = new Set(deletedIds);
+      for (const id of deletedSet) void removeOfflineBook(id);
       setBooks((prev) => prev.filter((book) => !deletedSet.has(book.id)));
       omitProgressIds(deletedSet);
       void loadLibrarySummary();

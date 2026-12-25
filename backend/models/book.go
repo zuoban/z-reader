@@ -19,6 +19,9 @@ type Book struct {
 	CoverMissing    bool       `json:"cover_missing,omitempty"`
 	ProcessingState string     `json:"processing_state,omitempty"`
 	Category        *string    `json:"category,omitempty"`
+	Series          string     `json:"series,omitempty"`
+	SeriesIndex     int        `json:"series_index,omitempty"`
+	Tags            []string   `json:"tags,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	LastReadAt      *time.Time `json:"last_read_at,omitempty"`
 	ReadingStatus   string     `json:"reading_status,omitempty"`

@@ -14,11 +14,13 @@ it('combines reading and favorite filters with the cursor for both list and sear
   for (const query of ['', '三体']) {
     await api.listBooksPage('after', 50, 'recent_added', {
       category: '科幻', query, readingStatus: 'finished', favorite: true,
+      series: '银河 & 星辰', tag: 'A+B',
     });
     const url = new URL(fetch.mock.calls.at(-1)![0], 'http://localhost');
     expect(url.pathname).toBe(query ? '/api/books/search' : '/api/books');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       cursor: 'after', limit: '50', sort: 'recent_added', category: '科幻',
+      series: '银河 & 星辰', tag: 'A+B',
       reading_status: 'finished', favorite: 'true', ...(query && { q: query }),
     });
   }

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { TextInput } from '@mantine/core';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
+import { Field, Input } from '@/components/ui/Input';
 import '@mantine/core/styles/Input.layer.css';
 import { toast } from 'sonner';
 import { ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
@@ -21,6 +22,9 @@ interface BookMetadataDialogProps {
   bookId: string;
   currentTitle?: string;
   currentAuthor?: string;
+  currentSeries?: string;
+  currentSeriesIndex?: number;
+  currentTags?: string[];
   currentCoverUrl?: string | null;
   onUpdate: () => void;
   open: boolean;
@@ -138,6 +142,9 @@ export function BookMetadataDialog({
   bookId,
   currentTitle,
   currentAuthor,
+  currentSeries = '',
+  currentSeriesIndex,
+  currentTags,
   currentCoverUrl,
   onUpdate,
   open,
@@ -152,9 +159,20 @@ export function BookMetadataDialog({
 
   const normalizedCurrentTitle = currentTitle?.trim() ?? '';
   const normalizedCurrentAuthor = currentAuthor?.trim() ?? '';
+  const initialIndex = currentSeriesIndex?.toString() ?? '';
+  const initialTags = currentTags?.join('，') ?? '';
 
-  const [title, setTitle] = useState(normalizedCurrentTitle);
-  const [author, setAuthor] = useState(normalizedCurrentAuthor);
+  // Untouched fields follow pending import and reparse results while the dialog is open.
+  const [draftTitle, setTitle] = useState<string>();
+  const [draftAuthor, setAuthor] = useState<string>();
+  const [draftSeries, setSeries] = useState<string>();
+  const [draftIndex, setIndexText] = useState<string>();
+  const [draftTags, setTagText] = useState<string>();
+  const title = draftTitle ?? normalizedCurrentTitle;
+  const author = draftAuthor ?? normalizedCurrentAuthor;
+  const series = draftSeries ?? currentSeries;
+  const indexText = draftIndex ?? initialIndex;
+  const tagText = draftTags ?? initialTags;
   const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null);
   const [coverReady, setCoverReady] = useState(false);
   const [pendingRemoveCover, setPendingRemoveCover] = useState(false);
@@ -171,18 +189,35 @@ export function BookMetadataDialog({
   const authorRunes = countRunes(author);
   const titleChanged = trimmedTitle !== normalizedCurrentTitle;
   const authorChanged = trimmedAuthor !== normalizedCurrentAuthor;
+  const seriesName = series.trim();
+  const seriesIndex = seriesName && indexText.trim() ? Number(indexText) : null;
+  const tags = [...new Set(tagText.split(/[,，、]/u).map((tag) => tag.trim()).filter(Boolean))];
+  const seriesChanged = seriesName !== currentSeries;
+  const indexChanged = seriesIndex !== (currentSeriesIndex ?? null);
+  const tagsChanged = tags.join('，') !== initialTags;
+  const seriesError = countRunes(seriesName) > 100 || /\p{Cc}/u.test(seriesName)
+    ? '系列名最多 100 个字符，不能包含控制字符' : undefined;
+  const indexError = seriesIndex !== null &&
+    (!/^\d+$/.test(indexText.trim()) || seriesIndex < 1 || seriesIndex > 999999)
+    ? '请输入 1 到 999999 的整数' : undefined;
+  const tagsError = tags.length > 20 ? '每本书最多可设置 20 个标签'
+    : tags.some((tag) => countRunes(tag) > 50 || /\p{Cc}/u.test(tag))
+      ? '每个标签最多 50 个字符，不能包含控制字符' : undefined;
   const hasCoverChange = pendingCoverFile !== null || pendingRemoveCover;
   const changedFields = [
     titleChanged ? '书名' : null,
     authorChanged ? '作者' : null,
+    seriesChanged || indexChanged ? '系列' : null,
+    tagsChanged ? '标签' : null,
     hasCoverChange ? '封面' : null,
   ].filter((item): item is string => item !== null);
-  const isUnchanged = !titleChanged && !authorChanged && !hasCoverChange;
+  const hasMetadataChange = titleChanged || authorChanged || seriesChanged || indexChanged || tagsChanged;
+  const isUnchanged = !hasMetadataChange && !hasCoverChange;
   const isTitleMissing = trimmedTitle.length === 0;
   const isTitleTooLong = countRunes(trimmedTitle) > MAX_METADATA_RUNES;
   const isAuthorTooLong = countRunes(trimmedAuthor) > MAX_METADATA_RUNES;
   const canSubmit = !saving && !decodingCover && !isUnchanged && !isTitleMissing &&
-    !isTitleTooLong && !isAuthorTooLong;
+    !isTitleTooLong && !isAuthorTooLong && !seriesError && !indexError && !tagsError;
   const previewLabel = trimmedTitle ? `${trimmedTitle} 封面预览` : '封面预览';
 
   useEffect(() => {
@@ -223,8 +258,11 @@ export function BookMetadataDialog({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      setTitle(normalizedCurrentTitle);
-      setAuthor(normalizedCurrentAuthor);
+      setTitle(undefined);
+      setAuthor(undefined);
+      setSeries(undefined);
+      setIndexText(undefined);
+      setTagText(undefined);
       setPendingCoverFile(null);
       setPendingRemoveCover(false);
       setIsDraggingCover(false);
@@ -234,7 +272,7 @@ export function BookMetadataDialog({
     return () => {
       cancelled = true;
     };
-  }, [normalizedCurrentAuthor, normalizedCurrentTitle, open]);
+  }, [open]);
 
   function handleClose() {
     if (saving) return;
@@ -348,10 +386,17 @@ export function BookMetadataDialog({
       return;
     }
 
-    const payload: { title?: string; author?: string } = {};
+    if (seriesError || indexError || tagsError) {
+      event.currentTarget.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+
+    const payload: Parameters<typeof api.updateBook>[1] = {};
     if (titleChanged) payload.title = trimmedTitle;
     if (authorChanged) payload.author = trimmedAuthor;
-    const hasMetadataChange = titleChanged || authorChanged;
+    if (seriesChanged) payload.series = seriesName || null;
+    if (indexChanged) payload.series_index = seriesIndex;
+    if (tagsChanged) payload.tags = tags;
     const coverToUpload = pendingCoverFile;
     const shouldRemoveCover = !coverToUpload && pendingRemoveCover;
 
@@ -561,6 +606,24 @@ export function BookMetadataDialog({
               invalid={isAuthorTooLong}
               onChange={setAuthor}
             />
+
+            <div className="ui-dialog-panel space-y-3 p-4">
+              <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+                <Field label="系列" error={seriesError} className="min-w-0">
+                  <Input value={series} disabled={saving} placeholder="系列名称"
+                    onChange={(event) => setSeries(event.currentTarget.value)} />
+                </Field>
+                <Field label="系列序号" error={indexError} className="min-w-0">
+                  <Input inputMode="numeric" value={seriesName ? indexText : ''}
+                    disabled={saving || !seriesName} placeholder="选填"
+                    onChange={(event) => setIndexText(event.currentTarget.value)} />
+                </Field>
+              </div>
+              <Field label="标签" error={tagsError} hint="用逗号或顿号分隔，重复标签会自动合并。">
+                <Input value={tagText} disabled={saving} placeholder="例如 科幻，获奖作品"
+                  onChange={(event) => setTagText(event.currentTarget.value)} />
+              </Field>
+            </div>
           </div>
 
           <div className="ui-dialog-footer">

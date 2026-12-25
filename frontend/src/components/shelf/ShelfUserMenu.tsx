@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Check, LogOut, Monitor, Moon, Sun, SunMoon, UserRound } from 'lucide-react';
+import { BookDown, ChartColumn, Check, LogOut, Monitor, Moon, Sun, SunMoon, UserRound } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import type { Appearance } from '@/lib/appearance';
 
@@ -17,10 +17,14 @@ export interface ShelfUserMenuProps {
   appearance: Appearance;
   onAppearanceChange: (appearance: Appearance) => void;
   onLogout?: () => void;
+  onStats?: () => void;
+  onDownloads?: () => void;
 }
 
 /** Account and appearance menu: a small native popover with roving keyboard focus. */
-export function ShelfUserMenu({ appearance, onAppearanceChange, onLogout }: ShelfUserMenuProps) {
+export function ShelfUserMenu({
+  appearance, onAppearanceChange, onLogout, onStats, onDownloads,
+}: ShelfUserMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -110,6 +114,15 @@ export function ShelfUserMenu({ appearance, onAppearanceChange, onLogout }: Shel
           className="shelf-menu"
           onKeyDown={handleMenuKeyDown}
         >
+          {onStats && <button type="button" role="menuitem" tabIndex={-1} className="shelf-menu-item"
+            onClick={() => { close(false); onStats(); }}>
+            <ChartColumn className="size-4" aria-hidden="true" />阅读统计
+          </button>}
+          {onDownloads && <button type="button" role="menuitem" tabIndex={-1} className="shelf-menu-item"
+            onClick={() => { close(false); onDownloads(); }}>
+            <BookDown className="size-4" aria-hidden="true" />离线书库
+          </button>}
+          {(onStats || onDownloads) && <div role="separator" className="shelf-menu-separator" />}
           <div role="presentation" className="shelf-menu-heading">
             外观
           </div>

@@ -93,7 +93,7 @@ var (
 		cacheSchemaVersion + `)\.[0-9a-f]{32}$`)
 	legacyCacheKey   = regexp.MustCompile(`^([\w-]+)(?:\.v[3-5]\.|-v[12]-)[a-f0-9]{16}$`)
 	cacheFilePattern = regexp.MustCompile(`^(?:manifest\.json|sec-\d+(?:-search)?\.json|` +
-		`pdf-p\d+(?:-text\.json|-w\d+\.png))$`)
+		`pdf-p\d+(?:-(?:text|search)\.json|-w\d+\.png))$`)
 	cacheTempPattern = regexp.MustCompile(`^\.tmp-(?:[0-9]{1,10}|[A-Z2-7]{26,})$`)
 )
 

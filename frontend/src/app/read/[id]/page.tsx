@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
+import { useReadingStats } from "@/hooks/useReadingStats";
+import { getOfflineBook } from "@/lib/offline-books";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
 import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
@@ -114,7 +116,9 @@ export default function ReadPage() {
 
 function Reader({ bookId }: { bookId: string }) {
   const router = useAppNavigation();
-  const fromShelf = useLocation().state?.fromShelf === true;
+  const location = useLocation();
+  const fromShelf = location.state?.fromShelf === true;
+  const searchLocator = location.state?.searchLocator;
   const {
     isLoading: authLoading,
     isAuthenticated,
@@ -122,6 +126,7 @@ function Reader({ bookId }: { bookId: string }) {
     checkAuth,
   } = useAuth();
   const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
+  const hasCopy = isOffline && Boolean(getOfflineBook(bookId));
   const {
     progress,
     isLoading: progressLoading,
@@ -251,7 +256,7 @@ function Reader({ bookId }: { bookId: string }) {
     shortcutsOpen: sheets.shortcutsOpen,
     onToggleShortcuts: sheets.handleToggleShortcuts,
     onCloseShortcuts: sheets.handleCloseShortcuts,
-    onOpenSearch: sheets.openSearch,
+    onOpenSearch: isAuthenticated ? sheets.openSearch : undefined,
     onOpenTOC: () => sheets.setTocOpen(true),
     onOpenBookmarks: isAuthenticated ? () => sheets.setBookmarksOpen(true) : undefined,
     onCreateBookmark: isAuthenticated ? () => createBookmarkRef.current?.() : undefined,
@@ -273,7 +278,8 @@ function Reader({ bookId }: { bookId: string }) {
     bookId,
     containerRef,
     viewRef,
-    isAuthenticated,
+    isAuthenticated: isAuthenticated || hasCopy,
+    offline: isOffline,
     progressLoading,
     emptyProgressConfirmed,
     progress,
@@ -399,6 +405,14 @@ function Reader({ bookId }: { bookId: string }) {
   // Explain once how to bring the toolbar back after the reader starts immersive.
   const chromeHidden = !chrome.isHeaderVisible;
   const readerReady = !reader.loading && !reader.error;
+  useReadingStats(bookId, readerReady && (isAuthenticated || hasCopy), isAuthenticated);
+  const openedResult = useRef(false);
+  useEffect(() => {
+    if (!readerReady || progressLoading || openedResult.current || typeof searchLocator !== 'string') return;
+    openedResult.current = true;
+    handleJumpToLocation(searchLocator);
+    router.replace(location.pathname, { fromShelf });
+  }, [readerReady, progressLoading, searchLocator, handleJumpToLocation, router, location.pathname, fromShelf]);
   useEffect(() => {
     if (!chromeHidden || !readerReady) return;
     const timer = window.setTimeout(() => {
@@ -436,7 +450,7 @@ function Reader({ bookId }: { bookId: string }) {
     return <ReaderAuthLoading uiScheme={uiScheme} />;
   }
 
-  if (isOffline) {
+  if (isOffline && !hasCopy) {
     return (
       <ReaderErrorState
         error="当前处于离线状态，无法连接服务器加载本书"
@@ -516,7 +530,7 @@ function Reader({ bookId }: { bookId: string }) {
           onOpenShortcuts={sheets.handleOpenShortcuts}
           onOpenHistory={() => sheets.setHistoryOpen(true)}
           searchOpen={sheets.showSearch}
-          onOpenSearch={sheets.openSearch}
+          onOpenSearch={isAuthenticated ? sheets.openSearch : undefined}
           ttsOpen={tts.ttsOpen}
           ttsControls={
             showTTS ? (

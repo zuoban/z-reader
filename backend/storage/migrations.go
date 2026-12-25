@@ -131,6 +131,7 @@ func (db *DB) runMigrations() error {
 		},
 		{version: 10, name: "BuildCategoryHashBacklogAndSearchCounts", run: rebuildLibraryQueryIndexes},
 		{version: 11, name: "MergePersonalLibrary", run: mergePersonalLibrary},
+		{version: 12, name: "AddSeriesSortIndex", run: addSeriesSortIndex},
 	}
 
 	latestVersion := migrations[len(migrations)-1].version

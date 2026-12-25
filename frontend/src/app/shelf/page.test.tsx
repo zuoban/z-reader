@@ -513,6 +513,37 @@ describe('ShelfPage', () => {
     expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
   });
 
+  it('restores all collection filters and keeps series order when clearing filters', async () => {
+    function LocationSpy() {
+      return <output data-testid="filters">{useLocation().search}</output>;
+    }
+    Object.assign(mockShelfData.bookCounts, {
+      total: 99, series: { 远方: 2, 经典: 4 }, tags: { 长篇: 1, '亲子 & 共读': 6 },
+    });
+    render(
+      <MemoryRouter initialEntries={['/shelf?series=经典&tag=长篇&category=文学&q=孤独&sort=series']}>
+        <Shelf />
+        <LocationSpy />
+      </MemoryRouter>
+    );
+    const params = () => Object.fromEntries(new URLSearchParams(screen.getByTestId('filters').textContent!));
+    const series = screen.getByRole('combobox', { name: '系列筛选' });
+    const tag = screen.getByRole('combobox', { name: '标签筛选' });
+    expect(series).toHaveValue('经典');
+    expect(tag).toHaveValue('长篇');
+    expect(screen.getByRole('button', { name: '书库排序：系列顺序' })).toBeVisible();
+    expect(within(tag).getByRole('option', { name: '亲子 & 共读（6）' })).toBeInTheDocument();
+    fireEvent.change(series, { target: { value: '远方' } });
+    fireEvent.change(tag, { target: { value: '亲子 & 共读' } });
+    await waitFor(() => expect(params()).toEqual({
+      sort: 'series', category: '文学', q: '孤独', series: '远方', tag: '亲子 & 共读',
+    }));
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => expect(params()).toEqual({ sort: 'series' }));
+    expect(series).toHaveValue('');
+    expect(tag).toHaveValue('');
+  });
+
   it('links status and favorite filters and clears them without changing the sort', async () => {
     function LocationSpy() {
       return <output data-testid="filters">{useLocation().search}</output>;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
+import { copyPath, getOfflineBook, hasOfflineSection, readOfflinePart } from '@/lib/offline-books';
 import { isAbortLikeError } from '@/lib/config';
 import { LRUCache } from '@/lib/tts/audio-cache';
 import {
@@ -52,6 +53,7 @@ export interface UseServerReaderOptions {
   containerRef: RefObject<HTMLDivElement | null>;
   viewRef: RefObject<ReaderViewHandle | null>;
   isAuthenticated: boolean;
+  offline?: boolean;
   progressLoading: boolean;
   emptyProgressConfirmed?: boolean;
   progress: {
@@ -202,6 +204,7 @@ export function useServerReader({
   containerRef,
   viewRef,
   isAuthenticated,
+  offline = false,
   progressLoading,
   emptyProgressConfirmed,
   progress,
@@ -241,6 +244,14 @@ export function useServerReader({
   const mountEpochRef = useRef(0);
 
   const progressRef = useRef(progress);
+  const offlineRef = useRef(offline);
+  useEffect(() => { offlineRef.current = offline; }, [offline]);
+  const localCopy = useCallback(() => {
+    if (!offlineRef.current && navigator.onLine !== false) return;
+    const book = getOfflineBook(bookId);
+    const manifest = manifestRef.current;
+    if (book && (!manifest || manifest.content_hash === book.hash)) return book;
+  }, [bookId]);
   const progressLoadingRef = useRef(progressLoading);
   const progressWaitersRef = useRef<Set<() => void>>(new Set());
   const themeRef = useRef(theme);
@@ -334,8 +345,11 @@ export function useServerReader({
 
       const epoch = mountEpochRef.current;
       const sharedSignal = controllerRef.current?.signal ?? signal;
-      const pending = api
-        .getBookSection(bookId, index, sharedSignal)
+      const copy = localCopy();
+      if (copy && !hasOfflineSection(copy, index)) throw new Error('此章节未保存到本机');
+      const pending = (copy
+        ? readOfflinePart<RenderedSection>(copy, `sections/${index}`, sharedSignal)
+        : api.getBookSection(bookId, index, sharedSignal))
         .then((section) => {
           if (epoch === mountEpochRef.current) {
             sectionCacheRef.current.set(index, section);
@@ -350,7 +364,7 @@ export function useServerReader({
       sectionInFlightRef.current.set(index, pending);
       return raceSignal(pending, signal);
     },
-    [bookId],
+    [bookId, localCopy],
   );
 
   const prefetchAdjacentSections = useCallback(
@@ -372,8 +386,10 @@ export function useServerReader({
       const inFlight = pdfTextInFlightRef.current.get(pageIndex);
       if (inFlight) return raceSignal(inFlight, signal);
       const epoch = mountEpochRef.current;
-      const request = api
-        .getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal)
+      const copy = localCopy();
+      const request = (copy
+        ? readOfflinePart<RenderedPDFPageText>(copy, `pages/${pageIndex}`, controllerRef.current?.signal)
+        : api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal))
         .then((text) => {
           if (epoch === mountEpochRef.current) {
             pdfTextCacheRef.current.set(pageIndex, text);
@@ -389,7 +405,7 @@ export function useServerReader({
       pdfTextInFlightRef.current.set(pageIndex, request);
       return raceSignal(request, signal);
     },
-    [bookId],
+    [bookId, localCopy],
   );
 
   const navigateReflowSection = useCallback(
@@ -723,7 +739,9 @@ export function useServerReader({
         setLoadingMsg('获取书籍目录…');
         setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
 
-        const manifest = await api.getBookManifest(bookId, signal);
+        const copy = localCopy();
+        const manifest = copy ? await readOfflinePart<BookManifest>(copy, 'manifest', signal)
+          : await api.getBookManifest(bookId, signal);
         if (signal.aborted || !containerRef.current) return;
 
         manifestRef.current = manifest;
@@ -790,6 +808,11 @@ export function useServerReader({
             theme: themeRef.current,
             bindReaderDocument: (target) => bindReaderDocumentRef.current(target),
             fetchPageText: fetchPDFPageText,
+            pageImageUrl: (page, width) => {
+              const local = localCopy();
+              return local ? copyPath(local.token, `media/pages/${page}`)
+                : api.getBookPDFPageImageUrl(bookId, page, width);
+            },
             onRelocate: (detail) => {
               const ch = findChapterForSection(manifest, detail.pageIndex);
               setPercentage(detail.percentage);
@@ -822,6 +845,10 @@ export function useServerReader({
             );
           }
 
+          if (copy && !hasOfflineSection(copy, initialPage)) {
+            initialPage = copy.first;
+            initialHighlight = null;
+          }
           await stage.goToReadyPage(initialPage, initialHighlight, signal);
           if (signal.aborted || !containerRef.current) return;
           const hostEl = containerRef.current.querySelector('[data-zr-reader]');
@@ -832,9 +859,9 @@ export function useServerReader({
           setLoadingMsg('加载当前章节…');
           setLoadingDetail('服务端渲染单章 HTML 与排版样式');
 
-          const { index: initialSection, opts: mountOpts } = reflowStart(
-            manifest, savedProgress?.cfi, savedPct,
-          );
+          const target = reflowStart(manifest, savedProgress?.cfi, savedPct);
+          const { index: initialSection, opts: mountOpts } = copy && !hasOfflineSection(copy, target.index)
+            ? { index: copy.first, opts: {} } : target;
           const [firstSection, { ReflowReaderStage: ReflowStage }] = await Promise.all([
             fetchSection(initialSection, signal),
             stagePromise as Promise<typeof import('./reader/reflowStage')>,
@@ -863,7 +890,7 @@ export function useServerReader({
               beginNavigation();
               void navigateReflowSection(nextIndex, opts).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
-                  toast.error('章节加载失败，请重试');
+                  toast.error(localCopy() ? '此章节未保存到本机，请联网阅读' : '章节加载失败，请重试');
                 }
               });
             },
@@ -943,6 +970,7 @@ export function useServerReader({
       containerRef,
       fetchPDFPageText,
       fetchSection,
+      localCopy,
       navigateReflowSection,
       prefetchAdjacentSections,
       viewRef,

@@ -239,6 +239,15 @@ func updateBookSortKey(tx *bbolt.Tx, oldBook, book *models.Book, sortKey string)
 			return err
 		}
 	}
+	if oldValue != value {
+		bucket := tx.Bucket(BookCategorySortIndex)
+		if err := writeCollectionSortKeys(bucket, oldBook, sortKey, oldValue, nil); err != nil {
+			return err
+		}
+		if err := writeCollectionSortKeys(bucket, book, sortKey, value, id); err != nil {
+			return err
+		}
+	}
 	oldKey = bookCategorySortIndexKeyWithValue(oldBook, sortKey, categoryForBook(oldBook), oldValue)
 	newKey = bookCategorySortIndexKeyWithValue(book, sortKey, categoryForBook(book), value)
 	if !bytes.Equal(oldKey, newKey) {

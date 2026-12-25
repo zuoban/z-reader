@@ -8,6 +8,7 @@ export interface ShelfSearchProps {
   /** Filled with a function that opens and focuses the search box (the "/" shortcut). */
   openSearchRef?: RefObject<(() => void) | null>;
   onSearchTextChange: (value: string) => void;
+  onSearchContent?: () => void;
 }
 
 /**
@@ -19,6 +20,7 @@ export function ShelfSearch({
   disabled = false,
   openSearchRef,
   onSearchTextChange,
+  onSearchContent,
 }: ShelfSearchProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -87,6 +89,12 @@ export function ShelfSearch({
           }}
           className="shelf-search-input"
         />
+        {onSearchContent && (
+          <button type="button" className="min-h-11 shrink-0 cursor-pointer rounded-sm px-1 text-sm font-medium text-primary hover:underline focus-visible:outline-ring sm:min-h-9"
+            disabled={disabled} onClick={onSearchContent} aria-label="跨书全文搜索">
+            搜全文
+          </button>
+        )}
         {expanded ? (
           <button
             type="button"

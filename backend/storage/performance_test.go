@@ -336,7 +336,7 @@ func benchmarkTitleCursor(b *testing.B, db *DB, id string, category *string) str
 	if err != nil || book == nil {
 		b.Fatalf("cursor book %q: %v", id, err)
 	}
-	return encodeBookCursor(book, "title", category)
+	return encodeBookCursor(book, "title", BookFilter{Category: category})
 }
 
 func benchmarkLibrarySearchScenario(b *testing.B, query, anchorID string, category *string) {

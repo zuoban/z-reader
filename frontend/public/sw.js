@@ -1,5 +1,7 @@
 const CACHE_NAME = 'z-reader-spa-dev';
 const BUILD_ASSETS = [];
+const READER_ASSETS = [];
+const COPY_PREFIX = 'z-reader-copy-v1-';
 const STATIC_ASSETS = ['/', '/login', '/manifest.json', '/theme-init.js', ...BUILD_ASSETS];
 const STATIC_ASSET_SET = new Set(STATIC_ASSETS);
 let cachePromise = null;
@@ -91,7 +93,39 @@ async function asset(event, path) {
   return response;
 }
 
-self.addEventListener('install', event => event.waitUntil(installShell()));
+let preparingReader;
+function prepareReader() {
+  if (!preparingReader) {
+    preparingReader = (async () => {
+      const cache = await getCache();
+      let cursor = 0;
+      async function fill() {
+        while (cursor < READER_ASSETS.length) {
+          const path = READER_ASSETS[cursor++];
+          if (await cache.match(path)) continue;
+          const response = await fetch(path, { credentials: 'omit', redirect: 'error' });
+          if (!isPublicResponse(path, response)) throw new Error('Invalid reader asset');
+          await cache.put(path, response);
+        }
+      }
+      await Promise.all(Array.from({ length: 4 }, fill));
+    })().finally(() => { preparingReader = undefined; });
+  }
+  return preparingReader;
+}
+
+self.addEventListener('install', event => event.waitUntil((async () => {
+  await installShell();
+  // Prepare the next release before it replaces an offline-capable installation.
+  if ((await caches.keys()).some(name => name.startsWith(COPY_PREFIX))) await prepareReader();
+})()));
+
+self.addEventListener('message', event => {
+  if (event.data !== 'prepare-offline-reader' || !event.ports[0]) return;
+  event.waitUntil(prepareReader().then(
+    () => event.ports[0].postMessage(true), () => event.ports[0].postMessage(false),
+  ));
+});
 
 self.addEventListener('activate', event => {
   event.waitUntil(removeOldCaches().catch(() => {}).then(() => self.clients.claim()));
@@ -105,6 +139,16 @@ self.addEventListener('fetch', event => {
       request.cache === 'no-store') return;
 
   const path = url.pathname;
+  // Only serve subresources of explicitly downloaded copies. Never proxy an API request,
+  // a navigation, executable content, or a request for the private manifest itself.
+  if (request.destination === 'image' || request.destination === 'font') {
+    const media = /^\/_zr_read\/([a-f0-9-]{36})\/media\//.exec(path);
+    if (media) {
+      event.respondWith(caches.match(request, { cacheName: COPY_PREFIX + media[1] })
+        .then(hit => hit ?? new Response('', { status: 404 })));
+      return;
+    }
+  }
   if (request.mode === 'navigate') {
     if (/^\/(?:index\.html|login|shelf|read(?:er)?\/[^/]+)?\/*$/i.test(path)) {
       event.respondWith(navigation(request));

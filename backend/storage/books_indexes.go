@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,15 +15,13 @@ import (
 
 const bookSortSeparator = "\x00"
 
-var supportedBookSorts = []string{"recent_read", "recent_added", "title", "author"}
+var supportedBookSorts = []string{"recent_read", "recent_added", "title", "author", "series"}
 
 func NormalizeBookSort(sortKey string) string {
-	switch sortKey {
-	case "title", "author", "recent_added", "recent_read":
+	if slices.Contains(supportedBookSorts, sortKey) {
 		return sortKey
-	default:
-		return "recent_read"
 	}
+	return "recent_read"
 }
 
 func bookSortValue(book *models.Book, sortKey string) string {
@@ -33,6 +32,19 @@ func bookSortValue(book *models.Book, sortKey string) string {
 		return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(book.Author)), bookSortSeparator, "")
 	case "recent_added":
 		return invertedBookTimestamp(book.CreatedAt)
+	case "series":
+		// The cursor reserves NUL. The other control separator sorts before
+		// every valid series character, including when names share a prefix.
+		title := bookSortValue(book, "title")
+		if book.Series == "" {
+			return "1" + title
+		}
+		order := int64(book.SeriesIndex)
+		if order == 0 {
+			order = math.MaxInt64
+		}
+		var buf [len(zeroIndexTimestamp)]byte
+		return "0" + book.Series + "\x01" + string(appendIndexTimestamp(buf[:0], order)) + "\x01" + title
 	default:
 		return invertedBookTimestamp(bookRecentReadAt(book))
 	}
@@ -47,6 +59,7 @@ func bookRecentReadAt(book *models.Book) time.Time {
 
 func sameBookSortInputs(a, b *models.Book) bool {
 	return a.Title == b.Title && a.Author == b.Author &&
+		a.Series == b.Series && a.SeriesIndex == b.SeriesIndex && slices.Equal(a.Tags, b.Tags) &&
 		a.CreatedAt.UnixNano() == b.CreatedAt.UnixNano() &&
 		bookRecentReadAt(a).UnixNano() == bookRecentReadAt(b).UnixNano()
 }
@@ -87,42 +100,78 @@ func addBookToSortIndex(tx *bbolt.Tx, book *models.Book) error {
 	if book.UserID == "" || book.ID == "" {
 		return nil
 	}
-	bucket, categoryBucket := tx.Bucket(BookSortIndex), tx.Bucket(BookCategorySortIndex)
-	category, id := categoryForBook(book), []byte(book.ID)
-	for _, sortKey := range supportedBookSorts {
-		value := bookSortValue(book, sortKey)
-		if err := bucket.Put(bookSortIndexKeyWithValue(book, sortKey, value), id); err != nil {
-			return err
-		}
-		if categoryBucket != nil {
-			key := bookCategorySortIndexKeyWithValue(book, sortKey, category, value)
-			if err := categoryBucket.Put(key, id); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return writeBookSortKeys(tx, book, supportedBookSorts, []byte(book.ID))
 }
 
 func removeBookFromSortIndex(tx *bbolt.Tx, book *models.Book) error {
 	if book.UserID == "" || book.ID == "" {
 		return nil
 	}
-	bucket, categoryBucket := tx.Bucket(BookSortIndex), tx.Bucket(BookCategorySortIndex)
+	return writeBookSortKeys(tx, book, supportedBookSorts, nil)
+}
+
+// A nil id removes all corresponding entries. Every ordering uses the same
+// suffix in the full shelf, category, series and tag indexes.
+func writeBookSortKeys(tx *bbolt.Tx, book *models.Book, sorts []string, id []byte) error {
+	bucket, grouped := tx.Bucket(BookSortIndex), tx.Bucket(BookCategorySortIndex)
 	category := categoryForBook(book)
-	for _, sortKey := range supportedBookSorts {
+	for _, sortKey := range sorts {
 		value := bookSortValue(book, sortKey)
-		if err := bucket.Delete(bookSortIndexKeyWithValue(book, sortKey, value)); err != nil {
+		key := bookSortIndexKeyWithValue(book, sortKey, value)
+		if err := writeSortEntry(bucket, key, id); err != nil {
 			return err
 		}
-		if categoryBucket != nil {
-			key := bookCategorySortIndexKeyWithValue(book, sortKey, category, value)
-			if err := categoryBucket.Delete(key); err != nil {
-				return err
-			}
+		if grouped == nil { // Migrations before the category index.
+			continue
+		}
+		key = bookCategorySortIndexKeyWithValue(book, sortKey, category, value)
+		if err := writeSortEntry(grouped, key, id); err != nil {
+			return err
+		}
+		if err := writeCollectionSortKeys(grouped, book, sortKey, value, id); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func writeSortEntry(bucket *bbolt.Bucket, key, id []byte) error {
+	if id == nil {
+		return bucket.Delete(key)
+	}
+	return bucket.Put(key, id)
+}
+
+const (
+	seriesSortPrefix = "series/"
+	tagSortPrefix    = "tag/"
+)
+
+func writeCollectionSortKeys(bucket *bbolt.Bucket, book *models.Book, sortKey, value string, id []byte) error {
+	if book.Series != "" {
+		key := bookCategorySortIndexKeyWithValue(book, seriesSortPrefix+sortKey, book.Series, value)
+		if err := writeSortEntry(bucket, key, id); err != nil {
+			return err
+		}
+	}
+	for _, tag := range book.Tags {
+		key := bookCategorySortIndexKeyWithValue(book, tagSortPrefix+sortKey, tag, value)
+		if err := writeSortEntry(bucket, key, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Existing books have no series or tags. Add just the new sort order, without
+// replacing the existing shelf indexes or rewriting any book records.
+func addSeriesSortIndex(tx *bbolt.Tx) error {
+	return forEachBook(tx, func(book *models.Book) error {
+		if book.UserID == "" || book.ID == "" {
+			return nil
+		}
+		return writeBookSortKeys(tx, book, []string{"series"}, []byte(book.ID))
+	})
 }
 
 func recreateBucket(tx *bbolt.Tx, name []byte) (*bbolt.Bucket, error) {

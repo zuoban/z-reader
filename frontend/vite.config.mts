@@ -67,9 +67,16 @@ function offlineShell(): Plugin {
         hash.update(await readFile(resolve(output, src.slice(1))));
       }
       const precache = JSON.stringify([...assets].sort());
-      const version = hash.update(precache).digest('hex').slice(0, 16);
+      // A downloaded book must also reopen on a cold start, including lazy sheets and stages.
+      const shell = new Set(assets);
+      for (const [key, chunk] of Object.entries(manifest)) {
+        if (/\.(js|css)$/.test(chunk.file)) collect(key);
+      }
+      const reader = JSON.stringify([...assets].filter(path => !shell.has(path)).sort());
+      const version = hash.update(precache).update(reader).digest('hex').slice(0, 16);
       await writeFile(workerPath, source
         .replace('z-reader-spa-dev', `z-reader-spa-${version}`)
+        .replace('const READER_ASSETS = [];', `const READER_ASSETS = ${reader};`)
         .replace(marker, `const BUILD_ASSETS = ${precache};`));
     },
   };

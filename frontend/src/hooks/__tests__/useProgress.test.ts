@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { ACCESS_GENERATION_KEY, accessStorageKey } from '@/lib/library-access';
-import { useProgress } from '@/hooks/useProgress';
+import { useProgress, useShelfProgressSync } from '@/hooks/useProgress';
 import { ApiError, api } from '@/lib/api';
 import type { Progress } from '@/lib/api';
 
@@ -873,6 +873,32 @@ describe('useProgress', () => {
     expect(JSON.parse(localStorage.getItem('z-reader-offline-pending-sync-books')!)).toEqual([]);
     window.dispatchEvent(new Event('pagehide'));
     expect(api.saveProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays on a visible shelf, refreshing successful saves and retaining conflicts', async () => {
+    const queue = 'z-reader-offline-pending-sync-books';
+    const prefix = 'z-reader-offline-progress:';
+    localStorage.setItem(queue, JSON.stringify(['a', 'b']));
+    for (const id of ['a', 'b']) {
+      localStorage.setItem(prefix + id, JSON.stringify({
+        cfi: `chapter-${id}`, percentage: 42, expected_updated_at: 'original',
+      }));
+    }
+    vi.mocked(api.saveProgress).mockRejectedValueOnce(new ApiError('conflict', 409))
+      .mockResolvedValueOnce(MOCK_PROGRESS({ book_id: 'b', cfi: 'chapter-b' }));
+    const refresh = vi.fn();
+    const { result, rerender } = renderHook((online: boolean) => useShelfProgressSync(online, refresh),
+      { initialProps: false });
+    await act(async () => {});
+    expect(api.saveProgress).not.toHaveBeenCalled();
+    rerender(true);
+    await waitFor(() => expect(result.current).toEqual({ pending: 1, conflictId: 'a' }));
+    expect(api.saveProgress).toHaveBeenCalledWith('b', 'chapter-b', 42,
+      expect.objectContaining({ expectedUpdatedAt: 'original' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(queue)!)).toEqual(['a']);
+    expect(localStorage.getItem(prefix + 'a')).toContain('chapter-a');
+    expect(localStorage.getItem(prefix + 'b')).toBeNull();
   });
 
   it('checkpoints an already transmitting autosave on exit without sending it twice', async () => {

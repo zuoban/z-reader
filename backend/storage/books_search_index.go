@@ -101,6 +101,8 @@ func bookSearchText(book *models.Book) string {
 		book.Filename,
 		book.Format,
 		category,
+		book.Series,
+		strings.Join(book.Tags, " "),
 	}, " "))
 }
 

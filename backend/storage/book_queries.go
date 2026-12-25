@@ -20,6 +20,8 @@ import (
 // category includes all books, while an empty category selects unfiled books.
 type BookFilter struct {
 	Category      *string
+	Series        string
+	Tag           string
 	ReadingStatus string
 	Favorite      bool
 }
@@ -29,6 +31,8 @@ func selectedBookFilter(filters []BookFilter) BookFilter {
 		return BookFilter{}
 	}
 	filter := filters[0]
+	filter.Series = strings.TrimSpace(filter.Series)
+	filter.Tag = strings.TrimSpace(filter.Tag)
 	if filter.Category != nil {
 		category := strings.TrimSpace(*filter.Category)
 		filter.Category = &category
@@ -38,6 +42,8 @@ func selectedBookFilter(filters []BookFilter) BookFilter {
 
 func (filter BookFilter) matches(tx *bbolt.Tx, book *models.Book) (bool, error) {
 	if filter.Favorite && !book.Favorite ||
+		filter.Series != "" && book.Series != filter.Series ||
+		filter.Tag != "" && !slices.Contains(book.Tags, filter.Tag) ||
 		filter.Category != nil && categoryForBook(book) != *filter.Category {
 		return false, nil
 	}
@@ -68,14 +74,32 @@ func (filter BookFilter) matches(tx *bbolt.Tx, book *models.Book) (bool, error) 
 // Keep unfiltered cursors stable. A changed filter must start from the first
 // matching book, even when the underlying sort index is the same.
 func (filter BookFilter) cursorPrefix() string {
-	if filter.ReadingStatus == "" && !filter.Favorite {
-		return ""
-	}
 	prefix := filter.ReadingStatus
 	if filter.Favorite {
 		prefix += "-favorite"
 	}
+	// The index key already binds its own group. Include the other active
+	// filters so the cursor cannot silently skip books on a different shelf.
+	if filter.Series != "" && filter.Tag != "" {
+		prefix += ".t" + base64.RawURLEncoding.EncodeToString([]byte(filter.Tag))
+	}
+	if (filter.Series != "" || filter.Tag != "") && filter.Category != nil {
+		prefix += ".c" + base64.RawURLEncoding.EncodeToString([]byte(*filter.Category))
+	}
+	if prefix == "" {
+		return ""
+	}
 	return prefix + "."
+}
+
+func (filter *BookFilter) indexGroup(sortKey string) (string, *string) {
+	if filter.Series != "" {
+		return seriesSortPrefix + sortKey, &filter.Series
+	}
+	if filter.Tag != "" {
+		return tagSortPrefix + sortKey, &filter.Tag
+	}
+	return sortKey, filter.Category
 }
 
 func bookQueryIndex(tx *bbolt.Tx, userID, sortKey string, category *string) (*bbolt.Bucket, []byte) {
@@ -83,13 +107,6 @@ func bookQueryIndex(tx *bbolt.Tx, userID, sortKey string, category *string) (*bb
 		return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, *category, sortKey)
 	}
 	return tx.Bucket(BookSortIndex), []byte(sortKey + bookSortSeparator + userID + bookSortSeparator)
-}
-
-func bookQuerySortKey(book *models.Book, sortKey string, category *string) []byte {
-	if category != nil {
-		return bookCategorySortIndexKey(book, sortKey)
-	}
-	return bookSortIndexKey(book, sortKey)
 }
 
 var ErrInvalidBookCursor = errors.New("invalid book cursor")
@@ -101,7 +118,8 @@ type bookPageRange struct {
 }
 
 func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, cursor string) (bookPageRange, error) {
-	index, prefix := bookQueryIndex(tx, userID, sortKey, filter.Category)
+	indexKey, group := filter.indexGroup(sortKey)
+	index, prefix := bookQueryIndex(tx, userID, indexKey, group)
 	page := bookPageRange{index: index, prefix: prefix, start: prefix}
 	if cursor == "" {
 		return page, nil
@@ -122,15 +140,22 @@ func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, c
 	return page, nil
 }
 
-func encodeBookCursor(book *models.Book, sortKey string, category *string) string {
-	return base64.RawURLEncoding.EncodeToString(bookQuerySortKey(book, sortKey, category))
+func encodeBookCursor(book *models.Book, sortKey string, filter BookFilter) string {
+	indexKey, group := filter.indexGroup(sortKey)
+	var key []byte
+	if group != nil {
+		key = bookCategorySortIndexKeyWithValue(book, indexKey, *group, bookSortValue(book, sortKey))
+	} else {
+		key = bookSortIndexKey(book, sortKey)
+	}
+	return filter.cursorPrefix() + base64.RawURLEncoding.EncodeToString(key)
 }
 
 func sortedBookPage(books []models.Book, limit int, sortKey string, filter BookFilter) ([]models.Book, string, error) {
 	if len(books) <= limit {
 		return books, "", nil
 	}
-	cursor := filter.cursorPrefix() + encodeBookCursor(&books[limit-1], sortKey, filter.Category)
+	cursor := encodeBookCursor(&books[limit-1], sortKey, filter)
 	return books[:limit], cursor, nil
 }
 
@@ -356,7 +381,11 @@ func (db *DB) SearchBooks(
 				return err
 			}
 			population := summary.Total
-			if category := filter.Category; category != nil {
+			if filter.Series != "" {
+				population = summary.Series[filter.Series]
+			} else if filter.Tag != "" {
+				population = summary.Tags[filter.Tag]
+			} else if category := filter.Category; category != nil {
 				population = summary.Uncategorized
 				if *category != "" {
 					population = summary.Categories[*category]

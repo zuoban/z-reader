@@ -6,6 +6,9 @@ import '../styles/app-surfaces.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthRetry } from '@/hooks/useAuthRetry';
+import { useShelfProgressSync } from '@/hooks/useProgress';
+import { useReadingStatsSync } from '@/hooks/useReadingStats';
+import { listOfflineBooks } from '@/lib/offline-books';
 import { useShelfData } from '@/hooks/useShelfData';
 import { useAppearance } from '@/hooks/useAppearance';
 import { AppScreen } from '@/components/AppShell';
@@ -42,11 +45,20 @@ import { api } from '@/lib/api';
 import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
+const OfflineLibrary = lazyComponent(() => import('@/components/shelf/OfflineBooks')
+  .then(module => module.OfflineLibrary));
+const SaveOfflineDialog = lazyComponent(() => import('@/components/shelf/OfflineBooks')
+  .then(module => module.SaveOfflineDialog));
+const ReadingStatsDialog = lazyComponent(() => import('@/components/shelf/ReadingStatsDialog')
+  .then(module => module.ReadingStatsDialog));
+const LibrarySearchDialog = lazyComponent(() => import('@/components/shelf/LibrarySearchDialog')
+  .then(module => module.LibrarySearchDialog));
+
 const ReparseDialog = lazyComponent(() => import('@/components/shelf/ReparseDialog')
   .then((module) => module.ReparseDialog));
 
 type ShelfViewMode = 'grid' | 'list';
-type ShelfParam = 'category' | 'sort' | 'q' | 'reading_status' | 'favorite';
+type ShelfParam = 'category' | 'sort' | 'q' | 'reading_status' | 'favorite' | 'series' | 'tag';
 
 const SHELF_VIEW_MODE_STORAGE_KEY = 'z-reader-shelf-view-mode';
 const SHELF_VIEW_MODE_EVENT = 'z-reader-shelf-view-mode-change';
@@ -119,11 +131,13 @@ export default function ShelfPage() {
   }, [paramSearch]);
   const searchText = Array.from(params.get('q') ?? '').slice(0, 200).join('');
   const selectedCategoryId = params.get('category'); // null = all, empty = uncategorized
+  const series = params.get('series')?.trim().match(/^[^\p{Cc}]{1,100}$/u)?.[0] ?? '';
+  const tag = params.get('tag')?.trim().match(/^[^\p{Cc},，、]{1,50}$/u)?.[0] ?? '';
   const readingFilter = READING_STATUSES.find(({ value }) => value === params.get('reading_status'));
   const favorite = params.get('favorite') === 'true';
   const requestedSort = params.get('sort');
   const sort: BookSort = requestedSort === 'title' || requestedSort === 'author' ||
-    requestedSort === 'recent_added' ? requestedSort : 'recent_read';
+    requestedSort === 'recent_added' || requestedSort === 'series' ? requestedSort : 'recent_read';
   const [searchQuery, setSearchQuery] = useState(() => searchText.trim());
   const [anchor, setAnchor] = useState(readShelfPosition);
   const finishRestore = useCallback(() => setAnchor(null), []);
@@ -167,6 +181,18 @@ export default function ShelfPage() {
   }, [trimmedSearch, searchQuery]);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
+  const [tool, setTool] = useState<'stats' | 'downloads' | 'search' | { update: string }>();
+  const closeTool = useCallback(() => setTool(undefined), []);
+  useReadingStatsSync(isAuthenticated);
+  useEffect(() => {
+    const reconnect = () => { void checkAuth(); };
+    window.addEventListener('online', reconnect);
+    window.addEventListener('offline', reconnect);
+    return () => {
+      window.removeEventListener('online', reconnect);
+      window.removeEventListener('offline', reconnect);
+    };
+  }, [checkAuth]);
   const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
   const { appearance, setAppearance } = useAppearance();
   const {
@@ -205,17 +231,20 @@ export default function ShelfPage() {
     formatFileSize,
   } = useShelfData(
     isAuthenticated, searchQuery, sort, selectedCategoryId, setSelectedCategoryId,
-    readingFilter?.value, favorite,
+    readingFilter?.value, favorite, series, tag,
   );
 
-  const isFiltered = selectedCategoryId !== null || Boolean(searchQuery || readingFilter || favorite);
+  const isFiltered = selectedCategoryId !== null ||
+    Boolean(searchQuery || readingFilter || favorite || series || tag);
+  const queue = useShelfProgressSync(isAuthenticated, refreshBooks);
   const isSearching = trimmedSearch !== searchQuery;
   const isLibraryEmpty = !isFiltered && !trimmedSearch && books.length === 0 && bookCounts.total === 0;
   const categoryLabel = selectedCategoryId === UNCATEGORIZED_FILTER_ID
     ? '未分类书籍'
     : selectedCategoryId ?? '全部书籍';
   const resultsLabel = [
-    categoryLabel, readingFilter?.label, favorite && '已收藏', searchQuery && `“${searchQuery}”`,
+    categoryLabel, series && `系列「${series}」`, tag && `标签「${tag}」`,
+    readingFilter?.label, favorite && '已收藏', searchQuery && `“${searchQuery}”`,
   ].filter(Boolean).join(' · ');
   const uploadStatusLabel = uploadProgress
     ? `上传 ${uploadProgress.current}/${uploadProgress.total}`
@@ -302,7 +331,7 @@ export default function ShelfPage() {
   } = useShelfSelection({
     filteredBookIds,
     isBatchBusy,
-    externalDialogOpen: categoryManagerOpen || Boolean(reparseSelection),
+    externalDialogOpen: categoryManagerOpen || Boolean(reparseSelection || tool),
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
@@ -316,7 +345,7 @@ export default function ShelfPage() {
     !loadError &&
     !batchDeleteOpen &&
     !batchCategoryOpen &&
-    !reparseSelection &&
+    !reparseSelection && !tool &&
     !categoryManagerOpen;
 
   const {
@@ -461,12 +490,15 @@ export default function ShelfPage() {
         appearance={appearance}
         onAppearanceChange={setAppearance}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
+        onStats={isOffline ? undefined : () => setTool('stats')}
+        onDownloads={isOffline ? undefined : () => setTool('downloads')}
         search={showHeaderSearch ? (
           <ShelfSearch
             searchText={searchText}
             disabled={isBatchBusy}
             openSearchRef={openSearchRef}
             onSearchTextChange={handleSearchTextChange}
+            onSearchContent={() => setTool('search')}
           />
         ) : undefined}
         action={!isOffline && !showEmptyLibrary ? (
@@ -515,6 +547,30 @@ export default function ShelfPage() {
           )}
         />
 
+        {!isOffline && tool === 'stats' && <ReadingStatsDialog onClose={closeTool} />}
+        {!isOffline && tool === 'search' && (
+          <LibrarySearchDialog initialQuery={trimmedSearch} onClose={closeTool}
+            onOpenResult={(id, cfi) => {
+              rememberShelfPosition(id, sort === 'recent_read');
+              router.push(`/read/${encodeURIComponent(id)}`, { fromShelf: true, searchLocator: cfi });
+            }} />
+        )}
+        {!isOffline && tool === 'downloads' && (
+          <OfflineLibrary onClose={closeTool} onRead={handleReadBook}
+            onUpdate={update => setTool({ update })} />
+        )}
+        {!isOffline && typeof tool === 'object' && (
+          <SaveOfflineDialog bookId={tool.update} onClose={() => setTool('downloads')} />
+        )}
+        {queue.pending > 0 && (
+          <div role="status" className="flex flex-wrap items-center gap-2 py-2 text-sm text-muted-foreground">
+            {queue.pending} 本书的阅读进度待同步
+            {!isOffline && queue.conflictId && (
+              <button type="button" className="min-h-11 cursor-pointer text-primary underline"
+                onClick={() => handleReadBook(queue.conflictId!)}>打开并解决冲突</button>
+            )}
+          </div>
+        )}
         {!isOffline && (
           <ShelfReparseFeedback
             reparse={reparse}
@@ -541,7 +597,9 @@ export default function ShelfPage() {
           />
         )}
 
-        {isOffline ? (
+        {isOffline && listOfflineBooks().length ? (
+          <OfflineLibrary onRead={handleReadBook} onRetry={handleRetryConnection} retrying={isRetryingAuth} />
+        ) : isOffline ? (
           <ShelfOfflineState
             isRetryingAuth={isRetryingAuth}
             onRetryConnection={handleRetryConnection}
@@ -569,6 +627,14 @@ export default function ShelfPage() {
               <ShelfListControls
                 sort={sort}
                 readingStatus={readingFilter?.value}
+                series={series}
+                tag={tag}
+                seriesCounts={bookCounts.series}
+                tagCounts={bookCounts.tags}
+                onCollectionChange={(key, value) => {
+                  changeFilters({ [key]: value || null });
+                  clearSelectionWhenFiltering();
+                }}
                 favorite={favorite}
                 onReadingStatusChange={(value) => {
                   changeFilters({ reading_status: value });
@@ -595,7 +661,9 @@ export default function ShelfPage() {
               books={books}
               filteredBooks={filteredBooks}
               totalBookCount={bookCounts.total}
-              resetKey={JSON.stringify([selectedCategoryId, searchQuery, sort, readingFilter?.value, favorite])}
+              resetKey={JSON.stringify([
+                selectedCategoryId, searchQuery, sort, readingFilter?.value, favorite, series, tag,
+              ])}
               anchor={anchor}
               onRestored={finishRestore}
               resultsLabel={resultsLabel}
@@ -606,7 +674,9 @@ export default function ShelfPage() {
               isLoadingMoreBooks={isLoadingMoreBooks}
               viewMode={viewMode}
               onClearFilters={() => {
-                changeFilters({ q: null, category: null, reading_status: null, favorite: null });
+                changeFilters({
+                  q: null, category: null, reading_status: null, favorite: null, series: null, tag: null,
+                });
                 setSearchQuery('');
                 clearSelectionWhenFiltering();
               }}

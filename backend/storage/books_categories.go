@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"go.etcd.io/bbolt"
@@ -16,6 +17,8 @@ type BookLibrarySummary struct {
 	Total         int            `json:"total"`
 	Uncategorized int            `json:"uncategorized"`
 	Categories    map[string]int `json:"categories"`
+	Series        map[string]int `json:"series,omitempty"`
+	Tags          map[string]int `json:"tags,omitempty"`
 }
 
 type ResumeBook struct {
@@ -161,7 +164,7 @@ func adjustLibrarySummary(tx *bbolt.Tx, book *models.Book, delta int) error {
 	if err != nil {
 		return err
 	}
-	summary.adjustCount(categoryForBook(book), delta)
+	summary.adjustBook(book, delta)
 	return saveLibrarySummary(tx, book.UserID, summary)
 }
 
@@ -176,6 +179,7 @@ func updateBookLibrarySummary(tx *bbolt.Tx, book, oldBook *models.Book) error {
 		return nil
 	}
 	if categoryForBook(oldBook) == categoryForBook(book) &&
+		oldBook.Series == book.Series && slices.Equal(oldBook.Tags, book.Tags) &&
 		tx.Bucket(LibrarySummaryIndex).Get([]byte(book.UserID)) != nil {
 		return nil
 	}
@@ -183,9 +187,19 @@ func updateBookLibrarySummary(tx *bbolt.Tx, book, oldBook *models.Book) error {
 	if err != nil {
 		return err
 	}
-	summary.adjustCount(categoryForBook(oldBook), -1)
-	summary.adjustCount(categoryForBook(book), 1)
+	summary.adjustBook(oldBook, -1)
+	summary.adjustBook(book, 1)
 	return saveLibrarySummary(tx, book.UserID, summary)
+}
+
+func (summary *BookLibrarySummary) adjustBook(book *models.Book, delta int) {
+	summary.adjustCount(categoryForBook(book), delta)
+	if book.Series != "" {
+		adjustNameCount(&summary.Series, book.Series, delta)
+	}
+	for _, tag := range book.Tags {
+		adjustNameCount(&summary.Tags, tag, delta)
+	}
 }
 
 func (summary *BookLibrarySummary) adjustCount(category string, delta int) {
@@ -194,9 +208,16 @@ func (summary *BookLibrarySummary) adjustCount(category string, delta int) {
 		summary.Uncategorized = max(0, summary.Uncategorized+delta)
 		return
 	}
-	summary.Categories[category] += delta
-	if summary.Categories[category] <= 0 {
-		delete(summary.Categories, category)
+	adjustNameCount(&summary.Categories, category, delta)
+}
+
+func adjustNameCount(counts *map[string]int, name string, delta int) {
+	if *counts == nil {
+		*counts = make(map[string]int)
+	}
+	(*counts)[name] += delta
+	if (*counts)[name] <= 0 {
+		delete(*counts, name)
 	}
 }
 
@@ -214,7 +235,7 @@ func rebuildLibrarySummaryIndex(tx *bbolt.Tx) error {
 			summary = &BookLibrarySummary{Categories: make(map[string]int)}
 			summaries[book.UserID] = summary
 		}
-		summary.adjustCount(categoryForBook(book), 1)
+		summary.adjustBook(book, 1)
 		return nil
 	}); err != nil {
 		return err

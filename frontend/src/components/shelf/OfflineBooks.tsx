@@ -1,0 +1,275 @@
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { AppModal } from '@/components/AppModal';
+import { Button, IconButton } from '@/components/ui';
+import { api } from '@/lib/api';
+import { subscribeAccessGeneration } from '@/lib/library-access';
+import {
+  getOfflineBook, listOfflineBooks, OFFLINE_BOOKS_CHANGED, removeOfflineBook,
+} from '@/lib/offline-books';
+import { currentManifest, downloadBook } from '@/lib/offline-download';
+import type { OfflineBook } from '@/lib/offline-books';
+import type { BookManifest } from '@/lib/types';
+
+function formatSize(bytes: number) {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1048576
+    ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+function rangeLabel(book: OfflineBook) {
+  const unit = book.paged ? '页' : '章';
+  return book.last - book.first + 1 === book.count ? '整本'
+    : `第 ${book.first + 1}${book.last === book.first ? '' : `–${book.last + 1}`} ${unit}`;
+}
+
+function failureMessage(error: unknown) {
+  if (error instanceof DOMException) {
+    if (error.name === 'QuotaExceededError') return '本机存储空间不足，请移除一些离线副本后重试';
+    if (error.name === 'SecurityError') return '浏览器不允许保存离线内容，请检查存储权限';
+    if (error.name === 'TimeoutError') return '下载超时，请检查网络并刷新页面后重试';
+  }
+  if (error instanceof TypeError) return '下载中断，请检查网络和浏览器存储权限后重试';
+  return error instanceof Error ? error.message : '保存失败，请重试';
+}
+
+interface DownloadProps {
+  bookId: string;
+  onClose: () => void;
+}
+
+export function SaveOfflineDialog({ bookId, onClose }: DownloadProps) {
+  const [book] = useState(() => getOfflineBook(bookId));
+  const [manifest, setManifest] = useState<BookManifest>();
+  const [issue, setIssue] = useState('');
+  const [partial, setPartial] = useState(false);
+  const [start, setStart] = useState(1);
+  const [end, setEnd] = useState(1);
+  const [ahead, setAhead] = useState(true);
+  const [progress, setProgress] = useState<{ done: number; bytes: number }>();
+  const download = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void currentManifest(bookId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (!result.sections.length) throw new Error('暂时没有可保存的正文');
+      setManifest(result);
+      if (book && book.count === result.sections.length && book.hash === result.content_hash) {
+        setPartial(book.last - book.first + 1 < book.count);
+        setStart(book.first + 1);
+        setEnd(book.last + 1);
+        setAhead(false);
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted) setIssue(failureMessage(error));
+    });
+    return () => {
+      controller.abort();
+      download.current?.abort();
+    };
+  }, [book, bookId]);
+  useEffect(() => subscribeAccessGeneration(onClose), [onClose]);
+
+  const total = manifest?.sections.length ?? 0;
+  const paged = manifest?.mode === 'paged';
+  const unit = paged ? '页' : '章';
+  const first = partial ? start - 1 : 0;
+  const last = partial ? Math.min(total, end + (ahead ? 2 : 0)) - 1 : total - 1;
+  const count = last - first + 1;
+  const valid = !partial || (Number.isInteger(start) && Number.isInteger(end)
+    && start >= 1 && end <= total && start <= end);
+  const changed = book && manifest && (book.hash !== manifest.content_hash || book.count !== total);
+
+  function close() {
+    download.current?.abort();
+    onClose();
+  }
+
+  async function save() {
+    if (!manifest || !valid || download.current) return;
+    const controller = new AbortController();
+    download.current = controller;
+    setProgress({ done: 0, bytes: 0 });
+    setIssue('');
+    try {
+      await downloadBook({
+        manifest, first, last, signal: controller.signal,
+        onProgress: (done, bytes) => setProgress({ done, bytes }),
+      });
+      toast.success(`《${manifest.title}》已保存至离线书库`);
+      onClose();
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setIssue(failureMessage(error));
+        setProgress(undefined);
+      }
+    } finally {
+      download.current = null;
+    }
+  }
+
+  const boundary = (label: string, value: number, set: (value: number) => void) => (
+    <label className="grid min-w-0 flex-1 gap-1 text-xs text-muted-foreground">
+      {label}{unit}
+      <input type="number" min={1} max={total} step={1} inputMode="numeric" value={value || ''}
+        onChange={event => set(Number(event.target.value))}
+        className="min-h-11 w-full rounded-[var(--radius-control)] border border-input bg-card px-3 text-base tabular-nums text-foreground focus-visible:outline-ring" />
+      {!paged && manifest?.sections[value - 1]?.label && (
+        <span className="line-clamp-2 wrap-anywhere">{manifest.sections[value - 1].label}</span>
+      )}
+    </label>
+  );
+  return (
+    <AppModal open onClose={close} title="保存到本机" subtitle={manifest?.title}>
+      <div className="ui-dialog-inset custom-scrollbar min-h-0 overflow-y-auto pb-2 text-sm">
+        {!manifest && !issue && <p role="status">正在获取目录…</p>}
+        {book && <p className="mb-2 text-muted-foreground">
+          {changed ? '原书已更新' : `已保存${rangeLabel(book)} · ${formatSize(book.bytes)}`}，保存成功后会替换旧副本。
+        </p>}
+        {manifest && !progress && (
+          <fieldset>
+            <legend className="sr-only">保存范围</legend>
+            {[false, true].map(range => (
+              <label key={String(range)} className="flex min-h-11 cursor-pointer items-center gap-3">
+                <input type="radio" name="scope" checked={partial === range}
+                  className="size-4 accent-primary" onChange={() => setPartial(range)} />
+                {range ? `指定${paged ? '页码' : '章节'}` : `整本 · 共 ${total} ${unit}`}
+              </label>
+            ))}
+            {partial && (
+              <div className="ml-7">
+                <div className="flex items-start gap-3">
+                  {boundary('起始', start, setStart)}{boundary('结束', end, setEnd)}
+                </div>
+                {!valid && <p role="alert" className="mt-2 text-destructive">请输入 1 至 {total} 之间的连续范围</p>}
+                {end < total && <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                  <input type="checkbox" checked={ahead} className="size-4 accent-primary"
+                    onChange={event => setAhead(event.target.checked)} />
+                  同时缓存后 {Math.min(total - end, 2)} {unit}
+                </label>}
+              </div>
+            )}
+          </fieldset>
+        )}
+        {progress && <div role="status" className="space-y-2 py-3 tabular-nums">
+          <p>已保存 {progress.done} / {count} {unit} · {formatSize(progress.bytes)}</p>
+          <progress aria-label="离线下载进度" value={progress.done} max={count} className="w-full accent-primary" />
+        </div>}
+        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+          仅保存在此浏览器，离线时也能打开。退出登录或会话失效后会清除副本。请在个人设备上使用。
+        </p>
+        {issue && <p role="alert" className="mt-2 text-destructive">{issue}</p>}
+      </div>
+      <div className="ui-dialog-footer"><div className="ui-dialog-footer-actions">
+        <Button onClick={close}>{progress ? '取消下载' : '取消'}</Button>
+        <Button variant="primary" disabled={!manifest || !valid} loading={Boolean(progress)} onClick={save}>
+          {progress ? '正在保存' : partial && valid ? `保存 ${count} ${unit}` : '保存整本'}
+        </Button>
+      </div></div>
+    </AppModal>
+  );
+}
+
+interface LibraryProps {
+  onRead: (id: string) => void;
+  onUpdate?: (id: string) => void;
+  onClose?: () => void;
+  onRetry?: () => void;
+  retrying?: boolean;
+}
+
+export function OfflineLibrary({ onRead, onUpdate, onClose, onRetry, retrying }: LibraryProps) {
+  const [books, setBooks] = useState(listOfflineBooks);
+  const [removing, setRemoving] = useState<string>();
+  const [updates, setUpdates] = useState<Map<string, string>>();
+  const [checkFailed, setCheckFailed] = useState(false);
+  useEffect(() => {
+    const update = () => setBooks(listOfflineBooks());
+    const unsubscribe = subscribeAccessGeneration(update);
+    window.addEventListener(OFFLINE_BOOKS_CHANGED, update);
+    window.addEventListener('storage', update);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(OFFLINE_BOOKS_CHANGED, update);
+      window.removeEventListener('storage', update);
+    };
+  }, []);
+  const online = Boolean(onUpdate);
+  useEffect(() => {
+    if (!online || !books.length) return;
+    const controller = new AbortController();
+    void api.getBooksStatus(books.map(b => b.id), controller.signal).then(items => {
+      if (controller.signal.aborted) return;
+      const server = new Map(items.map(b => [b.id, b]));
+      const changes = new Map<string, string>();
+      for (const book of books) {
+        const source = server.get(book.id);
+        if (!source) changes.set(book.id, '原书已移除');
+        else if (book.hash !== source.content_hash || source.title !== book.title
+          || source.author !== book.author) changes.set(book.id, '有更新');
+      }
+      setUpdates(changes);
+      setCheckFailed(false);
+    }).catch(() => {
+      if (!controller.signal.aborted) setCheckFailed(true);
+    });
+    return () => controller.abort();
+  }, [books, online]);
+
+  const summary = `${books.length} 本 · 已用 ${formatSize(books.reduce((sum, b) => sum + b.bytes, 0))}`;
+  const list = <>
+    {checkFailed && <p className="text-sm text-muted-foreground" role="status">暂时无法检查原书更新</p>}
+    {!books.length && <p className="py-4 text-sm leading-6 text-muted-foreground">
+      还没有离线副本。联网后打开书籍的更多操作，选择“保存到本机”。
+    </p>}
+    <ul className="divide-y divide-border">
+      {books.map(book => (
+        <li key={book.id} className="py-3">
+          <div className="flex items-center gap-2">
+            <button type="button" className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left hover:text-primary focus-visible:outline-ring"
+              onClick={() => onRead(book.id)}>
+              <BookOpen className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="line-clamp-2 text-sm font-medium wrap-anywhere">{book.title}</span>
+                <span className="block text-xs leading-5 text-muted-foreground">
+                  {book.format.toUpperCase()} · {rangeLabel(book)} · {formatSize(book.bytes)}
+                </span>
+                {updates?.get(book.id) && <span className="text-xs text-primary">{updates.get(book.id)}</span>}
+              </span>
+            </button>
+            {onUpdate && updates?.get(book.id) !== '原书已移除' && (
+              <Button variant="ghost" onClick={() => onUpdate(book.id)}>更新</Button>
+            )}
+            <IconButton label={`移除《${book.title}》的离线副本`} icon={<Trash2 className="size-4" />}
+              onClick={() => setRemoving(book.id)} />
+          </div>
+          {removing === book.id && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <span className="mr-auto text-xs text-muted-foreground">仅移除本机副本，保留原书。</span>
+            <Button variant="ghost" onClick={() => setRemoving(undefined)}>取消</Button>
+            <Button variant="danger-soft" onClick={async () => {
+              await removeOfflineBook(book.id);
+              if (getOfflineBook(book.id)) toast.error('本机存储不可用，无法移除');
+              setRemoving(undefined);
+            }}>确认移除</Button>
+          </div>}
+        </li>
+      ))}
+    </ul>
+  </>;
+
+  if (!onClose) return (
+    <section aria-label="离线书库" className="mx-auto w-full max-w-2xl pb-8">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div><h2 className="font-medium">离线书库</h2><p className="text-sm text-muted-foreground">{summary}</p></div>
+        <Button loading={retrying} onClick={onRetry}>{retrying ? '连接中…' : '重试连接'}</Button>
+      </div>
+      {list}
+    </section>
+  );
+  return (
+    <AppModal open onClose={onClose} title="离线书库" subtitle={summary} size={520}>
+      <div className="ui-dialog-inset custom-scrollbar min-h-0 overflow-y-auto pb-4">{list}</div>
+    </AppModal>
+  );
+}

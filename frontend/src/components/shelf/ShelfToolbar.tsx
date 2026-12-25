@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -24,6 +24,7 @@ const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
   { value: 'recent_added', label: '最近添加' },
   { value: 'title', label: '按书名' },
   { value: 'author', label: '按作者' },
+  { value: 'series', label: '系列顺序' },
 ];
 
 export interface ShelfResumeButtonProps {
@@ -122,11 +123,48 @@ export function ShelfResumeButton({
   );
 }
 
+function CollectionFilter({ label, value, counts, disabled, onChange }: {
+  label: string;
+  value: string;
+  counts?: Record<string, number>;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const options = useMemo(() => {
+    if (!counts) return [];
+    return Object.keys(counts).sort((a, b) => a.localeCompare(b, 'zh-CN')).map((name) => (
+      <option key={name} value={name}>{name}（{counts[name]}）</option>
+    ));
+  }, [counts]);
+  if (!value && !options.length) return null;
+
+  return (
+    <select
+      aria-label={`${label}筛选`}
+      title={value ? `${label}「${value}」` : `全部${label}`}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      className={cn('ui-input min-w-0 flex-1 cursor-pointer truncate sm:max-w-44',
+        value && 'border-primary text-primary')}
+    >
+      <option value="">全部{label}</option>
+      {value && (!counts || !Object.hasOwn(counts, value)) && <option value={value}>{value}</option>}
+      {options}
+    </select>
+  );
+}
+
 interface ShelfListControlsProps {
   sort: BookSort;
   viewMode: 'grid' | 'list';
   readingStatus?: ReadingStatus;
   favorite: boolean;
+  series: string;
+  tag: string;
+  seriesCounts?: Record<string, number>;
+  tagCounts?: Record<string, number>;
+  onCollectionChange: (key: 'series' | 'tag', value: string) => void;
   onReadingStatusChange: (status: ReadingStatus | null) => void;
   onFavoriteChange: (favorite: boolean) => void;
   /** Locks every control while a batch operation is running. */
@@ -143,6 +181,11 @@ export function ShelfListControls({
   sort,
   readingStatus,
   favorite,
+  series,
+  tag,
+  seriesCounts,
+  tagCounts,
+  onCollectionChange,
   onReadingStatusChange,
   onFavoriteChange,
   viewMode,
@@ -293,7 +336,13 @@ export function ShelfListControls({
   };
 
   return (
-    <div className="shelf-list-controls">
+    <div className="shelf-list-controls flex-wrap">
+      <div className="flex min-w-0 basis-full gap-2 empty:hidden sm:flex-1 sm:basis-60">
+        <CollectionFilter label="系列" value={series} counts={seriesCounts} disabled={disabled}
+          onChange={(value) => onCollectionChange('series', value)} />
+        <CollectionFilter label="标签" value={tag} counts={tagCounts} disabled={disabled}
+          onChange={(value) => onCollectionChange('tag', value)} />
+      </div>
       {selectionMode && (
         <Badge tone="primary" className="max-sm:sr-only">
           批量选择中

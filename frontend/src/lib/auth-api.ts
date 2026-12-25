@@ -5,6 +5,7 @@ import {
 } from '@/lib/config';
 import { clearRecentSearches, getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
+import { clearOfflineBooks } from '@/lib/offline-books';
 
 export interface AccessStatus {
   valid: boolean;
@@ -37,6 +38,7 @@ export function onAccessRotate(listener: () => void): () => void {
 function rotateAccess(generation: string | null, reason: 'expired' | 'login' | 'logout') {
   if (typeof window === 'undefined' || getAccessGeneration() !== generation) return false;
   const next = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+  clearOfflineBooks();
   transitionOfflineProgress(generation, next, reason);
   setAccessGeneration(next);
   clearRecentSearches(generation);

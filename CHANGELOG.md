@@ -10,6 +10,10 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Added
 
+- Save books, chapters or PDF pages for offline reading. Manage local copies and sync
+  pending progress from the shelf after reconnecting.
+- Track active reading time by day and book, organize series and tags, and search
+  across books with direct links to matching passages.
 - Added favorites, reading status controls and shelf filters that work with search and categories.
 - Added per-book reading history on this browser and multiple steps back after a jump.
 - Added colored highlights, underlines and notes for selectable text. Open saved passages

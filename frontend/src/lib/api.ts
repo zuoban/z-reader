@@ -69,6 +69,9 @@ export interface Book {
   cover_missing?: boolean;
 	processing_state?: 'pending' | 'ready' | 'failed';
   category?: string;
+  series?: string;
+  series_index?: number;
+  tags?: string[];
   created_at: string;
   last_read_at?: string;
   reading_status?: ReadingStatus;
@@ -82,6 +85,8 @@ export interface BookPage {
 
 export interface BookQueryOptions {
   category?: string;
+  series?: string;
+  tag?: string;
   uncategorized?: boolean;
   readingStatus?: ReadingStatus;
   favorite?: boolean;
@@ -89,7 +94,7 @@ export interface BookQueryOptions {
   signal?: AbortSignal;
 }
 
-export type BookSort = 'recent_read' | 'recent_added' | 'title' | 'author';
+export type BookSort = 'recent_read' | 'recent_added' | 'title' | 'author' | 'series';
 
 export interface ResumeBook {
   id: string;
@@ -102,6 +107,8 @@ export interface BookLibrarySummary {
 	total: number;
 	uncategorized: number;
 	categories: Record<string, number>;
+  series?: Record<string, number>;
+  tags?: Record<string, number>;
   resume_book?: ResumeBook | null;
 }
 
@@ -207,6 +214,8 @@ export const api = {
     if (sort) params.set('sort', sort);
     if (options.category) params.set('category', options.category);
     else if (options.uncategorized) params.set('uncategorized', 'true');
+    if (options.series) params.set('series', options.series);
+    if (options.tag) params.set('tag', options.tag);
     if (options.readingStatus) params.set('reading_status', options.readingStatus);
     if (options.favorite) params.set('favorite', 'true');
     const query = options.query?.trim();
@@ -243,6 +252,7 @@ export const api = {
 
   updateBook: async (id: string, data: {
     title?: string; author?: string; category?: string | null;
+    series?: string | null; series_index?: number | null; tags?: string[] | null;
     reading_status?: ReadingStatus | null; favorite?: boolean;
   }): Promise<Book> => {
     const book = await fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, {

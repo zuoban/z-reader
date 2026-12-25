@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { ACCESS_GENERATION_KEY, accessStorageKey, getAccessGeneration } from '@/lib/library-access';
 import { offlineProgressKey, offlineProgressQueueKey, readOfflineQueue } from '@/lib/offline-progress-storage';
+import { getOfflineBook, updateOfflinePosition } from '@/lib/offline-books';
 import type { Progress } from '@/lib/api';
 
 type ProgressSnapshot = {
@@ -101,6 +102,7 @@ function confirmedVersionKey(bookId: string, generation: string | null) {
 }
 
 function rememberServerVersion(bookId: string, progress: Progress | null, generation: string | null) {
+  updateOfflinePosition(bookId, progress);
   if (progress?.cfi && progress.updated_at) {
     safeSetStorageItem(confirmedVersionKey(bookId, generation), progress.updated_at);
   } else if (!progress?.cfi) {
@@ -145,6 +147,148 @@ async function loadProgressAfterConflict(bookId: string, error: ApiError) {
   return api.getProgress(bookId);
 }
 
+interface ReplayReader {
+  id: string;
+  conflict: { current: ProgressConflict | null };
+  checkpoint: { current: string | null };
+  pending: { current: PendingProgress | null };
+  confirmVersion: (saved: Progress) => void;
+  showConflict: (local: ProgressSnapshot, remote: Progress | null) => void;
+  setSyncStatus: (status: ProgressSyncStatus) => void;
+}
+
+async function replayProgress(
+  generation: string | null, canSync: () => boolean, reader?: ReplayReader, onlyBookId?: string,
+  onSaved?: () => void, onConflict?: (id: string) => void,
+) {
+  const offlineQueueKey = offlineProgressQueueKey(generation);
+  const queued = readOfflineQueue(offlineQueueKey);
+  const queue = onlyBookId === undefined ? queued : queued.filter(id => id === onlyBookId);
+  let retry = false;
+  for (const id of queue) {
+    if (!canSync()) break;
+    const key = offlineProgressKey(id, generation);
+    if (syncingBooks.has(key)) {
+      // A previous reader may still be settling a write for this book.
+      retry = true;
+      continue;
+    }
+    syncingBooks.add(key);
+    try {
+      const raw = safeGetStorageItem(key);
+      if (reader?.id === id && (reader.conflict.current || raw !== reader.checkpoint.current)) continue;
+      const cached = parseOfflineProgress(raw);
+      let outcome: ProgressSyncStatus = 'local-error';
+      if (cached) {
+        const version = cached.expected_updated_at ?? null;
+        try {
+          // Unversioned entries can create the first record, but cannot replace one.
+          const saved = await api.saveProgress(id, cached.cfi, cached.percentage, {
+            ...progressPrecondition(version),
+            deviceId: cached.device_id || getDeviceId(),
+          });
+          if (getAccessGeneration() !== generation) return;
+          if (reader?.id === id) reader.confirmVersion(saved);
+          else rememberServerVersion(id, saved, generation);
+          outcome = 'synced';
+          onSaved?.();
+          const pending = reader?.pending.current;
+          if (pending?.bookId === id && pending.offlineBase?.expectedUpdatedAt === version) {
+            pending.offlineBase.expectedUpdatedAt = saved.updated_at;
+          }
+          const newerRaw = safeGetStorageItem(key);
+          const newer = parseOfflineProgress(newerRaw);
+          if (reader?.id === id && newerRaw === reader.checkpoint.current && newerRaw !== raw &&
+              newer && (newer.expected_updated_at ?? null) === version) {
+            const advanced = JSON.stringify({ ...newer, expected_updated_at: saved.updated_at });
+            if (safeSetStorageItem(key, advanced)) {
+              reader.checkpoint.current = advanced;
+              queue.push(id);
+            }
+          }
+        } catch (error) {
+          if (getAccessGeneration() !== generation) return;
+          if (error instanceof ApiError && error.status === 409) {
+            // A background replay has no UI for another book. Leave it queued
+            // for that reader to resolve, and continue with the rest of the queue.
+            if (reader?.id !== id) { onConflict?.(id); continue; }
+            if (!canSync()) return;
+            const latest = await loadProgressAfterConflict(id, error);
+            if (!canSync()) return;
+            reader.showConflict(parseOfflineProgress(reader.checkpoint.current) ?? cached, latest);
+            continue;
+          } else if (!isPermanentProgressError(error)) {
+            throw error;
+          } else {
+            outcome = 'sync-error';
+          }
+        }
+      }
+
+      if (clearQueuedSnapshot(key, raw, offlineQueueKey, id) && reader?.id === id) {
+        reader.setSyncStatus(outcome);
+      }
+    } catch (error) {
+      console.error(`Failed to background sync progress for book ${id}:`, error);
+      return isTransientProgressError(error);
+    } finally {
+      syncingBooks.delete(key);
+    }
+  }
+  return retry;
+}
+
+export function useShelfProgressSync(authenticated: boolean, refresh: () => void) {
+  const [generation] = useState(getAccessGeneration);
+  const key = offlineProgressQueueKey(generation);
+  const [pending, setPending] = useState(() => readOfflineQueue(key).length);
+  const [conflictId, setConflictId] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    let running = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = INITIAL_RETRY_DELAY;
+    const current = () => active && generation === getAccessGeneration();
+    const canSync = () => current() && authenticated && !isBrowserOffline();
+    async function flush() {
+      if (!current() || running) return;
+      clearTimeout(timer);
+      const count = readOfflineQueue(key).length;
+      setPending(count);
+      if (!count || !canSync()) return;
+      running = true;
+      let changed = false;
+      let conflict: string | undefined;
+      const retry = await replayProgress(generation, canSync, undefined, undefined,
+        () => { changed = true; }, id => { conflict ??= id; });
+      running = false;
+      if (!current()) return;
+      const remaining = readOfflineQueue(key);
+      setPending(remaining.length);
+      setConflictId(conflict);
+      if (changed) refresh();
+      if (retry && remaining.length && canSync()) {
+        timer = setTimeout(flush, delay);
+        delay = Math.min(delay * 2, MAX_RETRY_DELAY);
+      }
+    }
+    const visible = () => { if (document.visibilityState === 'visible') void flush(); };
+    const storage = (event: StorageEvent) => { if (event.key === key) void flush(); };
+    window.addEventListener('storage', storage);
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', visible);
+    queueMicrotask(flush);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [authenticated, generation, key, refresh]);
+  return { pending, conflictId };
+}
+
 export function useProgress({
   bookId,
   autoSaveInterval = 5000,
@@ -156,10 +300,12 @@ export function useProgress({
   // Hydrate offline progress synchronously so the reader can open without waiting on network.
   const [initial] = useState(() => {
     const raw = safeGetStorageItem(offlineProgressKey(bookId, generation));
-    const cached = parseOfflineProgress(raw);
-    const version = cached ? cached.expected_updated_at ?? null
-      : isBrowserOffline() ? safeGetStorageItem(confirmedVersionKey(bookId, generation)) : null;
-    return { cached, raw, version };
+    const queued = parseOfflineProgress(raw);
+    const confirmed = !queued && (!remoteSyncEnabled || isBrowserOffline())
+      ? getOfflineBook(bookId)?.progress : undefined;
+    const version = queued ? queued.expected_updated_at ?? null
+      : confirmed?.updated_at ?? (isBrowserOffline() ? safeGetStorageItem(confirmedVersionKey(bookId, generation)) : null);
+    return { cached: queued ?? confirmed ?? null, raw, version };
   });
   const [progress, setProgress] = useState<ProgressSnapshot | null>(initial.cached);
   // Only versions observed by this reader can authorize its next write. Other tabs
@@ -272,84 +418,11 @@ export function useProgress({
     setSyncStatus('conflict');
   }, [persistOfflineProgress]);
 
-  const syncOfflineProgressQueue = useCallback(async (
-    canSync: () => boolean,
-    onlyBookId?: string,
-  ) => {
-    const queued = readOfflineQueue(offlineQueueKey);
-    const queue = onlyBookId === undefined ? queued : queued.filter(id => id === onlyBookId);
-    let retry = false;
-    for (const id of queue) {
-      if (!canSync()) break;
-      const key = offlineProgressKey(id, generation);
-      if (syncingBooks.has(key)) {
-        // A previous reader may still be settling a write for this book.
-        retry = true;
-        continue;
-      }
-      syncingBooks.add(key);
-      try {
-        const raw = safeGetStorageItem(key);
-        if (id === bookId && (conflictRef.current || raw !== checkpointRef.current)) continue;
-        const cached = parseOfflineProgress(raw);
-        let outcome: ProgressSyncStatus = 'local-error';
-        if (cached) {
-          const version = cached.expected_updated_at ?? null;
-          try {
-            // Unversioned entries can create the first record, but cannot replace one.
-            const saved = await api.saveProgress(id, cached.cfi, cached.percentage, {
-              ...progressPrecondition(version),
-              deviceId: cached.device_id || getDeviceId(),
-            });
-            if (getAccessGeneration() !== generation) return;
-            if (id === bookId) confirmVersion(saved);
-            else rememberServerVersion(id, saved, generation);
-            outcome = 'synced';
-            const pending = pendingSaveRef.current;
-            if (pending?.bookId === id && pending.offlineBase?.expectedUpdatedAt === version) {
-              pending.offlineBase.expectedUpdatedAt = saved.updated_at;
-            }
-            const newerRaw = safeGetStorageItem(key);
-            const newer = parseOfflineProgress(newerRaw);
-            if (id === bookId && newerRaw === checkpointRef.current && newerRaw !== raw &&
-                newer && (newer.expected_updated_at ?? null) === version) {
-              const advanced = JSON.stringify({ ...newer, expected_updated_at: saved.updated_at });
-              if (safeSetStorageItem(key, advanced)) {
-                checkpointRef.current = advanced;
-                queue.push(id);
-              }
-            }
-          } catch (error) {
-            if (getAccessGeneration() !== generation) return;
-            if (error instanceof ApiError && error.status === 409) {
-              // A background replay has no UI for another book. Leave it queued
-              // for that reader to resolve, and continue with the rest of the queue.
-              if (id !== bookId) continue;
-              if (!canSync()) return;
-              const latest = await loadProgressAfterConflict(id, error);
-              if (!canSync()) return;
-              showConflict(parseOfflineProgress(checkpointRef.current) ?? cached, latest);
-              continue;
-            } else if (!isPermanentProgressError(error)) {
-              throw error;
-            } else {
-              outcome = 'sync-error';
-            }
-          }
-        }
-
-        if (clearQueuedSnapshot(key, raw, offlineQueueKey, id) && id === bookId) {
-          setSyncStatus(outcome);
-        }
-      } catch (error) {
-        console.error(`Failed to background sync progress for book ${id}:`, error);
-        return isTransientProgressError(error);
-      } finally {
-        syncingBooks.delete(key);
-      }
-    }
-    return retry;
-  }, [bookId, confirmVersion, generation, offlineQueueKey, showConflict]);
+  const syncOfflineProgressQueue = useCallback((canSync: () => boolean, onlyBookId?: string) =>
+    replayProgress(generation, canSync, {
+      id: bookId, conflict: conflictRef, checkpoint: checkpointRef, pending: pendingSaveRef,
+      confirmVersion, showConflict, setSyncStatus,
+    }, onlyBookId), [bookId, generation, confirmVersion, showConflict]);
 
   const saveProgress = useCallback(async (data: PendingProgress, force = false) => {
     if (getAccessGeneration() !== generation) return;

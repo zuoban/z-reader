@@ -64,6 +64,15 @@ describe('BookCard', () => {
     useCoverUrlMock.mockImplementation(() => ({ coverUrl: null, ref: { current: null } }));
   });
 
+  it.each(['grid', 'list'] as const)('shows series, order and tags in %s', (layout) => {
+    render(<BookCard book={{ ...book, series: '四大名著', series_index: 2, tags: ['古典', '小说'] }}
+      index={0} categories={[]} bookCounts={{}} layout={layout} onRead={vi.fn()}
+      onDelete={vi.fn()} onUpdate={vi.fn()} isDeleting={false} formatSize={() => '100 B'} />);
+    const button = screen.getByRole('button', { name: '阅读《红楼梦》' });
+    expect(button).toHaveTextContent('四大名著 第 2 册 · #古典 #小说');
+    expect(button).toHaveAccessibleDescription(/四大名著 第 2 册.*#古典 #小说/);
+  });
+
   it('opens a book from the card', () => {
     const { container, onRead } = renderCard();
     expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');

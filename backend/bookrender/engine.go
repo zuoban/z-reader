@@ -1174,10 +1174,31 @@ func (e *Engine) GetPDFPageText(
 	return textLayer, etag, nil
 }
 
+// Unmatched pages need no geometry. Keep their plain text in the same bounded,
+// versioned disk cache so other queries can also avoid opening PDFium.
+type pdfSearchText struct {
+	Page int     `json:"page"`
+	Text *string `json:"text"`
+}
+
+func pdfSearchFilename(index int) string {
+	return "pdf-p" + strconv.Itoa(index) + "-search.json"
+}
+
+func pdfTextMatches(matcher textSearchMatcher, text string) bool {
+	for range matcher.matches(text) {
+		return true
+	}
+	return false
+}
+
 type pdfSearchPage struct {
 	cachedSpans []PlainBlock
 	extracted   *RenderedPDFPageText
 	cacheMiss   bool
+	needsSpans  bool
+	plain       *pdfSearchText
+	hasText     bool
 	skipped     bool
 }
 
@@ -1231,7 +1252,19 @@ func (e *Engine) loadPDFSearchBatch(
 			e.searchBlocks.put(bookID, cacheKey, filename, info, cached.Spans)
 			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
 		} else {
-			pages[offset] = pdfSearchPage{cacheMiss: true}
+			plain := pdfSearchText{Page: -1}
+			if reader.readSearchJSON(pdfSearchFilename(pageIndex), &plain) &&
+				plain.Page == pageIndex && plain.Text != nil {
+				pages[offset] = pdfSearchPage{
+					hasText:    strings.TrimSpace(*plain.Text) != "",
+					needsSpans: pdfTextMatches(matcher, *plain.Text),
+				}
+				if !pages[offset].needsSpans {
+					continue
+				}
+			} else {
+				pages[offset] = pdfSearchPage{cacheMiss: true}
+			}
 			needsExtraction = true
 		}
 	}
@@ -1245,19 +1278,22 @@ func (e *Engine) loadPDFSearchBatch(
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if page.cacheMiss {
+			if page.cacheMiss || page.needsSpans {
 				pageIndex := start + offset
-				plain, plainErr := extractPagePlainTextFromDoc(instance, doc, pageIndex)
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if plainErr == nil {
-					hasHit := false
-					for range matcher.matches(plain) {
-						hasHit = true
-						break
+				if page.cacheMiss {
+					plain, plainErr := extractPagePlainTextFromDoc(instance, doc, pageIndex)
+					if ctx.Err() != nil {
+						return ctx.Err()
 					}
-					if !hasHit {
+					if plainErr == errPDFSearchPageTooLarge {
+						pages[offset].skipped = true
+						continue
+					}
+					if plainErr == nil && !pdfTextMatches(matcher, plain) {
+						pages[offset].hasText = strings.TrimSpace(plain) != ""
+						if e.cache.enabled() {
+							pages[offset].plain = &pdfSearchText{Page: pageIndex, Text: &plain}
+						}
 						continue
 					}
 				}
@@ -1296,23 +1332,18 @@ func (e *Engine) SearchContent(
 	query string,
 	emit func(ContentSearchEvent) error,
 ) error {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		total := 0
-		truncated := false
-		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
+	return e.SearchContentLimited(ctx, book, file, query, MaxSearchResults, emit)
+}
+
+// SearchContentLimited stops matching at the source, including within a large chapter.
+func (e *Engine) SearchContentLimited(
+	ctx context.Context, book *models.Book, file *os.File, query string, limit int,
+	emit func(ContentSearchEvent) error,
+) error {
+	if limit <= 0 || limit > MaxSearchResults {
+		return fmt.Errorf("invalid search limit")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	manifest, err := e.GetManifestContext(ctx, book, file)
-	if err != nil {
-		return err
-	}
-	return e.SearchContentWithManifest(ctx, book, file, manifest, query, emit)
+	return e.searchContentWithManifest(ctx, book, file, nil, query, limit, emit)
 }
 
 // SearchContentWithManifest searches using a caller-supplied manifest so HTTP handlers
@@ -1325,9 +1356,13 @@ func (e *Engine) SearchContentWithManifest(
 	query string,
 	emit func(ContentSearchEvent) error,
 ) error {
-	if manifest == nil {
-		return e.SearchContent(ctx, book, file, query, emit)
-	}
+	return e.searchContentWithManifest(ctx, book, file, manifest, query, MaxSearchResults, emit)
+}
+
+func (e *Engine) searchContentWithManifest(
+	ctx context.Context, book *models.Book, file *os.File, manifest *BookManifest,
+	query string, limit int, emit func(ContentSearchEvent) error,
+) error {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		total := 0
@@ -1339,6 +1374,13 @@ func (e *Engine) SearchContentWithManifest(
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if manifest == nil {
+		var err error
+		manifest, err = e.GetManifestContext(ctx, book, file)
+		if err != nil {
+			return err
+		}
 	}
 	matcher := newTextSearchMatcher(trimmed)
 
@@ -1358,6 +1400,7 @@ func (e *Engine) SearchContentWithManifest(
 	totalMatches := 0
 	truncated := false
 	skipped := 0
+	hasText := false
 
 	emitSection := func(i int, secMeta ManifestSection, items []SearchMatchItem) error {
 		progress := float64(i+1) / float64(totalSections)
@@ -1387,12 +1430,14 @@ func (e *Engine) SearchContentWithManifest(
 		searchPDFPage := func(i int, secMeta ManifestSection, page pdfSearchPage) error {
 			var items []SearchMatchItem
 			for span := range page.visitSpans {
+				hasText = hasText || strings.TrimSpace(span.Text) != ""
 				for m := range matcher.matches(span.Text) {
 					items = append(items, SearchMatchItem{
-						CFI:     fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
-						Excerpt: buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
+						CFI:      fmt.Sprintf("zr:v1:page=%d&blk=%d&off=%d&eoff=%d", i, span.Index, m.StartUTF16, m.EndUTF16),
+						Excerpt:  buildSearchExcerpt(span.Text, m.StartByte, m.EndByte),
+						Position: secMeta.StartFrac,
 					})
-					if totalMatches+len(items) >= MaxSearchResults {
+					if totalMatches+len(items) >= limit {
 						truncated = true
 						break
 					}
@@ -1407,8 +1452,12 @@ func (e *Engine) SearchContentWithManifest(
 		var batch [pdfSearchBatchSize]pdfSearchPage
 		var searchErr error
 		e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
-			for start := 0; start < totalSections && !truncated; start += pdfSearchBatchSize {
-				pages := batch[:min(pdfSearchBatchSize, totalSections-start)]
+			for start := 0; start < totalSections && !truncated; {
+				batchSize := min(pdfSearchBatchSize, totalSections-start)
+				if start == 0 {
+					batchSize = min(batchSize, limit)
+				}
+				pages := batch[:batchSize]
 				if err := e.loadPDFSearchBatch(ctx, book.ID, cacheKey, file, info.Size(), reader, start, pages, matcher); err != nil {
 					searchErr = err
 					return
@@ -1419,19 +1468,25 @@ func (e *Engine) SearchContentWithManifest(
 						return
 					}
 					i := start + offset
-					if page.skipped {
-						skipped++
+					// Cache all completed extractions even if an earlier page filled the limit.
+					if page.plain != nil {
+						_ = e.cache.WriteJSON(cacheKey, pdfSearchFilename(i), page.plain)
 					} else if page.extracted != nil {
 						_ = e.cache.WriteJSON(cacheKey, pdfTextCacheFilename(i), page.extracted)
+					}
+					if truncated {
+						continue
+					}
+					hasText = hasText || page.hasText
+					if page.skipped {
+						skipped++
 					}
 					if err := searchPDFPage(i, manifest.Sections[i], page); err != nil {
 						searchErr = err
 						return
 					}
-					if truncated {
-						break
-					}
 				}
+				start += batchSize
 			}
 		})
 		if searchErr != nil {
@@ -1443,6 +1498,7 @@ func (e *Engine) SearchContentWithManifest(
 			Total:     &totalMatches,
 			Truncated: &truncated,
 			Skipped:   skipped,
+			HasText:   hasText,
 		})
 	}
 
@@ -1546,13 +1602,17 @@ func (e *Engine) SearchContentWithManifest(
 			}
 
 			var items []SearchMatchItem
-			for _, blk := range blocks {
+			for blockIndex, blk := range blocks {
+				hasText = hasText || strings.TrimSpace(blk.Text) != ""
 				for m := range matcher.matches(blk.Text) {
+					block := float64(blockIndex) + float64(m.StartByte)/float64(len(blk.Text))
+					within := block / float64(len(blocks))
 					items = append(items, SearchMatchItem{
-						CFI:     fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&src=1&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
-						Excerpt: buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+						CFI:      fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&src=1&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+						Excerpt:  buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+						Position: secMeta.StartFrac + within*(secMeta.EndFrac-secMeta.StartFrac),
 					})
-					if totalMatches+len(items) >= MaxSearchResults {
+					if totalMatches+len(items) >= limit {
 						truncated = true
 						break
 					}
@@ -1581,5 +1641,6 @@ func (e *Engine) SearchContentWithManifest(
 		Total:     &totalMatches,
 		Truncated: &truncated,
 		Skipped:   skipped,
+		HasText:   hasText,
 	})
 }

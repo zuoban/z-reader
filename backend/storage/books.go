@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"slices"
 
 	"go.etcd.io/bbolt"
 
@@ -36,6 +37,7 @@ func (db *DB) UpdateBook(id, userID string, merge func(*models.Book) bool) (*mod
 		}
 		book = *previous
 		// Preserve the old values for index removal and for a rejected merge.
+		book.Tags = slices.Clone(previous.Tags)
 		if previous.Category != nil {
 			category := *previous.Category
 			book.Category = &category
@@ -285,7 +287,7 @@ func (db *DB) deleteBooksData(ids []string, userID string) ([]models.Book, error
 						return err
 					}
 				}
-				summary.adjustCount(categoryForBook(book), -1)
+				summary.adjustBook(book, -1)
 			}
 			if err := deleteBookDataInTx(tx, id, book); err != nil {
 				return err

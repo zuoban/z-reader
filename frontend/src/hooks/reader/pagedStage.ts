@@ -22,6 +22,7 @@ export interface PagedStageCallbacks {
   theme: ReaderTheme;
   bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
   fetchPageText: (pageIndex: number, signal?: AbortSignal) => Promise<RenderedPDFPageText | null>;
+  pageImageUrl?: (page: number, width: number) => string;
   onRelocate: (detail: PagedRelocateDetail) => void;
 }
 
@@ -338,7 +339,7 @@ export class PagedPDFStage {
         img = slot.querySelector('img');
         if (img) {
           const imageW = this.computeRequestImageWidth(w);
-          const candidateSrc = api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW);
+          const candidateSrc = this.imageUrl(pageIdx, imageW);
           if (img.getAttribute('src') !== candidateSrc) nextSrc = candidateSrc;
         }
         textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
@@ -486,7 +487,7 @@ export class PagedPDFStage {
     if (readyImage) {
       img.dataset.loaded = 'true';
     } else {
-      this.loadPageImage(slot, img, pageIdx, api.getBookPDFPageImageUrl(this.bookId, pageIdx, imageW));
+      this.loadPageImage(slot, img, pageIdx, this.imageUrl(pageIdx, imageW));
     }
 
     const cachedText = text === undefined ? this.loadedTexts.get(pageIdx) : text;
@@ -507,7 +508,7 @@ export class PagedPDFStage {
 
     // Warm next page image silently once per URL.
     if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
-      const nextUrl = api.getBookPDFPageImageUrl(this.bookId, pageIdx + 1, imageW);
+      const nextUrl = this.imageUrl(pageIdx + 1, imageW);
       if (!this.mountedPages.has(pageIdx + 1) && !this.warmedImageUrls.has(nextUrl)) {
         if (this.warmedImageUrls.size > 32) this.warmedImageUrls.clear();
         this.warmedImageUrls.add(nextUrl);
@@ -553,6 +554,10 @@ export class PagedPDFStage {
         slot?.querySelector('img')?.dataset.loaded === 'true')) {
       this.emitRelocate();
     }
+  }
+
+  private imageUrl(page: number, width: number) {
+    return this.callbacks.pageImageUrl?.(page, width) ?? api.getBookPDFPageImageUrl(this.bookId, page, width);
   }
 
   private scaleTextLayerFonts(container: HTMLDivElement, pageText: RenderedPDFPageText): void {
@@ -683,7 +688,7 @@ export class PagedPDFStage {
   private preparePageImage(pageIndex: number, signal: AbortSignal): Promise<HTMLImageElement> {
     const sec = this.manifest.sections[pageIndex];
     const width = this.computeRequestImageWidth(this.computeTargetPageWidth(sec?.width || 612));
-    const src = api.getBookPDFPageImageUrl(this.bookId, pageIndex, width);
+    const src = this.imageUrl(pageIndex, width);
     return new Promise((resolve, reject) => {
       const img = document.createElement('img');
       img.decoding = 'async';

@@ -361,6 +361,7 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		api.GET("/books", booksHandler.List)
 		api.GET("/books/summary", booksHandler.Summary)
 		api.GET("/books/search", booksHandler.Search)
+		api.GET("/books/content-search", booksHandler.SearchLibraryContent)
 		api.GET("/books/status", booksHandler.Status)
 		api.PATCH("/books/categories", booksHandler.RenameCategory)
 		api.GET("/books/:id", booksHandler.Get)
@@ -393,6 +394,7 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		api.GET("/progress", progressHandler.List)
 		api.GET("/progress/:id", progressHandler.Get)
 		api.POST("/progress/:id", progressHandler.Save)
+		handlers.RegisterReadingStats(api, db)
 
 		api.GET("/tts", ttsHandler.TTS)
 		api.POST("/ssml", ttsHandler.SSML)

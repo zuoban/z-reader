@@ -7,6 +7,7 @@ import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useShelfData as useLibraryData } from '@/hooks/useShelfData';
 import { api, ApiError } from '@/lib/api';
 import { setAccessGeneration } from '@/lib/library-access';
+import { removeOfflineBook } from '@/lib/offline-books';
 import type { BatchReparseBooksResponse } from '@/lib/api';
 import type { Book, BookLibrarySummary, BookSort, BookUploadResponse } from '@/lib/api';
 
@@ -31,6 +32,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     uploadCover: vi.fn(),
   },
 }));
+
+vi.mock('@/lib/offline-books', () => ({ removeOfflineBook: vi.fn() }));
 
 // Mock toast
 vi.mock('sonner', () => ({
@@ -353,6 +356,31 @@ describe('useShelfData', () => {
     expect(currentSignal?.aborted).toBe(true);
   });
 
+  it('requests every page with collections and keeps unseen filters in the summary', async () => {
+    const first = mockBook({ id: 'a', series: '银河', tags: ['太空'], category: '科幻' });
+    const next = { ...first, id: 'b' };
+    vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [first], next_cursor: 'anchor' })
+      .mockResolvedValueOnce({ books: [next] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(api.getBookLibrarySummary).mockResolvedValue({
+      total: 200, uncategorized: 0, categories: { 科幻: 200 },
+      series: { 银河: 2, 远方: 1 }, tags: { 太空: 3, 未来: 20 },
+    });
+    const { result } = renderHook(() => useLibraryData(
+      true, '星', 'series', '科幻', vi.fn(), undefined, false, '银河', '太空',
+    ));
+    await waitFor(() => expect(result.current.hasMoreBooks).toBe(true));
+    await act(() => result.current.loadMoreBooks());
+    expect(result.current.filteredBooks).toEqual([first, next]);
+    expect(result.current.bookCounts.tags?.未来).toBe(20);
+    expect(result.current.bookCounts.series?.远方).toBe(1);
+    expect(api.getBookLibrarySummary).toHaveBeenCalledTimes(1);
+    expect(api.listBooksPage).toHaveBeenLastCalledWith('anchor', 50, 'series', {
+      category: '科幻', query: '星', series: '银河', tag: '太空', signal: expect.any(AbortSignal),
+    });
+  });
+
   it('keeps pages and advances past a removed favorite or manual completion', async () => {
     const finished = (id: string) => mockBook({
       id, category: '科幻', reading_status: 'finished', favorite: true,
@@ -439,8 +467,10 @@ describe('useShelfData', () => {
       .mockResolvedValueOnce({ books: [mockBook({ id: 'first' })], next_cursor: 'first' })
       .mockResolvedValueOnce({ books: [mockBook({ id: 'second' })], next_cursor: 'second' })
       .mockResolvedValueOnce({ books: [mockBook({ id: 'third' })] })
-      .mockResolvedValueOnce({ books: [mockBook({ id: 'replacement' })], next_cursor: 'replacement' })
-      .mockResolvedValueOnce({ books: [mockBook({ id: 'new-page' })] });
+      .mockResolvedValueOnce({
+        books: [mockBook({ id: 'replacement', category: '科幻' })], next_cursor: 'replacement',
+      })
+      .mockResolvedValueOnce({ books: [mockBook({ id: 'new-page', category: '科幻' })] });
     const secondProgress = deferred<Awaited<ReturnType<typeof api.listProgress>>>();
     const thirdProgress = deferred<Awaited<ReturnType<typeof api.listProgress>>>();
     const progress = { book_id: 'new-page', user_id: 'user-1', cfi: '', percentage: 42, updated_at: '' };
@@ -924,6 +954,7 @@ describe('useShelfData', () => {
 
     expect(result.current.books).toHaveLength(0);
     expect(api.deleteBook).toHaveBeenCalledWith('book-1');
+    expect(removeOfflineBook).toHaveBeenCalledWith('book-1');
   });
 
   it('handles batch delete success', async () => {
@@ -952,6 +983,7 @@ describe('useShelfData', () => {
     expect(result.current.books.map((book) => book.id)).toEqual(['book-3']);
     expect(result.current.progressByBookId).toEqual({});
     expect(api.deleteBooks).toHaveBeenCalledWith(['book-1', 'book-2']);
+    expect(vi.mocked(removeOfflineBook).mock.calls).toEqual([['book-1'], ['book-2']]);
   });
 
   it('keeps books after batch delete failure', async () => {
@@ -975,6 +1007,7 @@ describe('useShelfData', () => {
 
     expect(batchResult).toEqual({ successCount: 0, failedCount: 2 });
     expect(result.current.books.map((book) => book.id)).toEqual(['book-1', 'book-2']);
+    expect(removeOfflineBook).not.toHaveBeenCalled();
   });
 
   it('updates categories for multiple books', async () => {
@@ -1288,7 +1321,7 @@ describe('useShelfData', () => {
     expect(api.listBooksPage).toHaveBeenCalledTimes(2);
     expect(result.current.categories).toEqual(['奇幻']);
     expect(result.current.bookCounts).toEqual({
-      total: 1, uncategorized: 0, categories: { 奇幻: 1 },
+      total: 1, uncategorized: 0, categories: { 奇幻: 1 }, series: {}, tags: {},
     });
     expect(result.current.loadError).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();

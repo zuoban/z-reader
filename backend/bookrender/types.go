@@ -98,6 +98,8 @@ type SearchExcerpt struct {
 type SearchMatchItem struct {
 	CFI     string        `json:"cfi"`
 	Excerpt SearchExcerpt `json:"excerpt"`
+	// Approximate position for library previews, separate from scan progress.
+	Position float64 `json:"-"`
 }
 
 type ContentSearchEvent struct {
@@ -109,4 +111,5 @@ type ContentSearchEvent struct {
 	Total        *int              `json:"total,omitempty"`
 	Truncated    *bool             `json:"truncated,omitempty"`
 	Skipped      int               `json:"skipped_sections,omitempty"`
+	HasText      bool              `json:"-"`
 }

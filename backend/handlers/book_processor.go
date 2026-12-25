@@ -333,6 +333,9 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		if h.renderEngine != nil && h.cfg != nil && h.cfg.RenderCacheDir != "" {
 			bookCopy := *book
 			bookCopy.Format = format
+			// Use the same metadata as the pending update so the first reader can
+			// reuse the warmed manifest without scanning the archive again.
+			applyPreviewMetadata(&bookCopy, job.initialTitle, *metadata)
 			if format == "pdf" {
 				_, pdfCover, coverErr := h.renderEngine.PreparePDFUpload(procCtx, &bookCopy, file, needPDFCover)
 				if needPDFCover && len(pdfCover) > 0 {
@@ -404,23 +407,26 @@ func (h *BooksHandler) extractPDFCover(ctx context.Context, file *os.File) ([]by
 	return data, "image/png"
 }
 
-func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename string, metadata epubMetadata, cover bookCover) {
+func applyPreviewMetadata(book *models.Book, initialTitle string, metadata epubMetadata) {
 	title := sanitizeExtractedMetadataValue(metadata.Title, maxBookTitleRunes)
 	author := sanitizeExtractedMetadataValue(metadata.Author, maxBookAuthorRunes)
+	if title != "" && !book.TitleOrigin.Manual() && book.Title == initialTitle {
+		book.Title = title
+		book.TitleOrigin.Automatic = true
+	}
+	if author != "" && !book.AuthorOrigin.Manual() && book.Author == "" {
+		book.Author = author
+		book.AuthorOrigin.Automatic = true
+	}
+}
 
+func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename string, metadata epubMetadata, cover bookCover) {
 	var previous bookCover
 	book, err := h.db.UpdateBook(job.bookID, job.userID, func(book *models.Book) bool {
 		if book.ProcessingState != models.BookProcessingPending || book.Filename != filename {
 			return false
 		}
-		if title != "" && !book.TitleOrigin.Manual() && book.Title == job.initialTitle {
-			book.Title = title
-			book.TitleOrigin.Automatic = true
-		}
-		if author != "" && !book.AuthorOrigin.Manual() && book.Author == "" {
-			book.Author = author
-			book.AuthorOrigin.Automatic = true
-		}
+		applyPreviewMetadata(book, job.initialTitle, metadata)
 		if cover.path != "" && book.CoverPath == "" && !book.CoverMissing {
 			previous.thumb = book.CoverThumbPath
 			cover.apply(book)

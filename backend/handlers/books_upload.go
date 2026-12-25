@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"z-reader/backend/bookrender"
 	"z-reader/backend/models"
 	"z-reader/backend/response"
 	"z-reader/backend/storage"
@@ -39,7 +40,7 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 	maxExpandedBytes := maxEPUBExpansionLimit(h.cfg.MaxUploadBytes)
 	format, ext, ok := inferUploadedBookFormat(file, maxExpandedBytes)
 	if !ok {
-		response.BadRequest(c, "支持的格式：EPUB、MOBI、AZW3、PDF")
+		response.BadRequest(c, "支持的格式：EPUB、MOBI、AZW3、PDF、CBZ")
 		return
 	}
 	src, err := file.Open()
@@ -158,6 +159,8 @@ func inferBookFormatFromContentType(contentType string) (string, string, bool) {
 		return "epub", ".epub", true
 	case "application/pdf":
 		return "pdf", ".pdf", true
+	case "application/vnd.comicbook+zip", "application/x-cbz":
+		return "cbz", ".cbz", true
 	case "application/x-mobipocket-ebook":
 		return "mobi", ".mobi", true
 	default:
@@ -170,6 +173,12 @@ func validateUploadedBookStream(
 ) (*zip.Reader, string, error) {
 	if format == "epub" {
 		return openValidatedEPUB(src, size, maxExpandedBytes)
+	}
+	if format == "cbz" {
+		if err := bookrender.ValidateCBZ(src, size, maxExpandedBytes); err != nil {
+			return nil, "", fmt.Errorf("CBZ 文件无效、图片损坏或超过大小限制")
+		}
+		return nil, "", nil
 	}
 
 	header, err := readStreamHeader(src, 512)

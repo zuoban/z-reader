@@ -98,7 +98,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       allowedHosts: (env.DEV_ALLOWED_HOSTS ?? '').split(',').map(host => host.trim()).filter(Boolean),
       proxy: {
-        '^/api(?:/|$)': {
+        '^/(?:api|opds)(?:/|[?]|$)': {
           target: env.DEV_API_URL || `http://127.0.0.1:${env.APP_PORT || '8080'}`,
           proxyTimeout: 120_000,
         },

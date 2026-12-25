@@ -256,7 +256,9 @@ function Reader({ bookId }: { bookId: string }) {
     shortcutsOpen: sheets.shortcutsOpen,
     onToggleShortcuts: sheets.handleToggleShortcuts,
     onCloseShortcuts: sheets.handleCloseShortcuts,
-    onOpenSearch: isAuthenticated ? sheets.openSearch : undefined,
+    onOpenSearch: isAuthenticated ? () => {
+      if (!reader.loading && !reader.isComic) sheets.openSearch();
+    } : undefined,
     onOpenTOC: () => sheets.setTocOpen(true),
     onOpenBookmarks: isAuthenticated ? () => sheets.setBookmarksOpen(true) : undefined,
     onCreateBookmark: isAuthenticated ? () => createBookmarkRef.current?.() : undefined,
@@ -291,6 +293,8 @@ function Reader({ bookId }: { bookId: string }) {
     onInternalJump: handleInternalJump,
   });
 
+  const openSearch = isAuthenticated && !reader.loading && !reader.isComic
+    ? sheets.openSearch : undefined;
   const shouldLoadFontPack =
     isAuthenticated &&
     !isOffline &&
@@ -307,7 +311,7 @@ function Reader({ bookId }: { bookId: string }) {
     const prefetch = () => {
       void import("@/components/reader/ReaderTOCSheet").catch(() => {});
       void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
-      void import("@/components/reader/ReaderSearchSheet").catch(() => {});
+      if (openSearch) void import("@/components/reader/ReaderSearchSheet").catch(() => {});
       void import("@/components/ThemeSettings").catch(() => {});
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -316,7 +320,7 @@ function Reader({ bookId }: { bookId: string }) {
     }
     const timer = window.setTimeout(prefetch, 300);
     return () => window.clearTimeout(timer);
-  }, [isOffline, reader.loading]);
+  }, [isOffline, reader.loading, openSearch]);
 
   const {
     bookmarks,
@@ -530,7 +534,7 @@ function Reader({ bookId }: { bookId: string }) {
           onOpenShortcuts={sheets.handleOpenShortcuts}
           onOpenHistory={() => sheets.setHistoryOpen(true)}
           searchOpen={sheets.showSearch}
-          onOpenSearch={isAuthenticated ? sheets.openSearch : undefined}
+          onOpenSearch={openSearch}
           ttsOpen={tts.ttsOpen}
           ttsControls={
             showTTS ? (

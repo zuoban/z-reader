@@ -108,7 +108,7 @@ export function ShelfEmptyLibraryState({
       <EmptyState
         icon={BookOpen}
         title="书架还是空的"
-        description="上传 EPUB、MOBI、AZW3 或 PDF 开始阅读"
+        description="上传 EPUB、MOBI、AZW3、PDF 或 CBZ 开始阅读"
         detail={
           <span className="hidden sm:inline">也可以将文件拖放到书库批量导入</span>
         }

@@ -145,8 +145,10 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
         check();
         const index = next++;
         if (paged) {
-          await media(api.getBookPDFPageImageUrl(id, index), `media/pages/${index}`);
-          await json(`pages/${index}`, await api.getBookPDFPageText(id, index, cancel));
+          await media(api.getBookPageImageUrl(id, index, manifest.format), `media/pages/${index}`);
+          if (manifest.format !== 'cbz') {
+            await json(`pages/${index}`, await api.getBookPDFPageText(id, index, cancel));
+          }
         } else {
           const section = await api.getBookSection(id, index, cancel);
           const resources = new Set<string>();

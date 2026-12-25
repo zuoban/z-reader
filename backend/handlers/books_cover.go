@@ -126,7 +126,7 @@ func (h *BooksHandler) GetCover(c *gin.Context) {
 
 func supportsExtractedCoverFormat(format string) bool {
 	switch format {
-	case "epub", "mobi", "azw3":
+	case "epub", "mobi", "azw3", "cbz":
 		return true
 	default:
 		return false
@@ -137,6 +137,9 @@ func extractBookCover(file *os.File, format string) ([]byte, string, error) {
 	switch format {
 	case "epub":
 		return extractEPUBCover(file)
+	case "cbz":
+		_, cover, mime, err := extractBookPreview(file, format)
+		return cover, mime, err
 	case "mobi", "azw3":
 		return extractMOBICover(file)
 	default:

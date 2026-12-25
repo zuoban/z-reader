@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"z-reader/backend/bookrender"
 	"z-reader/backend/internal/epubzip"
 )
 
@@ -246,6 +247,9 @@ func extractBookPreview(file *os.File, format string) (*epubMetadata, []byte, st
 		return extractMOBIPreview(file)
 	case "pdf":
 		return extractPDFPreview(file)
+	case "cbz":
+		title, author, cover, mime, err := bookrender.CBZPreview(file)
+		return &epubMetadata{Title: title, Author: author}, cover, mime, err
 	default:
 		return nil, nil, "", fmt.Errorf("metadata extraction not implemented for %s", format)
 	}

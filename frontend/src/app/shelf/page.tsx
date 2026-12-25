@@ -49,6 +49,8 @@ const OfflineLibrary = lazyComponent(() => import('@/components/shelf/OfflineBoo
   .then(module => module.OfflineLibrary));
 const SaveOfflineDialog = lazyComponent(() => import('@/components/shelf/OfflineBooks')
   .then(module => module.SaveOfflineDialog));
+const OpdsDialog = lazyComponent(() => import('@/components/shelf/OpdsDialog')
+  .then(module => module.OpdsDialog));
 const ReadingStatsDialog = lazyComponent(() => import('@/components/shelf/ReadingStatsDialog')
   .then(module => module.ReadingStatsDialog));
 const LibrarySearchDialog = lazyComponent(() => import('@/components/shelf/LibrarySearchDialog')
@@ -181,7 +183,7 @@ export default function ShelfPage() {
   }, [trimmedSearch, searchQuery]);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
-  const [tool, setTool] = useState<'stats' | 'downloads' | 'search' | { update: string }>();
+  const [tool, setTool] = useState<'stats' | 'downloads' | 'opds' | 'search' | { update: string }>();
   const closeTool = useCallback(() => setTool(undefined), []);
   useReadingStatsSync(isAuthenticated);
   useEffect(() => {
@@ -492,6 +494,7 @@ export default function ShelfPage() {
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
         onStats={isOffline ? undefined : () => setTool('stats')}
         onDownloads={isOffline ? undefined : () => setTool('downloads')}
+        onOpds={isOffline ? undefined : () => setTool('opds')}
         search={showHeaderSearch ? (
           <ShelfSearch
             searchText={searchText}
@@ -548,6 +551,9 @@ export default function ShelfPage() {
         />
 
         {!isOffline && tool === 'stats' && <ReadingStatsDialog onClose={closeTool} />}
+        {!isOffline && tool === 'opds' && (
+          <OpdsDialog passwordRequired={passwordRequired} onClose={closeTool} />
+        )}
         {!isOffline && tool === 'search' && (
           <LibrarySearchDialog initialQuery={trimmedSearch} onClose={closeTool}
             onOpenResult={(id, cfi) => {

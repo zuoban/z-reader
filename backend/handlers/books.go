@@ -38,6 +38,7 @@ var supportedBookFormats = map[string]string{
 	".mobi": "mobi",
 	".azw3": "azw3",
 	".pdf":  "pdf",
+	".cbz":  "cbz",
 }
 
 const (
@@ -480,6 +481,8 @@ func bookFormatContentType(format string) string {
 		return "application/epub+zip"
 	case "pdf":
 		return "application/pdf"
+	case "cbz":
+		return "application/vnd.comicbook+zip"
 	case "mobi":
 		return "application/x-mobipocket-ebook"
 	case "azw3":

@@ -350,7 +350,12 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 	}
 
 	c.Header("X-Content-Type-Options", "nosniff")
-	expectedETag := bookrender.PDFImageETag(book, source.Info, pageIdx, requestedWidth)
+	var expectedETag string
+	if book.Format == "cbz" {
+		expectedETag = bookrender.ResourceETag(book, source.Info, "cbz/"+strconv.Itoa(pageIdx))
+	} else {
+		expectedETag = bookrender.PDFImageETag(book, source.Info, pageIdx, requestedWidth)
+	}
 	if matchesIfNoneMatch(c, expectedETag) {
 		if ctx.Err() != nil {
 			return
@@ -360,7 +365,13 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		return
 	}
 
-	imgBytes, etag, err := h.renderEngine.GetPDFPageImage(ctx, book, source, pageIdx, requestedWidth)
+	var imgBytes []byte
+	mime, etag := "image/png", expectedETag
+	if book.Format == "cbz" {
+		imgBytes, mime, err = bookrender.ComicPageImage(ctx, source, pageIdx)
+	} else {
+		imgBytes, etag, err = h.renderEngine.GetPDFPageImage(ctx, book, source, pageIdx, requestedWidth)
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -369,13 +380,13 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 			response.NotFound(c, "文件不存在")
 			return
 		}
-		respondRenderError(c, err, "渲染 PDF 页面失败")
+		respondRenderError(c, err, "渲染页面失败")
 		return
 	}
 
 	h.setBookCache(c, bookCoverCacheMaxAge)
 	c.Header("ETag", etag)
-	c.Data(http.StatusOK, "image/png", imgBytes)
+	c.Data(http.StatusOK, mime, imgBytes)
 }
 
 func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
@@ -413,7 +424,7 @@ func (h *BooksHandler) GetPDFPageText(c *gin.Context) {
 			response.NotFound(c, "文件不存在")
 			return
 		}
-		respondRenderError(c, err, "提取 PDF 文本层失败")
+		respondRenderError(c, err, "提取页面文本层失败")
 		return
 	}
 

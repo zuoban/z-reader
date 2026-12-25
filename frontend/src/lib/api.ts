@@ -460,9 +460,9 @@ export const api = {
     );
   },
 
-  getBookPDFPageImageUrl: (id: string, page: number, width = 1200): string => {
-    const quantized = width > 1400 ? 2000 : 1200;
-    return `/api/books/${encodeURIComponent(id)}/pages/${page}/image?w=${quantized}`;
+  getBookPageImageUrl: (id: string, page: number, format: string, width = 1200): string => {
+    const path = `/api/books/${encodeURIComponent(id)}/pages/${page}/image`;
+    return format === 'cbz' ? path : `${path}?w=${width > 1400 ? 2000 : 1200}`;
   },
 
   getBookDownloadUrl: (id: string): string =>

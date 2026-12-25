@@ -3,6 +3,8 @@ export const SUPPORTED_FORMATS_ACCEPT = [
   '.mobi',
   '.azw3',
   '.pdf',
+  '.cbz',
+  'application/vnd.comicbook+zip',
   'application/epub+zip',
   'application/pdf',
   'application/x-mobipocket-ebook',
@@ -23,7 +25,7 @@ export function automaticReadingStatus(percentage: number) {
   return percentage > 0 ? 'reading' : 'unread';
 }
 
-export const SUPPORTED_FORMAT_LABELS = ['EPUB', 'MOBI', 'AZW3', 'PDF'] as const;
+export const SUPPORTED_FORMAT_LABELS = ['EPUB', 'MOBI', 'AZW3', 'PDF', 'CBZ'] as const;
 
 // Harmonized stationery tints in light mode and rich muted slates in dark mode.
 export const FALLBACK_COVER_PALETTES = [

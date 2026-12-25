@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { deflateRawSync } from 'node:zlib';
+import { zipFixture } from './archive';
 
 import { test as libraryTest, uploadBook } from './library';
 import type { ReaderViewHandle } from '../../src/lib/types';
@@ -67,14 +67,6 @@ async function observe(page: Page) {
 async function metrics(page: Page) {
   return page.evaluate(() => (window as unknown as { perfMetrics: Measurements }).perfMetrics);
 }
-function crc32(data: Buffer) {
-  let crc = 0xffffffff;
-  for (const byte of data) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
 // Stored padding makes transfer size reproducible; compressed chapters exercise ZIP workers.
 function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
   '<h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p>') {
@@ -85,31 +77,7 @@ function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
     ['chapter.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body>${body}</body></html>`, true],
     ['padding.bin', Buffer.alloc(paddingBytes, 97)],
   ];
-  const locals: Buffer[] = [];
-  const directory: Buffer[] = [];
-  let offset = 0;
-  for (const [name, input, compress] of files) {
-    const data = Buffer.isBuffer(input) ? input : Buffer.from(input);
-    const bytes = compress ? deflateRawSync(data) : data;
-    const filename = Buffer.from(name);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4);
-    header.writeUInt16LE(compress ? 8 : 0, 8); header.writeUInt32LE(crc32(data), 14);
-    header.writeUInt32LE(bytes.length, 18); header.writeUInt32LE(data.length, 22);
-    header.writeUInt16LE(filename.length, 26);
-    locals.push(header, filename, bytes);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50); central.writeUInt16LE(20, 4);
-    header.copy(central, 6, 4, 30); central.writeUInt32LE(offset, 42);
-    directory.push(central, filename);
-    offset += header.length + filename.length + bytes.length;
-  }
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(files.length, 8);
-  end.writeUInt16LE(files.length, 10);
-  end.writeUInt32LE(directory.reduce((sum, part) => sum + part.length, 0), 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, ...directory, end]);
+  return zipFixture(files);
 }
 function wave() {
   const data = Buffer.alloc(44 + 48000);

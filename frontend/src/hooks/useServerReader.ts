@@ -219,6 +219,7 @@ export function useServerReader({
   const [bookTitle, setBookTitle] = useState('');
   const [bookAuthor, setBookAuthor] = useState('');
   const [renderMode, setRenderMode] = useState<'reflow' | 'paged'>('reflow');
+  const [isComic, setIsComic] = useState(false);
   const [dir, setDir] = useState<'ltr' | 'rtl' | undefined>(undefined);
   const [percentage, setPercentage] = useState(progress?.percentage || 0);
   const [currentCFI, setCurrentCFI] = useState(progress?.cfi || '');
@@ -746,6 +747,7 @@ export function useServerReader({
 
         manifestRef.current = manifest;
         setRenderMode(manifest.mode);
+        setIsComic(manifest.format === 'cbz');
         setDir(manifest.dir);
         setToc(manifest.toc ?? []);
         setBookTitle(manifest.title || '');
@@ -797,7 +799,7 @@ export function useServerReader({
 
         if (manifest.mode === 'paged') {
           setLoadingMsg('渲染当前页面…');
-          setLoadingDetail('服务端按页生成高清图像与文本层');
+          setLoadingDetail(manifest.format === 'cbz' ? '加载漫画原图' : '服务端按页生成高清图像与文本层');
 
           const { PagedPDFStage: PagedStage } = (await stagePromise) as typeof import('./reader/pagedStage');
           if (signal.aborted || !containerRef.current) return;
@@ -811,7 +813,7 @@ export function useServerReader({
             pageImageUrl: (page, width) => {
               const local = localCopy();
               return local ? copyPath(local.token, `media/pages/${page}`)
-                : api.getBookPDFPageImageUrl(bookId, page, width);
+                : api.getBookPageImageUrl(bookId, page, manifest.format, width);
             },
             onRelocate: (detail) => {
               const ch = findChapterForSection(manifest, detail.pageIndex);
@@ -1092,6 +1094,7 @@ export function useServerReader({
     renderMode,
     dir,
     isTtsSupported: renderMode === 'reflow',
+    isComic,
     percentage,
     currentCFI,
     currentChapter,

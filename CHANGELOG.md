@@ -10,6 +10,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Added
 
+- Connect OPDS 1.2 clients from the shelf menu to browse, search and download original books.
+- Read CBZ comics in natural page order with zoom, page bookmarks, synced progress and offline reading.
 - Save books, chapters or PDF pages for offline reading. Manage local copies and sync
   pending progress from the shelf after reconnecting.
 - Track active reading time by day and book, organize series and tags, and search

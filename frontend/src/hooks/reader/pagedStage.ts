@@ -38,7 +38,6 @@ export class PagedPDFStage {
   private readonly zoomInBtn: HTMLButtonElement;
   private readonly zoomLabelEl: HTMLSpanElement;
   private readonly zoomControlsEl: HTMLDivElement;
-  private readonly textModeBtn: HTMLButtonElement;
 
   private readonly bookId: string;
   private readonly manifest: BookManifest;
@@ -118,21 +117,8 @@ export class PagedPDFStage {
     this.zoomControlsEl.append(this.zoomOutBtn, this.zoomLabelEl, this.zoomInBtn);
     this.updateZoomButtons();
 
-    this.textModeBtn = document.createElement('button');
-    this.textModeBtn.type = 'button';
-    this.textModeBtn.className = 'zr-pdf-text-mode cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
-    this.textModeBtn.textContent = '文本重排';
-    this.textModeBtn.title = '切换文本重排';
-    this.textModeBtn.setAttribute('aria-label', '切换文本重排');
-    this.textModeBtn.setAttribute('aria-pressed', 'false');
-    this.textModeBtn.addEventListener('click', () => {
-      this.textMode = !this.textMode;
-      this.textModeBtn.setAttribute('aria-pressed', String(this.textMode));
-      this.zoomControlsEl.hidden = this.textMode;
-      this.rebuildMode();
-      this.goToPage(this.currentPageIndex, this.highlightTarget);
-    });
-    this.zoomBarEl.append(this.zoomControlsEl, this.textModeBtn);
+    this.zoomBarEl.append(this.zoomControlsEl);
+    if (this.manifest.format !== 'cbz') this.addTextModeButton();
 
     this.scrollEl.append(this.pagesWrapperEl);
     this.host.append(this.scrollEl, this.zoomBarEl);
@@ -158,6 +144,24 @@ export class PagedPDFStage {
     document.fonts?.addEventListener?.('loadingdone', this.handleFontLoad);
     this.updateTextTheme();
     this.rebuildMode();
+  }
+
+  private addTextModeButton() {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'zr-pdf-text-mode cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
+    button.textContent = '文本重排';
+    button.title = '切换文本重排';
+    button.setAttribute('aria-label', '切换文本重排');
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      this.textMode = !this.textMode;
+      button.setAttribute('aria-pressed', String(this.textMode));
+      this.zoomControlsEl.hidden = this.textMode;
+      this.rebuildMode();
+      this.goToPage(this.currentPageIndex, this.highlightTarget);
+    });
+    this.zoomBarEl.append(button);
   }
 
   get pageIndex(): number {
@@ -480,16 +484,31 @@ export class PagedPDFStage {
     img.draggable = false;
     img.className = 'block h-full w-full object-contain pointer-events-none';
 
-    const textLayer = document.createElement('div');
-    textLayer.className = 'zr-pdf-text-layer absolute inset-0 overflow-hidden';
-
-    slot.replaceChildren(img, textLayer);
+    slot.replaceChildren(img);
     if (readyImage) {
       img.dataset.loaded = 'true';
     } else {
       this.loadPageImage(slot, img, pageIdx, this.imageUrl(pageIdx, imageW));
     }
+    if (this.manifest.format !== 'cbz') this.mountTextLayer(slot, pageIdx, text);
 
+    // Warm next page image silently once per URL.
+    if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
+      const nextUrl = this.imageUrl(pageIdx + 1, imageW);
+      if (!this.mountedPages.has(pageIdx + 1) && !this.warmedImageUrls.has(nextUrl)) {
+        if (this.warmedImageUrls.size > 32) this.warmedImageUrls.clear();
+        this.warmedImageUrls.add(nextUrl);
+        const pre = new Image();
+        pre.decoding = 'async';
+        pre.src = nextUrl;
+      }
+    }
+  }
+
+  private mountTextLayer(slot: HTMLDivElement, pageIdx: number, text?: RenderedPDFPageText | null) {
+    const textLayer = document.createElement('div');
+    textLayer.className = 'zr-pdf-text-layer absolute inset-0 overflow-hidden';
+    slot.append(textLayer);
     const cachedText = text === undefined ? this.loadedTexts.get(pageIdx) : text;
     if (cachedText !== undefined) {
       if (cachedText) this.renderTextLayer(textLayer, pageIdx, cachedText);
@@ -504,18 +523,6 @@ export class PagedPDFStage {
         this.renderTextLayer(textLayer, pageIdx, pageText);
         this.reportLoadedPage(pageIdx);
       });
-    }
-
-    // Warm next page image silently once per URL.
-    if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
-      const nextUrl = this.imageUrl(pageIdx + 1, imageW);
-      if (!this.mountedPages.has(pageIdx + 1) && !this.warmedImageUrls.has(nextUrl)) {
-        if (this.warmedImageUrls.size > 32) this.warmedImageUrls.clear();
-        this.warmedImageUrls.add(nextUrl);
-        const pre = new Image();
-        pre.decoding = 'async';
-        pre.src = nextUrl;
-      }
     }
   }
 
@@ -557,7 +564,8 @@ export class PagedPDFStage {
   }
 
   private imageUrl(page: number, width: number) {
-    return this.callbacks.pageImageUrl?.(page, width) ?? api.getBookPDFPageImageUrl(this.bookId, page, width);
+    return this.callbacks.pageImageUrl?.(page, width) ??
+      api.getBookPageImageUrl(this.bookId, page, this.manifest.format, width);
   }
 
   private scaleTextLayerFonts(container: HTMLDivElement, pageText: RenderedPDFPageText): void {
@@ -641,7 +649,7 @@ export class PagedPDFStage {
     signal: AbortSignal,
     requireHighlight = false,
   ): Promise<void> {
-    if (this.destroyed || !this.totalPages) throw new Error('无法加载 PDF 页面');
+    if (this.destroyed || !this.totalPages) throw new Error('无法加载页面');
     const clamped = clamp(pageIndex, 0, this.totalPages - 1);
     this.pageJump?.abort();
     const controller = new AbortController();
@@ -659,7 +667,7 @@ export class PagedPDFStage {
       let pageText: RenderedPDFPageText | null = null;
       if (this.textMode || highlightBlock !== undefined) {
         pageText = this.loadedTexts.get(clamped) ?? await this.startPageTextFetch(clamped, requestSignal);
-      } else if (!this.loadedTexts.has(clamped)) {
+      } else if (this.manifest.format !== 'cbz' && !this.loadedTexts.has(clamped)) {
         void this.startPageTextFetch(clamped, requestSignal);
       }
       requestSignal.throwIfAborted();

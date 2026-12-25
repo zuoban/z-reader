@@ -3,6 +3,7 @@ import { AppScreen } from '@/components/AppShell';
 import { EntryHeader } from '@/components/EntryHeader';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';
 import { ReaderDeskPreview } from '@/components/ReaderDeskPreview';
+import { SUPPORTED_FORMAT_LABELS } from '@/components/shelf/constants';
 import { Badge, Card, buttonProps } from '@/components/ui';
 import { AppLink as Link } from '@/lib/navigation';
 import './styles/entry.css';
@@ -12,7 +13,7 @@ const FEATURES = [
   {
     icon: Library,
     title: '藏书与同步',
-    description: '批量导入 EPUB、MOBI、AZW3 和 PDF，按分类整理。藏书留在自己的服务器，进度在设备间安静同步。',
+    description: `批量导入 ${SUPPORTED_FORMAT_LABELS.join('、')}，按分类整理。藏书留在自己的服务器，阅读进度在设备间同步。`,
   },
   {
     icon: BookMarked,
@@ -25,8 +26,6 @@ const FEATURES = [
     description: '在需要的时候听见文字。目录、搜索、朗读和进度都留在同一个阅读空间里。',
   },
 ] as const;
-
-const FORMATS = ['EPUB', 'MOBI', 'AZW3', 'PDF'] as const;
 
 export default function LandingPage() {
   return (
@@ -76,7 +75,7 @@ export default function LandingPage() {
                 </div>
                 <div className="landing-proof-item">
                   <dt>支持格式</dt>
-                  <dd>4 种</dd>
+                  <dd>{SUPPORTED_FORMAT_LABELS.length} 种</dd>
                 </div>
                 <div className="landing-proof-item">
                   <dt>进度实时续读</dt>
@@ -117,7 +116,7 @@ export default function LandingPage() {
             <Card tone="subtle" padding="md" className="landing-formats">
               <span className="font-medium text-foreground">支持主流电子书格式</span>
               <div className="landing-format-badges">
-                {FORMATS.map((format) => (
+                {SUPPORTED_FORMAT_LABELS.map((format) => (
                   <Badge key={format} className="font-mono">
                     {format}
                   </Badge>

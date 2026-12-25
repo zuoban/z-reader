@@ -350,6 +350,12 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		registerPprofRoutes(r)
 	}
 
+	trusted := parseTrustedProxyPrefixes(cfg.TrustedProxies)
+	handlers.RegisterOPDS(r, booksHandler, func(req *http.Request) bool {
+		return req.TLS != nil || (isTrustedProxyPeer(req.RemoteAddr, trusted) &&
+			strings.EqualFold(lastForwardedValue(req.Header.Get("X-Forwarded-Proto")), "https"))
+	})
+
 	api := r.Group("/api")
 	api.Use(middleware.AuthRequired(db, cfg.AccessPassword))
 	ttsIPLimiter := middleware.NewRateLimiter(30, time.Minute)

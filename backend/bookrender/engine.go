@@ -410,6 +410,11 @@ func (e *Engine) buildAndCacheManifest(
 			return nil, err
 		}
 		manifest = mb.buildManifest(book.ID, book.ContentHash, format, book.Title, book.Author)
+	case "cbz":
+		manifest, err = buildComicManifest(workCtx, book, file, info.Size())
+		if err != nil {
+			return nil, err
+		}
 	case "pdf":
 		manifest, err = e.pdf.buildManifest(workCtx, file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author)
 		if err != nil {
@@ -990,6 +995,14 @@ func (e *Engine) RenderPDFCover(ctx context.Context, r io.ReaderAt, size int64) 
 func (e *Engine) GetPDFPageTextJSON(
 	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex int,
 ) ([]byte, string, error) {
+	if strings.EqualFold(strings.TrimSpace(book.Format), "cbz") {
+		text, tag, err := e.GetPDFPageText(ctx, book, source, pageIndex)
+		if err != nil {
+			return nil, "", err
+		}
+		raw, err := json.Marshal(text)
+		return raw, tag, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -1095,6 +1108,22 @@ func (e *Engine) GetPDFPageText(
 ) (*RenderedPDFPageText, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
+	}
+	if strings.EqualFold(strings.TrimSpace(book.Format), "cbz") {
+		if source.Info == nil && strings.TrimSpace(book.ContentHash) == "" {
+			return nil, "", fmt.Errorf("missing CBZ file metadata")
+		}
+		manifest, err := e.GetManifestWithOpener(ctx, book, source.Info, source.Open)
+		if err != nil {
+			return nil, "", err
+		}
+		if pageIndex < 0 || pageIndex >= len(manifest.Sections) {
+			return nil, "", ErrPageNotFound
+		}
+		page := manifest.Sections[pageIndex]
+		return &RenderedPDFPageText{
+			Page: pageIndex, Width: page.Width, Height: page.Height, Spans: []PDFTextSpan{},
+		}, PDFTextETag(book, source.Info, pageIndex), nil
 	}
 	if strings.ToLower(strings.TrimSpace(book.Format)) != "pdf" {
 		return nil, "", ErrUnsupportedFormat
@@ -1382,15 +1411,14 @@ func (e *Engine) searchContentWithManifest(
 			return err
 		}
 	}
-	matcher := newTextSearchMatcher(trimmed)
-
 	totalSections := len(manifest.Sections)
-	if totalSections == 0 {
+	if totalSections == 0 || manifest.Format == "cbz" {
 		total := 0
 		truncated := false
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
 
+	matcher := newTextSearchMatcher(trimmed)
 	cacheKey, info, err := e.cacheKeyForBook(book, file)
 	if err != nil {
 		return err

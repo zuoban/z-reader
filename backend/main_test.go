@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -67,6 +68,35 @@ func headerContainsToken(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestBatchReparseJobRoutes(t *testing.T) {
+	router, _ := setupTestRouter(t, 1024)
+	const path = "/api/books/batch/reparse"
+	request := func(method, suffix, body string, want int) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path+suffix, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d %s", method, suffix, rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	if got := request(http.MethodGet, "", "", http.StatusOK); got != "null" {
+		t.Fatalf("empty job = %s", got)
+	}
+	body := request(http.MethodPost, "", `{"ids":["absent"]}`, http.StatusAccepted)
+	var job struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &job); err != nil || job.ID == "" {
+		t.Fatalf("submit response: %s, %v", body, err)
+	}
+	request(http.MethodGet, "/"+job.ID, "", http.StatusOK)
+	request(http.MethodPost, "/"+job.ID+"/cancel", "", http.StatusOK)
+	request(http.MethodGet, "/stale", "", http.StatusNotFound)
 }
 
 func TestHealthAndReadySupportHeadAndSecurityHeaders(t *testing.T) {

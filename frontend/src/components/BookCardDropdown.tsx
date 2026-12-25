@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
-import { Download, Loader2, MoreVertical, Pencil, RefreshCw, Tag, Trash2 } from 'lucide-react';
+import { Check, Download, Loader2, MoreVertical, Pencil, RefreshCw, Star, Tag, Trash2 } from 'lucide-react';
+import { READING_STATUSES } from '@/components/shelf/constants';
+import type { ReadingStatus } from '@/lib/api';
 import { useLazyShelfMenu } from '@/components/shelf/loadShelfMenu';
 import { cn } from '@/lib/utils';
 
@@ -21,6 +23,12 @@ function formatUploadedAt(dateString: string): string {
 interface BookCardDropdownProps {
   bookTitle?: string;
   categoryLabel?: string;
+  favorite: boolean;
+  readingStatus?: ReadingStatus;
+  progressLabel?: string;
+  savingStatus: boolean;
+  onFavoriteChange: () => void;
+  onReadingStatusChange: (value: ReadingStatus | null) => void;
   formatLabel: string;
   sizeLabel: string;
   uploadedAtLabel?: string;
@@ -51,6 +59,12 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 export function BookCardDropdown({
   bookTitle,
   categoryLabel,
+  favorite,
+  readingStatus,
+  progressLabel,
+  savingStatus,
+  onFavoriteChange,
+  onReadingStatusChange,
   formatLabel,
   sizeLabel,
   uploadedAtLabel,
@@ -75,7 +89,7 @@ export function BookCardDropdown({
     handleLazyKeyDown,
     preloadShelfMenu,
   } = useLazyShelfMenu();
-  const isBusy = isDeleting || isReparsing;
+  const isBusy = isDeleting || isReparsing || savingStatus;
   const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
   const currentCategoryText = categoryLabel || '未分类';
   const displayUploadedAt =
@@ -100,7 +114,7 @@ export function BookCardDropdown({
       : 'border-transparent bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground data-[expanded]:bg-secondary data-[expanded]:text-foreground',
     triggerClassName
   );
-  const triggerIcon = isReparsing ? (
+  const triggerIcon = isReparsing || savingStatus ? (
     <Loader2
       className="size-4 animate-spin motion-reduce:animate-none"
       strokeWidth={1.5}
@@ -211,6 +225,35 @@ export function BookCardDropdown({
         </div>
 
         <div className="p-1.5">
+          <Menu.Item
+            disabled={isBusy}
+            onClick={onFavoriteChange}
+            leftSection={<Star strokeWidth={1.5} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />}
+          >
+            {favorite ? '取消收藏' : '加入收藏'}
+          </Menu.Item>
+          <Menu.Divider />
+          <Menu.Label>阅读状态{progressLabel && ` · 进度 ${progressLabel}`}</Menu.Label>
+          {[{ value: null, label: '跟随阅读进度' }, ...READING_STATUSES].map(({ value, label }) => {
+            const selected = (readingStatus ?? null) === value;
+            return (
+              <Menu.RadioItem
+                key={value ?? 'auto'}
+                value={value ?? 'auto'}
+                checked={selected}
+                disabled={isBusy}
+                closeMenuOnClick
+                onChange={() => {
+                  if (!selected) onReadingStatusChange(value);
+                }}
+                checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
+                className={cn(selected && 'bg-accent text-accent-foreground')}
+              >
+                {value ? `标为${label}` : label}
+              </Menu.RadioItem>
+            );
+          })}
+          <Menu.Divider />
           <Menu.Item
             onClick={(e) => {
               e.stopPropagation();

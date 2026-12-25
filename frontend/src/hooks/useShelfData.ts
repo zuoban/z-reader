@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
+import { automaticReadingStatus, UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
+import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';
-import type { Book, BookLibrarySummary, BookSort } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookSort, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 
 const BOOK_PAGE_SIZE = 50;
@@ -60,6 +61,7 @@ function formatFileSize(bytes: number): string {
 export function useShelfData(
   isAuthenticated: boolean, query: string, sort: BookSort,
   selectedCategoryId: string | null, setSelectedCategoryId: (category: string | null) => void,
+  readingStatus?: ReadingStatus, favorite = false,
 ) {
   const [books, setBooks] = useState<Book[]>([]);
   const [progressByBookId, setProgressByBookId] = useState<Record<string, number>>({});
@@ -75,7 +77,6 @@ export function useShelfData(
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isDeletingMany, setIsDeletingMany] = useState(false);
   const [isUpdatingManyCategories, setIsUpdatingManyCategories] = useState(false);
-  const [isReparsingMany, setIsReparsingMany] = useState(false);
   const [queryRevision, setQueryRevision] = useState(0);
   const loadGenerationRef = useRef(0);
   const loadingMoreRef = useRef(false);
@@ -86,7 +87,9 @@ export function useShelfData(
     ...(selectedCategoryId === UNCATEGORIZED_FILTER_ID ? { uncategorized: true }
       : selectedCategoryId ? { category: selectedCategoryId } : {}),
     ...(query ? { query } : {}),
-  }), [query, selectedCategoryId]);
+    ...(readingStatus ? { readingStatus } : {}),
+    ...(favorite ? { favorite } : {}),
+  }), [query, selectedCategoryId, readingStatus, favorite]);
 
   const loadLibrarySummary = useCallback(async ({
     signal, clearOnError = true,
@@ -376,13 +379,48 @@ export function useShelfData(
     }
   }, [categories, librarySummary, selectedCategoryId, setSelectedCategoryId]);
 
-  const filteredBooks = useMemo(() => {
-    if (selectedCategoryId === null) return books;
-    if (selectedCategoryId === UNCATEGORIZED_FILTER_ID) {
-      return books.filter((book) => !book.category?.trim());
+  const handleStatusUpdate = useCallback((updated: Book, readingChanged: boolean) => {
+    // Neither field moves a book in the sort index. Keep all loaded pages and
+    // their cursor, including when the edited book was the cursor anchor.
+    setBooks((current) => current.map((book) => {
+      if (book.id !== updated.id) return book;
+      return readingChanged
+        ? { ...book, reading_status: updated.reading_status }
+        : { ...book, favorite: updated.favorite };
+    }));
+    if (readingChanged) {
+      // A book with no saved position returns to unread when its override is cleared.
+      if (!updated.reading_status && !updated.last_read_at) {
+        setProgressByBookId((current) => ({ ...current, [updated.id]: 0 }));
+      }
+      void loadLibrarySummary();
     }
-    return books.filter((book) => book.category?.trim() === selectedCategoryId);
-  }, [books, selectedCategoryId]);
+  }, [loadLibrarySummary]);
+
+  const filteredBooks = useMemo(() => {
+    if (selectedCategoryId === null && !readingStatus && !favorite) return books;
+    return books.filter((book) => {
+      if (selectedCategoryId !== null && (book.category?.trim() ?? '') !== selectedCategoryId) {
+        return false;
+      }
+      if (favorite && !book.favorite) return false;
+      if (!readingStatus) return true;
+      if (book.reading_status) return book.reading_status === readingStatus;
+      // The server already filtered this page. Keep it visible during progress hydration.
+      const percentage = progressByBookId[book.id];
+      return percentage === undefined || automaticReadingStatus(percentage) === readingStatus;
+    });
+  }, [books, selectedCategoryId, readingStatus, favorite, progressByBookId]);
+
+  // An empty grid has no virtualized end sentinel to request the next page.
+  useEffect(() => {
+    if ((!favorite && !readingStatus) || filteredBooks.length || !nextCursor ||
+      nextCursor === failedCursor || isLoadingBooks || isLoadingMoreBooks ||
+      loadAbortRef.current?.signal.aborted) return;
+    const timer = window.setTimeout(() => void loadMoreBooks(), 0);
+    return () => window.clearTimeout(timer);
+  }, [favorite, readingStatus, filteredBooks.length, nextCursor, failedCursor,
+    isLoadingBooks, isLoadingMoreBooks, loadMoreBooks]);
 
   const bookCounts = useMemo(() => {
     if (librarySummary) return librarySummary;
@@ -576,47 +614,7 @@ export function useShelfData(
     }
   }, [refreshBooks, selectedCategoryId, setSelectedCategoryId]);
 
-  const handleReparseMany = useCallback(async (ids: string[]) => {
-    const uniqueIds = Array.from(new Set(ids)).filter(Boolean);
-    if (uniqueIds.length === 0) {
-      return { successCount: 0, failedCount: 0, updatedIds: [] as string[] };
-    }
-
-    setIsReparsingMany(true);
-    try {
-      const result = await api.batchReparseBooks(uniqueIds);
-      const updatedBooks = result.books ?? [];
-      const updatedIds = result.updated_ids ?? [];
-      const failedIds = result.failed_ids ?? [];
-      const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
-
-      if (updatedById.size > 0) {
-        setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
-      }
-
-      const successCount = updatedIds.length;
-      const failedCount = failedIds.length;
-
-      if (successCount > 0 && failedCount === 0) {
-        toast.success(`已重新解析 ${successCount} 本图书元数据`);
-      } else if (successCount > 0 && failedCount > 0) {
-        toast.error(`已解析 ${successCount} 本，${failedCount} 本失败`);
-      } else {
-        toast.error('重新解析元数据失败');
-      }
-
-      if (successCount > 0) {
-        refreshBooks();
-      }
-
-      return { successCount, failedCount, updatedIds };
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '重新解析元数据失败');
-      return { successCount: 0, failedCount: uniqueIds.length, updatedIds: [] as string[] };
-    } finally {
-      setIsReparsingMany(false);
-    }
-  }, [refreshBooks]);
+  const { reparse, handleReparseMany } = useReparseJob(isAuthenticated, refreshBooks);
 
   return {
     books,
@@ -637,8 +635,10 @@ export function useShelfData(
     deletingId,
     isDeletingMany,
     isUpdatingManyCategories,
-    isReparsingMany,
+    reparse,
+    isReparsingMany: reparse.running || reparse.pending === 'start',
     filteredBooks,
+    handleStatusUpdate,
     bookCounts,
     refreshBooks,
     loadMoreBooks,

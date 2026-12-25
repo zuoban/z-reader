@@ -17,6 +17,8 @@ export interface ParsedPagedLocator {
   page: number;
   block?: number;
   offset?: number;
+  endPage?: number;
+  endBlock?: number;
   endOffset?: number;
 }
 
@@ -48,6 +50,7 @@ function parseNonNegativeInt(raw: string | null): number | undefined {
 function parseQueryParams(query: string): {
   sec?: number;
   page?: number;
+  epage?: number;
   blk?: number;
   off?: number;
   eblk?: number;
@@ -59,6 +62,7 @@ function parseQueryParams(query: string): {
     return {
       sec: parseNonNegativeInt(params.get('sec')),
       page: parseNonNegativeInt(params.get('page')),
+      epage: parseNonNegativeInt(params.get('epage')),
       blk: parseNonNegativeInt(params.get('blk')),
       off: parseNonNegativeInt(params.get('off')),
       eblk: parseNonNegativeInt(params.get('eblk')),
@@ -68,6 +72,7 @@ function parseQueryParams(query: string): {
   }
   let sec: number | undefined;
   let page: number | undefined;
+  let epage: number | undefined;
   let blk: number | undefined;
   let off: number | undefined;
   let eblk: number | undefined;
@@ -88,6 +93,9 @@ function parseQueryParams(query: string): {
         case 'page':
           if (page === undefined) page = parseNonNegativeInt(val);
           break;
+        case 'epage':
+          if (epage === undefined) epage = parseNonNegativeInt(val);
+          break;
         case 'blk':
           if (blk === undefined) blk = parseNonNegativeInt(val);
           break;
@@ -107,7 +115,7 @@ function parseQueryParams(query: string): {
     }
     start = end + 1;
   }
-  return { sec, page, blk, off, eblk, eoff, src };
+  return { sec, page, epage, blk, off, eblk, eoff, src };
 }
 
 function locatorIndex(value: number): number {
@@ -155,6 +163,15 @@ export function formatPagedLocator(
     out += `&eoff=${locatorIndex(endOffset)}`;
   }
   return out;
+}
+
+export function formatPagedRange(
+  page: number, block: number, offset: number,
+  endPage: number, endBlock: number, endOffset: number,
+): string {
+  return formatPagedLocator(page, block, offset) +
+    (endPage === page ? '' : `&epage=${locatorIndex(endPage)}`) +
+    `&eblk=${locatorIndex(endBlock)}&eoff=${locatorIndex(endOffset)}`;
 }
 
 export function parseLegacyEpubCFI(raw: string): ParsedLegacyCFILocator | null {
@@ -205,7 +222,7 @@ export function parseReaderLocator(raw: unknown): ParsedReaderLocator | null {
   }
 
   if (trimmed.startsWith(PAGED_PREFIX)) {
-    const { page, blk: block, off: offset, eoff: endOffset } =
+    const { page, blk: block, off: offset, epage: endPage, eblk: endBlock, eoff: endOffset } =
       parseQueryParams(trimmed.slice('zr:v1:'.length));
     if (page === undefined) return null;
     return {
@@ -213,6 +230,8 @@ export function parseReaderLocator(raw: unknown): ParsedReaderLocator | null {
       page,
       ...(block !== undefined ? { block } : {}),
       ...(offset !== undefined ? { offset } : {}),
+      ...(endPage !== undefined ? { endPage } : {}),
+      ...(endBlock !== undefined ? { endBlock } : {}),
       ...(endOffset !== undefined ? { endOffset } : {}),
     };
   }

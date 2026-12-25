@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -15,14 +16,66 @@ import (
 	"z-reader/backend/telemetry"
 )
 
-// An omitted/nil category selects all books; a pointer to an empty string
-// selects uncategorized books. Variadic filters preserve existing callers.
-func selectedBookCategory(filters []*string) *string {
-	if len(filters) == 0 || filters[0] == nil {
-		return nil
+// BookFilter narrows an ordered shelf or search before pagination. A nil
+// category includes all books, while an empty category selects unfiled books.
+type BookFilter struct {
+	Category      *string
+	ReadingStatus string
+	Favorite      bool
+}
+
+func selectedBookFilter(filters []BookFilter) BookFilter {
+	if len(filters) == 0 {
+		return BookFilter{}
 	}
-	normalized := strings.TrimSpace(*filters[0])
-	return &normalized
+	filter := filters[0]
+	if filter.Category != nil {
+		category := strings.TrimSpace(*filter.Category)
+		filter.Category = &category
+	}
+	return filter
+}
+
+func (filter BookFilter) matches(tx *bbolt.Tx, book *models.Book) (bool, error) {
+	if filter.Favorite && !book.Favorite ||
+		filter.Category != nil && categoryForBook(book) != *filter.Category {
+		return false, nil
+	}
+	if filter.ReadingStatus == "" {
+		return true, nil
+	}
+	if book.ReadingStatus != "" {
+		return book.ReadingStatus == filter.ReadingStatus, nil
+	}
+	// Read only the percentage, in the same snapshot as the sort index and book.
+	var progress struct {
+		Percentage float64 `json:"percentage"`
+	}
+	if data := tx.Bucket(ProgressBucket).Get(progressKey(book.UserID, book.ID)); data != nil {
+		if err := json.Unmarshal(data, &progress); err != nil {
+			return false, err
+		}
+	}
+	status := "unread"
+	if progress.Percentage >= 100 {
+		status = "finished"
+	} else if progress.Percentage > 0 {
+		status = "reading"
+	}
+	return status == filter.ReadingStatus, nil
+}
+
+// Keep unfiltered cursors stable. A changed filter must start from the first
+// matching book, even when the underlying sort index is the same.
+func (filter BookFilter) cursorPrefix() string {
+	if filter.ReadingStatus == "" && !filter.Favorite {
+		return ""
+	}
+	prefix := filter.ReadingStatus
+	if filter.Favorite {
+		prefix += "-favorite"
+	}
+	return prefix + "."
 }
 
 func bookQueryIndex(tx *bbolt.Tx, userID, sortKey string, category *string) (*bbolt.Bucket, []byte) {
@@ -47,11 +100,15 @@ type bookPageRange struct {
 	prefix, start, id []byte
 }
 
-func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, category *string, cursor string) (bookPageRange, error) {
-	index, prefix := bookQueryIndex(tx, userID, sortKey, category)
+func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, cursor string) (bookPageRange, error) {
+	index, prefix := bookQueryIndex(tx, userID, sortKey, filter.Category)
 	page := bookPageRange{index: index, prefix: prefix, start: prefix}
 	if cursor == "" {
 		return page, nil
+	}
+	cursor, ok := strings.CutPrefix(cursor, filter.cursorPrefix())
+	if !ok {
+		return page, ErrInvalidBookCursor
 	}
 	key, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil || !bytes.HasPrefix(key, prefix) {
@@ -69,18 +126,19 @@ func encodeBookCursor(book *models.Book, sortKey string, category *string) strin
 	return base64.RawURLEncoding.EncodeToString(bookQuerySortKey(book, sortKey, category))
 }
 
-func sortedBookPage(books []models.Book, limit int, sortKey string, category *string) ([]models.Book, string, error) {
+func sortedBookPage(books []models.Book, limit int, sortKey string, filter BookFilter) ([]models.Book, string, error) {
 	if len(books) <= limit {
 		return books, "", nil
 	}
-	return books[:limit], encodeBookCursor(&books[limit-1], sortKey, category), nil
+	cursor := filter.cursorPrefix() + encodeBookCursor(&books[limit-1], sortKey, filter.Category)
+	return books[:limit], cursor, nil
 }
 
 // scanSortedBooks stops after one page plus its lookahead. Search checks small
 // indexed text values before decoding a matching book record.
 func scanSortedBooks(
 	tx *bbolt.Tx, userID, query string, limit int, page bookPageRange,
-	category *string, candidateCount *int,
+	filter BookFilter, candidateCount *int,
 ) ([]models.Book, error) {
 	books := []models.Book{}
 	booksBucket, searchBucket := tx.Bucket(BooksBucket), tx.Bucket(BookSearchIndex)
@@ -112,7 +170,12 @@ func scanSortedBooks(
 		if err := book.UnmarshalDB(data); err != nil {
 			return nil, err
 		}
-		if book.UserID != userID || (category != nil && categoryForBook(&book) != *category) {
+		if book.UserID != userID {
+			continue
+		}
+		if match, err := filter.matches(tx, &book); err != nil {
+			return nil, err
+		} else if !match {
 			continue
 		}
 		if len(books) == 0 {
@@ -128,26 +191,26 @@ func scanSortedBooks(
 
 // ListBooksBySortedCursor seeks to a page in a persisted user/category sort order.
 func (db *DB) ListBooksBySortedCursor(
-	userID, cursor string, limit int, sortKey string, filters ...*string,
+	userID, cursor string, limit int, sortKey string, filters ...BookFilter,
 ) ([]models.Book, string, error) {
 	if userID == "" || limit <= 0 {
 		return []models.Book{}, "", nil
 	}
 	sortKey = NormalizeBookSort(sortKey)
-	category := selectedBookCategory(filters)
+	filter := selectedBookFilter(filters)
 	var books []models.Book
 	err := db.View(func(tx *bbolt.Tx) error {
-		page, err := newBookPageRange(tx, userID, sortKey, category, cursor)
+		page, err := newBookPageRange(tx, userID, sortKey, filter, cursor)
 		if err != nil {
 			return err
 		}
-		books, err = scanSortedBooks(tx, userID, "", limit, page, category, nil)
+		books, err = scanSortedBooks(tx, userID, "", limit, page, filter, nil)
 		return err
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	return sortedBookPage(books, limit, sortKey, category)
+	return sortedBookPage(books, limit, sortKey, filter)
 }
 
 // ListBooksByCursor reads only one page of a user's books. The cursor is the
@@ -263,7 +326,7 @@ func mostSelectiveBookSearchGram(gramBucket *bbolt.Bucket, userID string, grams 
 
 // SearchBooks preserves exact substring semantics and the selected shelf order.
 func (db *DB) SearchBooks(
-	userID, query, cursor string, limit int, sortKey string, filters ...*string,
+	userID, query, cursor string, limit int, sortKey string, filters ...BookFilter,
 ) ([]models.Book, string, error) {
 	startedAt, candidateCount := time.Now(), 0
 	defer func() { telemetry.Observe("book_search", time.Since(startedAt), candidateCount) }()
@@ -272,10 +335,10 @@ func (db *DB) SearchBooks(
 		return []models.Book{}, "", nil
 	}
 	sortKey = NormalizeBookSort(sortKey)
-	category := selectedBookCategory(filters)
+	filter := selectedBookFilter(filters)
 	books := []models.Book{}
 	err := db.View(func(tx *bbolt.Tx) error {
-		page, err := newBookPageRange(tx, userID, sortKey, category, cursor)
+		page, err := newBookPageRange(tx, userID, sortKey, filter, cursor)
 		if err != nil {
 			return err
 		}
@@ -293,7 +356,7 @@ func (db *DB) SearchBooks(
 				return err
 			}
 			population := summary.Total
-			if category != nil {
+			if category := filter.Category; category != nil {
 				population = summary.Uncategorized
 				if *category != "" {
 					population = summary.Categories[*category]
@@ -302,7 +365,7 @@ func (db *DB) SearchBooks(
 			broad = count > population/4
 		}
 		if broad {
-			books, err = scanSortedBooks(tx, userID, query, limit, page, category, &candidateCount)
+			books, err = scanSortedBooks(tx, userID, query, limit, page, filter, &candidateCount)
 			return err
 		}
 		startSuffix := string(page.start[len(page.prefix):])
@@ -341,11 +404,16 @@ func (db *DB) SearchBooks(
 			if err := book.UnmarshalDB(data); err != nil {
 				return err
 			}
-			if book.UserID != userID || (category != nil && categoryForBook(&book) != *category) {
+			if book.UserID != userID {
 				continue
 			}
 			orderKey := bookSortValue(&book, sortKey) + bookSortSeparator + book.ID
 			if startSuffix != "" && orderKey <= startSuffix {
+				continue
+			}
+			if match, err := filter.matches(tx, &book); err != nil {
+				return err
+			} else if !match {
 				continue
 			}
 			candidates = append(candidates, candidate{book, orderKey})
@@ -365,5 +433,5 @@ func (db *DB) SearchBooks(
 	if err != nil {
 		return nil, "", err
 	}
-	return sortedBookPage(books, limit, sortKey, category)
+	return sortedBookPage(books, limit, sortKey, filter)
 }

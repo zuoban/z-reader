@@ -38,6 +38,19 @@ describe("formatBookmarksAsMarkdown", () => {
     expect(markdown).toContain("> &lt;img src='remote'&gt;");
   });
 
+  it("groups repeated chapters and distinguishes literal selections from notes", () => {
+    const md = formatBookmarksAsMarkdown({ title: "book" }, [
+      makeBookmark({ note: "旧书签" }),
+      makeBookmark({ chapter: "第二章", mark: "blue", quote: "后记", note: "" }),
+      makeBookmark({ mark: "underline", quote: "<tag>\n# 新行", note: "[笔记](url)" }),
+    ]);
+    expect(md.match(/^## .+$/gm)).toEqual(["## 1. 第一章 启程", "## 2. 第二章"]);
+    expect(md).toContain("**下划线**\n\n> &lt;tag&gt;\n> \\# 新行\n\n**笔记**\n\n> \\[笔记\\](url)");
+    expect(md.indexOf("旧书签")).toBeLessThan(md.indexOf("下划线"));
+    expect(md.indexOf("下划线")).toBeLessThan(md.indexOf("第二章"));
+    expect(md).toContain("**蓝色高亮**\n\n> 后记");
+  });
+
   it("orders dated entries across invalid dates and keeps ties stable", () => {
     const bookmarks = ["2026-03-01", "bad", "2026-02-01", "2026-02-01", "bad"]
       .map((created_at, index) => makeBookmark({ created_at, chapter: `chapter${index}` }));

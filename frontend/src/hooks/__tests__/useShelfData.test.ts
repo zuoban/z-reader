@@ -6,6 +6,8 @@ import { deferred } from '@/test/deferred';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useShelfData as useLibraryData } from '@/hooks/useShelfData';
 import { api, ApiError } from '@/lib/api';
+import { setAccessGeneration } from '@/lib/library-access';
+import type { BatchReparseBooksResponse } from '@/lib/api';
 import type { Book, BookLibrarySummary, BookSort, BookUploadResponse } from '@/lib/api';
 
 // Mock the API
@@ -23,6 +25,9 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     updateBooksCategory: vi.fn(),
     renameBookCategory: vi.fn(),
     batchReparseBooks: vi.fn(),
+    getCurrentReparseJob: vi.fn(),
+    getReparseJob: vi.fn(),
+    cancelReparseJob: vi.fn(),
     uploadCover: vi.fn(),
   },
 }));
@@ -63,6 +68,7 @@ describe('useShelfData', () => {
     localStorage.clear();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(api.getBookLibrarySummary).mockRejectedValue(new Error('summary unavailable'));
+    vi.mocked(api.getCurrentReparseJob).mockResolvedValue(null);
     vi.mocked(api.getBooksStatus).mockResolvedValue([]);
   });
 
@@ -345,6 +351,59 @@ describe('useShelfData', () => {
 
     unmount();
     expect(currentSignal?.aborted).toBe(true);
+  });
+
+  it('keeps pages and advances past a removed favorite or manual completion', async () => {
+    const finished = (id: string) => mockBook({
+      id, category: '科幻', reading_status: 'finished', favorite: true,
+    });
+    const first = finished('a');
+    const second = finished('b');
+    const pages = vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [first], next_cursor: 'after-a' })
+      .mockResolvedValueOnce({ books: [second], next_cursor: 'after-b' })
+      .mockResolvedValueOnce({ books: [finished('c')] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(api.getBookLibrarySummary).mockResolvedValue({
+      total: 99, categories: { 科幻: 99 }, uncategorized: 0,
+    });
+    const { result } = renderHook(() =>
+      useLibraryData(true, '三体', 'recent_added', '科幻', vi.fn(), 'finished', true));
+    await waitFor(() => expect(result.current.filteredBooks).toEqual([first]));
+    await act(() => result.current.loadMoreBooks());
+    act(() => result.current.handleStatusUpdate({ ...second, favorite: false }, false));
+    expect(result.current.filteredBooks).toEqual([first]);
+    expect(result.current.hasMoreBooks).toBe(true);
+    act(() => result.current.handleStatusUpdate({ ...first, reading_status: undefined }, true));
+    await waitFor(() => expect(result.current.filteredBooks).toEqual([finished('c')]));
+    expect(result.current.bookCounts.total).toBe(99);
+    expect(result.current.hasMoreBooks).toBe(false);
+    expect(pages.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, 'after-a', 'after-b']);
+    expect(pages).toHaveBeenLastCalledWith('after-b', 50, 'recent_added', expect.objectContaining({
+      readingStatus: 'finished', favorite: true, query: '三体', category: '科幻',
+    }));
+  });
+
+  it('drops an obsolete page when switching status and favorites during pagination', async () => {
+    const oldPage = deferred<{ books: Book[] }>();
+    const pages = vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [mockBook({ id: 'a', favorite: true })], next_cursor: 'old' })
+      .mockReturnValueOnce(oldPage.promise)
+      .mockResolvedValueOnce({ books: [mockBook({ id: 'new', reading_status: 'reading' })] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    const { result, rerender } = renderHook(({ favorite }) =>
+      useLibraryData(true, '', 'recent_read', null, vi.fn(), favorite ? 'unread' : 'reading', favorite),
+    { initialProps: { favorite: true } });
+    await waitFor(() => expect(result.current.hasMoreBooks).toBe(true));
+    act(() => { void result.current.loadMoreBooks(); });
+    rerender({ favorite: false });
+    expect(pages.mock.calls[1][3]?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.filteredBooks[0]?.id).toBe('new'));
+    await act(async () => oldPage.resolve({ books: [mockBook({ id: 'obsolete' })] }));
+    expect(result.current.books.map(({ id }) => id)).toEqual(['new']);
+    expect(pages).toHaveBeenLastCalledWith(undefined, 50, 'recent_read', {
+      readingStatus: 'reading', signal: expect.any(AbortSignal),
+    });
   });
 
   it('requests an unloaded category from the server with its own cursor', async () => {
@@ -1261,105 +1320,167 @@ describe('useShelfData', () => {
     expect(result.current.bookCounts.total).toBe(19);
   });
 
-  it('handles batch metadata reparse for full success, partial failure, and total failure', async () => {
-    const book1 = mockBook({ id: 'book-1', title: 'Old 1' });
-    const book2 = mockBook({ id: 'book-2', title: 'Old 2' });
-    const updatedBook1 = mockBook({
-      id: 'book-1',
-      title: 'New 1',
-      cover_path: 'covers/new-1.jpg',
+  describe('batch metadata reparse', () => {
+    const queued: BatchReparseBooksResponse = {
+      id: 'job-1', mode: 'auto', status: 'queued', ids: ['book-1', 'book-2'],
+      updated_ids: [], failed_ids: [],
+    };
+    const running: BatchReparseBooksResponse = {
+      ...queued, status: 'running', updated_ids: ['book-1'],
+    };
+
+    beforeEach(() => {
+      vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook()] });
+      vi.mocked(api.listProgress).mockResolvedValue([]);
     });
-    const updatedBook2 = mockBook({ id: 'book-2', title: 'New 2' });
 
-    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book1, book2] });
-    vi.mocked(api.listProgress).mockResolvedValue([]);
-
-    const { result } = renderHook(() => useShelfData(true));
-    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
-
-    // Full success with pending loading state check
-    const pendingReparse = deferred<Awaited<ReturnType<typeof api.batchReparseBooks>>>();
-    vi.mocked(api.batchReparseBooks).mockReturnValueOnce(pendingReparse.promise);
-    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [updatedBook1, updatedBook2] });
-
-    let reparsePromise!: ReturnType<typeof result.current.handleReparseMany>;
-    act(() => {
-      reparsePromise = result.current.handleReparseMany(['book-1', 'book-2']);
+    afterEach(() => {
+      sessionStorage.clear();
     });
-    expect(result.current.isReparsingMany).toBe(true);
 
-    let fullResult: Awaited<ReturnType<typeof result.current.handleReparseMany>> | undefined;
-    await act(async () => {
-      pendingReparse.resolve({
-        updated_ids: ['book-1', 'book-2'],
-        failed_ids: [],
-        books: [updatedBook1, updatedBook2],
+    it('submits once, polls serially, and refreshes the shelf on partial completion', async () => {
+      const start = deferred<BatchReparseBooksResponse>();
+      const poll = deferred<BatchReparseBooksResponse>();
+      vi.mocked(api.batchReparseBooks).mockReturnValueOnce(start.promise);
+      vi.mocked(api.getReparseJob).mockReturnValueOnce(poll.promise).mockResolvedValueOnce({
+        ...running, status: 'completed', failed_ids: ['book-2'],
       });
-      fullResult = await reparsePromise;
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+      await act(async () => { expect(await result.current.handleReparseMany([''])).toBe(false); });
+      act(() => { void result.current.handleReparseMany([...queued.ids, 'book-1', ''], 'auto'); });
+      expect(api.batchReparseBooks).toHaveBeenCalledExactlyOnceWith(queued.ids, 'auto');
+      expect(result.current.reparse.pending).toBe('start');
+      await act(async () => { start.resolve(queued); });
+      expect(result.current.reparse.job).toEqual(queued);
+      expect(result.current.reparse.pending).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(api.getReparseJob).toHaveBeenCalledExactlyOnceWith('job-1', expect.any(AbortSignal));
+      await act(async () => { poll.resolve(running); });
+      expect(result.current.reparse.job).toEqual(running);
+      expect(result.current.isReparsingMany).toBe(true);
+      vi.mocked(api.listBooksPage).mockResolvedValue({ books: [mockBook({ title: '新书名' })] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      await waitFor(() => expect(result.current.books[0].title).toBe('新书名'));
+      expect(result.current.reparse.job?.failed_ids).toEqual(['book-2']);
+      expect(result.current.isReparsingMany).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(api.getReparseJob).toHaveBeenCalledTimes(2);
     });
 
-    expect(result.current.isReparsingMany).toBe(false);
-    expect(fullResult).toEqual({
-      successCount: 2,
-      failedCount: 0,
-      updatedIds: ['book-1', 'book-2'],
+    it('restores a running job and discards late poll responses after cancellation', async () => {
+      const poll = deferred<BatchReparseBooksResponse>();
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue(running);
+      vi.mocked(api.getReparseJob).mockReturnValueOnce(poll.promise);
+      vi.mocked(api.cancelReparseJob).mockResolvedValue({ ...running, status: 'cancelled' });
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.reparse.job).toEqual(running));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      const signal = vi.mocked(api.getReparseJob).mock.calls[0][1];
+      await act(async () => { await result.current.reparse.cancel(); });
+      expect(api.cancelReparseJob).toHaveBeenCalledExactlyOnceWith('job-1');
+      expect(signal?.aborted).toBe(true);
+      await act(async () => { poll.resolve(running); });
+      expect(result.current.reparse.job?.status).toBe('cancelled');
+      expect(result.current.reparse.job?.failed_ids).toEqual([]);
+      expect(api.batchReparseBooks).not.toHaveBeenCalled();
     });
-    expect(toast.success).toHaveBeenCalledWith('已重新解析 2 本图书元数据');
-    expect(result.current.books[0].title).toBe('New 1');
 
-    // Partial failure
-    vi.mocked(api.batchReparseBooks).mockResolvedValueOnce({
-      updated_ids: ['book-1'],
-      failed_ids: ['book-2'],
-      books: [{ ...updatedBook1, title: 'New 1 v2' }],
+    it.each([
+      [new ApiError('busy', 409), '已有解析任务'],
+      [new Error('请求超时'), '无法确认'],
+    ])('queries the latest job after ambiguous or busy submission %s', async (error, message) => {
+      vi.mocked(api.batchReparseBooks).mockRejectedValue(error);
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValueOnce(null).mockResolvedValue(running);
+      const { result } = renderHook(() => useShelfData(true));
+      await act(async () => {
+        expect(await result.current.handleReparseMany(['book-1'])).toBe(false);
+      });
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(message));
+      expect(result.current.reparse.job).toEqual(running);
+      expect(api.batchReparseBooks).toHaveBeenCalledExactlyOnceWith(['book-1'], 'missing');
+      expect(result.current.reparse.job?.failed_ids).toEqual([]);
     });
-    let partialResult: Awaited<ReturnType<typeof result.current.handleReparseMany>> | undefined;
-    await act(async () => {
-      partialResult = await result.current.handleReparseMany(['book-1', 'book-2']);
-    });
-    expect(partialResult).toEqual({
-      successCount: 1,
-      failedCount: 1,
-      updatedIds: ['book-1'],
-    });
-    expect(toast.error).toHaveBeenCalledWith('已解析 1 本，1 本失败');
 
-    // All failed response
-    vi.mocked(api.batchReparseBooks).mockResolvedValueOnce({
-      updated_ids: [],
-      failed_ids: ['book-1'],
-      books: [],
+    it('keeps the last known progress after timeouts and checks before declaring cancellation', async () => {
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue(running);
+      vi.mocked(api.getReparseJob).mockRejectedValueOnce(new Error('请求超时')).mockResolvedValue({
+        ...running, status: 'failed', failed_ids: ['book-2'], error: '读取文件失败',
+      });
+      vi.mocked(api.cancelReparseJob).mockRejectedValueOnce(new Error('请求超时'));
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.reparse.running).toBe(true));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(result.current.reparse.issue).toContain('进度查询中断');
+      await act(async () => { await result.current.reparse.cancel(); });
+      expect(result.current.reparse.issue).toContain('无法确认是否已取消');
+      expect(result.current.reparse.job).toEqual(running);
+      await act(async () => { await result.current.reparse.check(); });
+      expect(result.current.reparse.job?.status).toBe('failed');
+      expect(result.current.reparse.issue).toBeNull();
+      act(() => result.current.reparse.dismiss());
+      expect(result.current.reparse.job).toBeNull();
     });
-    let failedResult: Awaited<ReturnType<typeof result.current.handleReparseMany>> | undefined;
-    await act(async () => {
-      failedResult = await result.current.handleReparseMany(['book-1']);
-    });
-    expect(failedResult).toEqual({
-      successCount: 0,
-      failedCount: 1,
-      updatedIds: [],
-    });
-    expect(toast.error).toHaveBeenCalledWith('重新解析元数据失败');
 
-    // Empty IDs no-op
-    let emptyResult: Awaited<ReturnType<typeof result.current.handleReparseMany>> | undefined;
-    await act(async () => {
-      emptyResult = await result.current.handleReparseMany(['']);
+    it('keeps a dismissed result hidden on return without hiding a new job', async () => {
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue({ ...running, status: 'completed' });
+      const { result, rerender } = renderHook((auth: boolean) => useShelfData(auth), {
+        initialProps: true,
+      });
+      await waitFor(() => expect(result.current.reparse.job?.status).toBe('completed'));
+      act(() => result.current.reparse.dismiss());
+      rerender(false);
+      rerender(true);
+      await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+      expect(result.current.reparse.job).toBeNull();
+      rerender(false);
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue({ ...queued, id: 'job-2' });
+      rerender(true);
+      await waitFor(() => expect(result.current.reparse.job?.id).toBe('job-2'));
     });
-    expect(emptyResult).toEqual({ successCount: 0, failedCount: 0, updatedIds: [] });
 
-    // Network/API rejection
-    vi.mocked(api.batchReparseBooks).mockRejectedValueOnce(new Error('服务不可用'));
-    let errResult: Awaited<ReturnType<typeof result.current.handleReparseMany>> | undefined;
-    await act(async () => {
-      errResult = await result.current.handleReparseMany(['book-1']);
+    it('retains a manual recovery action when submission and lookup are inconclusive', async () => {
+      vi.mocked(api.batchReparseBooks).mockRejectedValue(new ApiError('请求超时', 408));
+      const { result } = renderHook(() => useShelfData(true));
+      await act(async () => { await result.current.handleReparseMany(queued.ids); });
+      expect(result.current.reparse.issue).toContain('尚未找到解析任务');
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue(running);
+      await act(async () => { await result.current.reparse.check(); });
+      expect(result.current.reparse.job).toEqual(running);
+      expect(api.batchReparseBooks).toHaveBeenCalledOnce();
     });
-    expect(errResult).toEqual({
-      successCount: 0,
-      failedCount: 1,
-      updatedIds: [],
-    });
-    expect(toast.error).toHaveBeenCalledWith('服务不可用');
 
+    it('keeps refreshing long jobs less often until completion', async () => {
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue(queued);
+      vi.mocked(api.getReparseJob).mockResolvedValue(queued);
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.reparse.running).toBe(true));
+      await act(async () => { await vi.advanceTimersByTimeAsync(301_500); });
+      expect(result.current.reparse.issue).toBeNull();
+      const calls = vi.mocked(api.getReparseJob).mock.calls.length;
+      vi.mocked(api.getReparseJob).mockResolvedValue({
+        ...running, status: 'completed', updated_ids: queued.ids,
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(api.getReparseJob).toHaveBeenCalledTimes(calls);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(result.current.reparse.job?.status).toBe('completed');
+      expect(result.current.isReparsingMany).toBe(false);
+    });
+
+    it('discards late results after access rotation', async () => {
+      vi.mocked(api.getCurrentReparseJob).mockResolvedValue(queued);
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.reparse.running).toBe(true));
+      const poll = deferred<BatchReparseBooksResponse>();
+      vi.mocked(api.getReparseJob).mockReturnValueOnce(poll.promise);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      const signal = vi.mocked(api.getReparseJob).mock.calls.at(-1)?.[1];
+      act(() => setAccessGeneration('different-access'));
+      expect(signal?.aborted).toBe(true);
+      await act(async () => { poll.resolve(running); });
+      expect(result.current.reparse.job).toBeNull();
+      expect(result.current.isReparsingMany).toBe(false);
+    });
   });
 });

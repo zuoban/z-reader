@@ -18,7 +18,9 @@ import { toast } from "sonner";
 
 import { HighlightedText } from "@/components/HighlightedText";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
-import type { Bookmark as ReaderBookmark } from "@/lib/api";
+import { AnnotationMarkPicker } from "@/components/reader/AnnotationMarkPicker";
+import type { Bookmark as ReaderBookmark, BookmarkMark } from "@/lib/api";
+import { annotationStyles } from "@/lib/reader-annotations";
 import {
   buildBookmarksMarkdownFilename,
   downloadMarkdownFile,
@@ -42,7 +44,7 @@ interface ReaderBookmarksSheetProps {
   onCreate: () => void;
   onGoTo: (bookmark: ReaderBookmark, signal: AbortSignal) => Promise<void> | void;
   onDelete: (bookmarkId: string) => void;
-  onUpdateNote?: (bookmarkId: string, note: string) => Promise<boolean> | void;
+  onUpdateNote?: (bookmarkId: string, note: string, mark?: BookmarkMark) => Promise<boolean> | void;
 }
 
 function formatPercent(value: number) {
@@ -114,6 +116,7 @@ export function ReaderBookmarksSheet({
   const [exportOpen, setExportOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState("");
+  const [draftMark, setDraftMark] = useState<BookmarkMark>();
   const [isUpdatingNote, setIsUpdatingNote] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<"editor" | "sheet" | null>(null);
@@ -126,7 +129,9 @@ export function ReaderBookmarksSheet({
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const editButtonPrefix = useId();
   const editingBookmark = editingId === null ? undefined : bookmarks.find((item) => item.id === editingId);
-  const isDirty = Boolean(editingBookmark && draftNote.trim() !== (editingBookmark.note ?? "").trim());
+  const isDirty = Boolean(editingBookmark && (
+    draftNote.trim() !== (editingBookmark.note ?? "").trim() || draftMark !== editingBookmark.mark
+  ));
   const { jump, pending, retry, reset } = useReaderSheetJump(open, onGoTo);
 
   function handleJump(bookmark: ReaderBookmark) {
@@ -198,6 +203,7 @@ export function ReaderBookmarksSheet({
       if (!normalizedQuery) return true;
       return (
         (item.chapter || "").toLowerCase().includes(normalizedQuery) ||
+        (item.quote || "").toLowerCase().includes(normalizedQuery) ||
         (item.note || "").toLowerCase().includes(normalizedQuery)
       );
     });
@@ -218,6 +224,7 @@ export function ReaderBookmarksSheet({
     editSessionRef.current += 1;
     setEditingId(bookmark.id);
     setDraftNote(bookmark.note ?? "");
+    setDraftMark(bookmark.mark);
     setIsUpdatingNote(false);
     setSaveError(false);
   }
@@ -257,7 +264,9 @@ export function ReaderBookmarksSheet({
     setIsUpdatingNote(true);
     setSaveError(false);
     try {
-      const result = await onUpdateNote(bookmarkId, draftNote);
+      const result = draftMark
+        ? await onUpdateNote(bookmarkId, draftNote, draftMark)
+        : await onUpdateNote(bookmarkId, draftNote);
       if (editSessionRef.current !== session) return;
       if (result !== false) {
         finishEditing(true);
@@ -317,7 +326,9 @@ export function ReaderBookmarksSheet({
       title="书签"
       titleAddon={
         editingBookmark ? (
-          <span className="text-xs text-[var(--reader-panel-muted)]">编辑笔记</span>
+          <span className="text-xs text-[var(--reader-panel-muted)]">
+            {editingBookmark.quote ? "编辑标注" : "编辑笔记"}
+          </span>
         ) : bookmarks.length > 0 ? (
           <span
             className="text-xs font-medium tabular-nums"
@@ -441,7 +452,7 @@ export function ReaderBookmarksSheet({
                     handleJump(sortedBookmarks[0]);
                   }
                 }}
-                placeholder="搜索书签章节或笔记"
+                placeholder="搜索章节、摘录或笔记"
                 aria-label="搜索书签"
               />
               {searchQuery ? (
@@ -521,6 +532,23 @@ export function ReaderBookmarksSheet({
                 {formatPercent(editingBookmark.percentage)}
               </span>
             </div>
+            {editingBookmark.quote && draftMark && (
+              <>
+                <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm leading-6">
+                  {editingBookmark.quote}
+                </blockquote>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <AnnotationMarkPicker
+                    value={draftMark}
+                    onChange={setDraftMark}
+                    disabled={isUpdatingNote || discardTarget !== null}
+                  />
+                  <span className="text-xs text-[var(--reader-panel-muted)]" aria-live="polite">
+                    {annotationStyles[draftMark].label}
+                  </span>
+                </div>
+              </>
+            )}
             <textarea
               ref={textareaRef}
               value={draftNote}
@@ -534,8 +562,8 @@ export function ReaderBookmarksSheet({
                 event.stopPropagation();
                 void handleSaveNote(editingBookmark.id);
               }}
-              aria-label="书签备注"
-              placeholder="添加阅读笔记或摘录…"
+              aria-label={editingBookmark.quote ? "标注笔记" : "书签备注"}
+              placeholder={editingBookmark.quote ? "写下想法…" : "添加阅读笔记或摘录…"}
               rows={4}
               maxLength={10240}
               readOnly={isUpdatingNote || discardTarget !== null}
@@ -546,6 +574,9 @@ export function ReaderBookmarksSheet({
           <div className="divide-y pb-3">
             {sortedBookmarks.map((bookmark) => {
               const isCurrentLocation = Boolean(currentCFI && bookmark.cfi === currentCFI);
+              const style = bookmark.mark && annotationStyles[bookmark.mark];
+              const label = bookmark.chapter || "未识别章节";
+              const itemName = style ? `标注：${label}，${bookmark.quote?.slice(0, 40)}` : `书签：${label}`;
               return (
                 <div
                   key={bookmark.id}
@@ -554,7 +585,8 @@ export function ReaderBookmarksSheet({
                 >
                   <button
                     type="button"
-                    aria-label={`打开书签：${bookmark.chapter || "未识别章节"}，${formatPercent(bookmark.percentage)}`}
+                    aria-label={`打开${itemName}，${formatPercent(bookmark.percentage)}`}
+                    aria-description={style && [style.label, bookmark.note].filter(Boolean).join("，")}
                     className="reader-panel-item min-w-0 flex-1 flex-col items-stretch px-2.5 py-2"
                     disabled={pending}
                     onClick={() => handleJump(bookmark)}
@@ -570,12 +602,22 @@ export function ReaderBookmarksSheet({
                         markClassName="reader-search-mark"
                       />
                     </div>
+                    {bookmark.quote && (
+                      <p className="mt-1 line-clamp-3 wrap-anywhere text-sm leading-6" title={bookmark.quote}>
+                        <HighlightedText
+                          text={bookmark.quote}
+                          query={normalizedQuery}
+                          markClassName="reader-search-mark"
+                        />
+                      </p>
+                    )}
                     {bookmark.note ? (
                       <p
                         className="mt-1 line-clamp-2 wrap-anywhere text-sm leading-5"
                         style={{ color: surface.fg }}
                         title={bookmark.note}
                       >
+                        {style && <span className="text-[var(--reader-panel-muted)]">笔记 · </span>}
                         <HighlightedText
                           text={bookmark.note}
                           query={normalizedQuery}
@@ -587,6 +629,12 @@ export function ReaderBookmarksSheet({
                       className="mt-1 flex flex-wrap items-center gap-2 text-xs leading-5"
                       style={{ color: surface.muted }}
                     >
+                      {style && (
+                        <span className="inline-flex items-center gap-1">
+                          <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: style.color }} />
+                          {style.label}
+                        </span>
+                      )}
                       <span className="font-mono tabular-nums">
                         {formatPercent(bookmark.percentage)}
                       </span>
@@ -615,8 +663,8 @@ export function ReaderBookmarksSheet({
                         radius="md"
                         type="button"
                         onClick={() => handleStartEdit(bookmark)}
-                        title={bookmark.note ? "编辑备注" : "添加备注"}
-                        aria-label={`编辑书签备注：${bookmark.chapter || "未识别章节"}`}
+                        title={style ? "编辑标注" : bookmark.note ? "编辑备注" : "添加备注"}
+                        aria-label={style ? `编辑${itemName}` : `编辑书签备注：${label}`}
                         className="reader-panel-icon"
                       >
                         <Pencil className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
@@ -628,8 +676,8 @@ export function ReaderBookmarksSheet({
                       radius="md"
                       type="button"
                       onClick={() => onDelete(bookmark.id)}
-                      title="删除书签"
-                      aria-label={`删除书签：${bookmark.chapter || "未识别章节"}`}
+                      title={style ? "删除标注" : "删除书签"}
+                      aria-label={`删除${itemName}`}
                       className="reader-panel-danger"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
@@ -664,7 +712,7 @@ export function ReaderBookmarksSheet({
           <ReaderEmptyState
             icon={<Bookmark className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             title="暂无书签"
-            description="将当前阅读位置存为书签，方便随时回看。"
+            description="添加书签记住当前位置，或选中正文来高亮、划线和写笔记。"
             uiScheme={uiScheme}
             action={
               <button

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
-import { api, type Bookmark } from '@/lib/api';
+import { api, type Bookmark, type BookmarkMark } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { getBookmarkExcerpt } from '@/lib/reader-page';
 import type { ReaderViewHandle } from '@/lib/types';
@@ -13,6 +13,15 @@ interface UseReaderBookmarksOptions {
   percentage: number;
   currentChapter: string;
   viewRef: RefObject<ReaderViewHandle | null>;
+}
+
+export interface ReaderAnnotation {
+  cfi: string;
+  quote: string;
+  mark: BookmarkMark;
+  note: string;
+  chapter: string;
+  percentage: number;
 }
 
 interface BookmarkContext {
@@ -44,7 +53,14 @@ export function useReaderBookmarks({
     if (!isCurrentBookmarkContext(context)) return;
     try {
       const items = await api.listBookmarks(context.bookId, context.signal);
-      if (isCurrentBookmarkContext(context)) setBookmarks(items);
+      if (isCurrentBookmarkContext(context)) {
+        // A selection may be saved while the initial list request is still in flight.
+        setBookmarks((current) => {
+          if (!current.length) return items;
+          const known = new Set(current.map((item) => item.id));
+          return [...items.filter((item) => !known.has(item.id)), ...current];
+        });
+      }
     } catch (err) {
       if (loadedBookRef.current === context) loadedBookRef.current = null;
       if (isCurrentBookmarkContext(context)) console.error('Failed to load bookmarks:', err);
@@ -77,33 +93,36 @@ export function useReaderBookmarks({
     queueMicrotask(() => { void loadBookmarks(context); });
   }, [bookId, isAuthenticated, deferLoad, loadBookmarks]);
 
-  const handleCreateBookmark = useCallback(async () => {
+  const saveBookmark = useCallback(async (annotation?: ReaderAnnotation): Promise<boolean> => {
     const context = activeBookRef.current;
-    if (!currentCFI || savingBookmarkRef.current || isSavingBookmark || context?.bookId !== bookId ||
-      !isCurrentBookmarkContext(context)) return;
+    const cfi = annotation?.cfi ?? currentCFI;
+    if (!cfi || savingBookmarkRef.current || isSavingBookmark || context?.bookId !== bookId ||
+      !isCurrentBookmarkContext(context)) return false;
 
-    const isDuplicate = bookmarks.some((item) => item.cfi === currentCFI);
-    if (isDuplicate) {
-      toast.error('该位置已添加书签');
-      return;
+    if (bookmarks.some((item) => item.cfi === cfi && Boolean(item.mark) === Boolean(annotation))) {
+      toast.error(annotation ? '这段文字已标注，可在书签中编辑' : '该位置已添加书签');
+      return false;
     }
 
     savingBookmarkRef.current = true;
     setIsSavingBookmark(true);
     try {
-      const bookmark = await api.createBookmark(bookId, {
-        cfi: currentCFI,
+      const bookmark = await api.createBookmark(bookId, annotation ?? {
+        cfi,
         percentage,
         chapter: currentChapter,
         note: getBookmarkExcerpt(viewRef.current),
       });
-      if (!isCurrentBookmarkContext(context)) return;
-      setBookmarks((items) => [...items, bookmark]);
-      toast.success('书签已添加');
+      if (!isCurrentBookmarkContext(context)) return false;
+      setBookmarks((items) => items.some((item) => item.id === bookmark.id)
+        ? items : [...items, bookmark]);
+      toast.success(annotation ? '标注已保存到书签' : '书签已添加');
+      return true;
     } catch (err) {
-      if (!isCurrentBookmarkContext(context)) return;
+      if (!isCurrentBookmarkContext(context)) return false;
       console.error('Failed to create bookmark:', err);
-      toast.error('添加书签失败');
+      toast.error(annotation ? '标注未保存，请重试' : '添加书签失败');
+      return false;
     } finally {
       if (activeBookRef.current === context) {
         savingBookmarkRef.current = false;
@@ -119,6 +138,8 @@ export function useReaderBookmarks({
     percentage,
     viewRef,
   ]);
+
+  const handleCreateBookmark = useCallback(() => saveBookmark(), [saveBookmark]);
 
   const handleDeleteBookmark = useCallback(
     async (bookmarkId: string) => {
@@ -138,7 +159,7 @@ export function useReaderBookmarks({
   );
 
   const handleUpdateBookmarkNote = useCallback(
-    async (bookmarkId: string, note: string): Promise<boolean> => {
+    async (bookmarkId: string, note: string, mark?: BookmarkMark): Promise<boolean> => {
       const context = activeBookRef.current;
       if (context?.bookId !== bookId || !isCurrentBookmarkContext(context)) {
         return false;
@@ -147,17 +168,18 @@ export function useReaderBookmarks({
       try {
         const updated = await api.updateBookmark(bookId, bookmarkId, {
           note: note.trim(),
+          ...(mark && { mark }),
         });
         if (!isCurrentBookmarkContext(context)) return false;
         setBookmarks((items) =>
           items.map((item) => (item.id === bookmarkId ? updated : item))
         );
-        toast.success('书签备注已更新');
+        toast.success(mark ? '标注已更新' : '书签备注已更新');
         return true;
       } catch (err) {
         if (!isCurrentBookmarkContext(context)) return false;
         console.error('Failed to update bookmark note:', err);
-        toast.error('更新书签备注失败');
+        toast.error(mark ? '更新标注失败' : '更新书签备注失败');
         return false;
       }
     },
@@ -168,6 +190,7 @@ export function useReaderBookmarks({
     bookmarks,
     isSavingBookmark,
     handleCreateBookmark,
+    handleCreateAnnotation: saveBookmark,
     handleDeleteBookmark,
     handleUpdateBookmarkNote,
   };

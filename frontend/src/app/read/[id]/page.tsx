@@ -9,7 +9,9 @@ import { useProgress } from "@/hooks/useProgress";
 import { useReaderTheme } from "@/hooks/useReaderTheme";
 import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
+import { useReaderHistory } from "@/hooks/useReaderHistory";
 import { useReaderBookmarks } from "@/hooks/useReaderBookmarks";
+import { bookmarkJumpTarget } from "@/lib/reader-annotations";
 import { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
 import { useReaderSheets } from "@/hooks/useReaderSheets";
 import { useReaderTTSBridge } from "@/hooks/useReaderTTSBridge";
@@ -27,6 +29,7 @@ import { ReaderViewport } from "@/components/reader/ReaderViewport";
 import "../../styles/app-surfaces.css";
 import "../../styles/reader.css";
 import type { Bookmark } from "@/lib/api";
+import type { ReaderPosition } from "@/hooks/useReaderHistory";
 import { isAbortLikeError } from "@/lib/config";
 import { PRESET_STYLES, type ReaderThemePreset } from "@/lib/reader-theme-presets";
 import { ensureReaderFontPack } from "@/lib/reader-font-packs";
@@ -40,11 +43,24 @@ const PRESET_CYCLE: ReadonlyArray<{ key: ReaderThemePreset; label: string }> = [
   { key: "dark", label: "夜读纸面" },
 ];
 
+const ReaderSelectionActions = lazyComponent(
+  () => import("@/components/reader/ReaderSelectionActions").then(
+    (module) => module.ReaderSelectionActions,
+  ),
+);
+
 const ReaderBookmarksSheet = lazyComponent(
   () =>
     import("@/components/reader/ReaderBookmarksSheet").then(
       (module) => module.ReaderBookmarksSheet,
     ),
+);
+
+const ReaderHistorySheet = lazyComponent(() =>
+  import("@/components/reader/ReaderHistorySheet").then(module => module.ReaderHistorySheet),
+);
+const ReaderConflictSheet = lazyComponent(() =>
+  import("@/components/reader/ReaderConflictSheet").then(module => module.ReaderConflictSheet),
 );
 
 const ReaderTTSRuntime = lazyComponent(
@@ -109,7 +125,10 @@ function Reader({ bookId }: { bookId: string }) {
   const {
     progress,
     isLoading: progressLoading,
+    emptyProgressConfirmed,
     syncStatus,
+    conflict,
+    resolveConflict,
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
@@ -124,7 +143,7 @@ function Reader({ bookId }: { bookId: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<ReaderViewHandle | null>(null);
   const cleanupReaderRef = useRef<() => void>(() => {});
-  const captureJumpBackRef = useRef<() => void>(() => {});
+  const captureJumpBackRef = useRef<(origin: ReaderPosition) => void>(() => {});
 
   const handlePageRef = useCallback((node: HTMLDivElement | null) => {
     pageRef.current = node;
@@ -153,12 +172,6 @@ function Reader({ bookId }: { bookId: string }) {
       router.push("/login");
     }
   }, [authLoading, isAuthenticated, isOffline, router]);
-
-  const goTo = useCallback((href: string) => {
-    void viewRef.current?.goTo?.(href)?.catch((error) => {
-      if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
-    });
-  }, []);
 
   const handlePrev = useCallback(() => {
     void viewRef.current?.prev?.();
@@ -252,8 +265,8 @@ function Reader({ bookId }: { bookId: string }) {
     },
   });
 
-  const handleInternalJump = useCallback(() => {
-    captureJumpBackRef.current();
+  const handleInternalJump = useCallback((origin: ReaderPosition) => {
+    captureJumpBackRef.current(origin);
   }, []);
 
   const reader = useServerReader({
@@ -262,6 +275,7 @@ function Reader({ bookId }: { bookId: string }) {
     viewRef,
     isAuthenticated,
     progressLoading,
+    emptyProgressConfirmed,
     progress,
     theme,
     getStylesheet,
@@ -302,6 +316,7 @@ function Reader({ bookId }: { bookId: string }) {
     bookmarks,
     isSavingBookmark,
     handleCreateBookmark,
+    handleCreateAnnotation,
     handleDeleteBookmark,
     handleUpdateBookmarkNote,
   } = useReaderBookmarks({
@@ -315,65 +330,58 @@ function Reader({ bookId }: { bookId: string }) {
   });
 
   const { goToFraction, currentCFI, percentage } = reader;
-  const [jumpBackLocation, setJumpBackLocation] = useState<{
-    cfi: string;
-    percentage: number;
-  } | null>(null);
-
-  const captureJumpBackLocation = useCallback(() => {
-    if (!currentCFI) return;
-    setJumpBackLocation((prev) =>
-      prev ?? {
-        cfi: currentCFI,
-        percentage,
-      },
-    );
-  }, [currentCFI, percentage]);
+  const {
+    capture: captureJumpBackLocation, previous: jumpBackLocation,
+    pop: popHistory, dismiss: handleDismissJumpBack, entries, temporary, clear,
+  } = useReaderHistory(bookId, {
+    cfi: reader.loading || reader.error || progressLoading ? "" : currentCFI,
+    percentage,
+    chapter: reader.currentChapter,
+  });
 
   useEffect(() => {
     captureJumpBackRef.current = captureJumpBackLocation;
   }, [captureJumpBackLocation]);
 
-  const handleJumpToLocation = useCallback(
-    (target: string) => {
-      captureJumpBackRef.current();
-      goTo(target);
-    },
-    [goTo],
-  );
-
   const handleSheetJump = useCallback(async (target: string, signal: AbortSignal) => {
     const goToTarget = viewRef.current?.goTo;
     if (!goToTarget) throw new Error("阅读器尚未就绪");
     await goToTarget(target, signal);
-    if (!signal.aborted) captureJumpBackLocation();
-  }, [captureJumpBackLocation]);
+    if (!signal.aborted && viewRef.current?.lastLocation?.cfi !== currentCFI) {
+      captureJumpBackLocation();
+    }
+  }, [captureJumpBackLocation, currentCFI]);
+
+  const handleJumpToLocation = useCallback((target: string) => {
+    void handleSheetJump(target, new AbortController().signal).catch((error) => {
+      if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
+    });
+  }, [handleSheetJump]);
 
   const handleJumpToBookmark = useCallback(
-    (bookmark: Bookmark, signal: AbortSignal) => handleSheetJump(bookmark.cfi, signal),
+    (bookmark: Bookmark, signal: AbortSignal) => handleSheetJump(bookmarkJumpTarget(bookmark), signal),
     [handleSheetJump],
   );
 
   const handleGoToFraction = useCallback(
     (fraction: number) => {
-      captureJumpBackLocation();
-      void goToFraction(fraction)?.catch((error) => {
+      void goToFraction(fraction)?.then(() => {
+        if (viewRef.current?.lastLocation?.cfi !== currentCFI) captureJumpBackLocation();
+      }).catch((error) => {
         if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
       });
     },
-    [captureJumpBackLocation, goToFraction],
+    [captureJumpBackLocation, currentCFI, goToFraction],
   );
 
   const handleReturnToPreviousLocation = useCallback(() => {
     if (!jumpBackLocation) return;
-    const targetCfi = jumpBackLocation.cfi;
-    setJumpBackLocation(null);
-    goTo(targetCfi);
-  }, [goTo, jumpBackLocation]);
-
-  const handleDismissJumpBack = useCallback(() => {
-    setJumpBackLocation(null);
-  }, []);
+    void viewRef.current?.goTo?.(jumpBackLocation.cfi, new AbortController().signal)
+      ?.then(() => popHistory(jumpBackLocation))
+      .catch((error) => {
+        if (!isAbortLikeError(error)) toast.error("无法返回原位，请重试");
+      });
+  }, [jumpBackLocation, popHistory]);
 
   useEffect(() => {
     cleanupReaderRef.current = reader.cleanupReader;
@@ -506,6 +514,7 @@ function Reader({ bookId }: { bookId: string }) {
           isFullscreen={controls.isFullscreen}
           onToggleFullscreen={controls.toggleFullscreen}
           onOpenShortcuts={sheets.handleOpenShortcuts}
+          onOpenHistory={() => sheets.setHistoryOpen(true)}
           searchOpen={sheets.showSearch}
           onOpenSearch={sheets.openSearch}
           ttsOpen={tts.ttsOpen}
@@ -558,6 +567,19 @@ function Reader({ bookId }: { bookId: string }) {
           />
         )}
 
+        {isAuthenticated && readerReady && (
+          <ReaderSelectionActions
+            containerRef={containerRef}
+            bookmarks={bookmarks}
+            chapter={reader.currentChapter}
+            percentage={reader.percentage}
+            uiScheme={uiScheme}
+            paused={sheets.hasSheetOpen || Boolean(imageZoom.zoomedImage)}
+            saving={isSavingBookmark}
+            onSave={handleCreateAnnotation}
+          />
+        )}
+
         {isAuthenticated && sheets.bookmarksMounted && (
           <ReaderBookmarksSheet
             open={sheets.bookmarksOpen}
@@ -575,6 +597,17 @@ function Reader({ bookId }: { bookId: string }) {
             onDelete={handleDeleteBookmark}
             onUpdateNote={handleUpdateBookmarkNote}
           />
+        )}
+
+        {sheets.historyOpen && (
+          <ReaderHistorySheet entries={entries} temporary={temporary} currentCFI={currentCFI}
+            onClose={() => sheets.setHistoryOpen(false)} onClear={clear} onGoTo={handleSheetJump}
+            uiScheme={uiScheme} overlayContainer={overlayContainer} />
+        )}
+        {sheets.conflictOpen && conflict && (
+          <ReaderConflictSheet conflict={conflict} onResolve={resolveConflict}
+            localError={syncStatus === "local-error"} onClose={() => sheets.setConflictOpen(false)}
+            uiScheme={uiScheme} overlayContainer={overlayContainer} />
         )}
 
         {sheets.themeSettingsMounted && (
@@ -621,7 +654,7 @@ function Reader({ bookId }: { bookId: string }) {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col">
+        <main className="flex min-h-0 flex-1 flex-col">
           <ReaderViewport
             containerRef={containerRef}
             loading={reader.loading}
@@ -680,6 +713,7 @@ function Reader({ bookId }: { bookId: string }) {
             uiScheme={uiScheme}
             isToolbarVisible={chrome.isHeaderVisible}
             syncStatus={syncStatus}
+            onOpenConflict={conflict ? () => sheets.setConflictOpen(true) : undefined}
             onToggleToolbar={handleToggleChrome}
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             compactTrailingAction={
@@ -696,7 +730,7 @@ function Reader({ bookId }: { bookId: string }) {
               ) : undefined
             }
           />
-        </div>
+        </main>
       </div>
     </div>
   );

@@ -81,7 +81,6 @@ describe('ShelfBatchBar', () => {
       <ShelfBatchBar
         {...baseProps}
         selectedCount={2}
-        isBatchBusy
         isReparsingMany
       />
     );
@@ -91,6 +90,8 @@ describe('ShelfBatchBar', () => {
     expect(reparseButton).toHaveAttribute('aria-busy', 'true');
     expect(reparseButton).toHaveTextContent('解析中…');
     expect(reparseButton.querySelector('svg')).toHaveClass('animate-spin');
+    expect(screen.getByRole('button', { name: '批量分类' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '退出选择' })).toBeEnabled();
   });
 
   it('displays optional total visible book count context beside selected pill on all viewports', () => {

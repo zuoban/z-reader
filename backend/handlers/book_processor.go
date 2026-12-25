@@ -49,7 +49,7 @@ type bookProcessor struct {
 
 func newBookProcessor(handler *BooksHandler) *bookProcessor {
 	runCtx, cancelRun := context.WithCancel(context.Background())
-	processor := &bookProcessor{
+	return &bookProcessor{
 		handler:      handler,
 		jobs:         make(chan bookProcessingJob, bookProcessingQueueSize),
 		pendingSet:   make(map[string]struct{}),
@@ -60,6 +60,9 @@ func newBookProcessor(handler *BooksHandler) *bookProcessor {
 		stopRecovery: make(chan struct{}),
 		done:         make(chan struct{}),
 	}
+}
+
+func (processor *bookProcessor) start() {
 	processor.workerWG.Add(bookProcessingWorkers)
 	for range bookProcessingWorkers {
 		go func() {
@@ -82,12 +85,10 @@ func newBookProcessor(handler *BooksHandler) *bookProcessor {
 	processor.feederWG.Add(1)
 	go processor.runFeeder()
 
-	if handler != nil && handler.db != nil {
+	if processor.handler.db != nil {
 		processor.recoveryWG.Add(1)
 		go processor.recoverPendingBooks()
 	}
-
-	return processor
 }
 
 func (p *bookProcessor) isClosed() bool {
@@ -261,9 +262,14 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 	if h.processor != nil {
 		processorDone = h.processor.stopAsync()
 	}
+	var reparseDone <-chan struct{}
+	if h.reparseQueue != nil {
+		h.reparseQueue.stop()
+		reparseDone = h.reparseQueue.done
+	}
 	coverDone := h.stopCoverCache()
 
-	for _, done := range []<-chan struct{}{legacyDone, processorDone, coverDone} {
+	for _, done := range []<-chan struct{}{legacyDone, processorDone, reparseDone, coverDone} {
 		if done == nil {
 			continue
 		}
@@ -407,17 +413,20 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 		if book.ProcessingState != models.BookProcessingPending || book.Filename != filename {
 			return false
 		}
-		if title != "" && !book.PendingTitleEdited && book.Title == job.initialTitle {
+		if title != "" && !book.TitleOrigin.Manual() && book.Title == job.initialTitle {
 			book.Title = title
+			book.TitleOrigin.Automatic = true
 		}
-		if author != "" && !book.PendingAuthorEdited && book.Author == "" {
+		if author != "" && !book.AuthorOrigin.Manual() && book.Author == "" {
 			book.Author = author
+			book.AuthorOrigin.Automatic = true
 		}
 		if cover.path != "" && book.CoverPath == "" && !book.CoverMissing {
 			previous.thumb = book.CoverThumbPath
 			cover.apply(book)
-		} else if cover.missing && book.CoverPath == "" {
+		} else if cover.missing && book.CoverPath == "" && !book.CoverMissing {
 			book.CoverMissing = true
+			book.CoverOrigin.Automatic = true
 		}
 		book.ProcessingState = models.BookProcessingReady
 		book.PendingTitleEdited = false

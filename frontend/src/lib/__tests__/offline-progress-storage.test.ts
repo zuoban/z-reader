@@ -310,6 +310,7 @@ describe('offline-progress-storage', () => {
       localStorage.setItem(offlineProgressQueueKey(null), JSON.stringify(['book-2']));
       localStorage.setItem('z-reader-access:gen-1:z-reader-progress-server-version:book-1', '2026-01-01T00:00:00Z');
       localStorage.setItem('z-reader-progress-server-version:book-2', '2026-01-01T00:00:00Z');
+      localStorage.setItem('z-reader-access:gen-1:z-reader-history:book-2', '[]');
       localStorage.setItem('z-reader-access:gen-1:z-reader-tts-session:book-1', '{"cfi":"a"}');
       localStorage.setItem('z-reader-access:malformed', 'keep');
       localStorage.setItem('z-reader-device-id', 'dev-1');
@@ -323,6 +324,7 @@ describe('offline-progress-storage', () => {
       expect(localStorage.getItem(offlineProgressQueueKey(null))).toBeNull();
       expect(localStorage.getItem('z-reader-access:gen-1:z-reader-progress-server-version:book-1')).toBeNull();
       expect(localStorage.getItem('z-reader-progress-server-version:book-2')).toBeNull();
+      expect(localStorage.getItem('z-reader-access:gen-1:z-reader-history:book-2')).toBeNull();
       expect(localStorage.getItem('z-reader-access:gen-1:z-reader-tts-session:book-1')).toBeNull();
       expect(localStorage.getItem('z-reader-access:malformed')).toBe('keep');
       expect(localStorage.getItem('z-reader-device-id')).toBe('dev-1');

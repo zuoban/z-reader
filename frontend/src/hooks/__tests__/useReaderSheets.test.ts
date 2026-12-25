@@ -71,6 +71,8 @@ describe('useReaderSheets', () => {
     const openers = [
       () => result.current.setTocOpen(true),
       () => result.current.setBookmarksOpen(true),
+      () => result.current.setHistoryOpen(true),
+      () => result.current.setConflictOpen(true),
       () => result.current.setThemeSettingsOpen(true),
       () => result.current.setShortcutsOpen(true),
       () => result.current.openSearch(),
@@ -89,6 +91,8 @@ describe('useReaderSheets', () => {
       expect(result.current.ttsOpen).toBe(true);
       expect(result.current.tocOpen).toBe(false);
       expect(result.current.bookmarksOpen).toBe(false);
+      expect(result.current.historyOpen).toBe(false);
+      expect(result.current.conflictOpen).toBe(false);
       expect(result.current.themeSettingsOpen).toBe(false);
       expect(result.current.shortcutsOpen).toBe(false);
       expect(result.current.showSearch).toBe(false);

@@ -596,9 +596,9 @@ func TestShelfCursorSurvivesAnchorChanges(t *testing.T) {
 				}
 				list := func(cursor string) ([]models.Book, string, error) {
 					if query == "" {
-						return db.ListBooksBySortedCursor("u", cursor, 2, "recent_read", &category)
+						return db.ListBooksBySortedCursor("u", cursor, 2, "recent_read", BookFilter{Category: &category})
 					}
-					return db.SearchBooks("u", query, cursor, 2, "recent_read", &category)
+					return db.SearchBooks("u", query, cursor, 2, "recent_read", BookFilter{Category: &category})
 				}
 				books, cursor, err := list("")
 				if err != nil || len(books) != 2 || books[1].ID != "b" || cursor == "" {
@@ -651,11 +651,11 @@ func TestSelectiveSearchUsesShelfOrderForEverySort(t *testing.T) {
 		for _, filter := range []*string{nil, &category, &uncategorized} {
 			cursor := ""
 			for range 5 {
-				want, next, err := db.ListBooksBySortedCursor("u", cursor, 2, sortKey, filter)
+				want, next, err := db.ListBooksBySortedCursor("u", cursor, 2, sortKey, BookFilter{Category: filter})
 				if err != nil {
 					t.Fatal(err)
 				}
-				got, gotNext, err := db.SearchBooks("u", "needle", cursor, 2, sortKey, filter)
+				got, gotNext, err := db.SearchBooks("u", "needle", cursor, 2, sortKey, BookFilter{Category: filter})
 				if err != nil || gotNext != next || !slices.EqualFunc(got, want, func(a, b models.Book) bool {
 					return a.ID == b.ID
 				}) {
@@ -717,25 +717,25 @@ func TestCategoryIndexesFollowOwnershipDeleteAndProgress(t *testing.T) {
 	if err := db.SaveProgressIfCurrent(&models.Progress{BookID: "a", UpdatedAt: created.Add(2 * time.Hour)}, "u", nil); err != nil {
 		t.Fatal(err)
 	}
-	books, _, err := db.ListBooksBySortedCursor("u", "", 10, "recent_read", &category)
+	books, _, err := db.ListBooksBySortedCursor("u", "", 10, "recent_read", BookFilter{Category: &category})
 	if err != nil || len(books) != 2 || books[0].ID != "a" {
 		t.Fatalf("recent category page = %+v, %v", books, err)
 	}
 	if err := transferBookForTest(db, "a", "u", "v"); err != nil {
 		t.Fatal(err)
 	}
-	books, _, err = db.SearchBooks("u", "Alpha", "", 10, "title", &category)
+	books, _, err = db.SearchBooks("u", "Alpha", "", 10, "title", BookFilter{Category: &category})
 	if err != nil || len(books) != 0 {
 		t.Fatalf("old owner results = %+v, %v", books, err)
 	}
-	books, _, err = db.SearchBooks("v", "Alpha", "", 10, "title", &category)
+	books, _, err = db.SearchBooks("v", "Alpha", "", 10, "title", BookFilter{Category: &category})
 	if err != nil || len(books) != 1 {
 		t.Fatalf("new owner results = %+v, %v", books, err)
 	}
 	if _, err := db.DeleteBook("a", "v"); err != nil {
 		t.Fatal(err)
 	}
-	books, _, err = db.SearchBooks("v", "Alpha", "", 10, "title", &category)
+	books, _, err = db.SearchBooks("v", "Alpha", "", 10, "title", BookFilter{Category: &category})
 	if err != nil || len(books) != 0 {
 		t.Fatalf("deleted user results = %+v, %v", books, err)
 	}
@@ -859,11 +859,11 @@ func TestMigrationTenRebuildsCategoryCountsAndMissingHashIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	books, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 10, "title", &category)
+	books, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 10, "title", BookFilter{Category: &category})
 	if err != nil || len(books) != 1 {
 		t.Fatalf("migrated category page = %+v, %v", books, err)
 	}
-	books, _, err = db.SearchBooks(PersonalLibrary, "Migration", "", 10, "title", &category)
+	books, _, err = db.SearchBooks(PersonalLibrary, "Migration", "", 10, "title", BookFilter{Category: &category})
 	if err != nil || len(books) != 1 {
 		t.Fatalf("migrated search = %+v, %v", books, err)
 	}

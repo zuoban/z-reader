@@ -73,7 +73,7 @@ type BooksHandler struct {
 	coverCacheClosed     bool
 	coverCacheSem        chan struct{}
 	contentSearchSem     chan struct{}
-	batchReparseSem      chan struct{}
+	reparseQueue         *reparseQueue
 	coverCacheStop       chan struct{}
 	coverCacheDone       chan struct{}
 	coverCacheWG         sync.WaitGroup
@@ -104,26 +104,62 @@ func NewBooksHandler(cfg *config.Config, db *storage.DB) *BooksHandler {
 		renderEngine:     bookrender.NewEngine(cacheDir, cacheMax),
 		coverCacheSem:    make(chan struct{}, coverCacheMaxConcurrency),
 		contentSearchSem: make(chan struct{}, contentSearchMaxConcurrency),
-		batchReparseSem:  make(chan struct{}, 1),
 		coverCacheStop:   make(chan struct{}),
 	}
 	handler.legacyHashes = newLegacyHashBackfill(handler)
 	handler.processor = newBookProcessor(handler)
+	handler.processor.start()
+	if db != nil {
+		handler.reparseQueue = newReparseQueue(handler)
+	}
 	return handler
+}
+
+func validReadingStatus(value string) bool {
+	switch value {
+	case "", "unread", "reading", "finished":
+		return true
+	}
+	return false
+}
+
+func requestedBookFilter(c *gin.Context) (storage.BookFilter, bool) {
+	filter := storage.BookFilter{
+		Category:      requestedBookCategory(c),
+		ReadingStatus: c.Query("reading_status"),
+	}
+	if !validReadingStatus(filter.ReadingStatus) {
+		response.BadRequest(c, "阅读状态无效")
+		return filter, false
+	}
+	switch c.Query("favorite") {
+	case "true":
+		filter.Favorite = true
+	case "", "false":
+	default:
+		response.BadRequest(c, "收藏筛选无效")
+		return filter, false
+	}
+	return filter, true
 }
 
 func (h *BooksHandler) List(c *gin.Context) {
 	_, hasCursor := c.GetQuery("cursor")
 	_, hasLimit := c.GetQuery("limit")
 	sortValue, hasSort := c.GetQuery("sort")
-	category := requestedBookCategory(c)
-	if hasCursor || hasLimit || hasSort || category != nil {
+	filter, ok := requestedBookFilter(c)
+	if !ok {
+		return
+	}
+	if hasCursor || hasLimit || hasSort || filter != (storage.BookFilter{}) {
 		limit, ok := parseBookPageLimit(c)
 		if !ok {
 			return
 		}
 
-		books, nextCursor, err := h.db.ListBooksBySortedCursor(storage.PersonalLibrary, c.Query("cursor"), limit, sortValue, category)
+		books, nextCursor, err := h.db.ListBooksBySortedCursor(
+			storage.PersonalLibrary, c.Query("cursor"), limit, sortValue, filter,
+		)
 		if err != nil {
 			if errors.Is(err, storage.ErrInvalidBookCursor) {
 				response.BadRequest(c, "分页游标无效，请刷新书架")
@@ -186,13 +222,17 @@ func (h *BooksHandler) Search(c *gin.Context) {
 		return
 	}
 
+	filter, ok := requestedBookFilter(c)
+	if !ok {
+		return
+	}
 	books, nextCursor, err := h.db.SearchBooks(
 		storage.PersonalLibrary,
 		query,
 		c.Query("cursor"),
 		limit,
 		c.Query("sort"),
-		requestedBookCategory(c),
+		filter,
 	)
 	if err != nil {
 		if errors.Is(err, storage.ErrInvalidBookCursor) {
@@ -230,18 +270,34 @@ func (h *BooksHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if req.ReadingStatus.Value != nil && !validReadingStatus(*req.ReadingStatus.Value) {
+		response.BadRequest(c, "阅读状态无效")
+		return
+	}
+
 	book, err := h.db.UpdateBook(id, storage.PersonalLibrary, func(book *models.Book) bool {
 		pending := book.ProcessingState == models.BookProcessingPending
 		if req.Title.Value != nil {
 			book.Title = *req.Title.Value
+			book.TitleOrigin.MarkEdited()
 			book.PendingTitleEdited = pending
 		}
 		if req.Author.Value != nil {
 			book.Author = *req.Author.Value
+			book.AuthorOrigin.MarkEdited()
 			book.PendingAuthorEdited = pending
 		}
 		if req.Category.Set {
 			book.Category = req.Category.Value
+		}
+		if req.ReadingStatus.Set {
+			book.ReadingStatus = ""
+			if req.ReadingStatus.Value != nil {
+				book.ReadingStatus = *req.ReadingStatus.Value
+			}
+		}
+		if req.Favorite != nil {
+			book.Favorite = *req.Favorite
 		}
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
@@ -435,9 +491,11 @@ func (o *optionalString) UnmarshalJSON(data []byte) error {
 }
 
 type bookUpdateRequest struct {
-	Title    optionalString `json:"title"`
-	Author   optionalString `json:"author"`
-	Category optionalString `json:"category"`
+	Title         optionalString `json:"title"`
+	Author        optionalString `json:"author"`
+	Category      optionalString `json:"category"`
+	ReadingStatus optionalString `json:"reading_status"`
+	Favorite      *bool          `json:"favorite"`
 }
 
 type batchBookIDsRequest struct {

@@ -86,6 +86,58 @@ func TestBookmarksCreateAndList(t *testing.T) {
 	}
 }
 
+func TestBookmarksSelection(t *testing.T) {
+	db, userID := setupBookmarksTestDB(t)
+	handler := NewBookmarksHandler(db)
+	router := gin.New()
+	router.POST("/:id", handler.Create)
+	router.PATCH("/:id/:bookmarkID", handler.Update)
+	request := func(method, path, body string, status int) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/book-bookmark"+path, strings.NewReader(body))
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("expected %d, got %d: %s", status, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+
+	const cfi = "zr:v1:sec=0&blk=1&off=3&src=1&eblk=2&eoff=1"
+	for _, body := range []string{
+		`{"cfi":"` + cfi + `","mark":"blue","quote":"   "}`,
+		`{"cfi":"` + cfi + `","quote":"quote"}`,
+		`{"cfi":"` + cfi + `","mark":"unknown","quote":"quote"}`,
+		`{"cfi":"` + cfi + `","mark":"blue","quote":"` + strings.Repeat("字", maxBookmarkQuoteRunes+1) + `"}`,
+		`{"cfi":"zr:v1:sec=0","mark":"green","quote":"quote"}`,
+		`{"cfi":"zr:v1:page=1&blk=0&off=2&eblk=0&eoff=2","mark":"pink","quote":"quote"}`,
+		`{"cfi":"zr:v1:page=2&blk=0&off=2&epage=1&eblk=1&eoff=5","mark":"pink","quote":"quote"}`,
+	} {
+		request(http.MethodPost, "", body, http.StatusBadRequest)
+	}
+
+	body := `{"cfi":"` + cfi + `","mark":"yellow","quote":"  原文  ","note":"笔记"}`
+	var saved models.Bookmark
+	if err := json.Unmarshal(request(http.MethodPost, "", body, http.StatusCreated), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Quote != "原文" || saved.Mark != "yellow" || saved.Note != "笔记" {
+		t.Fatalf("unexpected selection: %+v", saved)
+	}
+	path := "/" + saved.ID
+	request(http.MethodPatch, path, `{"mark":"unknown","note":"bad"}`, http.StatusBadRequest)
+	request(http.MethodPatch, path, `{"mark":"underline","note":"new"}`, http.StatusOK)
+	request(http.MethodPatch, path, `{"note":""}`, http.StatusOK)
+	list, err := db.ListBookmarks("book-bookmark", userID)
+	if err != nil || len(list) != 1 || list[0].Mark != "underline" || list[0].Quote != saved.Quote ||
+		list[0].CFI != cfi || list[0].Note != "" {
+		t.Fatalf("selection changed during note edit: %+v, %v", list, err)
+	}
+	request(http.MethodPost, "",
+		`{"cfi":"zr:v1:page=0&blk=4&off=2&epage=1&eblk=0&eoff=1","mark":"green","quote":"跨页"}`,
+		http.StatusCreated)
+}
+
 func TestBookmarksListMissingBook(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

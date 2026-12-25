@@ -1,4 +1,5 @@
 import type { Bookmark } from "@/lib/api";
+import { annotationStyles } from "@/lib/reader-annotations";
 
 const MAX_FILENAME_BASE_LENGTH = 80;
 
@@ -80,24 +81,25 @@ export function formatBookmarksAsMarkdown(
     return `${sections.join("\n\n")}\n`;
   }
 
-  const ordered = sortBookmarksChronologically(bookmarks);
-
-  ordered.forEach(({ bookmark, date }, index) => {
+  const chapters = new Map<string, string[]>();
+  for (const { bookmark, date } of sortBookmarksChronologically(bookmarks)) {
     const chapter = singleLine(bookmark.chapter) || "未识别章节";
     const createdPart = date ? ` · **时间**：${formatDateTime(date)}` : "";
-
-    const entryParts = [
-      `## ${index + 1}. ${chapter}`,
-      `- **进度**：${formatPercentage(bookmark.percentage)}${createdPart}`,
-    ];
-
-    const formattedNote = bookmark.note ? formatBlockquote(bookmark.note) : "";
-    if (formattedNote) {
-      entryParts.push(formattedNote);
+    const style = bookmark.mark && annotationStyles[bookmark.mark];
+    const entry = [`- **进度**：${formatPercentage(bookmark.percentage)}${createdPart}`];
+    if (bookmark.quote) {
+      entry.push(`**${style?.label ?? "摘录"}**`, formatBlockquote(bookmark.quote));
     }
-
-    sections.push(entryParts.join("\n\n"));
-  });
+    const note = bookmark.note && formatBlockquote(bookmark.note);
+    if (note) {
+      if (bookmark.quote) entry.push("**笔记**");
+      entry.push(note);
+    }
+    const group = chapters.get(chapter) ?? [`## ${chapters.size + 1}. ${chapter}`];
+    group.push(entry.join("\n\n"));
+    chapters.set(chapter, group);
+  }
+  for (const group of chapters.values()) sections.push(group.join("\n\n"));
 
   return `${sections.join("\n\n")}\n`;
 }

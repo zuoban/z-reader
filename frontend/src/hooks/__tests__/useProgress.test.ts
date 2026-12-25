@@ -524,13 +524,19 @@ describe('useProgress', () => {
       deviceId: expect.any(String),
     });
     expect(server).toEqual(fromB);
-    expect(localStorage.getItem('z-reader-offline-progress:book-1')).toBeNull();
+    expect(result.current.conflict?.remote).toEqual(fromB);
+    expect(localStorage.getItem('z-reader-offline-progress:book-1')).toContain('epubcfi(/6/6)');
     expect(result.current.progress).toMatchObject({ cfi: 'epubcfi(/6/6)', remote: false });
 
     await act(async () => {
       result.current.updateProgress('epubcfi(/6/8)', 40);
       result.current.saveNow();
     });
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    expect(result.current.conflict?.local.percentage).toBe(40);
+    await act(async () => { result.current.resolveConflict('local'); });
+    expect(result.current.conflict).toBeNull();
+    expect(server.percentage).toBe(40);
     expect(api.saveProgress).toHaveBeenLastCalledWith('book-1', 'epubcfi(/6/8)', 40, {
       expectedUpdatedAt: fromB.updated_at,
       deviceId: expect.any(String),
@@ -727,10 +733,9 @@ describe('useProgress', () => {
     await act(async () => { window.dispatchEvent(new Event('online')); });
     await act(async () => { result.current.saveNow(); });
 
-    expect(api.saveProgress).toHaveBeenCalledTimes(2);
-    expect(api.saveProgress).toHaveBeenLastCalledWith('book-1', 'epubcfi(/6/8)', 40, {
-      expectedUpdatedAt: initial.updated_at, deviceId: expect.any(String),
-    });
+    expect(api.saveProgress).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem('z-reader-offline-progress:book-1')!))
+      .toMatchObject({ cfi: 'epubcfi(/6/8)', expected_updated_at: initial.updated_at });
     expect(result.current.progress?.cfi).toBe('epubcfi(/6/8)');
     expect(result.current.syncStatus).toBe('conflict');
   });
@@ -761,7 +766,11 @@ describe('useProgress', () => {
       await Promise.resolve();
     });
 
-    // Resolved 409 by pulling latest remote progress
+    expect(result.current.conflict?.remote?.percentage).toBe(80);
+    expect(result.current.progress?.percentage).toBe(30);
+    expect(localStorage.getItem('z-reader-offline-progress:book-1')).toContain('epubcfi(/6/4)');
+    act(() => { result.current.resolveConflict('remote'); });
+    expect(result.current.conflict).toBeNull();
     expect(result.current.progress?.cfi).toBe('epubcfi(/6/20)');
     expect(result.current.progress?.percentage).toBe(80);
     expect(localStorage.getItem('z-reader-offline-progress:book-1')).toBeNull();
@@ -1186,8 +1195,90 @@ describe('useProgress', () => {
       'book-private',
       'epubcfi(/6/12)',
       70,
-      { createOnly: true, deviceId: expect.any(String) },
+      { expectedUpdatedAt: '2026-05-01T03:00:00Z', deviceId: expect.any(String) },
     );
+  });
+
+  it('uses session versions for consecutive writes even when storage is disabled', async () => {
+    for (const method of ['getItem', 'setItem', 'removeItem'] as const) {
+      vi.spyOn(localStorage, method).mockImplementation(() => { throw new Error('blocked'); });
+    }
+    let server = MOCK_PROGRESS({ cfi: 'start', updated_at: '2026-05-01T00:00:00.123456700Z' });
+    vi.mocked(api.getProgress).mockImplementation(async () => server);
+    vi.mocked(api.saveProgress).mockImplementation(async (_, cfi, percentage, options) => {
+      if (options?.expectedUpdatedAt !== server.updated_at) {
+        throw new ApiError('Conflict', 409, { progress: server });
+      }
+      server = MOCK_PROGRESS({ cfi, percentage, updated_at: `2026-05-01T00:00:00.1234567${percentage}Z` });
+      return server;
+    });
+    const { result } = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await act(async () => {});
+    for (const percent of [20, 40]) {
+      await act(async () => {
+        result.current.updateProgress(`page-${percent}`, percent);
+        result.current.saveNow();
+      });
+      expect(server.percentage).toBe(percent);
+      expect(result.current.conflict).toBeNull();
+    }
+  });
+
+  it('never borrows a newer version from a second tab or an ignored same-device focus GET', async () => {
+    localStorage.setItem('z-reader-device-id', 'same-device');
+    const original = '2026-05-01T00:00:00.123456700Z';
+    let server = MOCK_PROGRESS({ cfi: 'start', updated_at: original, device_id: 'same-device' });
+    vi.mocked(api.getProgress).mockImplementation(async () => server);
+    vi.mocked(api.saveProgress).mockImplementation(async (_, cfi, percentage, options) => {
+      if (options?.expectedUpdatedAt !== server.updated_at) {
+        throw new ApiError('Conflict', 409, { progress: server });
+      }
+      server = { ...server, cfi, percentage, updated_at: '2026-05-01T00:01:00.123456701Z' };
+      return server;
+    });
+    const tabA = renderHook(() => useProgress({ bookId: 'book-1' }));
+    const tabB = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await act(async () => {});
+    await act(async () => {
+      tabB.result.current.updateProgress('newer', 70);
+      tabB.result.current.saveNow();
+    });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => {
+      tabA.result.current.updateProgress('stale', 10);
+      tabA.result.current.saveNow();
+    });
+    expect(server.cfi).toBe('newer');
+    expect(tabA.result.current.conflict?.local.cfi).toBe('stale');
+    tabA.unmount();
+    tabB.unmount();
+    const reopened = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await act(async () => {});
+    expect(reopened.result.current.conflict?.remote?.cfi).toBe('newer');
+    expect(reopened.result.current.progress?.cfi).toBe('stale');
+    act(() => { reopened.result.current.resolveConflict('remote'); });
+    expect(reopened.result.current.progress).toMatchObject({ cfi: 'newer', remote: true });
+    expect(localStorage.getItem('z-reader-offline-progress:book-1')).toBeNull();
+  });
+
+  it('keeps the active edit if a focus request returns after the reader moves', async () => {
+    const focus = deferredProgress();
+    const original = '2026-01-01T12:00:00.100000002Z';
+    vi.mocked(api.getProgress).mockResolvedValueOnce(MOCK_PROGRESS({ cfi: 'a', updated_at: original }))
+      .mockReturnValueOnce(focus.promise);
+    vi.mocked(api.saveProgress).mockResolvedValue(MOCK_PROGRESS({ cfi: 'b' }));
+    const { result } = renderHook(() => useProgress({ bookId: 'book-1' }));
+    await act(async () => {});
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      result.current.updateProgress('b', 42);
+    });
+    await act(async () => { focus.resolve(MOCK_PROGRESS({ cfi: 'other', percentage: 80 })); });
+    expect(result.current.progress?.cfi).toBe('b');
+    await act(async () => { result.current.saveNow(); });
+    expect(api.saveProgress).toHaveBeenCalledWith('book-1', 'b', 42, {
+      expectedUpdatedAt: original, deviceId: expect.any(String),
+    });
   });
 
   it('handles offline progress updates without throwing when localStorage writes fail', async () => {

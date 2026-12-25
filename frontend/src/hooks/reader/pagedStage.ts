@@ -6,6 +6,7 @@ import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { createPretextScrollLayout } from './pretextScrollLayout';
 import { scrollReaderViewport } from './scrollPaging';
+import { pdfSpanSeparator } from './pdfText';
 
 export interface PagedRelocateDetail {
   pageIndex: number;
@@ -25,8 +26,6 @@ export interface PagedStageCallbacks {
 }
 
 const PDF_ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5];
-const EAST_ASIAN_BOUNDARY =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 export class PagedPDFStage {
   readonly host: HTMLDivElement;
@@ -75,6 +74,7 @@ export class PagedPDFStage {
 
     this.host = document.createElement('div');
     this.host.dataset.zrReader = 'paged';
+    this.host.dataset.zrPages = String(this.totalPages);
     this.host.className = 'relative h-full w-full overflow-hidden';
 
     this.scrollEl = document.createElement('div');
@@ -425,9 +425,7 @@ export class PagedPDFStage {
     for (const span of pageText.spans) {
       const text = span.text.trim();
       if (!text) continue;
-      if (previous && !EAST_ASIAN_BOUNDARY.test(previous.slice(-1) + text.charAt(0))) {
-        paragraph.append(' ');
-      }
+      if (previous && pdfSpanSeparator(previous, text)) paragraph.append(' ');
       const element = document.createElement('span');
       element.dataset.zrBlock = String(span.index);
       element.textContent = span.text;
@@ -454,7 +452,7 @@ export class PagedPDFStage {
     const block = this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
     if (block === undefined) return;
     const target = slot.querySelector(`.zr-pdf-reflow-text span[data-zr-block="${block}"]`);
-    target?.classList.add('zr-pdf-reflow-highlight');
+    if (this.highlightTarget?.endBlock === undefined) target?.classList.add('zr-pdf-reflow-highlight');
     if (scroll) target?.scrollIntoView?.({ block: 'center' });
   }
 
@@ -568,8 +566,8 @@ export class PagedPDFStage {
   }
 
   private updateTextLayerHighlight(container: HTMLDivElement, pageIdx: number): void {
-    const highlightedBlock =
-      this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
+    const highlightedBlock = this.highlightTarget?.page === pageIdx &&
+      this.highlightTarget.endBlock === undefined ? this.highlightTarget.block : undefined;
     for (const child of container.children) {
       const el = child as HTMLElement;
       const matches = highlightedBlock !== undefined && el.dataset.zrBlock === String(highlightedBlock);
@@ -582,8 +580,8 @@ export class PagedPDFStage {
     pageIdx: number,
     pageText: RenderedPDFPageText,
   ): void {
-    const highlightedBlock =
-      this.highlightTarget?.page === pageIdx ? this.highlightTarget.block : undefined;
+    const target = this.highlightTarget?.page === pageIdx ? this.highlightTarget : null;
+    const highlightedBlock = target?.endBlock === undefined ? target?.block : undefined;
     const containerH = container.clientHeight || container.parentElement?.clientHeight || 0;
     const fragment = document.createDocumentFragment();
 
@@ -604,6 +602,9 @@ export class PagedPDFStage {
       fragment.append(el);
     }
     container.replaceChildren(fragment);
+    if (target?.endBlock !== undefined && this.currentPageIndex === pageIdx && this.theme.flow === 'paginated') {
+      container.querySelector(`[data-zr-block="${target.block}"]`)?.scrollIntoView?.({ block: 'center' });
+    }
   }
 
   private startPageTextFetch(
@@ -761,7 +762,10 @@ export class PagedPDFStage {
       if (clamped + 1 < this.manifest.sections.length) this.mountPageContent(clamped + 1);
       if (clamped > 0) this.mountPageContent(clamped - 1);
       if (slot) {
-        slot.scrollIntoView?.({ block: 'start' });
+        const destination = highlight?.endBlock !== undefined
+          ? slot.querySelector(`.zr-pdf-text-layer span[data-zr-block="${highlight.block}"]`) : null;
+        if (destination) destination.scrollIntoView?.({ block: 'center' });
+        else slot.scrollIntoView?.({ block: 'start' });
         const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
         if (wasMounted && textLayer) {
           this.updateTextLayerHighlight(textLayer, clamped);

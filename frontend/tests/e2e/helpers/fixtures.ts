@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, Route } from '@playwright/test';
+import type { BatchReparseBooksResponse, ReparseMode } from '../../../src/lib/api';
 
 export const MOCK_USER = {
   id: 'user-visual-1',
@@ -161,6 +162,10 @@ export async function installBrowserStubs(
 }
 
 export async function mockAuthVerified(page: Page) {
+  await page.route('**/api/books/batch/reparse', async (route) => {
+    if (route.request().method() === 'GET') await json(route, null);
+    else await route.fallback();
+  });
   await page.route('**/api/auth/verify**', async (route) => {
     await json(route, { valid: true, password_required: true });
   });
@@ -328,8 +333,8 @@ export type MutableShelfMock = {
   books: MutableMockBook[];
   deleteCalls: string[][];
   categoryCalls: Array<{ ids: string[]; category: string | null }>;
-  reparseCalls: string[];
-  batchReparseCalls: string[][];
+  reparseCalls: Array<{ id: string; mode: string | null }>;
+  batchReparseCalls: Array<{ ids: string[]; mode: ReparseMode }>;
   updateCalls: Array<{ id: string; title?: string; author?: string }>;
   coverUploadCalls: string[];
   coverDeleteCalls: string[];
@@ -345,6 +350,7 @@ const TINY_PNG_BYTES = Buffer.from(
  * Mutable catalog for batch delete / category / reparse / metadata / cover e2e.
  */
 export async function mockMutableShelfApis(page: Page): Promise<MutableShelfMock> {
+  let job: BatchReparseBooksResponse | null = null;
   const uploadedCovers = new Map<string, Buffer>();
   const state: MutableShelfMock = {
     books: MOCK_BOOKS.map((book) => ({ ...book })),
@@ -402,21 +408,41 @@ export async function mockMutableShelfApis(page: Page): Promise<MutableShelfMock
       return;
     }
 
-    if (method === 'POST' && path.includes('/batch/reparse')) {
-      let ids: string[] = [];
-      try {
-        const body = route.request().postDataJSON() as { ids?: string[] };
-        ids = body.ids ?? [];
-      } catch {
-        // ignore
+    if (path === '/api/books/batch/reparse') {
+      if (method === 'GET') {
+        await json(route, job);
+        return;
       }
-      state.batchReparseCalls.push(ids);
+      if (job?.status === 'queued' || job?.status === 'running') {
+        await json(route, { error: '已有解析任务在运行' }, 409);
+        return;
+      }
+      const { ids, mode } = route.request().postDataJSON() as { ids: string[]; mode: ReparseMode };
+      state.batchReparseCalls.push({ ids, mode });
+      job = {
+        id: `job-${state.batchReparseCalls.length}`, ids, mode, status: 'queued',
+        updated_ids: [], failed_ids: [],
+      };
+      await json(route, job, 202);
+      return;
+    }
+    if (job && method === 'POST' && path === `/api/books/batch/reparse/${job.id}/cancel`) {
+      job.status = 'cancelled';
+      await json(route, job);
+      return;
+    }
+    if (job && method === 'GET' && path === `/api/books/batch/reparse/${job.id}`) {
+      if (job.status !== 'queued') {
+        await json(route, job);
+        return;
+      }
+      const { ids, mode } = job;
       const idSet = new Set(ids);
       state.books = state.books.map((book) =>
         idSet.has(book.id)
           ? {
               ...book,
-              title: book.title.endsWith('（已重刷）')
+              title: mode === 'missing' || book.title.endsWith('（已重刷）')
                 ? book.title
                 : `${book.title}（已重刷）`,
               author: book.author === '未知作者' ? '柏瑞尔·马卡姆' : book.author,
@@ -424,11 +450,10 @@ export async function mockMutableShelfApis(page: Page): Promise<MutableShelfMock
           : book
       );
       const updated = state.books.filter((book) => idSet.has(book.id));
-      await json(route, {
-        updated_ids: updated.map((book) => book.id),
-        failed_ids: ids.filter((id) => !updated.some((book) => book.id === id)),
-        books: updated,
-      });
+      job.status = 'completed';
+      job.updated_ids = updated.map((book) => book.id);
+      job.failed_ids = ids.filter((id) => !updated.some((book) => book.id === id));
+      await json(route, job);
       return;
     }
 
@@ -436,7 +461,7 @@ export async function mockMutableShelfApis(page: Page): Promise<MutableShelfMock
       method === 'POST' ? path.match(/\/api\/books\/([^/]+)\/reparse$/) : null;
     if (singleReparseMatch) {
       const targetId = singleReparseMatch[1];
-      state.reparseCalls.push(targetId);
+      state.reparseCalls.push({ id: targetId, mode: url.searchParams.get('mode') });
       let updatedBook: (typeof MOCK_BOOKS)[number] | undefined;
       state.books = state.books.map((book) => {
         if (book.id !== targetId) return book;
@@ -810,6 +835,8 @@ export async function mockAuthVerifyHanging(page: Page) {
 
 export type ReaderMockBookmark = {
   id: string;
+  mark?: string;
+  quote?: string;
   book_id: string;
   user_id: string;
   cfi: string;
@@ -1022,8 +1049,7 @@ export async function mockReaderHappyPath(
     if (pathName.includes('/bookmarks')) {
       const bookmarkIdMatch = pathName.match(/\/bookmarks\/([^/]+)$/);
       if (method === 'POST') {
-        let body: { cfi?: string; percentage?: number; chapter?: string; note?: string } =
-          {};
+        let body: Partial<ReaderMockBookmark> = {};
         try {
           body = route.request().postDataJSON() as typeof body;
         } catch {
@@ -1038,6 +1064,8 @@ export async function mockReaderHappyPath(
           percentage: body.percentage ?? 0,
           chapter: body.chapter ?? '',
           note: body.note ?? '',
+          mark: body.mark,
+          quote: body.quote,
           created_at: new Date().toISOString(),
         };
         state.bookmarks.push(created);
@@ -1046,7 +1074,7 @@ export async function mockReaderHappyPath(
       }
       if (method === 'PATCH' && bookmarkIdMatch) {
         const bookmarkId = bookmarkIdMatch[1];
-        let body: { note?: string } = {};
+        let body: { note?: string; mark?: string } = {};
         try {
           body = route.request().postDataJSON() as typeof body;
         } catch {
@@ -1058,6 +1086,7 @@ export async function mockReaderHappyPath(
           return;
         }
         target.note = (body.note ?? '').trim();
+        if (body.mark) target.mark = body.mark;
         state.bookmarkUpdates.push({ id: bookmarkId, note: target.note });
         await json(route, target);
         return;

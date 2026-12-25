@@ -93,11 +93,15 @@ func newReparseTestHandler(t *testing.T) (*BooksHandler, string) {
 	return h, uploadDir
 }
 
-func performSingleReparse(h *BooksHandler, bookID string) *httptest.ResponseRecorder {
+func performSingleReparse(h *BooksHandler, bookID, mode string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(rec)
 	ctx.Params = gin.Params{{Key: "id", Value: bookID}}
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/books/"+bookID+"/reparse", nil)
+	url := "/api/books/" + bookID + "/reparse"
+	if mode != "" {
+		url += "?mode=" + mode
+	}
+	ctx.Request = httptest.NewRequest(http.MethodPost, url, nil)
 	h.ReparseMetadata(ctx)
 	return rec
 }
@@ -167,7 +171,7 @@ func TestReparseMetadataEPUBReplacesCoverAndCleansUpOldFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := performSingleReparse(h, book.ID)
+	rec := performSingleReparse(h, book.ID, "force")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
@@ -261,7 +265,7 @@ func TestReparseMetadataPDFUpdatesFromXMPAndInfo(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, book.ID)
+		rec := performSingleReparse(h, book.ID, "force")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
@@ -298,7 +302,7 @@ func TestReparseMetadataPDFUpdatesFromXMPAndInfo(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, book.ID)
+		rec := performSingleReparse(h, book.ID, "force")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
@@ -361,7 +365,7 @@ func TestReparseMetadataMOBIAndAZW3(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rec := performSingleReparse(h, book.ID)
+			rec := performSingleReparse(h, book.ID, "force")
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 			}
@@ -390,7 +394,7 @@ func TestReparseMetadataNotFoundErrors(t *testing.T) {
 	h, _ := newReparseTestHandler(t)
 
 	t.Run("book not found returns 404", func(t *testing.T) {
-		rec := performSingleReparse(h, "non-existent-id")
+		rec := performSingleReparse(h, "non-existent-id", "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 		}
@@ -412,7 +416,7 @@ func TestReparseMetadataNotFoundErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, book.ID)
+		rec := performSingleReparse(h, book.ID, "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 		}
@@ -486,17 +490,11 @@ func TestBatchReparseMetadataMixedAndOrderPreservation(t *testing.T) {
 	}
 
 	t.Run("mixed valid missing corrupt preserves order", func(t *testing.T) {
-		payload, _ := json.Marshal(batchBookIDsRequest{
-			IDs: []string{"b5", "b2-missing-file", "b1", "b-unknown", "b3-corrupt", "b4", "b1"},
-		})
-		rec := performBatchReparse(h, payload, 0)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-		}
-
-		var resp batchReparseResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("unmarshal response: %v", err)
+		ids := []string{"b5", "b2-missing-file", "b1", "b-unknown", "b3-corrupt", "b4", "b1"}
+		job := submitReparseJob(t, h, ids, "force")
+		resp := awaitReparseJob(t, h, job.ID)
+		if strings.Join(resp.IDs, ",") != strings.Join(ids[:6], ",") {
+			t.Fatalf("unexpected selection: %v", resp.IDs)
 		}
 
 		wantUpdated := []string{"b5", "b1", "b4"}
@@ -507,40 +505,27 @@ func TestBatchReparseMetadataMixedAndOrderPreservation(t *testing.T) {
 		if strings.Join(resp.FailedIDs, ",") != strings.Join(wantFailed, ",") {
 			t.Fatalf("failed_ids = %v, want %v", resp.FailedIDs, wantFailed)
 		}
-		if len(resp.Books) != 3 {
-			t.Fatalf("len(books) = %d, want 3", len(resp.Books))
-		}
-		if resp.Books[0].ID != "b5" || resp.Books[0].Title != "Book Five MOBI" {
-			t.Fatalf("books[0] = %+v", resp.Books[0])
-		}
-		if resp.Books[1].ID != "b1" || resp.Books[1].Title != "Book One" || resp.Books[1].CoverPath == "" {
-			t.Fatalf("books[1] = %+v", resp.Books[1])
-		}
-		if resp.Books[2].ID != "b4" || resp.Books[2].Title != "Book Four PDF" {
-			t.Fatalf("books[2] = %+v", resp.Books[2])
+		for id, title := range map[string]string{"b5": "Book Five MOBI", "b1": "Book One", "b4": "Book Four PDF"} {
+			book, err := h.db.GetBookForUser(id, storage.PersonalLibrary)
+			if err != nil || book == nil || book.Title != title || (id == "b1" && book.CoverPath == "") {
+				t.Fatalf("book %q: %+v, %v", id, book, err)
+			}
 		}
 	})
 
 	t.Run("all succeed returns non-nil empty failed_ids slice", func(t *testing.T) {
-		payload, _ := json.Marshal(batchBookIDsRequest{IDs: []string{"b1"}})
-		rec := performBatchReparse(h, payload, 0)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
-		}
-		if !strings.Contains(rec.Body.String(), `"failed_ids":[]`) {
-			t.Fatalf("expected non-null empty failed_ids slice, got %s", rec.Body.String())
+		job := submitReparseJob(t, h, []string{"b1"}, "")
+		got := awaitReparseJob(t, h, job.ID)
+		if got.Mode != "missing" || got.FailedIDs == nil || len(got.FailedIDs) != 0 || len(got.UpdatedIDs) != 1 {
+			t.Fatalf("unexpected success: %+v", got)
 		}
 	})
 
-	t.Run("all fail returns non-nil empty updated_ids and books slices", func(t *testing.T) {
-		payload, _ := json.Marshal(batchBookIDsRequest{IDs: []string{"missing-1", "missing-2"}})
-		rec := performBatchReparse(h, payload, 0)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
-		}
-		body := rec.Body.String()
-		if !strings.Contains(body, `"updated_ids":[]`) || !strings.Contains(body, `"books":[]`) {
-			t.Fatalf("expected non-null empty updated_ids and books slices, got %s", body)
+	t.Run("all fail returns non-nil empty updated_ids slice", func(t *testing.T) {
+		job := submitReparseJob(t, h, []string{"missing-1", "missing-2"}, "")
+		got := awaitReparseJob(t, h, job.ID)
+		if got.UpdatedIDs == nil || len(got.UpdatedIDs) != 0 || len(got.FailedIDs) != 2 {
+			t.Fatalf("unexpected failures: %+v", got)
 		}
 	})
 }
@@ -611,7 +596,7 @@ func TestReparseMetadataBoundsRunesAndPreservesExistingOnEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, "book-long")
+		rec := performSingleReparse(h, "book-long", "force")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
@@ -649,7 +634,7 @@ func TestReparseMetadataBoundsRunesAndPreservesExistingOnEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, "book-preserve")
+		rec := performSingleReparse(h, "book-preserve", "force")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
@@ -759,27 +744,37 @@ func TestBatchReparseMetadataRespectsContextCancellation(t *testing.T) {
 			ids = append(ids, id)
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		var extractCalls atomic.Int32
+		entered := make(chan struct{}, totalBooks)
+		release := make(chan struct{})
+		t.Cleanup(func() {
+			if release != nil {
+				close(release)
+			}
+		})
+		gate := release
 		h.extractBookPreviewFn = func(file *os.File, format string) (*epubMetadata, []byte, string, error) {
-			extractCalls.Add(1)
-			cancel()
+			entered <- struct{}{}
+			<-gate
 			return &epubMetadata{Title: "Should Not Persist", Author: "Canceled"}, coverBytes, "image/jpeg", nil
 		}
-
-		payload, _ := json.Marshal(batchBookIDsRequest{IDs: ids})
-		rec := httptest.NewRecorder()
-		ginCtx, _ := gin.CreateTestContext(rec)
-		req := httptest.NewRequest(http.MethodPost, "/api/books/batch/reparse", bytes.NewReader(payload)).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/json")
-		ginCtx.Request = req
-		h.BatchReparseMetadata(ginCtx)
-
-		if rec.Body.Len() != 0 {
-			t.Fatalf("expected empty body on mid-batch canceled context, got %s", rec.Body.String())
+		job := submitReparseJob(t, h, ids, "force")
+		for range batchReparseMaxWorkers {
+			waitForReparseExtraction(t, entered)
 		}
-		if got := int(extractCalls.Load()); got == 0 || got > batchReparseMaxWorkers {
-			t.Fatalf("extractCalls = %d, want between 1 and %d", got, batchReparseMaxWorkers)
+		if got := performBatchReparse(h, []byte(`{"ids":["busy"]}`), 0); got.Code != http.StatusConflict {
+			t.Fatalf("second job = %d %s", got.Code, got.Body)
+		}
+		cancelled := readReparseJob(t, h, job.ID, true)
+		if cancelled.Status != "cancelled" || len(cancelled.UpdatedIDs)+len(cancelled.FailedIDs) != 0 {
+			t.Fatalf("cancelled job = %+v", cancelled)
+		}
+		close(release)
+		release = nil
+		if err := h.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(entered) != 0 {
+			t.Fatalf("%d extractions started after cancellation", len(entered))
 		}
 		for i, id := range ids {
 			stored, err := h.db.GetBookForUser(id, storage.PersonalLibrary)
@@ -839,7 +834,7 @@ func TestBatchReparseMetadataRespectsContextCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		rec := performSingleReparse(h, "cover-pdf")
+		rec := performSingleReparse(h, "cover-pdf", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 on pdf reparse, got %d body=%s", rec.Code, rec.Body.String())
 		}

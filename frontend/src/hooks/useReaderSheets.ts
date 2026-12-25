@@ -3,6 +3,8 @@ import { useCallback, useState } from "react";
 type ReaderSheetKey =
   | "toc"
   | "bookmarks"
+  | "history"
+  | "conflict"
   | "shortcuts"
   | "theme"
   | "search"
@@ -37,6 +39,14 @@ export function useReaderSheets() {
   );
   const setBookmarksOpen = useCallback(
     (open: boolean) => setSheetOpen("bookmarks", open),
+    [setSheetOpen],
+  );
+  const setHistoryOpen = useCallback(
+    (open: boolean) => setSheetOpen("history", open),
+    [setSheetOpen],
+  );
+  const setConflictOpen = useCallback(
+    (open: boolean) => setSheetOpen("conflict", open),
     [setSheetOpen],
   );
   const setThemeSettingsOpen = useCallback(
@@ -78,6 +88,10 @@ export function useReaderSheets() {
     bookmarksOpen: activeSheet === "bookmarks",
     bookmarksMounted: Boolean(mountedSheets.bookmarks || activeSheet === "bookmarks"),
     setBookmarksOpen,
+    historyOpen: activeSheet === "history",
+    setHistoryOpen,
+    conflictOpen: activeSheet === "conflict",
+    setConflictOpen,
     shortcutsOpen: activeSheet === "shortcuts",
     setShortcutsOpen,
     themeSettingsOpen: activeSheet === "theme",

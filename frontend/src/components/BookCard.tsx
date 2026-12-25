@@ -1,14 +1,20 @@
 import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
-import { Check, Loader2 } from 'lucide-react';
+import { Check, Loader2, Star } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, type Book } from '@/lib/api';
+import { api, ApiError, type Book, type ReparseMode } from '@/lib/api';
+import { getAccessGeneration } from '@/lib/library-access';
 import { BookCardDropdown } from '@/components/BookCardDropdown';
 import { Badge } from '@/components/ui';
 import { cn } from '@/lib/utils';
-import { getFallbackCoverPalette, getFallbackCoverVariant } from '@/components/shelf/constants';
+import {
+  automaticReadingStatus, getFallbackCoverPalette, getFallbackCoverVariant, READING_STATUSES,
+} from '@/components/shelf/constants';
+import type { ReadingStatus } from '@/lib/api';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
+const ReparseDialog = lazyComponent(() => import('@/components/shelf/ReparseDialog')
+  .then((module) => module.ReparseDialog));
 const BookMetadataDialog = lazyComponent(() => import('@/components/BookMetadataDialog')
   .then((module) => module.BookMetadataDialog));
 const CategorySelector = lazyComponent(() => import('@/components/CategorySelector')
@@ -25,6 +31,8 @@ interface BookCardProps {
   onPrefetch?: (bookId: string) => void;
   onDelete: (bookId: string) => void | Promise<void>;
   onUpdate: () => void;
+  onStatusUpdate?: (updated: Book, readingChanged: boolean) => void;
+  readingFilter?: ReadingStatus;
   isDeleting: boolean;
   formatSize: (bytes: number) => string;
   progressPercentage?: number | null;
@@ -160,6 +168,8 @@ export const BookCard = memo(function BookCard({
   onPrefetch,
   onDelete,
   onUpdate,
+  onStatusUpdate,
+  readingFilter,
   isDeleting,
   formatSize,
   progressPercentage = null,
@@ -172,6 +182,8 @@ export const BookCard = memo(function BookCard({
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [reparseOpen, setReparseOpen] = useState(false);
   const [isReparsing, setIsReparsing] = useState(false);
   const hasPotentialCover = Boolean(
     book.cover_thumb_path
@@ -193,15 +205,25 @@ export const BookCard = memo(function BookCard({
   const authorLabel = book.author?.trim() || '未知作者';
   const sizeLabel = book.size ? formatSize(book.size) : '';
   const titleLabel = book.title?.trim() || '未命名';
-  const progressValue = Math.max(0, Math.min(progressPercentage ?? 0, 100));
-  const progressDisplay = progressValue > 0 && progressValue < 1
+  const percentage = Math.max(0, Math.min(progressPercentage ?? 0, 100));
+  const automatic = automaticReadingStatus(percentage);
+  const pendingStatus = progressPercentage == null ? readingFilter : undefined;
+  const status = book.reading_status ?? pendingStatus ?? automatic;
+  const statusLabel = READING_STATUSES.find(({ value }) => value === status)!.label;
+  const progressDisplay = percentage > 0 && percentage < 1
     ? '<1%'
-    : `${Math.min(Math.round(progressValue), progressValue === 100 ? 100 : 99)}%`;
-  const progressStatus = progressValue === 100
-    ? '已读完'
-    : book.last_read_at ? formatRelativeTime(book.last_read_at) : progressValue > 0 ? '' : '未读';
-  const progressMetaLabel = [progressStatus, progressValue > 0 && progressDisplay]
-    .filter(Boolean).join(' · ');
+    : `${Math.min(Math.round(percentage), percentage === 100 ? 100 : 99)}%`;
+  // Manual labels do not change the saved position or imply a synthetic percentage.
+  const progressValue = status === automatic ? percentage : 0;
+  const progressStatus = status === 'reading' && book.last_read_at && !book.reading_status
+    ? formatRelativeTime(book.last_read_at) : statusLabel;
+  const progressMetaLabel = [
+    book.favorite && '已收藏', statusLabel, progressPercentage != null && `进度 ${progressDisplay}`,
+    progressStatus !== statusLabel && progressStatus,
+  ].filter(Boolean).join(' · ');
+  const favoriteIcon = book.favorite && (
+    <Star className="inline-block size-3.5 shrink-0 fill-current text-primary" aria-hidden="true" />
+  );
   const categoryLabel = book.category?.trim() || '未分类';
   const safeDownloadStem = titleLabel.replace(/[\\/\0<>:"|?*]+/g, '_').trim() || book.id;
   const downloadFilename = `${safeDownloadStem}.${(book.format || 'epub').toLowerCase()}`;
@@ -220,6 +242,20 @@ export const BookCard = memo(function BookCard({
     onPrefetch?.(book.id);
   }
 
+  async function saveStatus(change: { reading_status: ReadingStatus | null } | { favorite: boolean }) {
+    if (savingStatus || isDeleting) return;
+    setSavingStatus(true);
+    try {
+      const updated = await api.updateBook(book.id, change);
+      if (onStatusUpdate) onStatusUpdate(updated, 'reading_status' in change);
+      else onUpdate();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '保存书籍状态失败，请重试');
+    } finally {
+      setSavingStatus(false);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (isDeleting) return;
     try {
@@ -229,15 +265,26 @@ export const BookCard = memo(function BookCard({
     }
   }
 
-  async function handleReparse() {
+  async function handleReparse(mode: ReparseMode) {
     if (isDeleting || isReparsing) return;
+    const generation = getAccessGeneration();
+    setReparseOpen(false);
     setIsReparsing(true);
     try {
-      await api.reparseBook(book.id);
+      await api.reparseBook(book.id, mode);
+      if (generation !== getAccessGeneration()) return;
       toast.success('已重新解析元数据');
       onUpdate();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '重新解析元数据失败');
+      if (generation !== getAccessGeneration()) return;
+      if (err instanceof ApiError && err.status === 409) {
+        toast.error('已有解析任务在运行，请稍后再试。');
+      } else if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408) {
+        toast.error(err.message);
+      } else {
+        toast.error('无法确认解析结果，请稍后刷新书架查看，避免重复提交。');
+        onUpdate();
+      }
     } finally {
       setIsReparsing(false);
     }
@@ -253,6 +300,12 @@ export const BookCard = memo(function BookCard({
     <BookCardDropdown
       bookTitle={titleLabel}
       categoryLabel={categoryLabel}
+      favorite={Boolean(book.favorite)}
+      readingStatus={book.reading_status}
+      progressLabel={progressPercentage != null ? progressDisplay : undefined}
+      savingStatus={savingStatus}
+      onFavoriteChange={() => void saveStatus({ favorite: !book.favorite })}
+      onReadingStatusChange={(value) => void saveStatus({ reading_status: value })}
       formatLabel={formatLabel}
       sizeLabel={sizeLabel}
       uploadedAt={book.created_at}
@@ -262,9 +315,7 @@ export const BookCard = memo(function BookCard({
       isReparsing={isReparsing}
       onEditClick={() => setEditDialogOpen(true)}
       onCategoryClick={() => setCategoryDialogOpen(true)}
-      onReparseClick={() => {
-        void handleReparse();
-      }}
+      onReparseClick={() => setReparseOpen(true)}
       onDeleteClick={() => setDeleteConfirmOpen(true)}
       triggerVariant={isListLayout ? 'ghost' : 'overlay'}
       triggerClassName={isListLayout ? 'size-11 sm:size-8' : 'size-9 sm:size-8'}
@@ -290,6 +341,7 @@ export const BookCard = memo(function BookCard({
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}
+            aria-description={progressMetaLabel}
             aria-pressed={selectionMode ? selected : undefined}
             className="shelf-book-row-main group/card min-w-0 flex-1 cursor-pointer rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
           >
@@ -320,7 +372,7 @@ export const BookCard = memo(function BookCard({
                   priority={index < SHELF_COVER_PRIORITY_COUNT}
                   compact
                 />
-                {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
+                {!selectionMode && status === 'finished' && book.processing_state !== 'pending' && (
                   <span
                     aria-hidden="true"
                     data-finished-badge="true"
@@ -334,6 +386,7 @@ export const BookCard = memo(function BookCard({
 
             <div className="min-w-0" style={{ gridArea: 'identity' }}>
               <div className="flex min-w-0 items-center gap-2">
+                {favoriteIcon}
                 <h2
                   className="truncate font-sans text-sm font-medium leading-5 text-foreground transition-colors group-hover/card:text-primary sm:text-[15px]"
                   title={titleLabel}
@@ -400,6 +453,7 @@ export const BookCard = memo(function BookCard({
                 <div
                   className={cn(
                     'h-[3px] flex-1 overflow-hidden rounded-full',
+                    status !== automatic && 'invisible',
                     progressValue > 0 ? 'bg-border/80' : 'bg-border/45'
                   )}
                   aria-hidden="true"
@@ -424,7 +478,7 @@ export const BookCard = memo(function BookCard({
               </div>
               {progressValue > 0 && progressStatus && (
                 <div className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-                  {progressValue === 100 && (
+                  {status === 'finished' && (
                     <Check
                       aria-hidden="true"
                       className="size-3 shrink-0 text-primary"
@@ -459,6 +513,7 @@ export const BookCard = memo(function BookCard({
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}
+            aria-description={progressMetaLabel}
             aria-pressed={selectionMode ? selected : undefined}
             className="group/card flex min-w-0 cursor-pointer flex-col rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed"
           >
@@ -476,7 +531,7 @@ export const BookCard = memo(function BookCard({
                   {selected && <Check className="h-4 w-4" strokeWidth={2} />}
                 </div>
               )}
-              {!selectionMode && progressValue === 100 && book.processing_state !== 'pending' && (
+              {!selectionMode && status === 'finished' && book.processing_state !== 'pending' && (
                 <span
                   aria-hidden="true"
                   data-finished-badge="true"
@@ -510,6 +565,7 @@ export const BookCard = memo(function BookCard({
                   )}
                   title={titleLabel}
                 >
+                  {favoriteIcon && <span className="mr-1">{favoriteIcon}</span>}
                   {titleLabel}
                 </h2>
                 <p
@@ -537,6 +593,7 @@ export const BookCard = memo(function BookCard({
                   <div
                     className={cn(
                       'col-span-2 h-[3px] overflow-hidden rounded-full',
+                      status !== automatic && 'invisible',
                       progressValue > 0 ? 'bg-border' : 'bg-border/45'
                     )}
                     aria-hidden="true"
@@ -557,6 +614,11 @@ export const BookCard = memo(function BookCard({
           {dropdownMenu && <div className="shelf-book-menu">{dropdownMenu}</div>}
         </article>
       )}
+      {reparseOpen && <ReparseDialog
+        titles={[titleLabel]}
+        onClose={() => setReparseOpen(false)}
+        onConfirm={handleReparse}
+      />}
       {editDialogOpen && <BookMetadataDialog
         bookId={book.id}
         currentTitle={book.title}

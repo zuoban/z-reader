@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { DEFAULT_READER_THEME } from '@/hooks/useReaderTheme';
 import { PagedPDFStage } from '../pagedStage';
+import { observeAnnotations, readPassage } from '../annotations';
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 
 const manifest: BookManifest = {
@@ -147,6 +148,76 @@ it('locates the closest of 1,000 mixed-height pages with logarithmic geometry re
   } finally {
     stage.destroy();
     vi.useRealTimers();
+  }
+});
+
+it('repaints partial PDF spans across text mode and page remounts without changing source text', async () => {
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: manifest.book_id,
+    manifest,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async (page) => ({
+      page, width: 612, height: 792,
+      spans: ['First line', 'continues here.'].map((text, index) => ({
+        text, index, left: 0, top: index / 4, width: 0.9, height: 0.1,
+      })),
+    }),
+    onRelocate: vi.fn(),
+  });
+  const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+  const bounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true, value: () => new DOMRect(0, 20, 100, 20),
+  });
+  const drawn: string[] = [];
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value(this: Range) {
+      drawn.push(this.toString());
+      return [new DOMRect(10, 20, 50, 20)];
+    },
+  });
+  let cleanup: (() => void) | undefined;
+  try {
+    stage.goToPage(0);
+    await vi.waitFor(() => expect(stage.host.querySelectorAll('.zr-pdf-text-span')).toHaveLength(2));
+    const [first, last] = stage.host.querySelectorAll('.zr-pdf-text-span');
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 40, 200, 30));
+    vi.spyOn(last, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 80, 120, 30));
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 6);
+    range.setEnd(last.firstChild!, 9);
+    const passage = readPassage(stage.host, range)!;
+    expect(passage.quote).toBe('line continues');
+    expect(passage.cfi).toBe('zr:v1:page=0&blk=0&off=6&eblk=1&eoff=9');
+    cleanup = observeAnnotations(stage.host, [{
+      ...passage, id: 'm', book_id: 'sample', user_id: 'reader', percentage: 0,
+      mark: 'underline', created_at: '',
+    }]);
+    const marks = () => stage.host.querySelectorAll('[data-zr-mark="underline"]');
+    await vi.waitFor(() => expect(marks()).toHaveLength(2));
+    expect(drawn).toContain('line');
+    expect(drawn).toContain('continues');
+    expect(marks()[0]).toHaveStyle({ left: '50px', width: '100px', top: '68px' });
+    expect(marks()[1]).toHaveStyle({ left: '42px', width: '60px', top: '108px' });
+    // Text mode also paints the space inserted between the two source spans.
+    drawn.length = 0;
+    stage.host.querySelector<HTMLButtonElement>('.zr-pdf-text-mode')!.click();
+    await vi.waitFor(() => expect(drawn.join('')).toBe(passage.quote));
+    expect(stage.host.querySelector('.zr-pdf-reflow-text')?.textContent).toBe('First line continues here.');
+    stage.goToPage(1);
+    await vi.waitFor(() => expect(marks()).toHaveLength(0));
+    drawn.length = 0;
+    stage.goToPage(0);
+    await vi.waitFor(() => expect(drawn.join('')).toBe(passage.quote));
+  } finally {
+    cleanup?.();
+    stage.destroy();
+    if (original) Object.defineProperty(Range.prototype, 'getClientRects', original);
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects');
+    if (bounds) Object.defineProperty(Range.prototype, 'getBoundingClientRect', bounds);
+    else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
   }
 });
 

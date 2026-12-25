@@ -4,6 +4,7 @@ const EXPIRED_PROGRESS_KEY = 'z-reader-expired-progress-generation';
 const LOGOUT_PROGRESS_PREFIXES = [
   'z-reader-offline-progress:',
   'z-reader-progress-server-version:',
+  'z-reader-history:',
   'z-reader-tts-session:',
 ];
 const LOGOUT_PROGRESS_EXACT = new Set(['z-reader-offline-pending-sync-books']);

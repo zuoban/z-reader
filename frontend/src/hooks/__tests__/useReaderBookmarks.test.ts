@@ -273,6 +273,31 @@ describe('useReaderBookmarks', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it('keeps a selection saved before the initial list arrives and updates only its style and note', async () => {
+    const pending = deferred<Bookmark[]>();
+    vi.mocked(api.listBookmarks).mockReturnValueOnce(pending.promise);
+    const data = {
+      cfi: 'zr:v1:page=0&blk=0&off=0&eblk=0&eoff=1', quote: '字',
+      mark: 'pink' as const, percentage: 0, chapter: '序', note: '',
+    };
+    const created = { ...bookmark('first'), ...data, id: 'selection' };
+    vi.mocked(api.createBookmark).mockResolvedValue(created);
+    const { result } = renderHook(() => useReaderBookmarks({
+      ...options, bookId: 'first', isAuthenticated: true,
+    }));
+    await act(async () => { await result.current.handleCreateAnnotation(data); });
+    await act(async () => { pending.resolve([bookmark('first')]); });
+    expect(result.current.bookmarks).toEqual([bookmark('first'), created]);
+    expect(api.createBookmark).toHaveBeenCalledWith('first', data);
+    const edited = { ...created, note: '更新', mark: 'blue' as const };
+    vi.mocked(api.updateBookmark).mockResolvedValue(edited);
+    await act(async () => {
+      await result.current.handleUpdateBookmarkNote(created.id, ' 更新 ', 'blue');
+    });
+    expect(api.updateBookmark).toHaveBeenCalledWith('first', created.id, { note: '更新', mark: 'blue' });
+    expect(result.current.bookmarks).toEqual([bookmark('first'), edited]);
+  });
+
   it('deduplicates rapid bookmark creation clicks before React re-renders', async () => {
     const firstSave = deferred<Bookmark>();
     const create = vi.mocked(api.createBookmark).mockReturnValueOnce(firstSave.promise);

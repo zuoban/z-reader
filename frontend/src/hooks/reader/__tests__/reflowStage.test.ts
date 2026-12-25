@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_READER_THEME } from '@/hooks/useReaderTheme';
 import { ReflowReaderStage } from '../reflowStage';
+import { observeAnnotations, readPassage } from '../annotations';
+import { bookmarkJumpTarget } from '@/lib/reader-annotations';
+import type { Bookmark } from '@/lib/api';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 import type { ReflowStageCallbacks } from '../reflowStage';
 
@@ -71,6 +74,63 @@ describe('ReflowReaderStage layout', () => {
     );
     stage.setSection(section);
     onRelocate.mockClear();
+  });
+
+  it('restores selected source text after a section change, independently of search and TTS', async () => {
+    const html = '<p data-zr-block="0">𠮷<br><i data-zr-tts-ignore="true">注</i>正文</p>' +
+      '<p data-zr-block="1">下一段</p>';
+    stage.setSection({ ...section, html, block_count: 2 });
+    const range = document.createRange();
+    range.setStart(stage.chapterBody.firstElementChild!.lastChild!, 1);
+    range.setEnd(stage.chapterBody.lastElementChild!.firstChild!, 2);
+    const selection = {
+      getComposedRanges: () => [range],
+    } as unknown as Selection;
+    const getSelection = vi.spyOn(document, 'getSelection').mockReturnValue(selection);
+    const passage = readPassage(stage.host)!;
+    getSelection.mockRestore();
+    expect(passage).toEqual({ cfi: 'zr:v1:sec=0&blk=0&off=5&src=1&eblk=1&eoff=2', quote: '文\n下一' });
+    const mark: Bookmark = {
+      ...passage, id: 'm', book_id: 'sample', user_id: 'reader', percentage: 0,
+      mark: 'blue', created_at: '',
+    };
+    expect(bookmarkJumpTarget(mark)).toBe('zr:v1:sec=0&blk=0&off=5&src=1');
+    const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    const drawn: string[] = [];
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        drawn.push(this.toString());
+        return [new DOMRect(10, 20, 50, 20)];
+      },
+    });
+    const cleanup = observeAnnotations(stage.host, [mark]);
+    const marks = () => stage.shadow.querySelectorAll('[data-zr-mark="blue"]');
+    try {
+      vi.advanceTimersToNextFrame();
+      expect(drawn).toContain('文');
+      expect(drawn).toContain('下一');
+      expect(marks()).toHaveLength(2);
+      expect(stage.chapterBody.innerHTML).toBe(html);
+      stage.scrollToAnchor(range, 'tts', false, false);
+      stage.clearHighlight();
+      stage.scrollToAnchor(range, 'search', false, false);
+      stage.clearHighlight();
+      expect(marks()).toHaveLength(2);
+      stage.setSection({ ...section, index: 1 });
+      await Promise.resolve();
+      vi.advanceTimersToNextFrame();
+      expect(marks()).toHaveLength(0);
+      stage.setSection({ ...section, html, block_count: 2 });
+      await Promise.resolve();
+      vi.advanceTimersToNextFrame();
+      expect(marks()).toHaveLength(2);
+    } finally {
+      cleanup?.();
+      if (original) Object.defineProperty(Range.prototype, 'getClientRects', original);
+      else Reflect.deleteProperty(Range.prototype, 'getClientRects');
+    }
+    expect(marks()).toHaveLength(0);
   });
 
   afterEach(() => {

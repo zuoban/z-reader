@@ -264,7 +264,7 @@ func TestBooksUpdateAfterConcurrentChange(t *testing.T) {
 				stored.LastReadAt == nil || !stored.LastReadAt.Equal(lastReadAt) {
 				t.Fatalf("PATCH did not preserve the latest fields: status=%d book=%+v", recorder.Code, stored)
 			}
-			results, _, err := db.SearchBooks(userID, "Renamed", "", 10, "recent_read", &category)
+			results, _, err := db.SearchBooks(userID, "Renamed", "", 10, "recent_read", storage.BookFilter{Category: &category})
 			if err != nil || len(results) != 1 || results[0].ID != book.ID {
 				t.Fatalf("updated title and category missing from search: books=%+v error=%v", results, err)
 			}

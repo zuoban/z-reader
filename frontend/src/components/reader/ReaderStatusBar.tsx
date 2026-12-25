@@ -9,7 +9,7 @@ import type { ThemeColors } from "@/hooks/useReaderTheme";
 const SYNC_LABELS: Record<ProgressSyncStatus, string> = {
   pending: '进度已存到本机，等待同步',
   synced: '阅读进度已同步',
-  conflict: '进度未同步，另一台设备有更新',
+  conflict: '进度冲突，请选择阅读位置',
   'local-error': '进度未能保存到本机',
   'sync-error': '阅读进度同步失败',
 };
@@ -22,6 +22,7 @@ interface ReaderStatusBarProps {
   uiScheme: ThemeColors;
   isToolbarVisible: boolean;
   syncStatus?: ProgressSyncStatus | null;
+  onOpenConflict?: () => void;
   onToggleToolbar: () => void;
   onGoToFraction?: (fraction: number) => void;
   compactTrailingAction?: ReactNode;
@@ -35,6 +36,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
   uiScheme,
   isToolbarVisible,
   syncStatus,
+  onOpenConflict,
   onToggleToolbar,
   onGoToFraction,
   compactTrailingAction,
@@ -54,7 +56,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
     .filter(Boolean)
     .join(" · ");
   const isSyncQuiet = syncStatus === 'synced';
-  const showVisibleSync = Boolean(syncStatus && !isSyncQuiet);
+  const showVisibleSync = Boolean(syncStatus && !isSyncQuiet && !onOpenConflict);
 
   function commitScrub(value: number) {
     const clamped = Math.min(Math.max(value, 0), 100);
@@ -112,7 +114,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
       <div
         className={
           isToolbarVisible
-            ? "reader-status-bar-shell pointer-events-auto relative size-full"
+            ? "reader-status-bar-shell pointer-events-auto relative flex size-full"
             : "reader-status-pill pointer-events-auto"
         }
       >
@@ -129,7 +131,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
           aria-description={description}
           aria-expanded={isToolbarVisible}
           aria-controls="reader-toolbar"
-          className={isToolbarVisible ? "reader-status-bar" : "reader-status-trigger"}
+          className={isToolbarVisible ? "reader-status-bar min-w-0" : "reader-status-trigger"}
           style={isToolbarVisible ? { paddingBottom: safeAreaPaddingBottom } : undefined}
         >
           {isToolbarVisible ? (
@@ -157,6 +159,19 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
             </>
           )}
         </button>
+
+        {onOpenConflict && (
+          <button
+            type="button"
+            aria-label="进度冲突 · 选择阅读位置"
+            aria-haspopup="dialog"
+            data-reader-interactive="true"
+            onClick={onOpenConflict}
+            className="h-11 shrink-0 cursor-pointer px-3 text-xs font-medium text-[var(--reader-status-accent)] underline underline-offset-4"
+          >
+            进度冲突<span className="hidden sm:inline"> · 选择阅读位置</span>
+          </button>
+        )}
 
         {isToolbarVisible && (
           onGoToFraction ? (

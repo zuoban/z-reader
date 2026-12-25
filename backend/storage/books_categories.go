@@ -95,6 +95,9 @@ func loadResumeBookInTx(tx *bbolt.Tx, userID string) (*ResumeBook, error) {
 		if err != nil {
 			return nil, err
 		}
+		if book.ReadingStatus != "" && book.ReadingStatus != "reading" {
+			continue
+		}
 		title := strings.TrimSpace(book.Title)
 		if title == "" {
 			title = book.Filename

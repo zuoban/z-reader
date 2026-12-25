@@ -12,6 +12,17 @@ export const SUPPORTED_FORMATS_ACCEPT = [
 export const UNCATEGORIZED_FILTER_ID = '';
 export const MAX_BATCH_BOOKS = 500;
 
+export const READING_STATUSES = [
+  { value: 'unread', label: '未读' },
+  { value: 'reading', label: '在读' },
+  { value: 'finished', label: '已读完' },
+] as const;
+
+export function automaticReadingStatus(percentage: number) {
+  if (percentage >= 100) return 'finished';
+  return percentage > 0 ? 'reading' : 'unread';
+}
+
 export const SUPPORTED_FORMAT_LABELS = ['EPUB', 'MOBI', 'AZW3', 'PDF'] as const;
 
 // Harmonized stationery tints in light mode and rich muted slates in dark mode.

@@ -349,7 +349,7 @@ func benchmarkLibrarySearchScenario(b *testing.B, query, anchorID string, catego
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		books, _, err := db.SearchBooks("benchmark-user", query, cursor, 50, "title", category)
+		books, _, err := db.SearchBooks("benchmark-user", query, cursor, 50, "title", BookFilter{Category: category})
 		if err != nil || len(books) != 50 {
 			b.Fatalf("search = %d books, %v", len(books), err)
 		}
@@ -363,7 +363,7 @@ func BenchmarkLibraryDeepCategoryPage10000(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		books, _, err := db.ListBooksBySortedCursor("benchmark-user", cursor, 50, "title", &category)
+		books, _, err := db.ListBooksBySortedCursor("benchmark-user", cursor, 50, "title", BookFilter{Category: &category})
 		if err != nil || len(books) != 50 {
 			b.Fatalf("page = %d books, %v", len(books), err)
 		}

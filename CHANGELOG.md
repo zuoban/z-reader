@@ -8,6 +8,26 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Added
+
+- Added favorites, reading status controls and shelf filters that work with search and categories.
+- Added per-book reading history on this browser and multiple steps back after a jump.
+- Added colored highlights, underlines and notes for selectable text. Open saved passages
+  from bookmarks or include them in a Markdown export.
+
+### Changed
+
+- Metadata refresh fills gaps by default. Readers can also refresh automatically extracted
+  fields or explicitly replace edited metadata and covers.
+- Batch metadata refresh now returns a background job. Check its progress from the shelf,
+  cancel unfinished work or retry failed books. Interrupted jobs resume on server restart.
+
+### Fixed
+
+- Opening a book before its saved position loads no longer replaces that position with
+  the first page. Progress saves use the version seen by the current reader even when
+  browser storage is blocked. Conflicts keep both positions available for a decision.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

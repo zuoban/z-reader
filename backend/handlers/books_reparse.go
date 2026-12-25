@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,12 +18,30 @@ import (
 	"z-reader/backend/telemetry"
 )
 
-const batchReparseMaxWorkers = 4
+func reparseMode(c *gin.Context, mode string) (string, bool) {
+	if mode == "" {
+		mode = storage.ReparseMissing
+	}
+	if !storage.ValidReparseMode(mode) {
+		response.BadRequest(c, "元数据更新方式无效")
+		return "", false
+	}
+	return mode, true
+}
 
-type batchReparseResponse struct {
-	UpdatedIDs []string       `json:"updated_ids"`
-	FailedIDs  []string       `json:"failed_ids"`
-	Books      []*models.Book `json:"books"`
+func canRefreshField(mode string, origin models.MetadataOrigin, edits uint64, missing bool) bool {
+	if origin.Edits != edits {
+		return false
+	}
+	return mode == storage.ReparseForce || (missing && !origin.Manual()) ||
+		(mode == storage.ReparseAuto && origin.Automatic)
+}
+
+func canRefreshCover(book *models.Book, mode string, edits uint64) bool {
+	// The legacy negative cache also represented user deletions. Only retry a
+	// cached miss when its automatic origin is known.
+	missing := book.CoverPath == "" && (!book.CoverMissing || book.CoverOrigin.Automatic)
+	return canRefreshField(mode, book.CoverOrigin, edits, missing)
 }
 
 type reparseBookError struct {
@@ -39,7 +57,11 @@ func (e *reparseBookError) Error() string {
 func (h *BooksHandler) ReparseMetadata(c *gin.Context) {
 	id := c.Param("id")
 	ctx := c.Request.Context()
-	book, err := h.reparseBook(ctx, id)
+	mode, ok := reparseMode(c, c.Query("mode"))
+	if !ok {
+		return
+	}
+	book, err := h.reparseBook(ctx, id, mode, nil)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -66,108 +88,9 @@ func (h *BooksHandler) ReparseMetadata(c *gin.Context) {
 	c.JSON(http.StatusOK, book)
 }
 
-func (h *BooksHandler) BatchReparseMetadata(c *gin.Context) {
-	var req batchBookIDsRequest
-	if !bindJSON(c, &req, "请求内容无效") {
-		return
-	}
-
-	ids, ok := validateBatchBookIDs(c, req.IDs, "请选择要重新解析的图书")
-	if !ok {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), longRequestTimeout)
-	defer cancel()
-	if ctx.Err() != nil {
-		return
-	}
-	if h.batchReparseSem != nil {
-		select {
-		case h.batchReparseSem <- struct{}{}:
-			defer func() { <-h.batchReparseSem }()
-		case <-ctx.Done():
-			return
-		}
-	}
-	if rc := http.NewResponseController(c.Writer); rc != nil {
-		_ = rc.SetWriteDeadline(time.Now().Add(longRequestTimeout))
-	}
-
-	type batchReparseItem struct {
-		book *models.Book
-		ok   bool
-	}
-
-	results := make([]batchReparseItem, len(ids))
-	workerCount := min(batchReparseMaxWorkers, len(ids))
-	jobs := make(chan int, len(ids))
-	for i := range ids {
-		jobs <- i
-	}
-	close(jobs)
-
-	var wg sync.WaitGroup
-	wg.Add(workerCount)
-	for range workerCount {
-		go func() {
-			defer wg.Done()
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case idx, ok := <-jobs:
-					if !ok || ctx.Err() != nil {
-						return
-					}
-					book, err := h.reparseBook(ctx, ids[idx])
-					if err != nil {
-						if errors.Is(err.err, context.Canceled) || errors.Is(err.err, context.DeadlineExceeded) || ctx.Err() != nil {
-							return
-						}
-						logger.Warn("Failed to reparse book metadata in batch",
-							slog.String("book_id", ids[idx]),
-							slog.Int("status", err.status),
-							slog.String("reason", err.message),
-							slog.Any("error", err.err),
-						)
-						continue
-					}
-					results[idx] = batchReparseItem{book: book, ok: true}
-				}
-			}
-		}()
-	}
-	wg.Wait()
-
-	if ctx.Err() != nil {
-		return
-	}
-
-	resp := batchReparseResponse{
-		UpdatedIDs: make([]string, 0, len(ids)),
-		FailedIDs:  make([]string, 0),
-		Books:      make([]*models.Book, 0, len(ids)),
-	}
-	for i, res := range results {
-		if res.ok && res.book != nil {
-			resp.UpdatedIDs = append(resp.UpdatedIDs, ids[i])
-			resp.Books = append(resp.Books, res.book)
-		} else {
-			resp.FailedIDs = append(resp.FailedIDs, ids[i])
-		}
-	}
-
-	c.JSON(http.StatusOK, resp)
-}
-
-func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book, *reparseBookError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (h *BooksHandler) reparseBook(
+	ctx context.Context, id, mode string, item *reparseItem,
+) (*models.Book, *reparseBookError) {
 	if err := ctx.Err(); err != nil {
 		return nil, &reparseBookError{status: http.StatusRequestTimeout, message: "请求已取消", err: err}
 	}
@@ -184,6 +107,11 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 	}
 
 	format := normalizeBookFormat(book.Format, book.Filename)
+	edits := book.MetadataEdits()
+	if item != nil && mode == storage.ReparseForce {
+		edits = item.job.Edits[item.index]
+	}
+	refreshCover := canRefreshCover(book, mode, edits.Cover)
 
 	file, _, err := h.openUploadFile(book.Filename)
 	if os.IsNotExist(err) {
@@ -200,7 +128,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 
 	startedAt := time.Now()
 	metadata, coverData, contentType, extractErr := extractFn(file, format)
-	if extractErr == nil && h.extractBookPreviewFn == nil && format == "pdf" && len(coverData) == 0 {
+	if refreshCover && extractErr == nil && h.extractBookPreviewFn == nil && format == "pdf" && len(coverData) == 0 {
 		coverData, contentType = h.extractPDFCover(ctx, file)
 	}
 	file.Close()
@@ -219,7 +147,7 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 	author := sanitizeExtractedMetadataValue(metadata.Author, maxBookAuthorRunes)
 
 	var cover bookCover
-	if len(coverData) > 0 {
+	if refreshCover && len(coverData) > 0 {
 		var coverErr error
 		cover, coverErr = h.prepareExtractedCover(book.ID, coverData, contentType)
 		if coverErr != nil {
@@ -232,28 +160,49 @@ func (h *BooksHandler) reparseBook(ctx context.Context, id string) (*models.Book
 	}
 
 	var previous bookCover
-	updated, updateErr := h.db.UpdateBook(book.ID, storage.PersonalLibrary, func(current *models.Book) bool {
-		if current.Filename != book.Filename {
+	merge := func(current *models.Book) bool {
+		if current.Filename != book.Filename || ctx.Err() != nil {
 			return false
 		}
-		if title != "" {
+		if title != "" && current.Title == book.Title && canRefreshField(
+			mode, current.TitleOrigin, edits.Title, strings.TrimSpace(current.Title) == "",
+		) {
 			current.Title = title
+			current.TitleOrigin.Automatic = true
+			current.PendingTitleEdited = false
 		}
-		if author != "" {
+		if author != "" && current.Author == book.Author && canRefreshField(
+			mode, current.AuthorOrigin, edits.Author, strings.TrimSpace(current.Author) == "",
+		) {
 			current.Author = author
+			current.AuthorOrigin.Automatic = true
+			current.PendingAuthorEdited = false
 		}
-		if cover.path != "" {
-			previous = bookCover{path: current.CoverPath, thumb: current.CoverThumbPath}
-			cover.apply(current)
-		} else if current.CoverPath == "" && supportsExtractedCoverFormat(format) {
-			current.CoverMissing = true
+		if refreshCover && current.CoverPath == book.CoverPath && canRefreshCover(current, mode, edits.Cover) {
+			if cover.path != "" {
+				previous = bookCover{path: current.CoverPath, thumb: current.CoverThumbPath}
+				cover.apply(current)
+			} else if current.CoverPath == "" && !current.CoverMissing && supportsExtractedCoverFormat(format) {
+				current.CoverMissing = true
+				current.CoverOrigin.Automatic = true
+			}
 		}
-		current.ProcessingState = models.BookProcessingReady
-		current.PendingTitleEdited = false
-		current.PendingAuthorEdited = false
+		// Let the initial upload finish processing its fallback title and render cache.
+		if current.ProcessingState != models.BookProcessingPending {
+			current.ProcessingState = models.BookProcessingReady
+			current.PendingTitleEdited = false
+			current.PendingAuthorEdited = false
+		}
 		current.Format = normalizeBookFormat(current.Format, current.Filename)
 		return true
-	})
+	}
+	var updated *models.Book
+	var updateErr error
+	if item == nil {
+		updated, updateErr = h.db.UpdateBook(book.ID, storage.PersonalLibrary, merge)
+	} else {
+		updated, updateErr = h.db.FinishReparseItem(item.job.ID, item.index, merge)
+	}
 
 	h.cleanupCoverCommit(cover, previous, updated, updateErr)
 

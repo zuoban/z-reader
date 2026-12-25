@@ -119,7 +119,7 @@ func TestPreviewWritebackPreservesConcurrentChanges(t *testing.T) {
 		t.Fatalf("preview overwrote concurrent fields: %+v, %v", got, err)
 	}
 	assertWritebackFiles(t, h, book.Filename, manual.CoverPath, manual.CoverThumbPath)
-	matches, _, err := h.db.SearchBooks(book.UserID, "Fiction", "", 10, "recent_read", got.Category)
+	matches, _, err := h.db.SearchBooks(book.UserID, "Fiction", "", 10, "recent_read", storage.BookFilter{Category: got.Category})
 	if err != nil || len(matches) != 1 || matches[0].ID != book.ID {
 		t.Fatalf("category/search/order index = %+v, %v", matches, err)
 	}

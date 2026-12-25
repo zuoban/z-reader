@@ -49,6 +49,7 @@ test.describe('responsive reading and shelf controls', () => {
       await expect(organize).toBeFocused();
       await page.keyboard.press('Enter');
       await page.getByRole('menuitem', { name: '批量操作', exact: true }).click();
+      await expect(organize).toBeInViewport({ ratio: 1 });
       await page.getByRole('button', { name: '选择《红楼梦》', exact: true }).click();
 
       const label = page.getByText('已选中', { exact: true });

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +20,7 @@ const (
 	maxBookmarkCFIRunes     = 16 * 1024
 	maxBookmarkChapterRunes = 500
 	maxBookmarkNoteRunes    = 10 * 1024
+	maxBookmarkQuoteRunes   = 32 * 1024
 )
 
 type BookmarksHandler struct {
@@ -32,11 +35,54 @@ type BookmarkRequest struct {
 	CFI        string  `json:"cfi"`
 	Percentage float64 `json:"percentage"`
 	Chapter    string  `json:"chapter"`
+	Quote      string  `json:"quote"`
+	Mark       string  `json:"mark"`
 	Note       string  `json:"note"`
 }
 
 type BookmarkUpdateRequest struct {
 	Note *string `json:"note" binding:"required"`
+	Mark string  `json:"mark"`
+}
+
+func validMark(mark string) bool {
+	switch mark {
+	case "yellow", "green", "blue", "pink", "underline":
+		return true
+	}
+	return false
+}
+
+// Only selection bookmarks require a canonical, nonempty source range. Old bookmarks
+// can still use position locators or legacy EPUB CFIs.
+var selectionRange = regexp.MustCompile(`^zr:v1:(sec|page)=(\d+)&blk=(\d+)&off=(\d+)` +
+	`(&src=1)?(?:&epage=(\d+))?&eblk=(\d+)&eoff=(\d+)$`)
+
+func validSelectionRange(cfi string) bool {
+	parts := selectionRange.FindStringSubmatch(cfi)
+	if parts == nil || (parts[1] == "sec") != (parts[5] != "") {
+		return false
+	}
+	if parts[6] != "" && parts[1] != "page" {
+		return false
+	}
+	if parts[6] == "" {
+		parts[6] = parts[2]
+	}
+	var points [6]uint64
+	for i, part := range []int{2, 3, 4, 6, 7, 8} {
+		n, err := strconv.ParseUint(parts[part], 10, 53)
+		if err != nil {
+			return false
+		}
+		points[i] = n
+	}
+	for i := range 3 {
+		if points[i] != points[i+3] {
+			return points[i] < points[i+3]
+		}
+	}
+	return false
 }
 
 func validBookmarkNote(c *gin.Context, note string) bool {
@@ -81,6 +127,17 @@ func (h *BookmarksHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "章节名称过长")
 		return
 	}
+	if req.Mark != "" || req.Quote != "" {
+		req.Quote = strings.TrimSpace(req.Quote)
+		if !validMark(req.Mark) || req.Quote == "" || !validSelectionRange(req.CFI) {
+			response.BadRequest(c, "标注内容、样式或位置无效")
+			return
+		}
+		if utf8.RuneCountInString(req.Quote) > maxBookmarkQuoteRunes {
+			response.BadRequest(c, "选中文字过长，请缩短选区")
+			return
+		}
+	}
 	if !validBookmarkNote(c, req.Note) {
 		return
 	}
@@ -97,6 +154,8 @@ func (h *BookmarksHandler) Create(c *gin.Context) {
 		CFI:        req.CFI,
 		Percentage: req.Percentage,
 		Chapter:    req.Chapter,
+		Quote:      req.Quote,
+		Mark:       req.Mark,
 		Note:       req.Note,
 		CreatedAt:  now,
 	}
@@ -122,7 +181,15 @@ func (h *BookmarksHandler) Update(c *gin.Context) {
 		return
 	}
 
-	bookmark, err := h.db.UpdateBookmarkNote(bookID, bookmarkID, storage.PersonalLibrary, note)
+	if req.Mark != "" && !validMark(req.Mark) {
+		response.BadRequest(c, "标注样式无效")
+		return
+	}
+	bookmark, err := h.db.UpdateBookmark(bookID, bookmarkID, storage.PersonalLibrary, note, req.Mark)
+	if err == storage.ErrNotAnnotation {
+		response.BadRequest(c, "普通书签没有标注样式")
+		return
+	}
 	if respondStorageError(c, err, "书签不存在", "更新书签失败") {
 		return
 	}

@@ -102,6 +102,37 @@ test.describe('multi-format reader E2E', () => {
     },
   ];
 
+  test('keeps a PDF highlight on mobile through text reflow and a reload', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    const { bookId, filename, title } = formatCases[0];
+    await mockReaderHappyPath(page, bookId, { filename, title, format: 'pdf' });
+    await gotoStable(page, `/read/${bookId}`);
+    const host = page.locator('[data-zr-reader="paged"]');
+    const span = host.locator('.zr-pdf-text-layer span[data-zr-block]').first();
+    const waitForPage = async () => {
+      await waitForFormatReaderReady(page, title);
+      await expect(span).toHaveText(formatCases[0].firstPageText, { timeout: 20_000 });
+    };
+    await waitForPage();
+    await span.selectText();
+    const tools = page.getByRole('region', { name: '标注选中文字' });
+    await tools.getByRole('button', { name: '蓝色高亮' }).click();
+    await tools.getByRole('button', { name: '保存标注' }).click();
+    const mark = host.locator('[data-zr-mark="blue"]').first();
+    await expect(mark).toBeVisible();
+    const printed = (await span.boundingBox())!;
+    const highlight = (await mark.boundingBox())!;
+    expect(highlight.x).toBeCloseTo(printed.x, 0);
+    expect(highlight.width).toBeCloseTo(printed.width, 0);
+    await host.getByRole('button', { name: /文本重排/ }).click();
+    await expect(host.locator('.zr-pdf-reflow-text').first()).toContainText('Hello PDF');
+    await expect(mark).toBeVisible();
+    await page.reload();
+    await waitForPage();
+    await expect(mark).toBeVisible();
+  });
+
   test('applies common preferences to PDF scrolling and text reflow', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     const { bookId, filename, title } = formatCases[0];

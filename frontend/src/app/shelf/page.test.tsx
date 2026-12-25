@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { AuthStatus } from '@/hooks/useAuth';
+import type { ReparseState } from '@/hooks/useReparseJob';
 import type { Book } from '@/lib/api';
 import Shelf from '@/app/shelf/page';
 
@@ -62,11 +63,11 @@ const createShelfDataState = () => ({
   handleDeleteMany: vi.fn().mockResolvedValue({ successCount: 1, failureCount: 0 }),
   handleUpdateCategoryMany: vi.fn().mockResolvedValue({ successCount: 1, failureCount: 0 }),
   handleRenameCategory: vi.fn().mockResolvedValue(undefined),
-  handleReparseMany: vi.fn().mockResolvedValue({
-    successCount: 1,
-    failedCount: 0,
-    updatedIds: ['book-1'],
-  }),
+  handleReparseMany: vi.fn().mockResolvedValue(true),
+  reparse: {
+    job: null, issue: null, pending: null, running: false,
+    check: vi.fn(), cancel: vi.fn(), dismiss: vi.fn(),
+  } as ReparseState,
   uploadFiles: mockUploadFiles,
   formatFileSize: (size: number) => `${Math.round(size / 1024)} KB`,
 });
@@ -350,7 +351,7 @@ describe('ShelfPage', () => {
     expect(latestBook2?.onSelectionToggle).toBe(initialBook1?.onSelectionToggle);
   });
 
-  it('triggers batch reparse and exits selection mode on full success', async () => {
+  it('previews the selection and exits selection mode when the job is accepted', async () => {
     render(<ShelfPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
@@ -358,53 +359,64 @@ describe('ShelfPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
 
+    expect(await screen.findByRole('radio', { name: '仅补全缺失' })).toBeChecked();
+    expect(screen.getByText('《百年孤独》')).toBeInTheDocument();
+    expect(mockShelfData.handleReparseMany).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
     await waitFor(() => {
-      expect(mockShelfData.handleReparseMany).toHaveBeenCalledWith(['book-1']);
+      expect(mockShelfData.handleReparseMany).toHaveBeenCalledWith(['book-1'], 'missing');
       expect(screen.queryByRole('region', { name: '书籍批量操作' })).not.toBeInTheDocument();
     });
   });
 
-  it('keeps failed books selected on partial batch reparse failure and locks bar while reparsing', async () => {
-    const secondBook: Book = {
-      ...sampleBook,
-      id: 'book-2',
-      title: '红楼梦',
-      filename: '2.epub',
+  it('leaves browsing available and retries only the failures of a cancelled job', async () => {
+    const secondBook = { ...sampleBook, id: 'book-2', title: '红楼梦' };
+    const job = {
+      id: 'task', ids: ['book-1', 'book-2', 'book-3'], mode: 'force' as const,
+      updated_ids: ['book-1'], failed_ids: ['book-2'],
     };
-    const handleReparseMany = vi.fn().mockResolvedValue({
-      successCount: 1,
-      failedCount: 1,
-      updatedIds: ['book-1'],
-    });
-    mockShelfData = {
-      ...mockShelfData,
-      books: [sampleBook, secondBook],
-      filteredBooks: [sampleBook, secondBook],
-      bookCounts: { total: 2, uncategorized: 0, categories: { 文学: 2 } },
-      handleReparseMany,
-    };
-
+    const { reparse } = mockShelfData;
+    mockShelfData.books = [sampleBook, secondBook];
+    reparse.job = { ...job, status: 'running' };
+    reparse.running = true;
+    mockShelfData.isReparsingMany = true;
     const { rerender } = render(<ShelfPage />);
+    expect(screen.getByRole('progressbar', { name: '解析进度' })).toHaveAttribute('value', '2');
+    expect(screen.getByRole('button', { name: '更多书库操作' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /重试失败/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消解析' }));
+    expect(reparse.cancel).toHaveBeenCalledOnce();
 
+    reparse.job = { ...job, status: 'cancelled' };
+    reparse.running = false;
+    mockShelfData.isReparsingMany = false;
+    rerender(<ShelfPage />);
+    expect(screen.getByText(/已处理 2 \/ 3 本/)).toHaveTextContent('未处理 1 本');
+    fireEvent.click(screen.getByRole('button', { name: '重试失败的 1 本' }));
+    expect(await screen.findByRole('radio', { name: '强制覆盖' })).toBeChecked();
+    expect(screen.getByRole('dialog')).toHaveTextContent('《红楼梦》');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('《百年孤独》');
+    expect(screen.getByRole('alert')).toHaveTextContent('无法撤销');
+    fireEvent.click(screen.getByRole('button', { name: '确认强制覆盖' }));
+    await waitFor(() => expect(mockShelfData.handleReparseMany)
+      .toHaveBeenCalledExactlyOnceWith(['book-2'], 'force'));
+  });
+
+  it('keeps the selection if submission fails and offers a status check', async () => {
+    mockShelfData.handleReparseMany.mockResolvedValue(false);
+    mockShelfData.reparse.issue = '无法确认任务是否提交';
+    render(<ShelfPage />);
+    fireEvent.click(screen.getByRole('button', { name: '查询进度' }));
+    expect(mockShelfData.reparse.check).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '批量操作' }));
-    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择 百年孤独' }));
     fireEvent.click(screen.getByRole('button', { name: '重刷元数据' }));
-
-    await waitFor(() => {
-      expect(handleReparseMany).toHaveBeenCalledWith(['book-1', 'book-2']);
-      expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
-      expect(screen.getByText('1 本')).toBeInTheDocument();
-    });
-
-    mockShelfData = { ...mockShelfData, isReparsingMany: true };
-    rerender(<ShelfPage />);
-
-    const reparseButton = screen.getByRole('button', { name: '重刷元数据' });
-    expect(reparseButton).toBeDisabled();
-    expect(reparseButton).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByRole('button', { name: '批量分类' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '批量删除' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('radio', { name: '更新自动解析' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    await waitFor(() => expect(mockShelfData.handleReparseMany)
+      .toHaveBeenCalledWith(['book-1'], 'auto'));
+    expect(screen.getByRole('region', { name: '书籍批量操作' })).toHaveTextContent('1 本');
   });
 
   it('keeps BookCard mounted and dialog state intact when cover paths arrive', () => {
@@ -499,6 +511,42 @@ describe('ShelfPage', () => {
     expect(litBtn.querySelector('[data-category-count="3"]')).toHaveTextContent('3');
     expect(scifiBtn.querySelector('[data-category-count="1"]')).toHaveTextContent('1');
     expect(within(group).queryByRole('button', { name: '空分类' })).not.toBeInTheDocument();
+  });
+
+  it('links status and favorite filters and clears them without changing the sort', async () => {
+    function LocationSpy() {
+      return <output data-testid="filters">{useLocation().search}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/shelf?sort=recent_added&category=文学&q=孤独&reading_status=reading']}>
+        <Shelf />
+        <LocationSpy />
+      </MemoryRouter>
+    );
+    const params = () => Object.fromEntries(new URLSearchParams(screen.getByTestId('filters').textContent!));
+    const sort = screen.getByRole('button', { name: '书库排序：最近添加' });
+    expect(screen.getByText('文学 · 在读 · “孤独”')).toBeVisible();
+    fireEvent.click(sort);
+    expect(await screen.findByRole('menuitemradio', { name: '在读' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '已读完' }));
+    await waitFor(() => expect(params().reading_status).toBe('finished'));
+    fireEvent.click(screen.getByRole('button', { name: '书库排序：最近添加' }));
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '只看收藏' }));
+    await waitFor(() => expect(params()).toEqual({
+      sort: 'recent_added', category: '文学', q: '孤独', reading_status: 'finished', favorite: 'true',
+    }));
+    expect(screen.getByText('文学 · 已读完 · 已收藏 · “孤独”')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => expect(params()).toEqual({ sort: 'recent_added' }));
+  });
+
+  it('lets an empty favorites view reset even when counts have not loaded', async () => {
+    mockShelfData.books = [];
+    mockShelfData.filteredBooks = [];
+    mockShelfData.bookCounts.total = 0;
+    render(<ShelfPage path="/shelf?favorite=true" />);
+    fireEvent.click(screen.getByRole('button', { name: '重置所有筛选' }));
+    await waitFor(() => expect(screen.queryByText('未找到相关书籍')).not.toBeInTheDocument());
   });
 
   it('shows the selected category in the filtered bar summary', () => {

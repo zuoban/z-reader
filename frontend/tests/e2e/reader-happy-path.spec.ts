@@ -329,6 +329,19 @@ test.describe('reader happy path', () => {
     await page.context().setOffline(false);
 
     await expect.poll(() => rejectedVersions).toContain(baseline.updated_at);
+    const conflict = page.getByRole('button', { name: /进度冲突/ });
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(conflict).toBeInViewport({ ratio: 1 });
+      const frame = (await page.locator('.reader-page-frame').boundingBox())!;
+      expect((await conflict.boundingBox())!.y).toBeGreaterThanOrEqual(frame.y + frame.height - 1);
+    }
+    await conflict.click();
+    const choice = page.getByRole('dialog', { name: '选择阅读进度' });
+    await expect(choice.getByRole('button', { name: /保留本机位置/ })).toBeVisible();
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), offlineKey)).not.toBeNull();
+    await choice.getByRole('button', { name: /使用服务器位置/ }).click();
+    await expect(page.locator('.zr-chapter-body')).toContainText('Hello Z Reader.');
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key), offlineKey)).toBeNull();
     expect(serverProgress).toEqual(otherDeviceProgress);
   });
@@ -579,6 +592,51 @@ test.describe('reader happy path', () => {
     await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
   });
 
+  test('keeps passage notes through a chapter change, edits, export and reload', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'dark', authenticated: true });
+    const mock = await mockReaderHappyPath(page, 'book-1');
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+    const chapter = page.locator('.zr-chapter-body');
+    await chapter.locator('[data-zr-block="1"]').selectText();
+    const panel = page.getByRole('region', { name: '标注选中文字' });
+    await panel.getByRole('button', { name: '绿色高亮' }).click();
+    await panel.getByRole('button', { name: '写笔记' }).click();
+    await panel.getByRole('textbox').fill('回看这句话');
+    await panel.getByRole('button', { name: '保存标注' }).click();
+    const green = page.locator('[data-zr-mark="green"]').first();
+    await expect(green).toBeVisible();
+    expect(mock.bookmarks[0].quote).toContain('Hello Z Reader.');
+    await page.locator('#main-content').press('ArrowRight');
+    await expect(chapter).toContainText('样例书第二章');
+    await expect(green).toHaveCount(0);
+    await page.keyboard.press('b');
+    const sheet = page.getByRole('dialog', { name: '书签' });
+    await sheet.getByRole('button', { name: /^打开标注/ }).click();
+    await expect(green).toBeVisible();
+    await page.keyboard.press('b');
+    await sheet.getByRole('button', { name: /^编辑标注/ }).click();
+    await sheet.getByRole('button', { name: '下划线' }).click();
+    await sheet.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(sheet.getByText('下划线', { exact: true })).toBeVisible();
+    await sheet.getByRole('button', { name: '书签导出' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      sheet.getByRole('menuitem', { name: '导出 Markdown' }).click(),
+    ]);
+    const text = await readFile(await download.path(), 'utf8');
+    expect(text).toContain('Hello Z Reader.');
+    expect(text).toContain('下划线');
+    expect(text).toContain('回看这句话');
+    await page.reload();
+    const underline = page.locator('[data-zr-mark="underline"]').first();
+    await expect(underline).toBeVisible();
+    await page.keyboard.press('b');
+    await sheet.getByRole('button', { name: /^删除标注/ }).click();
+    await expect(underline).toHaveCount(0);
+    await expect.poll(() => mock.bookmarks.length).toBe(0);
+  });
+
   test('creates a bookmark, edits its note inline, and exports Markdown', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     const mock = await mockReaderHappyPath(page, 'book-1');
@@ -688,6 +746,32 @@ test.describe('reader happy path', () => {
     await expect(shortcutsDialog.getByText('排版与外观')).toBeVisible();
   });
 
+  test('remembers jump origins and lets readers navigate and clear history after reopening', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'dark', authenticated: true });
+    await mockReaderHappyPath(page, 'book-1');
+    await gotoStable(page, '/read/book-1');
+    await waitForReaderReady(page);
+    const body = page.locator('.zr-chapter-body');
+    const openHistory = async () => {
+      await ensureToolbarVisible(page);
+      await page.getByRole('button', { name: '更多阅读操作' }).click();
+      await page.getByRole('button', { name: '阅读历史' }).click();
+      return page.getByRole('dialog', { name: '阅读历史' });
+    };
+    await body.getByText('跳转到第二章').click();
+    await expect(body).toContainText('样例书第二章');
+    await expect(page.getByRole('group', { name: '返回原位' })).toBeVisible();
+    await page.reload();
+    await waitForReaderReady(page);
+    const history = await openHistory();
+    await expect(history.getByRole('button', { name: /第一章/ })).toBeVisible();
+    await history.getByRole('button', { name: /第一章/ }).click();
+    await expect(body).toContainText('Hello Z Reader.');
+    await openHistory();
+    await history.getByRole('button', { name: '清空', exact: true }).click();
+    await history.getByRole('button', { name: '确认清空' }).click();
+    await expect(history.getByText('暂无阅读历史')).toBeVisible();
+  });
   test('scrubs reading progress in TOC and jumps back to previous location', async ({ page }) => {
     await installBrowserStubs(page, { preset: 'light', authenticated: true });
     await mockReaderHappyPath(page, 'book-1');

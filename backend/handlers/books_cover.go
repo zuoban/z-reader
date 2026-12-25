@@ -272,9 +272,7 @@ func (h *BooksHandler) DeleteCover(c *gin.Context) {
 
 	var previous bookCover
 	book, err := h.db.UpdateBook(id, storage.PersonalLibrary, func(book *models.Book) bool {
-		if book.CoverPath == "" && book.CoverThumbPath == "" && !book.CoverThumbChecked && book.CoverMissing {
-			return false
-		}
+		book.CoverOrigin.MarkEdited()
 		previous = bookCover{path: book.CoverPath, thumb: book.CoverThumbPath}
 		book.CoverPath = ""
 		book.CoverThumbPath = ""
@@ -332,6 +330,7 @@ func (cover bookCover) apply(book *models.Book) {
 	book.CoverThumbChecked = cover.thumbChecked
 	if cover.path != "" {
 		book.CoverMissing = false
+		book.CoverOrigin.Automatic = true
 	}
 }
 
@@ -341,6 +340,7 @@ func (h *BooksHandler) markCoverMissing(snapshot *models.Book) {
 			return false
 		}
 		book.CoverMissing = true
+		book.CoverOrigin.Automatic = true
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
 	})
@@ -495,6 +495,9 @@ func (h *BooksHandler) commitCover(snapshot *models.Book, cover bookCover, repla
 		}
 		previous = bookCover{path: book.CoverPath, thumb: book.CoverThumbPath}
 		cover.apply(book)
+		if replace {
+			book.CoverOrigin.MarkEdited()
+		}
 		book.Format = normalizeBookFormat(book.Format, book.Filename)
 		return true
 	})

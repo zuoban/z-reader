@@ -13,6 +13,9 @@ import { BookCard } from '@/components/BookCard';
 import { FileUploadAction } from '@/components/FileUploadAction';
 import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
+import { ShelfReparseFeedback } from '@/components/shelf/ShelfReparseFeedback';
+import { lazyComponent } from '@/lib/lazy-component';
+import type { ReparseMode } from '@/lib/api';
 import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
 import { ShelfCategoryBar } from '@/components/shelf/ShelfCategoryBar';
 import { ShelfSearch } from '@/components/shelf/ShelfSearch';
@@ -29,6 +32,7 @@ import {
 import { ShelfListControls, ShelfResumeButton, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
   MAX_BATCH_BOOKS,
+  READING_STATUSES,
   SUPPORTED_FORMATS_ACCEPT,
   UNCATEGORIZED_FILTER_ID,
 } from '@/components/shelf/constants';
@@ -38,7 +42,11 @@ import { api } from '@/lib/api';
 import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
+const ReparseDialog = lazyComponent(() => import('@/components/shelf/ReparseDialog')
+  .then((module) => module.ReparseDialog));
+
 type ShelfViewMode = 'grid' | 'list';
+type ShelfParam = 'category' | 'sort' | 'q' | 'reading_status' | 'favorite';
 
 const SHELF_VIEW_MODE_STORAGE_KEY = 'z-reader-shelf-view-mode';
 const SHELF_VIEW_MODE_EVENT = 'z-reader-shelf-view-mode-change';
@@ -111,13 +119,15 @@ export default function ShelfPage() {
   }, [paramSearch]);
   const searchText = Array.from(params.get('q') ?? '').slice(0, 200).join('');
   const selectedCategoryId = params.get('category'); // null = all, empty = uncategorized
+  const readingFilter = READING_STATUSES.find(({ value }) => value === params.get('reading_status'));
+  const favorite = params.get('favorite') === 'true';
   const requestedSort = params.get('sort');
   const sort: BookSort = requestedSort === 'title' || requestedSort === 'author' ||
     requestedSort === 'recent_added' ? requestedSort : 'recent_read';
   const [searchQuery, setSearchQuery] = useState(() => searchText.trim());
   const [anchor, setAnchor] = useState(readShelfPosition);
   const finishRestore = useCallback(() => setAnchor(null), []);
-  const changeFilters = useCallback((patch: Partial<Record<'category' | 'sort' | 'q', string | null>>) => {
+  const changeFilters = useCallback((patch: Partial<Record<ShelfParam, string | null>>) => {
     finishRestore();
     const pending = pendingParamsRef.current;
     // React Router's setSearchParams does not queue functional updates before commit,
@@ -180,6 +190,7 @@ export default function ShelfPage() {
     isUpdatingManyCategories,
     isReparsingMany,
     filteredBooks,
+    handleStatusUpdate,
     bookCounts,
     refreshBooks,
     loadMoreBooks,
@@ -189,17 +200,23 @@ export default function ShelfPage() {
     handleUpdateCategoryMany,
     handleRenameCategory,
     handleReparseMany,
+    reparse,
     uploadFiles,
     formatFileSize,
-  } = useShelfData(isAuthenticated, searchQuery, sort, selectedCategoryId, setSelectedCategoryId);
+  } = useShelfData(
+    isAuthenticated, searchQuery, sort, selectedCategoryId, setSelectedCategoryId,
+    readingFilter?.value, favorite,
+  );
 
-  const isFiltered = selectedCategoryId !== null || Boolean(searchQuery);
+  const isFiltered = selectedCategoryId !== null || Boolean(searchQuery || readingFilter || favorite);
   const isSearching = trimmedSearch !== searchQuery;
   const isLibraryEmpty = !isFiltered && !trimmedSearch && books.length === 0 && bookCounts.total === 0;
   const categoryLabel = selectedCategoryId === UNCATEGORIZED_FILTER_ID
     ? '未分类书籍'
     : selectedCategoryId ?? '全部书籍';
-  const resultsLabel = searchQuery ? `${categoryLabel} · “${searchQuery}”` : categoryLabel;
+  const resultsLabel = [
+    categoryLabel, readingFilter?.label, favorite && '已收藏', searchQuery && `“${searchQuery}”`,
+  ].filter(Boolean).join(' · ');
   const uploadStatusLabel = uploadProgress
     ? `上传 ${uploadProgress.current}/${uploadProgress.total}`
     : isUploading
@@ -213,7 +230,12 @@ export default function ShelfPage() {
   const showListControls =
     !isOffline && !loadError && !isLibraryEmpty
     && (bookCounts.total > 0 || (!isLoadingBooks && (isFiltered || Boolean(searchText))));
-  const isBatchBusy = isDeletingMany || isUpdatingManyCategories || isReparsingMany;
+  const [reparseSelection, setReparseSelection] = useState<{
+    ids: string[];
+    titles: string[];
+    retryMode?: ReparseMode;
+  } | null>(null);
+  const isBatchBusy = isDeletingMany || isUpdatingManyCategories || reparse.pending === 'start';
   const resumePercentage = resumeBook?.percentage ?? 0;
   const resumeLabel = resumePercentage < 1 ? '不足 1%' : `${Math.min(99, Math.round(resumePercentage))}%`;
   const resumeMatchedBook = useMemo(
@@ -280,7 +302,7 @@ export default function ShelfPage() {
   } = useShelfSelection({
     filteredBookIds,
     isBatchBusy,
-    externalDialogOpen: categoryManagerOpen,
+    externalDialogOpen: categoryManagerOpen || Boolean(reparseSelection),
     onDeleteMany: handleDeleteMany,
     onUpdateCategoryMany: handleUpdateCategoryMany,
   });
@@ -294,6 +316,7 @@ export default function ShelfPage() {
     !loadError &&
     !batchDeleteOpen &&
     !batchCategoryOpen &&
+    !reparseSelection &&
     !categoryManagerOpen;
 
   const {
@@ -348,6 +371,8 @@ export default function ShelfPage() {
         onPrefetch={handlePrefetchBook}
         onDelete={handleDelete}
         onUpdate={refreshBooks}
+        onStatusUpdate={handleStatusUpdate}
+        readingFilter={readingFilter?.value}
         isDeleting={deletingId === book.id}
         formatSize={formatFileSize}
         progressPercentage={progressByBookId[book.id] ?? null}
@@ -365,6 +390,8 @@ export default function ShelfPage() {
       handlePrefetchBook,
       handleDelete,
       refreshBooks,
+      handleStatusUpdate,
+      readingFilter,
       deletingId,
       formatFileSize,
       progressByBookId,
@@ -385,19 +412,23 @@ export default function ShelfPage() {
     return handleRenameCategory(category, nextCategory);
   }
 
-  async function handleBatchReparse() {
-    const selectedIds = filteredBookIds.filter((id) => selectedBookIds.has(id));
-    if (selectedIds.length === 0 || isBatchBusy) return;
-    const result = await handleReparseMany(selectedIds);
-    if (result.successCount > 0) {
-      if (result.failedCount === 0) {
-        toggleSelectionMode();
-      } else if (result.updatedIds?.length) {
-        result.updatedIds.forEach((id) => toggleBookSelection(id));
-      } else {
-        clearSelectionWhenFiltering();
-      }
-    }
+  function handleBatchReparse(retry = false) {
+    if (isBatchBusy || isReparsingMany) return;
+    const ids = retry ? reparse.job?.failed_ids : filteredBookIds.filter((id) => selectedBookIds.has(id));
+    if (!ids?.length) return;
+    const titles = new Map(books.map((book) => [book.id, book.title]));
+    setReparseSelection({
+      ids,
+      titles: ids.map((id) => titles.get(id) || id),
+      retryMode: retry ? reparse.job?.mode : undefined,
+    });
+  }
+
+  async function confirmBatchReparse(mode: ReparseMode) {
+    if (!reparseSelection) return;
+    setReparseSelection(null);
+    const accepted = await handleReparseMany(reparseSelection.ids, mode);
+    if (accepted && !reparseSelection.retryMode) toggleSelectionMode();
   }
 
   function handleSearchTextChange(rawValue: string) {
@@ -484,6 +515,22 @@ export default function ShelfPage() {
           )}
         />
 
+        {!isOffline && (
+          <ShelfReparseFeedback
+            reparse={reparse}
+            books={books}
+            onRetry={() => handleBatchReparse(true)}
+          />
+        )}
+        {!isOffline && reparseSelection && (
+          <ReparseDialog
+            titles={reparseSelection.titles}
+            initialMode={reparseSelection.retryMode}
+            onClose={() => setReparseSelection(null)}
+            onConfirm={confirmBatchReparse}
+          />
+        )}
+
         {!isOffline && (uploadProgress || uploadResult) && (
           <ShelfUploadFeedback
             progress={uploadProgress}
@@ -521,6 +568,16 @@ export default function ShelfPage() {
             {showListControls && (
               <ShelfListControls
                 sort={sort}
+                readingStatus={readingFilter?.value}
+                favorite={favorite}
+                onReadingStatusChange={(value) => {
+                  changeFilters({ reading_status: value });
+                  clearSelectionWhenFiltering();
+                }}
+                onFavoriteChange={(value) => {
+                  changeFilters({ favorite: value ? 'true' : null });
+                  clearSelectionWhenFiltering();
+                }}
                 viewMode={viewMode}
                 disabled={isBatchBusy}
                 selectionMode={selectionMode}
@@ -538,7 +595,7 @@ export default function ShelfPage() {
               books={books}
               filteredBooks={filteredBooks}
               totalBookCount={bookCounts.total}
-              resetKey={JSON.stringify([selectedCategoryId, searchQuery, sort])}
+              resetKey={JSON.stringify([selectedCategoryId, searchQuery, sort, readingFilter?.value, favorite])}
               anchor={anchor}
               onRestored={finishRestore}
               resultsLabel={resultsLabel}
@@ -549,7 +606,7 @@ export default function ShelfPage() {
               isLoadingMoreBooks={isLoadingMoreBooks}
               viewMode={viewMode}
               onClearFilters={() => {
-                changeFilters({ q: null, category: null });
+                changeFilters({ q: null, category: null, reading_status: null, favorite: null });
                 setSearchQuery('');
                 clearSelectionWhenFiltering();
               }}
@@ -571,9 +628,7 @@ export default function ShelfPage() {
                 onToggleSelectionMode={toggleSelectionMode}
                 onToggleVisibleSelection={toggleVisibleSelection}
                 onOpenBatchCategory={() => setBatchCategoryOpen(true)}
-                onBatchReparse={() => {
-                  void handleBatchReparse();
-                }}
+                onBatchReparse={() => handleBatchReparse()}
                 onOpenBatchDelete={() => setBatchDeleteOpen(true)}
               />
             )}

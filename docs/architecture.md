@@ -72,12 +72,19 @@ Compose 默认只发布到宿主机 `127.0.0.1:8080`。公网部署由外部代�
 1. 所有设备访问同一份书架、书签和阅读进度。升级旧数据库时，各账号的数据会合并到这个书库。
 2. 上传会校验文件格式和大小，先把原始文件与初始记录持久化，再通过后台队列异步提取
    `EPUB`、`MOBI`、`AZW3`、`PDF` 的书名与作者（以及 `EPUB`、`MOBI`、`AZW3` 的内嵌封面）；
-   支持按需重新解析（`POST /api/books/:id/reparse`、`POST /api/books/batch/reparse`）以及
-   自定义封面上传与移除（`POST`/`DELETE /api/books/:id/cover`）。
-3. 书签支持创建、编辑备注（`PATCH /api/books/:id/bookmarks/:bookmarkID`）与删除，并在客户端
-   按需导出或复制为 Markdown。
+   支持自定义封面上传与移除（`POST`/`DELETE /api/books/:id/cover`）。
+   单本重新解析 `POST /api/books/:id/reparse?mode=missing` 和批量任务均支持 `missing`（默认仅补缺）、
+   `auto`（更新自动解析字段）和 `force`（强制覆盖）。旧记录中来源不明的已有内容默认保留。
+   `POST /api/books/batch/reparse` 接收 `ids`、`mode` 并返回 HTTP 202 和任务信息。
+   `GET /api/books/batch/reparse` 查询最近任务，追加 `/:jobID` 可按 ID 查询。
+   `POST /api/books/batch/reparse/:jobID/cancel` 取消未完成项。服务重启后继续未完成的任务，
+   客户端可把失败项 `failed_ids` 单独重新提交。
+3. 书签保存位置、选区、划线样式和批注，支持编辑备注（`PATCH /api/books/:id/bookmarks/:bookmarkID`）与删除，
+   并在客户端按需导出或复制为 Markdown。每本书最近的 50 个阅读位置只保存在当前浏览器，退出登录时清除。
 4. 书籍解析、章节/PDF 页渲染与书内全文搜索均在 Go 服务端按需执行并写入有界 LRU 磁盘缓存（`RENDER_CACHE_DIR`），浏览器只加载当前阅读所需章节/页面，无需下载整本书。
-5. 阅读器在本地可暂存离线进度；恢复联网后再与进度 API 同步。
+5. 阅读器在本地暂存离线进度，恢复联网后使用原版本同步。每个标签页独立维护已确认的进度版本。
+   若出现版本冲突，阅读器保留当前位置，等待读者选择本机或服务器位置。
+   浏览器禁用存储时仍能在线同步，关闭标签页后无法恢复未同步的数据。
 6. 进度写入更新进度时间索引和书架排序索引。性能基准和 HTTP 压测命令见
    [性能基线](performance-baseline.md)。
 

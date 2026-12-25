@@ -53,6 +53,8 @@ export interface ContentSearchStreamEvent {
   skipped_sections?: number;
 }
 
+export type ReadingStatus = 'unread' | 'reading' | 'finished';
+
 export interface Book {
   id: string;
   user_id: string;
@@ -69,6 +71,8 @@ export interface Book {
   category?: string;
   created_at: string;
   last_read_at?: string;
+  reading_status?: ReadingStatus;
+  favorite?: boolean;
 }
 
 export interface BookPage {
@@ -79,6 +83,8 @@ export interface BookPage {
 export interface BookQueryOptions {
   category?: string;
   uncategorized?: boolean;
+  readingStatus?: ReadingStatus;
+  favorite?: boolean;
   query?: string;
   signal?: AbortSignal;
 }
@@ -99,10 +105,24 @@ export interface BookLibrarySummary {
   resume_book?: ResumeBook | null;
 }
 
+export type ReparseMode = 'missing' | 'auto' | 'force';
+
 export interface BatchReparseBooksResponse {
+  id: string;
+  mode: ReparseMode;
+  status: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
+  ids: string[];
   updated_ids: string[];
   failed_ids: string[];
-  books: Book[];
+  error?: string;
+}
+
+const REPARSE_PATH = '/api/books/batch/reparse';
+
+function receiveReparseJob(job: BatchReparseBooksResponse) {
+  // A reader may have prefetched an old manifest while this job was running.
+  job.updated_ids.forEach((id) => manifestPrefetchCache.delete(id));
+  return job;
 }
 
 export interface Progress {
@@ -114,6 +134,8 @@ export interface Progress {
   updated_at: string;
 }
 
+export type BookmarkMark = 'yellow' | 'green' | 'blue' | 'pink' | 'underline';
+
 export interface Bookmark {
   id: string;
   book_id: string;
@@ -121,6 +143,8 @@ export interface Bookmark {
   cfi: string;
   percentage: number;
   chapter?: string;
+  quote?: string;
+  mark?: BookmarkMark;
   note?: string;
   created_at: string;
 }
@@ -183,6 +207,8 @@ export const api = {
     if (sort) params.set('sort', sort);
     if (options.category) params.set('category', options.category);
     else if (options.uncategorized) params.set('uncategorized', 'true');
+    if (options.readingStatus) params.set('reading_status', options.readingStatus);
+    if (options.favorite) params.set('favorite', 'true');
     const query = options.query?.trim();
     if (query) params.set('q', query);
     const path = query ? '/api/books/search' : '/api/books';
@@ -215,7 +241,10 @@ export const api = {
     return fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, { signal });
   },
 
-  updateBook: async (id: string, data: { title?: string; author?: string; category?: string | null }): Promise<Book> => {
+  updateBook: async (id: string, data: {
+    title?: string; author?: string; category?: string | null;
+    reading_status?: ReadingStatus | null; favorite?: boolean;
+  }): Promise<Book> => {
     const book = await fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -282,19 +311,42 @@ export const api = {
     });
   },
 
-  reparseBook: async (id: string): Promise<Book> => {
-    manifestPrefetchCache.delete(id);
-    return fetchApi<Book>(`/api/books/${encodeURIComponent(id)}/reparse`, {
-      method: 'POST',
-    });
+  reparseBook: async (id: string, mode: ReparseMode = 'missing'): Promise<Book> => {
+    const path = `/api/books/${encodeURIComponent(id)}/reparse?mode=${mode}`;
+    try {
+      return await fetchApi<Book>(path, { method: 'POST' }, undefined, {
+        emptyError: '无法确认元数据解析结果，请刷新书架',
+      });
+    } finally {
+      manifestPrefetchCache.delete(id);
+    }
   },
 
-  batchReparseBooks: async (ids: string[]): Promise<BatchReparseBooksResponse> => {
-    ids.forEach((id) => manifestPrefetchCache.delete(id));
-    return fetchApi<BatchReparseBooksResponse>('/api/books/batch/reparse', {
+  batchReparseBooks: async (ids: string[], mode: ReparseMode = 'missing') => {
+    const job = await fetchApi<BatchReparseBooksResponse>(REPARSE_PATH, {
       method: 'POST',
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify({ ids, mode }),
     });
+    return receiveReparseJob(job);
+  },
+
+  getCurrentReparseJob: async (signal?: AbortSignal) => {
+    const job = await fetchApi<BatchReparseBooksResponse | null>(REPARSE_PATH, { signal });
+    return job && receiveReparseJob(job);
+  },
+
+  getReparseJob: async (id: string, signal?: AbortSignal) => {
+    const job = await fetchApi<BatchReparseBooksResponse>(
+      `${REPARSE_PATH}/${encodeURIComponent(id)}`, { signal },
+    );
+    return receiveReparseJob(job);
+  },
+
+  cancelReparseJob: async (id: string) => {
+    const job = await fetchApi<BatchReparseBooksResponse>(
+      `${REPARSE_PATH}/${encodeURIComponent(id)}/cancel`, { method: 'POST' },
+    );
+    return receiveReparseJob(job);
   },
 
   getBookManifest: async (id: string, signal?: AbortSignal): Promise<BookManifest> => {
@@ -580,7 +632,7 @@ export const api = {
 
   createBookmark: async (
     bookId: string,
-    data: { cfi: string; percentage: number; chapter?: string; note?: string },
+    data: Pick<Bookmark, 'cfi' | 'percentage' | 'chapter' | 'note' | 'quote' | 'mark'>,
   ): Promise<Bookmark> => {
     return fetchApi<Bookmark>(`/api/books/${encodeURIComponent(bookId)}/bookmarks`, {
       method: 'POST',
@@ -591,7 +643,7 @@ export const api = {
   updateBookmark: async (
     bookId: string,
     bookmarkId: string,
-    data: { note: string },
+    data: { note: string; mark?: BookmarkMark },
   ): Promise<Bookmark> => {
     return fetchApi<Bookmark>(
       `/api/books/${encodeURIComponent(bookId)}/bookmarks/${encodeURIComponent(bookmarkId)}`,

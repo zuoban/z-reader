@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useServerReader } from '@/hooks/useServerReader';
+import { useProgress } from '@/hooks/useProgress';
+import type { Progress } from '@/lib/api';
 import { DEFAULT_READER_THEME, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { api } from '@/lib/api';
 import { TTS_CHUNK_SECONDS, TTSSpeechBuffer } from '@/lib/tts-batch';
@@ -313,6 +315,69 @@ describe('useServerReader', () => {
     } finally {
       thirdChapter.resolve(section);
       buffer.dispose();
+    }
+  });
+
+  it.each([
+    [500, 'epub', false], [2000, 'epub', false], [5000, 'epub', false],
+    [2000, 'pdf', false], [5000, 'epub', true], [2000, 'pdf', true],
+  ] as const)('handles a %ims %s progress load with early navigation=%s', async (delay, format, move) => {
+    const pdf = format === 'pdf';
+    const manifest = pdf ? PDF_MANIFEST : REFLOW_MANIFEST;
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const remote: Progress = {
+      book_id: manifest.book_id, user_id: 'reader', percentage: move ? 10 : 60,
+      cfi: `zr:v1:${pdf ? 'page' : 'sec'}=${move ? 0 : 1}`,
+      updated_at: '2026-01-01T10:00:00.123456789Z',
+    };
+    const getStylesheet = () => '';
+    const bindReaderDocument = () => undefined;
+    localStorage.clear();
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(manifest);
+    vi.spyOn(api, 'getBookSection').mockImplementation(async (_, i) => REFLOW_SECTIONS[i]);
+    vi.spyOn(api, 'getBookPDFPageText').mockImplementation(async (_, i) => PDF_TEXTS[i]);
+    vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLImageElement,
+    ) {
+      queueMicrotask(() => this.dispatchEvent(new Event('load')));
+    });
+    vi.spyOn(api, 'getProgress').mockImplementation(() => {
+      const load = deferred<Progress>();
+      setTimeout(() => load.resolve(remote), delay);
+      return load.promise;
+    });
+    const save = vi.spyOn(api, 'saveProgress').mockResolvedValue(remote);
+    await Promise.all([import('@/hooks/reader/reflowStage'), import('@/hooks/reader/pagedStage')]);
+    vi.useFakeTimers();
+    const reader = renderHook(() => {
+      const sync = useProgress({ bookId: manifest.book_id });
+      const view = useServerReader({
+        bookId: manifest.book_id, containerRef, viewRef, isAuthenticated: true,
+        progressLoading: sync.isLoading, progress: sync.progress,
+        emptyProgressConfirmed: sync.emptyProgressConfirmed,
+        getStylesheet, theme: DEFAULT_READER_THEME, updateProgress: sync.updateProgress,
+        bindReaderDocument,
+      });
+      return { view, sync };
+    });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(410); });
+      expect(reader.result.current.view.loading).toBe(false);
+      expect(reader.result.current.view.currentCFI).toContain(pdf ? 'page=0' : 'sec=0');
+      expect(reader.result.current.sync.progress).toBeNull();
+      if (move) await act(async () => { await viewRef.current?.next?.(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+      expect(reader.result.current.view.currentCFI).toContain(pdf ? 'page=1' : 'sec=1');
+      if (move) expect(reader.result.current.sync.conflict?.remote).toMatchObject(remote);
+      else expect(reader.result.current.sync.progress?.percentage).toBe(60);
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      reader.unmount();
+      vi.useRealTimers();
+      localStorage.clear();
     }
   });
 

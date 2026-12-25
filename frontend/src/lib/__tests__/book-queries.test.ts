@@ -8,6 +8,22 @@ import type { AddressInfo } from 'node:net';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('combines reading and favorite filters with the cursor for both list and search', async () => {
+  const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ books: [] })));
+  vi.stubGlobal('fetch', fetch);
+  for (const query of ['', '三体']) {
+    await api.listBooksPage('after', 50, 'recent_added', {
+      category: '科幻', query, readingStatus: 'finished', favorite: true,
+    });
+    const url = new URL(fetch.mock.calls.at(-1)![0], 'http://localhost');
+    expect(url.pathname).toBe(query ? '/api/books/search' : '/api/books');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      cursor: 'after', limit: '50', sort: 'recent_added', category: '科幻',
+      reading_status: 'finished', favorite: 'true', ...(query && { q: query }),
+    });
+  }
+});
+
 it('sends category, uncategorized and cursor filters to the server', async () => {
   const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ books: [] })));
   vi.stubGlobal('fetch', fetch);

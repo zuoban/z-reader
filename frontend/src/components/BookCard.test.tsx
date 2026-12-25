@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { BookCard } from '@/components/BookCard';
-import { api, type Book } from '@/lib/api';
+import { api, ApiError, type Book } from '@/lib/api';
 
 vi.mock('sonner', () => ({
   toast: {
@@ -69,6 +69,53 @@ describe('BookCard', () => {
     expect(container.querySelector('[data-book-progress]')?.parentElement).toHaveTextContent('42%');
     fireEvent.click(screen.getByRole('button', { name: '阅读《红楼梦》' }));
     expect(onRead).toHaveBeenCalledWith('book-1');
+  });
+
+  it.each(['grid', 'list'] as const)('shows manual states without changing the saved percentage in %s', (layout) => {
+    const props = {
+      index: 0, categories: [], bookCounts: {}, onRead: vi.fn(), onDelete: vi.fn(),
+      onUpdate: vi.fn(), isDeleting: false, formatSize: () => '100 B', layout,
+    };
+    const { container, rerender } = render(<BookCard {...props}
+      book={{ ...book, reading_status: 'finished', favorite: true }} progressPercentage={42} />);
+    const button = screen.getByRole('button', { name: '阅读《红楼梦》' });
+    expect(button).toHaveAccessibleDescription('已收藏 · 已读完 · 进度 42%');
+    expect(button).toHaveTextContent('已读完');
+    expect(button).not.toHaveTextContent('100%');
+    expect(container.querySelector('[data-finished-badge]')).toBeInTheDocument();
+    rerender(<BookCard {...props} book={{ ...book, reading_status: 'unread' }} progressPercentage={100} />);
+    expect(button).toHaveTextContent('未读');
+    expect(button).not.toHaveTextContent('100%');
+    expect(container.querySelector('[data-finished-badge]')).not.toBeInTheDocument();
+    rerender(<BookCard {...props} book={{ ...book, reading_status: 'reading' }} progressPercentage={0} />);
+    expect(button).toHaveTextContent('在读');
+    rerender(<BookCard {...props} book={book} progressPercentage={99.9} />);
+    expect(button).toHaveTextContent('99%');
+    expect(container.querySelector('[data-finished-badge]')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['加入收藏', 'menuitem', {}, { favorite: true }],
+    ['取消收藏', 'menuitem', { favorite: true }, { favorite: false }],
+    ['标为已读完', 'menuitemradio', {}, { reading_status: 'finished' }],
+    ['跟随阅读进度', 'menuitemradio', { reading_status: 'finished' }, { reading_status: null }],
+  ] as const)('saves only the selected book action %s', async (name, role, initial, change) => {
+    const updated = { ...book, favorite: 'favorite' in change && change.favorite };
+    const save = vi.spyOn(api, 'updateBook').mockResolvedValue(updated);
+    const onRead = vi.fn();
+    const onStatusUpdate = vi.fn();
+    try {
+      render(<BookCard book={{ ...book, ...initial }} index={0} categories={[]} bookCounts={{}}
+        onRead={onRead} onDelete={vi.fn()} onUpdate={vi.fn()} onStatusUpdate={onStatusUpdate}
+        isDeleting={false} formatSize={() => '100 B'} progressPercentage={42} />);
+      fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
+      fireEvent.click(await screen.findByRole(role, { name }));
+      await waitFor(() => expect(onStatusUpdate).toHaveBeenCalledWith(updated, 'reading_status' in change));
+      expect(save).toHaveBeenCalledWith(book.id, change);
+      expect(onRead).not.toHaveBeenCalled();
+    } finally {
+      save.mockRestore();
+    }
   });
 
   it('shows the author on the fallback cover and in the card metadata', () => {
@@ -267,7 +314,11 @@ describe('BookCard', () => {
     const reparseItem = await screen.findByRole('menuitem', { name: '重新解析元数据' });
     fireEvent.click(reparseItem);
 
-    expect(reparseSpy).toHaveBeenCalledWith('book-1');
+    expect(await screen.findByRole('radio', { name: '仅补全缺失' })).toBeChecked();
+    expect(screen.getByText('《红楼梦》')).toBeInTheDocument();
+    expect(reparseSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    expect(reparseSpy).toHaveBeenCalledWith('book-1', 'missing');
     await waitFor(() => {
       expect(screen.getByRole('article')).toHaveAttribute('aria-busy', 'true');
       expect(screen.getByRole('button', { name: '更多操作：《红楼梦》' })).toBeDisabled();
@@ -316,7 +367,7 @@ describe('BookCard', () => {
   it('shows an error toast when single-book metadata reparse fails', async () => {
     const reparseSpy = vi
       .spyOn(api, 'reparseBook')
-      .mockRejectedValue(new Error('解析书籍元数据失败'));
+      .mockRejectedValue(new ApiError('解析书籍元数据失败', 422));
     const onUpdate = vi.fn();
 
     render(
@@ -335,12 +386,30 @@ describe('BookCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '重新解析元数据' }));
+    fireEvent.click(await screen.findByRole('radio', { name: '强制覆盖' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('无法撤销');
+    expect(reparseSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认强制覆盖' }));
 
     await waitFor(() => {
+      expect(reparseSpy).toHaveBeenCalledWith('book-1', 'force');
       expect(toast.error).toHaveBeenCalledWith('解析书籍元数据失败');
       expect(onUpdate).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: '更多操作：《红楼梦》' })).toBeEnabled();
     });
+    reparseSpy.mockRestore();
+  });
+
+  it('warns when a single reparse times out without claiming failure or retrying', async () => {
+    const reparseSpy = vi.spyOn(api, 'reparseBook').mockRejectedValue(new Error('请求超时'));
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重新解析元数据' }));
+    fireEvent.click(await screen.findByRole('radio', { name: '更新自动解析' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('无法确认')));
+    expect(reparseSpy).toHaveBeenCalledExactlyOnceWith('book-1', 'auto');
+    expect(toast.success).not.toHaveBeenCalled();
     reparseSpy.mockRestore();
   });
 

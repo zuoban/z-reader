@@ -112,7 +112,7 @@ export function ShelfBatchBar({
             size="sm"
             aria-label="重刷元数据"
             aria-busy={isReparsingMany || undefined}
-            disabled={selectedCount === 0 || isBatchBusy}
+            disabled={selectedCount === 0 || isBatchBusy || isReparsingMany}
             onClick={onBatchReparse}
           >
             <BusyIcon busy={isReparsingMany}>

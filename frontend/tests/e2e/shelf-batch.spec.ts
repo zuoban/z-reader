@@ -294,8 +294,10 @@ test.describe('shelf batch operations', () => {
     // Single-book reparse via card action menu
     await page.getByRole('button', { name: '更多操作：《夜航西飞》' }).click();
     await page.getByRole('menuitem', { name: '重新解析元数据' }).click();
+    await expect(page.getByRole('radio', { name: '仅补全缺失' })).toBeChecked();
+    await page.getByRole('button', { name: '开始解析' }).click();
     await expect.poll(() => mock.reparseCalls.length, { timeout: 10_000 }).toBe(1);
-    expect(mock.reparseCalls[0]).toBe('book-4');
+    expect(mock.reparseCalls[0]).toEqual({ id: 'book-4', mode: 'missing' });
     const card = page.getByRole('button', { name: '阅读《夜航西飞》' });
     const author = card.getByTitle('柏瑞尔·马卡姆', { exact: true });
     await expect(author).toBeVisible({ timeout: 10_000 });
@@ -308,8 +310,13 @@ test.describe('shelf batch operations', () => {
     await page.getByRole('button', { name: '选择《三体》' }).click();
     await page.getByRole('button', { name: '重刷元数据', exact: true }).click();
 
+    await page.getByRole('radio', { name: '强制覆盖' }).check();
+    await expect(page.getByRole('dialog')).toContainText('无法撤销');
+    await page.getByRole('button', { name: '确认强制覆盖' }).click();
     await expect.poll(() => mock.batchReparseCalls.length, { timeout: 10_000 }).toBe(1);
-    expect(mock.batchReparseCalls[0].sort()).toEqual(['book-1', 'book-2']);
+    expect(mock.batchReparseCalls[0].ids.slice().sort()).toEqual(['book-1', 'book-2']);
+    expect(mock.batchReparseCalls[0].mode).toBe('force');
+    await expect(page.getByRole('region', { name: '元数据解析' })).toContainText('成功 2 本');
     await expect(page.getByRole('button', { name: '阅读《红楼梦（已重刷）》' })).toBeVisible({
       timeout: 10_000,
     });

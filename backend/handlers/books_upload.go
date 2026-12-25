@@ -102,6 +102,7 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 		CreatedAt:   time.Now(),
 	}
 	book.Title = fallbackBookTitle(file.Filename)
+	book.TitleOrigin.Automatic = true
 	book.ProcessingState = models.BookProcessingPending
 
 	if err := h.db.CreateBook(book); err != nil {

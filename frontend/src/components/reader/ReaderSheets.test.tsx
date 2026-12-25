@@ -443,6 +443,26 @@ describe('ReaderBookmarksSheet', () => {
     vi.mocked(toast.error).mockReset();
   });
 
+  it('finds an unnoted highlight by its quote and saves a style-only edit', async () => {
+    const onUpdateNote = vi.fn().mockResolvedValue(true);
+    const bookmark: Bookmark = {
+      id: 'selection', book_id: 'book', user_id: 'reader', chapter: '尾声',
+      cfi: 'zr:v1:page=0&blk=0&off=0&eblk=0&eoff=2', percentage: 10,
+      quote: '落日', mark: 'pink', created_at: '',
+    };
+    render(<ReaderBookmarksSheet
+      open onOpenChange={vi.fn()} bookmarks={[bookmark]} uiScheme={PRESET_STYLES.sepia}
+      canCreate isSaving={false} onCreate={vi.fn()} onGoTo={vi.fn()} onDelete={vi.fn()}
+      onUpdateNote={onUpdateNote}
+    />);
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索书签' }), { target: { value: '落日' } });
+    fireEvent.click(screen.getByRole('button', { name: '编辑标注：尾声，落日' }));
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '绿色高亮' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(onUpdateNote).toHaveBeenCalledWith('selection', '', 'green'));
+  });
+
   it('hides markdown export and copy actions when there are no bookmarks', () => {
     render(
       <ReaderBookmarksSheet

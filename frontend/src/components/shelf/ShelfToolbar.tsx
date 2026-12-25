@@ -1,22 +1,23 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowRight,
-  ArrowUpDown,
   BookOpen,
   Check,
   CheckSquare,
   ChevronDown,
   LayoutGrid,
   List,
+  ListFilter,
   Settings2,
   SlidersHorizontal,
+  Star,
 } from 'lucide-react';
-import { getFallbackCoverPalette } from './constants';
+import { getFallbackCoverPalette, READING_STATUSES } from './constants';
 import { useLazyShelfMenu } from './loadShelfMenu';
 import { Badge, Button, Segmented, SegmentedItem } from '@/components/ui';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
-import type { Book, BookSort, ResumeBook } from '@/lib/api';
+import type { Book, BookSort, ReadingStatus, ResumeBook } from '@/lib/api';
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
   { value: 'recent_read', label: '最近阅读' },
@@ -124,6 +125,10 @@ export function ShelfResumeButton({
 interface ShelfListControlsProps {
   sort: BookSort;
   viewMode: 'grid' | 'list';
+  readingStatus?: ReadingStatus;
+  favorite: boolean;
+  onReadingStatusChange: (status: ReadingStatus | null) => void;
+  onFavoriteChange: (favorite: boolean) => void;
   /** Locks every control while a batch operation is running. */
   disabled: boolean;
   selectionMode: boolean;
@@ -136,6 +141,10 @@ interface ShelfListControlsProps {
 /** Secondary toolbar row: sort, view mode and library management. */
 export function ShelfListControls({
   sort,
+  readingStatus,
+  favorite,
+  onReadingStatusChange,
+  onFavoriteChange,
   viewMode,
   disabled,
   selectionMode,
@@ -166,14 +175,15 @@ export function ShelfListControls({
 
   const sortContent = (
     <>
-      <ArrowUpDown
-        className="hidden size-3.5 shrink-0 text-muted-foreground sm:block"
+      <ListFilter
+        className={cn('size-3.5 shrink-0',
+          readingStatus || favorite ? 'text-primary' : 'text-muted-foreground')}
         strokeWidth={1.75}
         aria-hidden="true"
       />
       <span>{activeSortLabel}</span>
       <ChevronDown
-        className="size-3.5 shrink-0 text-muted-foreground"
+        className="hidden size-3.5 shrink-0 text-muted-foreground sm:block"
         strokeWidth={1.75}
         aria-hidden="true"
       />
@@ -195,7 +205,8 @@ export function ShelfListControls({
         size="sm"
         disabled={disabled}
         aria-label={`书库排序：${activeSortLabel}`}
-        title="书库排序"
+        title="书库排序与筛选"
+        aria-description="可按阅读状态和收藏筛选"
         className="shelf-toolbar-btn"
         onKeyDown={(event) => {
           if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
@@ -212,7 +223,8 @@ export function ShelfListControls({
       aria-label={`书库排序：${activeSortLabel}`}
       aria-haspopup="menu"
       aria-expanded={false}
-      title="书库排序"
+      title="书库排序与筛选"
+      aria-description="可按阅读状态和收藏筛选"
       className="shelf-toolbar-btn"
       onPointerEnter={preloadSortMenu}
       onFocus={preloadSortMenu}
@@ -283,7 +295,7 @@ export function ShelfListControls({
   return (
     <div className="shelf-list-controls">
       {selectionMode && (
-        <Badge tone="primary" className="shelf-list-mode">
+        <Badge tone="primary" className="max-sm:sr-only">
           批量选择中
         </Badge>
       )}
@@ -293,11 +305,13 @@ export function ShelfListControls({
           <SortMenu
             opened={sortMenuOpened}
             onChange={setSortMenuOpened}
-            width={160}
+            width={176}
+            middlewares={{ flip: { fallbackStrategy: 'bestFit', padding: 8 }, size: { padding: 8 } }}
             {...menuProps}
           >
             {sortTrigger}
-            <SortMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
+            <SortMenu.Dropdown className="paper-menu custom-scrollbar max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl p-1.5">
+              <SortMenu.Label>排序</SortMenu.Label>
               {SORT_OPTIONS.map(({ value, label }) => {
                 const isSelected = sort === value;
                 return (
@@ -316,6 +330,34 @@ export function ShelfListControls({
                   </SortMenu.Item>
                 );
               })}
+              <SortMenu.Divider />
+              <SortMenu.Label>阅读状态</SortMenu.Label>
+              {[{ value: null, label: '全部状态' }, ...READING_STATUSES].map(({ value, label }) => {
+                const selected = (readingStatus ?? null) === value;
+                return (
+                  <SortMenu.RadioItem
+                    key={value ?? 'all'}
+                    value={value ?? 'all'}
+                    checked={selected}
+                    closeMenuOnClick
+                    onChange={() => onReadingStatusChange(value)}
+                    checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
+                    className={cn(selected && 'bg-accent text-accent-foreground')}
+                  >
+                    {label}
+                  </SortMenu.RadioItem>
+                );
+              })}
+              <SortMenu.Divider />
+              <SortMenu.CheckboxItem
+                checked={favorite}
+                closeMenuOnClick
+                onChange={onFavoriteChange}
+                checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
+                rightSection={<Star fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />}
+              >
+                只看收藏
+              </SortMenu.CheckboxItem>
             </SortMenu.Dropdown>
           </SortMenu>
         ) : (

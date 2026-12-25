@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -86,7 +87,9 @@ func (db *DB) SaveBookmark(bookmark *models.Bookmark, userID string) error {
 	})
 }
 
-func (db *DB) UpdateBookmarkNote(bookID, bookmarkID, userID, note string) (*models.Bookmark, error) {
+var ErrNotAnnotation = errors.New("bookmark has no selection")
+
+func (db *DB) UpdateBookmark(bookID, bookmarkID, userID, note, mark string) (*models.Bookmark, error) {
 	var updated models.Bookmark
 	err := db.Update(func(tx *bbolt.Tx) error {
 		if _, err := getOwnedBookInTx(tx, bookID, userID); err != nil {
@@ -101,6 +104,15 @@ func (db *DB) UpdateBookmarkNote(bookID, bookmarkID, userID, note string) (*mode
 		}
 		if err := json.Unmarshal(data, &updated); err != nil {
 			return err
+		}
+		if updated.UserID != userID || updated.BookID != bookID || updated.ID != bookmarkID {
+			return ErrNotFound
+		}
+		if mark != "" {
+			if updated.Quote == "" {
+				return ErrNotAnnotation
+			}
+			updated.Mark = mark
 		}
 		updated.Note = note
 		encoded, err := json.Marshal(&updated)

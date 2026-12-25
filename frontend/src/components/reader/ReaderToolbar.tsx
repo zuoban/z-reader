@@ -13,6 +13,7 @@ import {
   Bookmark as BookmarkIcon,
   BookmarkCheck,
   BookmarkPlus,
+  History,
   Keyboard as KeyboardIcon,
   List,
   Loader2,
@@ -52,6 +53,7 @@ interface ReaderToolbarProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onOpenShortcuts?: () => void;
+  onOpenHistory?: () => void;
   searchOpen?: boolean;
   onOpenSearch?: () => void;
 }
@@ -82,6 +84,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
   isFullscreen,
   onToggleFullscreen,
   onOpenShortcuts,
+  onOpenHistory,
   searchOpen = false,
   onOpenSearch,
 }: ReaderToolbarProps) {
@@ -461,6 +464,11 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                   )}
                 </>
               )}
+              {onOpenHistory && renderMenuItem({
+                label: "阅读历史",
+                icon: <History className="size-4" strokeWidth={1.5} aria-hidden="true" />,
+                onAction: onOpenHistory,
+              })}
               {isFullscreenSupported && renderMenuItem({
                 label: isFullscreen ? "退出全屏" : "全屏",
                 pressed: isFullscreen,

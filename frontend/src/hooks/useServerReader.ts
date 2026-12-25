@@ -53,6 +53,7 @@ export interface UseServerReaderOptions {
   viewRef: RefObject<ReaderViewHandle | null>;
   isAuthenticated: boolean;
   progressLoading: boolean;
+  emptyProgressConfirmed?: boolean;
   progress: {
     cfi?: string;
     percentage: number;
@@ -64,7 +65,7 @@ export interface UseServerReaderOptions {
   updateProgress: (cfi: string, percentage: number) => void;
   bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
   onImageOpen?: (image: ReaderZoomImage) => void;
-  onInternalJump?: () => void;
+  onInternalJump?: (origin: { cfi: string; percentage: number; chapter: string }) => void;
 }
 
 function findChapterForSection(
@@ -141,6 +142,21 @@ function findSectionForFraction(
   return { index: sections.length - 1, intraFraction: 1 };
 }
 
+function reflowStart(manifest: BookManifest, cfi: string | undefined, percentage: number) {
+  const parsed = parseReaderLocator(cfi);
+  if (parsed && parsed.kind !== 'paged' && parsed.section < manifest.sections.length) {
+    const index = parsed.section;
+    if (parsed.kind === 'reflow') return { index, opts: { locator: parsed } };
+    const section = manifest.sections[index];
+    const span = section.end_frac - section.start_frac;
+    const intraFraction = span > 0 && percentage > 0
+      ? clamp((percentage / 100 - section.start_frac) / span, 0, 1) : 0;
+    return { index, opts: { intraFraction } };
+  }
+  const { index, intraFraction } = findSectionForFraction(manifest, percentage / 100);
+  return { index, opts: { intraFraction } };
+}
+
 let inertHTMLDoc: Document | null = null;
 function getInertHTMLDocument(): Document {
   if (!inertHTMLDoc && typeof document !== 'undefined' && document.implementation?.createHTMLDocument) {
@@ -187,6 +203,7 @@ export function useServerReader({
   viewRef,
   isAuthenticated,
   progressLoading,
+  emptyProgressConfirmed,
   progress,
   theme,
   getStylesheet,
@@ -233,6 +250,15 @@ export function useServerReader({
   const onImageOpenRef = useRef(onImageOpen);
   const onInternalJumpRef = useRef(onInternalJump);
   const appliedRemoteProgressRef = useRef<string | null>(null);
+  const restoringRef = useRef<AbortController | null>(null);
+  const navigatedRef = useRef(false);
+  const firstPositionRef = useRef<{ cfi: string; percentage: number } | null>(null);
+
+  const beginNavigation = useCallback(() => {
+    navigatedRef.current = true;
+    restoringRef.current?.abort();
+    restoringRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (currentCFI || !progress?.cfi) return;
@@ -275,6 +301,10 @@ export function useServerReader({
   const cleanupReader = useCallback(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
+    restoringRef.current?.abort();
+    restoringRef.current = null;
+    navigatedRef.current = false;
+    firstPositionRef.current = null;
     navGenerationRef.current += 1;
     mountEpochRef.current += 1;
 
@@ -404,6 +434,7 @@ export function useServerReader({
           if (signal) throw new Error('阅读器尚未就绪');
           return;
         }
+        if (signal !== restoringRef.current?.signal || !signal) beginNavigation();
         if (typeof target === 'number') {
           if (manifest.mode === 'paged') {
             pagedStageRef.current?.goToPage(target);
@@ -461,6 +492,7 @@ export function useServerReader({
       };
 
       const goToFraction = async (fraction: number): Promise<void> => {
+        beginNavigation();
         const clamped = clamp(fraction, 0, 1);
         if (manifest.mode === 'paged') {
           const pageIdx = clamp(
@@ -468,7 +500,8 @@ export function useServerReader({
             0,
             Math.max(0, manifest.sections.length - 1),
           );
-          pagedStageRef.current?.goToPage(pageIdx);
+          const signal = controllerRef.current?.signal;
+          if (signal) await pagedStageRef.current?.goToReadyPage(pageIdx, null, signal);
           return;
         }
         const { index, intraFraction } = findSectionForFraction(manifest, clamped);
@@ -476,6 +509,7 @@ export function useServerReader({
       };
 
       const prev = async (): Promise<void> => {
+        beginNavigation();
         if (manifest.mode === 'paged') {
           pagedStageRef.current?.prev();
         } else {
@@ -484,6 +518,7 @@ export function useServerReader({
       };
 
       const next = async (): Promise<void> => {
+        beginNavigation();
         if (manifest.mode === 'paged') {
           pagedStageRef.current?.next();
         } else {
@@ -639,6 +674,7 @@ export function useServerReader({
         },
         renderer: {
           scrollToAnchor: (range: Range, highlight?: boolean) => {
+            beginNavigation();
             reflowStageRef.current?.scrollToAnchor(range, highlight ? 'tts' : false, true);
           },
           clearHighlight: () => {
@@ -676,7 +712,7 @@ export function useServerReader({
 
       return handle;
     },
-    [cleanupReader, fetchSection, navigateReflowSection, viewRef],
+    [beginNavigation, cleanupReader, fetchSection, navigateReflowSection, viewRef],
   );
 
   const initReader = useCallback(
@@ -728,6 +764,18 @@ export function useServerReader({
         const handle = buildReaderHandle(manifest);
         const savedParsed = parseReaderLocator(savedProgress?.cfi);
         const savedPct = savedProgress?.percentage ?? 0;
+        // The stage also reports mount, image loads and relayout. None is a page turn.
+        let position: { cfi: string; percentage: number; chapter: string } | undefined;
+        const reportPosition = (cfi: string, percentage: number, chapter: string) => {
+          if (signal.aborted) return;
+          position = { cfi, percentage, chapter };
+          if (navigatedRef.current) {
+            firstPositionRef.current = null;
+            updateProgressRef.current(cfi, percentage);
+          } else {
+            firstPositionRef.current = position;
+          }
+        };
 
         if (manifest.mode === 'paged') {
           setLoadingMsg('渲染当前页面…');
@@ -754,7 +802,7 @@ export function useServerReader({
                 excerpt: detail.excerpt,
                 pageItem: { label: detail.pageLabel },
               };
-              updateProgressRef.current(detail.cfi, detail.percentage);
+              reportPosition(detail.cfi, detail.percentage, ch.label);
             },
           });
           pagedStageRef.current = stage;
@@ -784,29 +832,9 @@ export function useServerReader({
           setLoadingMsg('加载当前章节…');
           setLoadingDetail('服务端渲染单章 HTML 与排版样式');
 
-          let initialSection = 0;
-          let mountOpts: ReflowSectionMountOptions = {};
-          if (savedParsed?.kind === 'reflow' && savedParsed.section < manifest.sections.length) {
-            initialSection = savedParsed.section;
-            mountOpts = { locator: savedParsed };
-          } else if (
-            savedParsed?.kind === 'legacy-cfi' &&
-            savedParsed.section < manifest.sections.length
-          ) {
-            initialSection = savedParsed.section;
-            const secMeta = manifest.sections[initialSection];
-            const span = (secMeta?.end_frac ?? 1) - (secMeta?.start_frac ?? 0);
-            const intra =
-              span > 0 && savedPct > 0
-                ? clamp((savedPct / 100 - (secMeta?.start_frac ?? 0)) / span, 0, 1)
-                : 0;
-            mountOpts = { intraFraction: intra };
-          } else if (savedPct > 0) {
-            const loc = findSectionForFraction(manifest, savedPct / 100);
-            initialSection = loc.index;
-            mountOpts = { intraFraction: loc.intraFraction };
-          }
-
+          const { index: initialSection, opts: mountOpts } = reflowStart(
+            manifest, savedProgress?.cfi, savedPct,
+          );
           const [firstSection, { ReflowReaderStage: ReflowStage }] = await Promise.all([
             fetchSection(initialSection, signal),
             stagePromise as Promise<typeof import('./reader/reflowStage')>,
@@ -820,14 +848,19 @@ export function useServerReader({
             bindReaderDocument: (target) => bindReaderDocumentRef.current(target),
             getOnImageOpen: () => onImageOpenRef.current,
             onInternalLink: (target) => {
-              onInternalJumpRef.current?.();
-              void Promise.resolve(handle.goTo?.(target)).catch((navErr) => {
+              const origin = position;
+              void handle.goTo?.(target, signal)?.then(() => {
+                if (!signal.aborted && origin && handle.lastLocation?.cfi !== origin.cfi) {
+                  onInternalJumpRef.current?.(origin);
+                }
+              }).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
                   toast.error('章节跳转失败，请重试');
                 }
               });
             },
             onRequestSection: (nextIndex, opts) => {
+              beginNavigation();
               void navigateReflowSection(nextIndex, opts).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
                   toast.error('章节加载失败，请重试');
@@ -857,7 +890,7 @@ export function useServerReader({
                 excerpt: detail.excerpt,
                 pageItem: { label: detail.pageLabel },
               };
-              updateProgressRef.current(detail.cfi, detail.percentage);
+              reportPosition(detail.cfi, detail.percentage, ch.label);
             },
           });
           reflowStageRef.current = stage;
@@ -878,6 +911,15 @@ export function useServerReader({
         }
 
         if (signal.aborted) return;
+        // Native scrolling can move the text without going through the view handle.
+        const onScrollInput = (event: Event) => {
+          if (themeRef.current.flow !== 'scrolled') return;
+          if (event instanceof PointerEvent && event.buttons === 0) return;
+          beginNavigation();
+        };
+        for (const type of ['wheel', 'touchmove', 'pointermove']) {
+          containerRef.current.addEventListener(type, onScrollInput, { passive: true, signal });
+        }
         viewRef.current = handle;
         setReaderReady(true);
         setLoading(false);
@@ -894,6 +936,7 @@ export function useServerReader({
       }
     },
     [
+      beginNavigation,
       bookId,
       buildReaderHandle,
       cleanupReader,
@@ -913,13 +956,49 @@ export function useServerReader({
   }, [getStylesheet, readerReady, theme]);
 
   useEffect(() => {
-    if (!readerReady || !progress?.remote || !progress.updated_at || !progress.cfi) {
+    const manifest = manifestRef.current;
+    const handle = viewRef.current;
+    if (!readerReady || !manifest || !handle || progressLoading) return;
+    const parsed = parseReaderLocator(progress?.cfi);
+    const legacy = parsed?.kind === 'legacy-cfi' && parsed.section < manifest.sections.length;
+    const saveInitialPosition = () => {
+      const initial = firstPositionRef.current;
+      if (!initial || navigatedRef.current) return;
+      firstPositionRef.current = null;
+      updateProgressRef.current(initial.cfi, initial.percentage);
+    };
+    if (!progress?.remote || !progress.updated_at || !progress.cfi ||
+        appliedRemoteProgressRef.current === progress.updated_at) {
+      if ((!progress && emptyProgressConfirmed) || (legacy && progress?.remote)) {
+        queueMicrotask(() => {
+          if (viewRef.current === handle && progressRef.current === progress) saveInitialPosition();
+        });
+      }
       return;
     }
-    if (appliedRemoteProgressRef.current === progress.updated_at) return;
     appliedRemoteProgressRef.current = progress.updated_at;
-    void viewRef.current?.goTo?.(progress.cfi)?.catch(() => {});
-  }, [progress, readerReady, viewRef]);
+    // A user jump may already be fetching the target but not yet have relocated.
+    if (navigatedRef.current && firstPositionRef.current) return;
+    navigatedRef.current = false;
+    restoringRef.current?.abort();
+    const controller = new AbortController();
+    restoringRef.current = controller;
+    const { signal } = controller;
+    const restore = async () => {
+      if (manifest.mode === 'reflow') {
+        const { index, opts } = reflowStart(manifest, progress.cfi, progress.percentage);
+        await navigateReflowSection(index, opts, signal);
+      } else {
+        await handle.goTo?.(progress.cfi!, signal);
+      }
+      if (!signal.aborted && legacy) saveInitialPosition();
+    };
+    void restore().catch((error) => {
+      if (!isAbortLikeError(error)) toast.error('无法恢复阅读位置，请重新打开本书');
+    }).finally(() => {
+      if (restoringRef.current === controller) restoringRef.current = null;
+    });
+  }, [emptyProgressConfirmed, navigateReflowSection, progress, progressLoading, readerReady, viewRef]);
 
   useEffect(() => {
     if (!isAuthenticated || !bookId) return;

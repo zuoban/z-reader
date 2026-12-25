@@ -932,26 +932,45 @@ describe('api book queries, categories, and CRUD', () => {
     const single = await api.reparseBook('book/1');
     expect(single).toEqual(reparsed);
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/books/book%2F1/reparse'),
+      '/api/books/book%2F1/reparse?mode=missing',
       expect.objectContaining({ method: 'POST' }),
     );
 
-    const batchPayload = {
-      updated_ids: ['book-1'],
-      failed_ids: ['book-2'],
-      books: [reparsed],
-    };
-    globalThis.fetch = mockFetch({ body: batchPayload });
-
-    const batch = await api.batchReparseBooks(['book-1', 'book-2']);
-    expect(batch).toEqual(batchPayload);
+    await api.reparseBook('book-1', 'force');
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/books/batch/reparse'),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ ids: ['book-1', 'book-2'] }),
-      }),
+      '/api/books/book-1/reparse?mode=force', expect.objectContaining({ method: 'POST' }),
     );
+
+    const ids = ['book-1', 'book-2'];
+    const queued = {
+      id: 'job/1', status: 'queued', mode: 'auto', ids, updated_ids: [], failed_ids: [],
+    };
+    globalThis.fetch = mockFetch({ status: 202, body: queued });
+    expect(await api.batchReparseBooks(ids, 'auto')).toEqual(queued);
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      '/api/books/batch/reparse',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ ids, mode: 'auto' }) }),
+    );
+    expect(await api.getCurrentReparseJob()).toEqual(queued);
+    expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/books/batch/reparse', expect.anything());
+
+    globalThis.fetch = mockFetch({ body: { title: '旧书名' } });
+    api.prefetchBookManifest(ids[0]);
+    const running = { ...queued, status: 'running', updated_ids: [ids[0]] };
+    globalThis.fetch = mockFetch({ body: running });
+    expect(await api.getReparseJob(queued.id)).toEqual(running);
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/books/batch/reparse/job%2F1', expect.anything());
+    globalThis.fetch = mockFetch({ body: { title: '新书名' } });
+    expect(await api.getBookManifest(ids[0])).toEqual({ title: '新书名' });
+
+    const cancelled = { ...running, status: 'cancelled' };
+    globalThis.fetch = mockFetch({ body: cancelled });
+    expect(await api.cancelReparseJob(queued.id)).toEqual(cancelled);
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      '/api/books/batch/reparse/job%2F1/cancel', expect.objectContaining({ method: 'POST' }),
+    );
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response('null'));
+    expect(await api.getCurrentReparseJob()).toBeNull();
   });
 });
 

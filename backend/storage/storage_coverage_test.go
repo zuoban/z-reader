@@ -109,28 +109,31 @@ func TestBookmarksLifecycleAndCascade(t *testing.T) {
 		t.Fatalf("expected sorted bookmarks [bm-1, bm-2], got %+v", list)
 	}
 
-	// UpdateBookmarkNote error paths
-	if _, err := db.UpdateBookmarkNote("no-such-book", "bm-1", owner, "note"); err != ErrNotFound {
-		t.Fatalf("expected ErrNotFound for missing book on UpdateBookmarkNote, got %v", err)
+	// UpdateBookmark error paths
+	if _, err := db.UpdateBookmark("no-such-book", "bm-1", owner, "note", ""); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound for missing book on UpdateBookmark, got %v", err)
 	}
-	if _, err := db.UpdateBookmarkNote(book.ID, "bm-1", other, "note"); err != ErrNotFound {
-		t.Fatalf("expected ErrNotFound for wrong owner on UpdateBookmarkNote, got %v", err)
+	if _, err := db.UpdateBookmark(book.ID, "bm-1", other, "note", ""); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound for wrong owner on UpdateBookmark, got %v", err)
 	}
-	if _, err := db.UpdateBookmarkNote(book.ID, "no-such-bm", owner, "note"); err != ErrNotFound {
-		t.Fatalf("expected ErrNotFound for missing bookmark on UpdateBookmarkNote, got %v", err)
+	if _, err := db.UpdateBookmark(book.ID, "no-such-bm", owner, "note", ""); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound for missing bookmark on UpdateBookmark, got %v", err)
+	}
+	if _, err := db.UpdateBookmark(book.ID, "bm-1", owner, "note", "blue"); err != ErrNotAnnotation {
+		t.Fatalf("expected ErrNotAnnotation for plain bookmark, got %v", err)
 	}
 
-	// UpdateBookmarkNote success & clear
-	updated, err := db.UpdateBookmarkNote(book.ID, "bm-1", owner, "updated note")
+	// UpdateBookmark success & clear
+	updated, err := db.UpdateBookmark(book.ID, "bm-1", owner, "updated note", "")
 	if err != nil {
-		t.Fatalf("UpdateBookmarkNote failed: %v", err)
+		t.Fatalf("UpdateBookmark failed: %v", err)
 	}
 	if updated.Note != "updated note" || updated.CFI != bm1.CFI || updated.Chapter != bm1.Chapter {
 		t.Fatalf("unexpected updated bookmark: %+v", updated)
 	}
-	cleared, err := db.UpdateBookmarkNote(book.ID, "bm-1", owner, "")
+	cleared, err := db.UpdateBookmark(book.ID, "bm-1", owner, "", "")
 	if err != nil {
-		t.Fatalf("UpdateBookmarkNote clear failed: %v", err)
+		t.Fatalf("UpdateBookmark clear failed: %v", err)
 	}
 	if cleared.Note != "" {
 		t.Fatalf("expected empty note after clear, got %q", cleared.Note)

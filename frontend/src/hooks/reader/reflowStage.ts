@@ -759,6 +759,7 @@ export class ReflowReaderStage {
       delete this.frameEl.dataset.zrSectionTransition;
       this.sectionTransitionTimer = null;
     }, 280);
+    this.chapterBody.dataset.zrSection = String(section.index);
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
     if (this.chapterBody.querySelector('pre')) {

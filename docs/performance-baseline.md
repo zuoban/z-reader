@@ -669,3 +669,23 @@ DevTools → Application → Cache Storage / Network（`from ServiceWorker`）�
 | 阅读器最长主线程任务 | 0 ms | < 500 ms |
 | 首次音频 playing（确定性 TTS 夹具） | 1553.3 ms | < 2500 ms |
 | 离线重开文件请求次数 | 1（复用本地离线缓存） | = 1 |
+
+## 2026-12-25 朗读首播波动
+
+macOS arm64，项目锁定的 Chromium，生产构建、临时 Go 书库、默认 trace、单 worker、零重试。
+在 `frontend` 下运行 `npm run test:perf:production -- production.spec.ts -g 'cache reuse and first audio' --repeat-each=5 --workers=1 --retries=0`。
+每轮使用独立浏览器上下文，仅改变 EPUB 填充区以避免重复上传。沿用 1 秒 WAV 夹具，
+从点击朗读控制到原生 `playing` 计时，并检查服务端首播指标增加一次。
+
+| 样本 | 打开面板到点击开始（ms） | 开始到 playing（ms） | 总计（ms） |
+| --- | ---: | ---: | ---: |
+| 连跑有效样本 1 | 881.5 | 82.1 | 963.6 |
+| 连跑有效样本 2 | 1378.0 | 73.3 | 1451.3 |
+| 连跑有效样本 3 | 990.0 | 36.8 | 1026.8 |
+| 连跑有效样本 4 | 895.9 | 32.2 | 928.1 |
+| 独立临时书库 | 942.7 | 64.2 | 1006.9 |
+
+连跑另有一轮在书架交互阶段超标（728 ms，预算 300 ms），未进入首播。
+五个有效样本总耗时中位数 1006.9 ms，均低于 2500 ms。主要等待集中在打开面板至点击开始，
+其中包含自动化点击等待。`loadedmetadata` 到 `loadeddata` 用时 4.3–15.2 ms。
+样本仅覆盖浏览器播放链路，无法推断真实语音服务耗时、物理扬声器出声时间或长期尾延迟。

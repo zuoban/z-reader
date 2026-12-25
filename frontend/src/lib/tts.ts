@@ -3,6 +3,7 @@ import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { canUseMP3MediaSource, deleteCachedTTSAudio, fetchTTSBoundariesMeta } from '@/lib/tts-request';
 import { alignMarksToBoundaries } from './tts/boundaries';
 import { TTSAudioPlayer } from './tts/audio-player';
+import { readerAudio } from './tts/reader-audio';
 import { TTSAudioFetcher } from './tts/fetcher';
 import { TTSPreloadManager } from './tts/preloader';
 import { loadTTSSettings, saveTTSSettings } from './tts/settings';
@@ -64,7 +65,7 @@ export class BackendTTS {
   private readonly preloader: TTSPreloadManager;
   private readonly player: TTSAudioPlayer;
 
-  constructor() {
+  constructor(createAudio?: () => HTMLAudioElement) {
     this.settings = loadTTSSettings();
     this.preloader = new TTSPreloadManager(this.fetcher, (event, detail) => {
       this.logMetric(event, detail);
@@ -88,7 +89,7 @@ export class BackendTTS {
       onGaplessReady: () => this.onGaplessReady?.(),
       onGaplessAppendFailed: (ssml, hadPartialBytes) =>
         this.onGaplessAppendFailed?.(ssml, hadPartialBytes),
-    });
+    }, createAudio);
   }
 
   private logMetric(event: string, detail?: TTSMetricDetail): void {
@@ -622,4 +623,4 @@ export class BackendTTS {
   }
 }
 
-export const backendTTS = new BackendTTS();
+export const backendTTS = new BackendTTS(readerAudio);

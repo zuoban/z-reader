@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { prepareReaderOutput } from "@/lib/tts/reader-audio";
 import type {
   ReaderTTSBridgeActions,
   ReaderTTSBridgeSummary,
@@ -71,9 +72,19 @@ export function useReaderTTSBridge({
   }, [ttsOpen]);
 
   const requestTTS = useCallback(() => {
+    prepareReaderOutput();
     setTTSRequested(true);
     onTtsOpenChange(true);
   }, [onTtsOpenChange]);
+
+  useEffect(() => {
+    if (!ttsRequested) return;
+    void fetch('/api/tts/warmup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+    }).catch(() => {});
+  }, [ttsRequested]);
 
   const handleTTSExpandedChange = useCallback(
     (expanded: boolean) => {

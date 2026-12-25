@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackendTTS } from '@/lib/tts';
+import { prepareReaderOutput, readerAudio } from '@/lib/tts/reader-audio';
 import { setClientMetricsEnabled } from '@/lib/client-metrics';
 import { TTSRequestError } from '@/lib/tts-request';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
@@ -37,6 +38,68 @@ describe('TTS media playback', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('reuses the silent prepared output even if speaker selection is denied', async () => {
+    const sink = Promise.withResolvers<void>();
+    class Output extends TestAudio {
+      setSinkId = vi.fn(() => sink.promise);
+    }
+    class MediaElement { setSinkId() { return sink.promise; } }
+    vi.stubGlobal('HTMLMediaElement', MediaElement);
+    vi.stubGlobal('Audio', Output);
+    prepareReaderOutput();
+    prepareReaderOutput();
+    const audio = TestAudio.instances[0] as Output;
+    expect(audio.setSinkId).toHaveBeenCalledExactlyOnceWith('');
+    expect(audio.sources).toEqual([]);
+    expect(audio.playCalls).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
+    player = new BackendTTS(readerAudio);
+    await player.speak('<speak>first</speak>');
+    sink.reject(new DOMException('Denied', 'NotAllowedError'));
+    await flushMediaEvents();
+    expect(TestAudio.instances).toHaveLength(1);
+    expect(audio.playCalls).toBe(1);
+    expect(player.getState()).toBe('playing');
+  });
+
+  it.each(['play', 'pause', 'stop'] as const)('defers highlights and prefetch during startup while handling %s', async action => {
+    const started = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const mark = vi.fn();
+    const preload = vi.fn();
+    player.onMarkChangeCallback(mark);
+    player.onPreloadTriggerCallback(preload);
+    vi.spyOn(TestAudio.prototype, 'play').mockImplementation(function (this: TestAudio) {
+      this.paused = false;
+      this.onplay?.();
+      this.duration = 2;
+      this.tick(0);
+      started.resolve();
+      return ready.promise;
+    });
+    const speech = player.speak('<speak>first</speak>');
+    await started.promise;
+    expect(player.getState()).toBe('stopped');
+    expect(mark).not.toHaveBeenCalled();
+    expect(preload).not.toHaveBeenCalled();
+    if (action !== 'play') {
+      const audio = TestAudio.instances[0];
+      const rejected = expect(speech).rejects.toMatchObject({ name: 'AbortError' });
+      player[action]();
+      audio.tick(0);
+      ready.resolve();
+      await rejected;
+      expect(player.getState()).toBe(action === 'pause' ? 'paused' : 'stopped');
+      expect(mark).not.toHaveBeenCalled();
+      expect(preload).not.toHaveBeenCalled();
+      return;
+    }
+    ready.resolve();
+    await speech;
+    expect(player.getState()).toBe('playing');
+    expect(mark).toHaveBeenCalledOnce();
+  });
+
   it('only reports the first playing event of a session, including after a pause', async () => {
     setClientMetricsEnabled(true);
     const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
@@ -67,6 +130,18 @@ describe('TTS media playback', () => {
     await player.resume();
     expect(audio.paused).toBe(false);
     expect(player.getState()).toBe('playing');
+  });
+
+  it('restores the playing state when the media element resumes externally', async () => {
+    await player.speak('<speak>first</speak>');
+    const audio = TestAudio.instances[0];
+    audio.pause();
+    await flushMediaEvents();
+    expect(player.getState()).toBe('paused');
+    await audio.play();
+    audio.onplaying?.();
+    expect(player.getState()).toBe('playing');
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('resumes using actual element state before its pause event is delivered', async () => {

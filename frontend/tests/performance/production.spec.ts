@@ -57,6 +57,9 @@ async function observe(page: Page) {
     const NativeAudio = window.Audio;
     window.Audio = function () {
       const audio = new NativeAudio();
+      for (const event of ['play', 'loadedmetadata', 'loadeddata']) {
+        audio.addEventListener(event, () => performance.mark(`tts-${event}`), { once: true });
+      }
       audio.addEventListener('playing', () => {
         if (!metrics.firstAudio) metrics.firstAudio = performance.now();
       });
@@ -69,13 +72,17 @@ async function metrics(page: Page) {
 }
 // Stored padding makes transfer size reproducible; compressed chapters exercise ZIP workers.
 function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
-  '<h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p>') {
+  '<h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p>',
+  repeat = 0) {
+  // Repeats share a library. Vary only the stored padding to avoid duplicate uploads.
+  const padding = Buffer.alloc(paddingBytes, 97);
+  if (repeat) padding.writeUInt32LE(repeat);
   const files: Array<[string, string | Buffer, boolean?]> = [
     ['mimetype', 'application/epub+zip'],
     ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
     ['book.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-reader</dc:identifier><dc:title>Performance Reader</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>', true],
     ['chapter.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body>${body}</body></html>`, true],
-    ['padding.bin', Buffer.alloc(paddingBytes, 97)],
+    ['padding.bin', padding],
   ];
   return zipFixture(files);
 }
@@ -253,7 +260,8 @@ libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapt
 });
 
 libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
-  const bookID = await uploadPerformanceBook(context, largeEpub());
+  const epub = largeEpub(undefined, undefined, libraryTest.info().repeatEachIndex);
+  const bookID = await uploadPerformanceBook(context, epub);
   await observe(page);
   const shelfStarted = Date.now();
   await page.goto('/shelf');
@@ -332,14 +340,17 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
   await page.getByTitle('开始', { exact: true }).click();
   await expect.poll(async () => (await metrics(page)).firstAudio).toBeGreaterThan(0);
   await expect.poll(playbackSamples).toBe(beforePlayback + 1);
-  const [ttsOpenedAt, playbackRequestedAt] = await page.evaluate(() =>
-    ['tts-open', 'tts-start'].map(name => performance.getEntriesByName(name, 'mark')[0].startTime),
+  const [ttsOpenedAt, playbackRequestedAt, play, metadata, data] = await page.evaluate(() =>
+    ['tts-open', 'tts-start', 'tts-play', 'tts-loadedmetadata', 'tts-loadeddata']
+      .map(name => performance.getEntriesByName(name, 'mark')[0]?.startTime),
   );
   const firstAudio = (await metrics(page)).firstAudio;
   const audioMs = firstAudio - ttsOpenedAt;
   console.log('[production reader]', { shelfMs, shelfLcpMs: shelf.lcp, shelfCls: shelf.cls,
     shelfInteractionMs: shelf.interaction, readerMs, audioMs,
     ttsOpenToStartMs: playbackRequestedAt - ttsOpenedAt, ttsStartToAudioMs: firstAudio - playbackRequestedAt,
-    longestTaskMs: initial.longestTask, fileRequests, manifestRequests, sectionRequests, bytes: largeEpub().length });
+    ttsStartToPlayMs: play - playbackRequestedAt, ttsPlayToMetadataMs: metadata - play,
+    ttsMetadataToDataMs: data - metadata, ttsDataToPlayingMs: firstAudio - data,
+    longestTaskMs: initial.longestTask, fileRequests, manifestRequests, sectionRequests, bytes: epub.length });
   expect(audioMs).toBeLessThan(budgets.firstAudioMs);
 });

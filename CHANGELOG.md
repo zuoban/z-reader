@@ -26,6 +26,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Changed
 
+- Prepare audio output when the narration panel opens and wait for playback before highlighting text.
 - Restore deep shelf positions from a short-lived tab cache and refresh visible books on demand.
 - Mount only nearby PDF and CBZ pages during scrolling and skip irrelevant sections on repeated searches.
 - Metadata refresh fills gaps by default. Readers can also refresh automatically extracted

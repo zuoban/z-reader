@@ -4,6 +4,13 @@ import type { TTSState } from "@/lib/tts";
 
 export type ReaderTTSSlot = "desktop-toolbar" | "mobile-menu" | "status-bar";
 
+// Fetch only the lazy controls on intent. Opening the panel starts output and provider warmup.
+function preloadControls() {
+  if (!navigator.onLine || (navigator as Navigator & { connection?: { saveData?: boolean } })
+    .connection?.saveData) return;
+  void import('./ReaderTTSRuntime').catch(() => {});
+}
+
 interface ReaderTTSControlTriggerProps {
   slot: ReaderTTSSlot;
   expanded: boolean;
@@ -43,6 +50,8 @@ export function ReaderTTSControlTrigger({
     "aria-busy": isLoading || undefined,
     "aria-expanded": expanded,
     "aria-haspopup": "dialog" as const,
+    onPointerEnter: preloadControls,
+    onFocus: preloadControls,
     onClick,
   };
 

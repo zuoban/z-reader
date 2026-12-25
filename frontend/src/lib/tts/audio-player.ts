@@ -50,6 +50,7 @@ export class TTSAudioPlayer {
   private markStartTimesSec: number[] | null = null;
   private speechId = 0;
   private replacingSource = false;
+  private sourceStarted = false;
   private wantsPlayback = false;
   private preloadTriggered = false;
   private sessionStartedAt: number | null = null;
@@ -63,7 +64,10 @@ export class TTSAudioPlayer {
   private activeSegmentIndex = -1;
   private nextSegmentId = 1;
 
-  constructor(private readonly hooks: TTSAudioPlayerHooks) {}
+  constructor(
+    private readonly hooks: TTSAudioPlayerHooks,
+    private readonly createAudio = () => new Audio(),
+  ) {}
 
   getSnapshot(): AudioElementSnapshot {
     return {
@@ -91,6 +95,7 @@ export class TTSAudioPlayer {
     this.wantsPlayback = true;
     this.preloadTriggered = false;
     this.replacingSource = true;
+    this.sourceStarted = false;
     this.audio?.pause();
   }
 
@@ -501,11 +506,14 @@ export class TTSAudioPlayer {
     // `play` signals intent. `playing` waits for buffered audio and also fires
     // on resume and rebuffer, so only accept the first one in this session.
     audio.onplaying = () => {
-      if (
-        this.sessionPlayed || this.sessionStartedAt === null || !this.wantsPlayback ||
-        !this.isCurrentSource(source) || source.decodeFailed || audio.error ||
-        audio.paused || audio.ended || audio.muted || audio.volume === 0
-      ) return;
+      if (!this.wantsPlayback || !this.isCurrentSource(source) || source.decodeFailed ||
+          audio.error || audio.paused || audio.ended) return;
+      // A native resume after an external pause need not call startAudio again.
+      if (this.sourceStarted && this.hooks.getState() === 'paused') {
+        this.hooks.setState('playing');
+        this.updateCurrentMark(audio);
+      }
+      if (this.sessionPlayed || this.sessionStartedAt === null || audio.muted || audio.volume === 0) return;
       this.sessionPlayed = true;
       const latencyMs = Math.round(performance.now() - this.sessionStartedAt);
       this.hooks.logMetric('first-audio', { latencyMs });
@@ -513,14 +521,7 @@ export class TTSAudioPlayer {
     };
     audio.onplay = () => {
       if (!this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
-      if (!this.wantsPlayback) {
-        audio.pause();
-        return;
-      }
-      if (audio.paused) return;
-      this.replacingSource = false;
-      this.hooks.setState('playing');
-      this.updateCurrentMark(audio);
+      if (!this.wantsPlayback) audio.pause();
     };
     audio.onended = () => {
       if (!this.isCurrentSource(source) || source.decodeFailed || audio.error || !audio.ended) {
@@ -564,7 +565,7 @@ export class TTSAudioPlayer {
       if (this.hooks.getState() === 'playing') this.hooks.setState('paused');
     };
     audio.ontimeupdate = () => {
-      if (!this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
+      if (!this.sourceStarted || !this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
       const seg = isGapless ? this.syncActiveGaplessSegment(audio.currentTime) : null;
       this.updateCurrentMark(audio);
       const localTime = seg ? Math.max(0, audio.currentTime - seg.startOffsetSec) : audio.currentTime;
@@ -643,6 +644,7 @@ export class TTSAudioPlayer {
     this.activeStreamAbort = null;
     const source = this.audioSource;
     this.audioSource = null;
+    this.sourceStarted = false;
     if (this.audio) {
       this.audio.onplay = null;
       this.audio.onplaying = null;
@@ -667,7 +669,7 @@ export class TTSAudioPlayer {
 
   private getOrCreateAudio(): HTMLAudioElement {
     if (!this.audio) {
-      this.audio = new Audio();
+      this.audio = this.createAudio();
       this.audio.preload = 'auto';
       this.audio.autoplay = false;
       this.audio.setAttribute('playsinline', 'true');
@@ -696,7 +698,7 @@ export class TTSAudioPlayer {
   }
 
   private updateCurrentMark(audio: HTMLAudioElement): void {
-    if (!this.marks.length) return;
+    if (!this.sourceStarted || !this.marks.length) return;
     const seg = this.gaplessSession && this.activeSegmentIndex >= 0
       ? this.gaplessSegments[this.activeSegmentIndex]
       : null;
@@ -746,7 +748,11 @@ export class TTSAudioPlayer {
     }
     if (audio.error?.code === 3 || audio.error?.code === 4) this.handleDecodeError(source);
     if (source.decodeFailed) throw new Error('音频解码失败');
+    // `play` fires before decoding. Wait for play() to resolve before doing
+    // reader layout, highlighting and session persistence on the main thread.
     this.replacingSource = false;
+    this.sourceStarted = true;
     this.hooks.setState('playing');
+    this.updateCurrentMark(audio);
   }
 }

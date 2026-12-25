@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useServerReader } from '@/hooks/useServerReader';
+import * as metrics from '@/lib/client-metrics';
 import { useProgress } from '@/hooks/useProgress';
 import type { Progress } from '@/lib/api';
 import { DEFAULT_READER_THEME, type ReaderTheme } from '@/hooks/useReaderTheme';
@@ -493,6 +494,7 @@ describe('useServerReader', () => {
   });
 
   it('clears a temporary manifest failure on retry', async () => {
+    const reports = vi.spyOn(metrics, 'reportClientMetric');
     const manifestSpy = vi.spyOn(api, 'getBookManifest')
       .mockRejectedValueOnce(new Error('书籍解析失败'))
       .mockResolvedValue(REFLOW_MANIFEST);
@@ -526,5 +528,6 @@ describe('useServerReader', () => {
     expect(result.current.error).toBeNull();
     expect(viewRef.current).not.toBeNull();
     expect(manifestSpy).toHaveBeenNthCalledWith(2, 'epub-1', expect.any(AbortSignal));
+    expect(reports.mock.calls).toEqual([[{ reader_open: false }], [{ reader_open: true }]]);
   });
 });

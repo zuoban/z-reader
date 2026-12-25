@@ -7,6 +7,7 @@ import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useShelfData as useLibraryData } from '@/hooks/useShelfData';
 import { api, ApiError } from '@/lib/api';
 import { setAccessGeneration } from '@/lib/library-access';
+import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
 import { removeOfflineBook } from '@/lib/offline-books';
 import type { BatchReparseBooksResponse } from '@/lib/api';
 import type { Book, BookLibrarySummary, BookSort, BookUploadResponse } from '@/lib/api';
@@ -85,24 +86,94 @@ describe('useShelfData', () => {
     vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
     vi.mocked(api.uploadBook)
       .mockResolvedValueOnce({ ...mockUpload(), duplicate: true })
-      .mockRejectedValueOnce(new ApiError('busy', 429))
+      .mockRejectedValueOnce(new ApiError('busy', 503))
+      .mockRejectedValueOnce(new ApiError('busy', 503))
+      .mockRejectedValueOnce(new ApiError('busy', 503))
       .mockResolvedValueOnce(mockUpload());
     const empty = new File([], 'empty.epub');
     const duplicate = new File(['book'], 'existing.epub');
     const retry = new File(['book'], 'retry.epub');
     const { result } = renderHook(() => useShelfData(true));
-    await act(async () => { await result.current.uploadFiles([empty, duplicate, retry]); });
+    await act(async () => {
+      const batch = result.current.uploadFiles([empty, duplicate, retry]);
+      await vi.advanceTimersByTimeAsync(3000);
+      await batch;
+    });
     expect(result.current.uploadResult?.failures.map(item => item.name))
       .toEqual([empty.name, retry.name]);
-    act(() => result.current.retryFailedUploads());
+    await act(async () => {
+      result.current.retryFailedUploads();
+      await vi.advanceTimersByTimeAsync(4000);
+    });
     await waitFor(() => expect(result.current.isUploading).toBe(false));
     expect(vi.mocked(api.uploadBook).mock.calls.map(([file]) => file.name))
-      .toEqual([duplicate.name, retry.name, retry.name]);
+      .toEqual([duplicate.name, retry.name, retry.name, retry.name, retry.name]);
     expect(result.current.uploadResult).toMatchObject({
       added: 1, duplicates: 1, failures: [{ name: empty.name }],
     });
     act(() => result.current.dismissUploadResult());
     expect(result.current.uploadResult).toBeNull();
+  });
+
+  it('pauses all queued files until the longest cooldown and recovers concurrency after success', async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    const calls: PromiseWithResolvers<BookUploadResponse>[] = [];
+    vi.mocked(api.uploadBook).mockImplementation(() => {
+      const request = Promise.withResolvers<BookUploadResponse>();
+      calls.push(request);
+      return request.promise;
+    });
+    const { result } = renderHook(() => useShelfData(true));
+    const files = Array.from({ length: 7 }, (_, i) => new File(['book'], `${i}.epub`));
+    let batch!: Promise<void>;
+    await act(async () => { batch = result.current.uploadFiles(files); });
+    await act(async () => {
+      vi.mocked(api.uploadBook).mock.calls[1][2]?.(2);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(result.current.uploadProgress?.active[1]).toMatchObject({ name: '1.epub', bytes: 2 });
+    await act(async () => {
+      calls[0].reject(Object.assign(new ApiError('busy', 429), { retryAfterMs: 5000 }));
+      calls[1].reject(Object.assign(new ApiError('busy', 429), { retryAfterMs: 2000 }));
+      calls[2].resolve(mockUpload());
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(calls).toHaveLength(3);
+    expect(result.current.uploadProgress).toMatchObject({ current: 1, pause: { seconds: 1 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(calls).toHaveLength(4);
+    expect(result.current.uploadProgress?.active[0]).toMatchObject({ attempt: 2, bytes: 0 });
+    await act(async () => { calls[3].resolve(mockUpload()); });
+    expect(calls).toHaveLength(6);
+    await act(async () => {
+      calls[4].resolve(mockUpload());
+      calls[5].resolve(mockUpload());
+    });
+    expect(calls).toHaveLength(9);
+    await act(async () => {
+      for (const request of calls.slice(6)) request.resolve(mockUpload());
+      await batch;
+    });
+    expect(result.current.uploadResult).toMatchObject({ added: 7, failures: [] });
+  });
+
+  it('cancels the countdown without dispatching a retry or the next file', async () => {
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [] });
+    vi.mocked(api.uploadBook).mockRejectedValue(new ApiError('busy', 429));
+    const { result } = renderHook(() => useShelfData(true));
+    let batch!: Promise<void>;
+    await act(async () => {
+      batch = result.current.uploadFiles(['a', 'b', 'c', 'd'].map(name => new File([name], name)));
+    });
+    expect(result.current.uploadProgress?.pause?.seconds).toBe(1);
+    await act(async () => {
+      result.current.cancelUpload();
+      await batch;
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(api.uploadBook).toHaveBeenCalledTimes(3);
+    expect(result.current.uploadResult?.cancelled).toBe(true);
   });
 
   it('loads books when authenticated', async () => {
@@ -513,6 +584,75 @@ describe('useShelfData', () => {
     expect(result.current.progressByBookId).toEqual({ 'new-page': 42 });
   });
 
+  it.each([500, 2000, 10000])('resumes book %i with fresh order and progress', async depth => {
+    const books = Array.from({ length: depth + 100 }, (_, i) => mockBook({ id: String(i + 1) }));
+    const cursors = new Map<string, string>();
+    for (let i = 50; i <= depth; i += 50) cursors.set(String(i), `after-${i}`);
+    const card = document.createElement('div');
+    card.dataset.shelfItem = String(depth - 1);
+    card.dataset.shelfIndex = String(depth - 2);
+    card.getBoundingClientRect = () => new DOMRect(0, 100, 80, 120);
+    document.body.append(card);
+    vi.stubGlobal('scrollY', 5000);
+    const original = history.state;
+    try {
+      rememberShelfPosition(String(depth), true, {
+        query: JSON.stringify(['recent_read', {}]), books, cursors,
+      });
+      const position = readShelfPosition();
+      const updated = { ...books[depth - 1], last_read_at: '2026-01-01' };
+      const order = [updated, ...books.filter(book => book.id !== updated.id)];
+      order[depth - 1] = { ...order[depth - 1], title: 'Fresh neighbour' };
+      order[105] = { ...order[105], title: 'Changed upstream' };
+      const pages = vi.mocked(api.listBooksPage).mockImplementation(async (cursor, limit = 50) => {
+        const start = cursor ? order.findIndex(book => `after-${book.id}` === cursor) + 1 : 0;
+        const items = order.slice(start, start + limit);
+        return { books: items, next_cursor: `after-${items.at(-1)?.id}` };
+      });
+      const progress = vi.mocked(api.listProgress).mockImplementation(async ({ bookIds } = {}) =>
+        bookIds?.includes(updated.id) ? [{
+          book_id: updated.id, percentage: 78, cfi: '', updated_at: '', user_id: 'u',
+        }] : []);
+      const { result } = renderHook(() => useLibraryData(
+        true, '', 'recent_read', null, vi.fn(), undefined, false, '', '', position,
+      ));
+      await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+      expect(pages.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, `after-${depth - 50}`]);
+      expect(result.current.books[0]).toEqual(updated);
+      expect(result.current.books[depth - 1].title).toBe('Fresh neighbour');
+      expect(result.current.progressByBookId[updated.id]).toBe(78);
+      expect(progress.mock.calls.every(([options]) => (options?.bookIds?.length ?? 0) <= 100)).toBe(true);
+      await act(async () => { result.current.refreshVisibleBooks(104, 110); });
+      expect(result.current.books[105].title).toBe('Changed upstream');
+      await act(() => result.current.loadMoreBooks());
+      expect(result.current.books.map(book => book.id)).toEqual(order.map(book => book.id));
+    } finally {
+      card.remove();
+      history.replaceState(original, '');
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps one up-to-date card when pages overlap and resets the index on refresh', async () => {
+    const initial = mockBook();
+    const updated = { ...initial, title: 'Revised' };
+    const second = mockBook({ id: '2' });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(api.listBooksPage)
+      .mockResolvedValueOnce({ books: [initial], next_cursor: 'first' })
+      .mockResolvedValueOnce({ books: [updated, second, second] })
+      .mockResolvedValueOnce({ books: [second], next_cursor: 'second' })
+      .mockResolvedValueOnce({ books: [updated] });
+    const { result } = renderHook(() => useShelfData(true));
+    await waitFor(() => expect(result.current.hasMoreBooks).toBe(true));
+    await act(() => result.current.loadMoreBooks());
+    expect(result.current.books).toEqual([updated, second]);
+    act(() => result.current.refreshBooks());
+    await waitFor(() => expect(result.current.books).toEqual([second]));
+    await act(() => result.current.loadMoreBooks());
+    expect(result.current.books).toEqual([second, updated]);
+  });
+
   it('loads subsequent cursor pages only when requested', async () => {
     vi.mocked(api.listBooksPage)
       .mockResolvedValueOnce({ books: [mockBook({ id: 'first' })], next_cursor: 'first' })
@@ -683,7 +823,7 @@ describe('useShelfData', () => {
     });
 
     await waitFor(() => expect(result.current.books).toHaveLength(1));
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal), expect.any(Function));
   });
 
   it('refreshes the current category after a pending upload', async () => {
@@ -811,11 +951,14 @@ describe('useShelfData', () => {
     const fakeEvent = { target: { files: [fakeFile], value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>;
 
     await act(async () => {
-      await result.current.handleUpload(fakeEvent);
+      const batch = result.current.handleUpload(fakeEvent);
+      await vi.advanceTimersByTimeAsync(3000);
+      await batch;
     });
 
+    expect(api.uploadBook).toHaveBeenCalledTimes(3);
     expect(result.current.uploadResult?.failures).toEqual([
-      { name: 'test.epub', reason: 'Upload failed', retryFile: fakeFile },
+      { name: 'test.epub', reason: 'Upload failed', retryFile: fakeFile, attempts: 3 },
     ]);
     await waitFor(() => expect(api.listBooksPage).toHaveBeenCalledTimes(2));
     expect(result.current.isUploading).toBe(false);
@@ -838,9 +981,9 @@ describe('useShelfData', () => {
       await result.current.uploadFiles([fakeFile]);
     });
 
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal), expect.any(Function));
     expect(result.current.uploadResult?.failures).toEqual([
-      { name: 'notes.txt', reason: '支持的格式：EPUB、MOBI、AZW3、PDF' },
+      { name: 'notes.txt', reason: '支持的格式：EPUB、MOBI、AZW3、PDF', status: 400, attempts: 1 },
     ]);
     expect(api.listBooksPage).toHaveBeenCalledOnce();
     expect(result.current.isUploading).toBe(false);
@@ -863,7 +1006,7 @@ describe('useShelfData', () => {
       await result.current.uploadFiles([fakeFile]);
     });
 
-    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal));
+    expect(api.uploadBook).toHaveBeenCalledWith(fakeFile, expect.any(AbortSignal), expect.any(Function));
   });
 
   it('uploads every selected file and lets the backend reject unsupported files', async () => {
@@ -871,7 +1014,7 @@ describe('useShelfData', () => {
     vi.mocked(api.listProgress).mockResolvedValue([]);
     vi.mocked(api.uploadBook)
       .mockResolvedValueOnce(mockUpload({ id: 'supported' }))
-      .mockRejectedValueOnce(new Error('支持的格式：EPUB、MOBI、AZW3、PDF'));
+      .mockRejectedValueOnce(new ApiError('支持的格式：EPUB、MOBI、AZW3、PDF', 400));
 
     const { result } = renderHook(() => useShelfData(true));
 
@@ -887,8 +1030,7 @@ describe('useShelfData', () => {
     });
 
     expect(api.uploadBook).toHaveBeenCalledTimes(2);
-    expect(api.uploadBook).toHaveBeenCalledWith(supportedFile, expect.any(AbortSignal));
-    expect(api.uploadBook).toHaveBeenCalledWith(unsupportedFile, expect.any(AbortSignal));
+    expect(vi.mocked(api.uploadBook).mock.calls.map(([file]) => file)).toEqual([supportedFile, unsupportedFile]);
   });
 
   it('prevents a second batch while the first is still uploading', async () => {
@@ -906,7 +1048,7 @@ describe('useShelfData', () => {
       await uploading;
     });
 
-    expect(api.uploadBook).toHaveBeenCalledExactlyOnceWith(first, expect.any(AbortSignal));
+    expect(api.uploadBook).toHaveBeenCalledExactlyOnceWith(first, expect.any(AbortSignal), expect.any(Function));
     expect(result.current.uploadResult?.added).toBe(1);
   });
 

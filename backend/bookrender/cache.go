@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"z-reader/backend/telemetry"
 )
 
 const (
@@ -312,6 +314,7 @@ func (c *diskCache) readEntryWithInfo(bookKey, filename string, touch bool, vali
 		data, opened, ok = c.readFromDirWithInfo(dir, filename, touch, valid)
 		return nil
 	})
+	telemetry.ObserveRenderCache(ok)
 	return data, opened, ok
 }
 
@@ -356,7 +359,8 @@ func (r *diskCacheBookReader) statFile(filename string) (os.FileInfo, bool) {
 	return info, true
 }
 
-func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (os.FileInfo, bool) {
+func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (result os.FileInfo, hit bool) {
+	defer func() { telemetry.ObserveRenderCache(hit) }()
 	info, ok := r.statFile(filename)
 	if !ok {
 		return nil, false
@@ -685,5 +689,6 @@ func (entry cachedFileEntry) evictFromDir(dir *os.Root) bool {
 	if err := dir.Remove(entry.name); err != nil {
 		return os.IsNotExist(err)
 	}
+	telemetry.RecordRenderEviction()
 	return true
 }

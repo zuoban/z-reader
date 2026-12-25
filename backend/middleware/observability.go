@@ -136,7 +136,28 @@ func metricHTTPMethod(method string) string {
 
 // MetricsHandler exposes an intentionally small, dependency-free Prometheus
 // endpoint. It contains no user identifiers, paths with IDs, or request data.
-func MetricsHandler(c *gin.Context) {
+func MetricsHandler(tasks func() (preview, reparse int, err error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var output strings.Builder
+		appendHTTPMetrics(&output)
+		telemetry.AppendPrometheus(&output)
+		appendRateLimitPrometheus(&output)
+		services.AppendTTSPrometheus(&output)
+		if tasks != nil {
+			preview, reparse, err := tasks()
+			output.WriteString("# HELP z_reader_task_backlog Unfinished books including active workers.\n")
+			output.WriteString("# TYPE z_reader_task_backlog gauge\n")
+			fmt.Fprintf(&output, "z_reader_task_backlog{queue=\"preview\"} %d\n", preview)
+			if err == nil {
+				fmt.Fprintf(&output, "z_reader_task_backlog{queue=\"reparse\"} %d\n", reparse)
+			}
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(output.String()))
+	}
+}
+
+func appendHTTPMetrics(output *strings.Builder) {
 	type row struct {
 		method string
 		path   string
@@ -165,27 +186,20 @@ func MetricsHandler(c *gin.Context) {
 		)
 	})
 
-	var output strings.Builder
 	output.WriteString("# HELP z_reader_http_requests_in_flight Current in-flight HTTP requests.\n")
 	output.WriteString("# TYPE z_reader_http_requests_in_flight gauge\n")
-	fmt.Fprintf(&output, "z_reader_http_requests_in_flight %d\n", inFlight)
+	fmt.Fprintf(output, "z_reader_http_requests_in_flight %d\n", inFlight)
 	output.WriteString("# HELP z_reader_http_requests_total Completed HTTP requests.\n")
 	output.WriteString("# TYPE z_reader_http_requests_total counter\n")
 	for _, row := range rows {
 		labels := fmt.Sprintf(`method=%q,path=%q,status=%q`, row.method, row.path, row.status)
-		fmt.Fprintf(&output, "z_reader_http_requests_total{%s} %d\n", labels, row.metric.count)
+		fmt.Fprintf(output, "z_reader_http_requests_total{%s} %d\n", labels, row.metric.count)
 	}
 	output.WriteString("# HELP z_reader_http_request_duration_seconds Total HTTP request duration.\n")
 	output.WriteString("# TYPE z_reader_http_request_duration_seconds summary\n")
 	for _, row := range rows {
 		labels := fmt.Sprintf(`method=%q,path=%q,status=%q`, row.method, row.path, row.status)
-		fmt.Fprintf(&output, "z_reader_http_request_duration_seconds_sum{%s} %.6f\n", labels, row.metric.durationSec)
-		fmt.Fprintf(&output, "z_reader_http_request_duration_seconds_count{%s} %d\n", labels, row.metric.count)
+		fmt.Fprintf(output, "z_reader_http_request_duration_seconds_sum{%s} %.6f\n", labels, row.metric.durationSec)
+		fmt.Fprintf(output, "z_reader_http_request_duration_seconds_count{%s} %d\n", labels, row.metric.count)
 	}
-	telemetry.AppendPrometheus(&output)
-	appendRateLimitPrometheus(&output)
-	services.AppendTTSPrometheus(&output)
-
-	c.Header("Cache-Control", "no-store")
-	c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(output.String()))
 }

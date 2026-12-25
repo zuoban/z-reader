@@ -1010,6 +1010,30 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     xhr.dispatchEvent(new Event('load'));
   }
 
+  it('reports payload bytes and carries Retry-After seconds or HTTP dates through XHR', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-01-01T00:00:00Z');
+    vi.setSystemTime(now);
+    const requests = interceptUploads();
+    const file = new File(['book'], 'file.epub');
+    for (const [header, expected] of [
+      ['12', 12000], [new Date(+now + 4000).toUTCString(), 4000],
+      [new Date(+now - 1000).toUTCString(), 0], ['-1', undefined], ['invalid', undefined],
+    ] as const) {
+      const progress = vi.fn();
+      const upload = api.uploadBook(file, undefined, progress);
+      const xhr = requests.at(-1)!;
+      vi.spyOn(xhr, 'getResponseHeader').mockImplementation(key => key === 'Retry-After' ? header : null);
+      xhr.upload.dispatchEvent(new ProgressEvent('progress', { loaded: 50, total: 100 }));
+      xhr.upload.dispatchEvent(new Event('load'));
+      respond(xhr, 429, { error: 'slow down' });
+      const failure = await upload.catch((error: ApiError) => error);
+      expect(failure).toMatchObject({ status: 429, message: 'slow down' });
+      expect((failure as ApiError).retryAfterMs).toBe(expected);
+      expect(progress.mock.calls).toEqual([[2], [4]]);
+    }
+  });
+
   it('detaches progress when waiting for confirmation and releases all handlers on completion', async () => {
     vi.useFakeTimers();
     const requests = interceptUploads();

@@ -7,9 +7,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"z-reader/backend/telemetry"
 )
 
 func (c *diskCache) entryPath(bookKey, filename string) string {
@@ -55,6 +58,23 @@ func TestDiskCacheSearchReadKeepsEvictionOrder(t *testing.T) {
 }
 
 func TestDiskCacheReadWritePurgeAndEviction(t *testing.T) {
+	counts := func() map[string]int {
+		var output strings.Builder
+		telemetry.AppendPrometheus(&output)
+		result := map[string]int{}
+		for line := range strings.SplitSeq(output.String(), "\n") {
+			if strings.HasPrefix(line, "z_reader_render_cache_") {
+				name, value, _ := strings.Cut(line, " ")
+				count, err := strconv.Atoi(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result[name] = count
+			}
+		}
+		return result
+	}
+	before := counts()
 	dir := t.TempDir()
 	cache := newDiskCache(dir, 300)
 	cache.Close()
@@ -88,6 +108,16 @@ func TestDiskCacheReadWritePurgeAndEviction(t *testing.T) {
 	}
 	if _, ok := cache.ReadBytes(keyB, "sec-2.json"); ok {
 		t.Fatalf("expected purged book-b entry to be removed")
+	}
+	after := counts()
+	for name, want := range map[string]int{
+		`z_reader_render_cache_evictions_total`:               1,
+		`z_reader_render_cache_requests_total{result="hit"}`:  1,
+		`z_reader_render_cache_requests_total{result="miss"}`: 2,
+	} {
+		if delta := after[name] - before[name]; delta != want {
+			t.Fatalf("%s increased by %d, want %d", name, delta, want)
+		}
 	}
 }
 

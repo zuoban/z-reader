@@ -176,6 +176,7 @@ func (h *ProgressHandler) Save(c *gin.Context) {
 		err = h.db.SaveProgressIfCurrent(progress, storage.PersonalLibrary, req.ExpectedUpdatedAt)
 	}
 	if errors.Is(err, storage.ErrProgressConflict) {
+		telemetry.ObserveProgressWrite(true)
 		current, getErr := h.db.GetProgress(id, storage.PersonalLibrary)
 		if getErr != nil {
 			response.InternalError(c, "获取最新阅读进度失败")
@@ -190,6 +191,7 @@ func (h *ProgressHandler) Save(c *gin.Context) {
 	if respondStorageError(c, err, "书籍不存在", "保存阅读进度失败") {
 		return
 	}
+	telemetry.ObserveProgressWrite(false)
 	telemetry.Observe("progress_save", time.Since(writeStartedAt), 1)
 
 	c.JSON(http.StatusOK, progress)

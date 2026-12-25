@@ -79,6 +79,7 @@ func TestProgressSaveCreateOnlyAllowsOneConcurrentFirstWrite(t *testing.T) {
 		recorder *httptest.ResponseRecorder
 		cfi      string
 	}
+	before := metricCounts(t)
 	firstWrites := make(chan result, 2)
 	start := make(chan struct{})
 	for _, cfi := range []string{"epubcfi(/6/4)", "epubcfi(/6/8)"} {
@@ -114,6 +115,13 @@ func TestProgressSaveCreateOnlyAllowsOneConcurrentFirstWrite(t *testing.T) {
 	if written.CFI == "" || conflict.Progress.CFI != written.CFI || !conflict.Progress.UpdatedAt.Equal(written.UpdatedAt) {
 		t.Fatalf("expected one write and one conflict reporting it, got %+v and %+v", written, conflict)
 	}
+	after := metricCounts(t)
+	for _, result := range []string{"success", "conflict"} {
+		name := `z_reader_progress_writes_total{result="` + result + `"}`
+		if delta := after[name] - before[name]; delta != 1 {
+			t.Fatalf("%s increased by %d, want 1", name, delta)
+		}
+	}
 	stored, err := db.GetProgress("book-progress", userID)
 	if err != nil || stored == nil || stored.CFI != written.CFI || !stored.UpdatedAt.Equal(written.UpdatedAt) {
 		t.Fatalf("stored progress changed after conflict: %+v, error: %v", stored, err)
@@ -143,7 +151,7 @@ func TestProgressSaveRecordsOperationMetric(t *testing.T) {
 	}
 
 	metricsRouter := gin.New()
-	metricsRouter.GET("/metrics", middleware.MetricsHandler)
+	metricsRouter.GET("/metrics", middleware.MetricsHandler(nil))
 	metricsRecorder := httptest.NewRecorder()
 	metricsRouter.ServeHTTP(metricsRecorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 

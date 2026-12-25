@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackendTTS } from '@/lib/tts';
+import { setClientMetricsEnabled } from '@/lib/client-metrics';
 import { TTSRequestError } from '@/lib/tts-request';
 import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { audioResponse, flushMediaEvents, installTestAudio, TestAudio } from '@/test/tts-audio';
@@ -15,6 +16,8 @@ describe('TTS media playback', () => {
     player = new BackendTTS();
   });
   afterEach(() => {
+    setClientMetricsEnabled(false);
+    vi.restoreAllMocks();
     player.stop();
     player.clearPreload();
     vi.unstubAllGlobals();
@@ -32,6 +35,26 @@ describe('TTS media playback', () => {
     expect(audio.sources.every(Boolean)).toBe(true);
     expect(audio.loadCalls).toBe(0);
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('only reports the first playing event of a session, including after a pause', async () => {
+    setClientMetricsEnabled(true);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+    player.beginSession();
+    await player.speak('<speak>private</speak>');
+    const audio = TestAudio.instances[0];
+    const reports = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/client-metrics');
+    expect(reports()).toHaveLength(0);
+    player.pause();
+    audio.onplaying?.();
+    expect(reports()).toHaveLength(0);
+    await player.resume();
+    clock.mockReturnValue(480);
+    audio.onplaying?.();
+    audio.onplaying?.();
+    expect(reports()).toEqual([['/api/client-metrics', expect.objectContaining({
+      body: '{"tts_first_audio_ms":380}', referrerPolicy: 'no-referrer',
+    })]]);
   });
 
   it('observes the first external pause and resumes the same audio', async () => {

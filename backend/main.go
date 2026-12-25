@@ -29,6 +29,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "backup-sync" || os.Args[1] == "restore-drill") {
+		gin.SetMode(gin.ReleaseMode)
+		if err := recoveryCommand(os.Args[1], os.Args[2:], os.Stdout); err != nil {
+			logger.Error("Backup operation failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	godotenv.Load()
 	godotenv.Load("../.env")
 
@@ -344,7 +352,7 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 	r.GET("/readyz", readyHandler)
 	r.HEAD("/readyz", readyHandler)
 	if cfg.MetricsEnabled {
-		r.GET("/metrics", middleware.MetricsHandler)
+		r.GET("/metrics", middleware.MetricsHandler(booksHandler.TaskBacklog))
 	}
 	if cfg.PprofEnabled {
 		registerPprofRoutes(r)
@@ -362,6 +370,9 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 	ttsHandler.SetSynthesisRateLimiter(ttsIPLimiter.AllowWithRetryAfter)
 	{
 		api.GET("/auth/verify", authHandler.Verify)
+		if cfg.MetricsEnabled {
+			api.POST("/client-metrics", middleware.RateLimit(middleware.NewRateLimiter(60, time.Minute)), handlers.ReportClientMetric)
+		}
 		api.POST("/client-errors", middleware.RateLimit(middleware.NewRateLimiter(30, time.Minute)), clientErrorHandler.Report)
 
 		api.GET("/books", booksHandler.List)

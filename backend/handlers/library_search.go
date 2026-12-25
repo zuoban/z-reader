@@ -16,6 +16,7 @@ import (
 	"z-reader/backend/models"
 	"z-reader/backend/response"
 	"z-reader/backend/storage"
+	"z-reader/backend/telemetry"
 )
 
 const (
@@ -85,6 +86,8 @@ func (h *BooksHandler) SearchLibraryContent(c *gin.Context) {
 			return
 		}
 	}
+	startedAt := time.Now()
+	defer func() { telemetry.Observe("library_content_search", time.Since(startedAt), 1) }()
 	books, next, err := h.db.ListBooksByCursor(storage.PersonalLibrary, cursor, librarySearchBatchSize)
 	if err != nil {
 		response.InternalError(c, "获取书库失败")

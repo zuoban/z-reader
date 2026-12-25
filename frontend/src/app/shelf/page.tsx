@@ -42,7 +42,7 @@ import {
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
 import { api } from '@/lib/api';
-import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
+import { readShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
 const OfflineLibrary = lazyComponent(() => import('@/components/shelf/OfflineBooks')
@@ -200,6 +200,8 @@ export default function ShelfPage() {
   const {
     books,
     progressByBookId,
+    rememberPosition,
+    refreshVisibleBooks,
     resumeBook,
     categories,
     isLoadingBooks,
@@ -233,7 +235,7 @@ export default function ShelfPage() {
     formatFileSize,
   } = useShelfData(
     isAuthenticated, searchQuery, sort, selectedCategoryId, setSelectedCategoryId,
-    readingFilter?.value, favorite, series, tag,
+    readingFilter?.value, favorite, series, tag, anchor,
   );
 
   const isFiltered = selectedCategoryId !== null ||
@@ -369,10 +371,10 @@ export default function ShelfPage() {
 
   const handleReadBook = useCallback(
     (bookId: string) => {
-      rememberShelfPosition(bookId, sort === 'recent_read');
+      rememberPosition(bookId);
       router.push(`/read/${bookId}`, { fromShelf: true });
     },
-    [router, sort]
+    [router, rememberPosition]
   );
 
   const handlePrefetchBook = useCallback(
@@ -557,7 +559,7 @@ export default function ShelfPage() {
         {!isOffline && tool === 'search' && (
           <LibrarySearchDialog initialQuery={trimmedSearch} onClose={closeTool}
             onOpenResult={(id, cfi) => {
-              rememberShelfPosition(id, sort === 'recent_read');
+              rememberPosition(id);
               router.push(`/read/${encodeURIComponent(id)}`, { fromShelf: true, searchLocator: cfi });
             }} />
         )}
@@ -596,6 +598,7 @@ export default function ShelfPage() {
         {!isOffline && (uploadProgress || uploadResult) && (
           <ShelfUploadFeedback
             progress={uploadProgress}
+            formatSize={formatFileSize}
             result={uploadResult}
             onCancel={cancelUpload}
             onRetry={retryFailedUploads}
@@ -671,6 +674,7 @@ export default function ShelfPage() {
                 selectedCategoryId, searchQuery, sort, readingFilter?.value, favorite, series, tag,
               ])}
               anchor={anchor}
+              onVisibleItems={refreshVisibleBooks}
               onRestored={finishRestore}
               resultsLabel={resultsLabel}
               isFiltered={isFiltered}

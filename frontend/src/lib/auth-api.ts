@@ -6,6 +6,7 @@ import {
 import { clearRecentSearches, getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
 import { clearOfflineBooks } from '@/lib/offline-books';
+import { setClientMetricsEnabled } from '@/lib/client-metrics';
 
 export interface AccessStatus {
   valid: boolean;
@@ -15,6 +16,7 @@ export interface AccessStatus {
 export class ApiError extends Error {
   status: number;
   details?: unknown;
+  retryAfterMs?: number;
 
   constructor(message: string, status: number, details?: unknown) {
     super(message);
@@ -38,6 +40,7 @@ export function onAccessRotate(listener: () => void): () => void {
 function rotateAccess(generation: string | null, reason: 'expired' | 'login' | 'logout') {
   if (typeof window === 'undefined' || getAccessGeneration() !== generation) return false;
   const next = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+  if (reason !== 'login') setClientMetricsEnabled(false);
   clearOfflineBooks();
   transitionOfflineProgress(generation, next, reason);
   setAccessGeneration(next);
@@ -169,6 +172,9 @@ export async function fetchApi<T>(
 
   const text = await res.text();
   if (!changesAccess) assertCurrentAccess(generation);
+  if (path === '/api/auth/verify' || path === '/api/login') {
+    setClientMetricsEnabled(res.headers?.get('X-Reader-Metrics') === '1');
+  }
   if (!text) {
     if (config.emptyError) throw new ApiError(config.emptyError, res.status);
     return null as T;

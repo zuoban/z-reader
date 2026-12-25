@@ -265,13 +265,23 @@ export const api = {
     return book;
   },
 
-  uploadBook: async (file: File, signal?: AbortSignal): Promise<BookUploadResponse> => {
+  uploadBook: async (
+    file: File,
+    signal?: AbortSignal,
+    onProgress?: (bytes: number) => void,
+  ): Promise<BookUploadResponse> => {
     const generation = getAccessGeneration();
-    const res = await postBookFile(file, signal);
+    const res = await postBookFile(file, signal, onProgress);
     assertCurrentAccess(generation);
     handleAuthResponse(res, generation);
     if (!res.ok) {
       const error = await parseApiError(res, '上传失败');
+      const retryAfter = res.headers.get('Retry-After')?.trim();
+      if (retryAfter) {
+        const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000
+          : /^[a-z]{3}/i.test(retryAfter) ? Date.parse(retryAfter) - Date.now() : NaN;
+        if (Number.isSafeInteger(delay)) error.retryAfterMs = Math.max(0, delay);
+      }
       if (res.status === 401) throw error;
       assertCurrentAccess(generation);
       signal?.throwIfAborted();

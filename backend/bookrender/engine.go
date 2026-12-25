@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,7 @@ type Engine struct {
 	mobiText         mobiSectionMemo
 	mobiResources    mobiResourceMemo
 	searchBlocks     searchBlocksMemo
+	searchIndexes    searchIndexMemo
 	validatedCache   validatedCacheMemo
 	cache            *diskCache
 	pdf              *pdfRuntime
@@ -90,6 +92,7 @@ func (e *Engine) Close() error {
 	e.epubResources.purge("")
 	e.epubPackages.purge("")
 	e.searchBlocks.purge("")
+	e.searchIndexes.purge("")
 	e.validatedCache.purge("")
 	e.cache.Close()
 	if e.pdf != nil {
@@ -107,6 +110,7 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.epubResources.purge(bookID)
 	e.epubPackages.purge(bookID)
 	e.searchBlocks.purge(bookID)
+	e.searchIndexes.purge(bookID)
 	e.validatedCache.purge(bookID)
 	if e.cache == nil {
 		return nil
@@ -124,6 +128,7 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.epubResources.purge(id)
 		e.epubPackages.purge(id)
 		e.searchBlocks.purge(id)
+		e.searchIndexes.purge(id)
 		e.validatedCache.purge(id)
 	}
 	if e.cache == nil {
@@ -1257,6 +1262,7 @@ func (e *Engine) loadPDFSearchBatch(
 	start int,
 	pages []pdfSearchPage,
 	matcher textSearchMatcher,
+	index *bookSearchIndex,
 ) error {
 	needsExtraction := false
 	for offset := range pages {
@@ -1264,12 +1270,20 @@ func (e *Engine) loadPDFSearchBatch(
 			return err
 		}
 		pageIndex := start + offset
+		filter := index.section(pageIndex)
+		if filter != nil && !filter.plain && !filter.mayMatch(matcher.query) {
+			pages[offset] = pdfSearchPage{hasText: filter.hasText}
+			continue
+		}
 		filename := pdfTextCacheFilename(pageIndex)
 		if info, ok := reader.statFile(filename); ok {
 			if cachedSpans, hit := e.searchBlocks.get(cacheKey, filename, info); hit {
 				pages[offset] = pdfSearchPage{cachedSpans: cachedSpans}
 				continue
 			}
+		} else if filter != nil && filter.plain && !filter.mayMatch(matcher.query) {
+			pages[offset] = pdfSearchPage{hasText: filter.hasText}
+			continue
 		}
 		var cached struct {
 			Page  int          `json:"page"`
@@ -1289,6 +1303,7 @@ func (e *Engine) loadPDFSearchBatch(
 					needsSpans: pdfTextMatches(matcher, *plain.Text),
 				}
 				if !pages[offset].needsSpans {
+					pages[offset].plain = &plain
 					continue
 				}
 			} else {
@@ -1320,9 +1335,7 @@ func (e *Engine) loadPDFSearchBatch(
 					}
 					if plainErr == nil && !pdfTextMatches(matcher, plain) {
 						pages[offset].hasText = strings.TrimSpace(plain) != ""
-						if e.cache.enabled() {
-							pages[offset].plain = &pdfSearchText{Page: pageIndex, Text: &plain}
-						}
+						pages[offset].plain = &pdfSearchText{Page: pageIndex, Text: &plain}
 						continue
 					}
 				}
@@ -1424,6 +1437,7 @@ func (e *Engine) searchContentWithManifest(
 		return err
 	}
 	format := strings.ToLower(strings.TrimSpace(book.Format))
+	index := e.searchIndexes.get(cacheKey, totalSections)
 
 	totalMatches := 0
 	truncated := false
@@ -1451,7 +1465,7 @@ func (e *Engine) searchContentWithManifest(
 				return err
 			}
 		}
-		return nil
+		return ctx.Err()
 	}
 
 	if manifest.Mode == ModePaged {
@@ -1474,6 +1488,12 @@ func (e *Engine) searchContentWithManifest(
 					break
 				}
 			}
+			loaded := page.plain != nil || page.cachedSpans != nil || page.extracted != nil
+			if loaded && !truncated && !page.skipped {
+				if err := index.record(ctx, i, page.plain, page.visitSpans); err != nil {
+					return err
+				}
+			}
 			return emitSection(i, secMeta, items)
 		}
 
@@ -1486,7 +1506,8 @@ func (e *Engine) searchContentWithManifest(
 					batchSize = min(batchSize, limit)
 				}
 				pages := batch[:batchSize]
-				if err := e.loadPDFSearchBatch(ctx, book.ID, cacheKey, file, info.Size(), reader, start, pages, matcher); err != nil {
+				if err := e.loadPDFSearchBatch(ctx, book.ID, cacheKey, file, info.Size(),
+					reader, start, pages, matcher, index); err != nil {
 					searchErr = err
 					return
 				}
@@ -1497,7 +1518,7 @@ func (e *Engine) searchContentWithManifest(
 					}
 					i := start + offset
 					// Cache all completed extractions even if an earlier page filled the limit.
-					if page.plain != nil {
+					if page.cacheMiss && page.plain != nil && e.cache.enabled() {
 						_ = e.cache.WriteJSON(cacheKey, pdfSearchFilename(i), page.plain)
 					} else if page.extracted != nil {
 						_ = e.cache.WriteJSON(cacheKey, pdfTextCacheFilename(i), page.extracted)
@@ -1542,6 +1563,16 @@ func (e *Engine) searchContentWithManifest(
 			if err := ctx.Err(); err != nil {
 				searchErr = err
 				return
+			}
+
+			filter := index.section(i)
+			if filter != nil && !filter.mayMatch(matcher.query) {
+				hasText = hasText || filter.hasText
+				if err := emitSection(i, secMeta, nil); err != nil {
+					searchErr = err
+					return
+				}
+				continue
 			}
 
 			textCacheFile := sectionSearchCacheFilename(i)
@@ -1650,6 +1681,12 @@ func (e *Engine) searchContentWithManifest(
 				}
 			}
 
+			if !truncated && filter == nil && blocks != nil {
+				if err := index.record(ctx, i, nil, slices.Values(blocks)); err != nil {
+					searchErr = err
+					return
+				}
+			}
 			if err := emitSection(i, secMeta, items); err != nil {
 				searchErr = err
 				return

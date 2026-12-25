@@ -124,7 +124,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(z_reader_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(z_reader_http_requests_total{path!~\"/metrics|/healthz|/readyz\"}[5m])), 0.001)",
+          "expr": "(sum(rate(z_reader_http_requests_total{status=~\"5..\",path!~\"/metrics|/healthz|/readyz\"}[5m])) or vector(0)) / clamp_min(sum(rate(z_reader_http_requests_total{path!~\"/metrics|/healthz|/readyz\"}[5m])), 0.001)",
           "legendFormat": "5xx rate",
           "refId": "A"
         }
@@ -300,7 +300,7 @@
           "refId": "A"
         },
         {
-          "expr": "(z_reader_backup_interval_seconds + 3600) and (z_reader_backup_enabled == 1)",
+          "expr": "clamp_max(z_reader_backup_interval_seconds + 3600, 86400) and (z_reader_backup_enabled == 1)",
           "legendFormat": "overdue threshold",
           "refId": "B"
         }
@@ -429,6 +429,373 @@
       ],
       "title": "HTTP 429 routes",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"chapter_render\"}[15m])))",
+          "legendFormat": "{{instance}} p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"chapter_render\"}[15m])))",
+          "legendFormat": "{{instance}} p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"chapter_render\"}[15m])))",
+          "legendFormat": "{{instance}} p99",
+          "refId": "C"
+        }
+      ],
+      "title": "Chapter render latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"pdfium_wait\"}[15m])))",
+          "legendFormat": "{{instance}} p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"pdfium_wait\"}[15m])))",
+          "legendFormat": "{{instance}} p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"pdfium_wait\"}[15m])))",
+          "legendFormat": "{{instance}} p99",
+          "refId": "C"
+        }
+      ],
+      "title": "PDFium instance wait",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 53
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (instance, result) (rate(z_reader_render_cache_requests_total[5m]))",
+          "legendFormat": "{{instance}} {{result}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (instance) (rate(z_reader_render_cache_evictions_total[5m]))",
+          "legendFormat": "{{instance}} evicted",
+          "refId": "B"
+        }
+      ],
+      "title": "Render cache activity",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 53
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"book_content_search\"}[15m])))",
+          "legendFormat": "{{instance}} book p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"book_content_search\"}[15m])))",
+          "legendFormat": "{{instance}} book p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"library_content_search\"}[15m])))",
+          "legendFormat": "{{instance}} library batch p95",
+          "refId": "C"
+        }
+      ],
+      "title": "Content search latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 62
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (instance) (rate(z_reader_progress_writes_total{result=\"conflict\"}[15m])) / sum by (instance) (rate(z_reader_progress_writes_total[15m]))",
+          "legendFormat": "{{instance}} conflicts",
+          "refId": "A"
+        }
+      ],
+      "title": "Progress write conflicts",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 62
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "z_reader_task_backlog",
+          "legendFormat": "{{instance}} {{queue}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Unfinished books by queue",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 71
+      },
+      "id": 17,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"tts_first_audio\"}[30m])))",
+          "legendFormat": "{{instance}} p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"tts_first_audio\"}[30m])))",
+          "legendFormat": "{{instance}} p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (instance, le) (rate(z_reader_operation_duration_seconds_bucket{operation=\"tts_first_audio\"}[30m])))",
+          "legendFormat": "{{instance}} p99",
+          "refId": "C"
+        }
+      ],
+      "title": "TTS time to first playback",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 71
+      },
+      "id": 18,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (instance) (rate(z_reader_reader_opens_total{result=\"failure\"}[30m])) / sum by (instance) (rate(z_reader_reader_opens_total[30m]))",
+          "legendFormat": "{{instance}} failures",
+          "refId": "A"
+        }
+      ],
+      "title": "Reader open failures",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
@@ -447,6 +814,6 @@
   "timezone": "browser",
   "title": "Z Reader Overview",
   "uid": "z-reader-overview",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

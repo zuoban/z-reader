@@ -236,6 +236,27 @@ func (p *bookProcessor) stopAsync() <-chan struct{} {
 	return p.done
 }
 
+// TaskBacklog counts unfinished books, including active workers. pendingSet covers
+// the channel, overflow and any job in transit between the feeder and workers.
+func (h *BooksHandler) TaskBacklog() (preview, reparse int, err error) {
+	p := h.processor
+	p.mu.Lock()
+	preview = len(p.pendingSet)
+	p.mu.Unlock()
+
+	// Only one bounded reparse job is retained. Read its committed state so
+	// cancellations and restart recovery appear without maintaining a shadow queue.
+	job, err := h.db.GetReparseJob()
+	if err == nil && job != nil && job.Active() {
+		for _, result := range job.Results {
+			if result == storage.ReparsePending {
+				reparse++
+			}
+		}
+	}
+	return preview, reparse, err
+}
+
 func (h *BooksHandler) enqueueBookProcessing(book *models.Book) {
 	if h.processor == nil || book == nil {
 		return

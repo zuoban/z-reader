@@ -41,6 +41,7 @@ const sampleBook: Book = {
 const createShelfDataState = () => ({
   books: [sampleBook],
   progressByBookId: {} as Record<string, number>,
+  rememberPosition: vi.fn(),
   resumeBook: null as { id: string; title: string; author: string; percentage: number } | null,
   categories: ['文学'],
   isLoadingBooks: false,

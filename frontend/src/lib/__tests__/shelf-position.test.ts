@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAccessGeneration } from '@/lib/library-access';
-import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
+import { readShelfPosition, rememberShelfPosition, takeShelfSnapshot } from '@/lib/shelf-position';
 
 describe('shelf position', () => {
   const anchor = { id: 'book', index: 4, top: -15, end: 6 };
@@ -37,6 +37,38 @@ describe('shelf position', () => {
     history.replaceState(history.state, '', '/shelf?q=test');
     setAccessGeneration('new');
     expect(readShelfPosition()).toBeNull();
+  });
+
+  it('consumes only a live checkpoint for the same access, query and book', () => {
+    vi.stubGlobal('scrollY', 100);
+    const card = document.createElement('div');
+    card.dataset.shelfItem = '90';
+    card.dataset.shelfIndex = '90';
+    card.getBoundingClientRect = () => new DOMRect(0, 100, 50, 50);
+    document.body.append(card);
+    const books = Array.from({ length: 100 }, (_, i) => ({
+      id: String(i), title: 'Private title', user_id: 'u', author: 'a', format: 'epub',
+      filename: 'file.epub', created_at: '', size: 10,
+    }));
+    const save = () => {
+      rememberShelfPosition('90', false, {
+        query: 'title', books, cursors: new Map([['49', 'opaque']]),
+      });
+      return readShelfPosition();
+    };
+    const position = save();
+    expect(JSON.stringify(history.state)).not.toContain('Private title');
+    expect(takeShelfSnapshot('title', position)).toMatchObject({ start: 50, cursor: 'opaque' });
+    expect(takeShelfSnapshot('title', position)).toBeUndefined();
+    expect(takeShelfSnapshot('author', save())).toBeUndefined();
+    save();
+    setAccessGeneration('new');
+    expect(takeShelfSnapshot('title', position)).toBeUndefined();
+    save();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60_000);
+    expect(takeShelfSnapshot('title', position)).toBeUndefined();
+    books.length = 100_000;
+    expect(takeShelfSnapshot('title', save())).toBeUndefined();
   });
 
   it('ignores malformed offsets and index ranges instead of requesting pages', () => {

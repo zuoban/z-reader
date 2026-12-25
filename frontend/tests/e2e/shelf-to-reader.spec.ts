@@ -140,6 +140,39 @@ test.describe('shelf to reader', () => {
     });
   }
 
+  test('returns to book 500 with at most three list requests', async ({ page }) => {
+    await installBrowserStubs(page, { authenticated: true });
+    await mockReaderHappyPath(page, 'book-500');
+    const shelf = await mockPaginatedShelfApis(page, { total: 600 });
+    await gotoStable(page, '/shelf?sort=title');
+    await page.getByRole('button', { name: '列表视图' }).click();
+    const list = page.locator('[data-shelf-grid="virtual-list"]');
+    for (let count = 50; count < 550; count += 50) {
+      await expect.poll(async () => Number(await list.getAttribute('data-row-count')))
+        .toBeGreaterThanOrEqual(count);
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    }
+    await expect(list).toHaveAttribute('data-row-count', '550');
+    await list.evaluate(el => {
+      const height = el.getBoundingClientRect().height / 550;
+      window.scrollBy(0, el.getBoundingClientRect().top + 499 * height - innerHeight / 2);
+    });
+    const card = list.locator('[data-shelf-item="book-500"]');
+    const open = card.getByRole('button', { name: '阅读《测试图书 500》' });
+    await open.click({ trial: true });
+    const top = await card.evaluate(el => el.getBoundingClientRect().top);
+    await open.click();
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible();
+    const before = shelf.listCursors.length;
+    shelf.books[499].title = '修订版 500';
+    await page.goBack();
+    await expect(card.getByRole('button', { name: '阅读《修订版 500》' })).toBeInViewport();
+    await expect.poll(async () => Math.abs(
+      await card.evaluate(el => el.getBoundingClientRect().top) - top,
+    )).toBeLessThan(5);
+    expect(shelf.listCursors.length - before).toBeLessThanOrEqual(3);
+  });
+
   test('keeps the previous neighbours visible when reading moves a book to the front', async ({ page }) => {
     await installBrowserStubs(page, { authenticated: true });
     await mockReaderHappyPath(page, 'book-20');

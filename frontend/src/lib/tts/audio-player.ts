@@ -1,3 +1,4 @@
+import { reportClientMetric } from '@/lib/client-metrics';
 import { computeMarkBoundaries, findMarkIndexAtProgress } from './audio-cache';
 import { findMarkIndexAtTime, findSentenceStartTime } from './boundaries';
 import {
@@ -497,6 +498,19 @@ export class TTSAudioPlayer {
     this.audioSource = source;
     this.currentMarkIndex = -1;
 
+    // `play` signals intent. `playing` waits for buffered audio and also fires
+    // on resume and rebuffer, so only accept the first one in this session.
+    audio.onplaying = () => {
+      if (
+        this.sessionPlayed || this.sessionStartedAt === null || !this.wantsPlayback ||
+        !this.isCurrentSource(source) || source.decodeFailed || audio.error ||
+        audio.paused || audio.ended || audio.muted || audio.volume === 0
+      ) return;
+      this.sessionPlayed = true;
+      const latencyMs = Math.round(performance.now() - this.sessionStartedAt);
+      this.hooks.logMetric('first-audio', { latencyMs });
+      if (latencyMs <= 180_000) void reportClientMetric({ tts_first_audio_ms: latencyMs });
+    };
     audio.onplay = () => {
       if (!this.isCurrentSource(source) || source.decodeFailed || audio.error) return;
       if (!this.wantsPlayback) {
@@ -589,12 +603,6 @@ export class TTSAudioPlayer {
         throw new DOMException('Playback was cancelled', 'AbortError');
       }
       const now = performance.now();
-      if (!this.sessionPlayed && this.sessionStartedAt !== null) {
-        this.hooks.logMetric('first-audio', {
-          latencyMs: Math.round(now - this.sessionStartedAt),
-        });
-        this.sessionPlayed = true;
-      }
       if (this.lastEndedAt !== null) {
         this.hooks.logMetric('chunk-gap', { gapMs: Math.round(now - this.lastEndedAt) });
         this.lastEndedAt = null;
@@ -637,6 +645,7 @@ export class TTSAudioPlayer {
     this.audioSource = null;
     if (this.audio) {
       this.audio.onplay = null;
+      this.audio.onplaying = null;
       this.audio.onpause = null;
       this.audio.onended = null;
       this.audio.onerror = null;

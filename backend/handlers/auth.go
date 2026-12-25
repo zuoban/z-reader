@@ -19,15 +19,16 @@ import (
 )
 
 type AuthHandler struct {
-	db       *storage.DB
-	password string
-	salt     [16]byte
-	verifier []byte
-	hashMu   sync.Mutex
+	db             *storage.DB
+	password       string
+	salt           [16]byte
+	verifier       []byte
+	hashMu         sync.Mutex
+	metricsEnabled bool
 }
 
 func NewAuthHandler(cfg *config.Config, db *storage.DB) *AuthHandler {
-	h := &AuthHandler{db: db, password: cfg.AccessPassword}
+	h := &AuthHandler{db: db, password: cfg.AccessPassword, metricsEnabled: cfg.MetricsEnabled}
 	if h.password != "" {
 		rand.Read(h.salt[:])
 		h.verifier = h.hashPassword(h.password)
@@ -107,6 +108,9 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 
 func (h *AuthHandler) Verify(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	if h.metricsEnabled {
+		c.Header("X-Reader-Metrics", "1")
+	}
 	c.JSON(http.StatusOK, gin.H{"valid": true, "password_required": h.password != ""})
 }
 

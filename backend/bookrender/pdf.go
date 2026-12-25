@@ -20,6 +20,8 @@ import (
 	"github.com/tetratelabs/wazero"
 	wazeroapi "github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
+
+	"z-reader/backend/telemetry"
 )
 
 const (
@@ -151,7 +153,9 @@ func (p *pdfRuntime) withDocumentTimeoutKill(
 		return err
 	}
 	acquireCtx, cancel := context.WithTimeout(opCtx, pdfInstanceTimeout)
+	startedAt := time.Now()
 	instance, err := pool.GetInstanceWithContext(acquireCtx)
+	telemetry.Observe("pdfium_wait", time.Since(startedAt), 1)
 	cancel()
 	if err != nil {
 		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {

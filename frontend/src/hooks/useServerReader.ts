@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
+import { reportClientMetric } from '@/lib/client-metrics';
 import { copyPath, getOfflineBook, hasOfflineSection, readOfflinePart } from '@/lib/offline-books';
 import { isAbortLikeError } from '@/lib/config';
 import { LRUCache } from '@/lib/tts/audio-cache';
@@ -952,8 +953,10 @@ export function useServerReader({
         viewRef.current = handle;
         setReaderReady(true);
         setLoading(false);
+        void reportClientMetric({ reader_open: true });
       } catch (err) {
         if (!signal.aborted) {
+          void reportClientMetric({ reader_open: false });
           cleanupReader();
           setReaderReady(false);
           setFailure({

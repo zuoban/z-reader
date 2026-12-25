@@ -2,7 +2,11 @@ const UPLOAD_IDLE_MS = 60_000;
 const RESPONSE_WAIT_MS = 120_000;
 
 // Fetch has no upload progress events. Only this multipart endpoint needs XHR.
-export async function postBookFile(file: File, signal?: AbortSignal): Promise<Response> {
+export async function postBookFile(
+  file: File,
+  signal?: AbortSignal,
+  onProgress?: (bytes: number) => void,
+): Promise<Response> {
   signal?.throwIfAborted();
   const xhr = new XMLHttpRequest();
   const body = new FormData();
@@ -45,22 +49,27 @@ export async function postBookFile(file: File, signal?: AbortSignal): Promise<Re
     }
 
     const watchUpload = () => arm(UPLOAD_IDLE_MS, '上传已停滞，请检查网络后重试');
-    xhr.upload.onprogress = ({ loaded }) => {
+    xhr.upload.onprogress = ({ loaded, total }) => {
       if (loaded > sent) {
         sent = loaded;
         watchUpload();
+        // Multipart boundaries and headers count toward XHR's total, unlike File.size.
+        onProgress?.(Math.min(file.size, total ? Math.floor(file.size * loaded / total) : loaded));
       }
     };
     xhr.upload.onload = () => {
       stopProgress();
       arm(RESPONSE_WAIT_MS, '文件已发送，但服务器未及时确认，请先检查书架');
+      onProgress?.(file.size);
     };
     xhr.onload = () => {
       cleanup();
       try {
         const status = xhr.status;
         const text = [204, 205, 304].includes(status) ? null : xhr.responseText || null;
-        resolve(new Response(text, { status }));
+        const retryAfter = xhr.getResponseHeader('Retry-After');
+        const headers = retryAfter ? { 'Retry-After': retryAfter } : undefined;
+        resolve(new Response(text, { status, headers }));
       } catch {
         reject(new Error('上传响应无效，请先检查书架'));
       }

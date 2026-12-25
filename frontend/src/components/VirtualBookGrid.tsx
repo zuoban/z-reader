@@ -30,6 +30,7 @@ export interface VirtualBookGridProps<T> {
    */
   resetKey?: string | number;
   anchor?: ShelfAnchor | null;
+  onVisibleItems?: (start: number, end: number) => void;
   onRestored?: () => void;
   /** Fired near the end for infinite load. Caller should no-op if busy. */
   onEndReached?: () => void | Promise<unknown>;
@@ -50,6 +51,7 @@ export function VirtualBookGrid<T>({
   renderItem,
   resetKey,
   anchor,
+  onVisibleItems,
   onRestored,
   onEndReached,
   canLoadMore = true,
@@ -354,6 +356,13 @@ export function VirtualBookGrid<T>({
   ]);
 
   const virtualRows = virtualizer.getVirtualItems();
+  const start = virtualizer.range?.startIndex;
+  const end = virtualizer.range?.endIndex;
+  useEffect(() => {
+    if (!anchor && start !== undefined && end !== undefined) {
+      onVisibleItems?.(start * columnCount, Math.min(items.length, (end + 1) * columnCount));
+    }
+  }, [anchor, columnCount, start, end, items.length, onVisibleItems]);
   const anchorMounted = restoreRow >= 0 && virtualRows.some(row => row.index === restoreRow);
   useLayoutEffect(() => {
     if (!anchor || !width || !anchorMounted || !onRestored) return;

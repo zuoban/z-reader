@@ -35,7 +35,7 @@ func TestMetricsHandlerReportsCompletedRoute(t *testing.T) {
 	router := gin.New()
 	router.Use(HTTPMetrics())
 	router.GET("/books/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/books/book-1", nil))
 	recorder := httptest.NewRecorder()
@@ -54,7 +54,7 @@ func TestHTTPMetricsGroupsExtensionMethods(t *testing.T) {
 
 	router := gin.New()
 	router.Use(HTTPMetrics())
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 	for _, method := range []string{"PROPFIND", "MKCOL"} {
 		req := httptest.NewRequest(method, "/", nil)
 		router.ServeHTTP(httptest.NewRecorder(), req)
@@ -76,7 +76,7 @@ func TestMetricsHandlerReportsOperationHistogram(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	telemetry.Observe("book_search", 20*time.Millisecond, 4)
 	router := gin.New()
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
@@ -91,7 +91,7 @@ func TestMetricsHandlerReportsOperationHistogram(t *testing.T) {
 func TestMetricsHandlerDoesNotInitializeTTSRuntime(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
@@ -114,7 +114,7 @@ func TestMetricsHandlerReportsRateLimitRejections(t *testing.T) {
 	rateLimitRejectionsGlobal.Add(2)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
@@ -190,7 +190,7 @@ func TestMetricsHandlerGroupsPrometheusFamiliesAndDisablesCache(t *testing.T) {
 	router := gin.New()
 	router.Use(HTTPMetrics())
 	router.GET("/books/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
-	router.GET("/metrics", MetricsHandler)
+	router.GET("/metrics", MetricsHandler(nil))
 
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/books/1", nil))
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))

@@ -21,14 +21,17 @@ Compose 默认只发布到宿主机 `127.0.0.1:8080`。内网采集器可以直�
 仓库提供了以下可直接复用的资产：
 
 - [`observability/prometheus.yml`](../observability/prometheus.yml)：15 秒抓取配置。
-- [`observability/alerts.yml`](../observability/alerts.yml)：目标不可达、5xx 比例、操作 p95
-  延迟、TTS 队列饱和、备份失败与备份超期六条告警规则。
+- [`observability/alerts.yml`](../observability/alerts.yml) 包含服务可用性、延迟、阅读失败、
+  进度冲突、缓存淘汰、任务积压、TTS 和备份告警。
 - [`observability/grafana-dashboard.json`](../observability/grafana-dashboard.json)：可在 Grafana
   的 **Dashboards → New → Import** 导入的总览 dashboard。
 
 Prometheus 必须加入与 `z-reader` 相同的 Docker 网络，或将 `z-reader:8080` 替换为你的内部
 服务地址。配置中的 `rule_files` 假定 `alerts.yml` 与 `prometheus.yml` 被挂载到同一目录。
 导入 dashboard 时选择你的 Prometheus 数据源即可。
+总览按实例展示章节渲染、PDFium 等待、TTS 首次播放的 P50、P95、P99，以及正文搜索、
+缓存命中与淘汰、进度冲突、未完成任务和阅读器打开失败率。更新后可在配置目录运行
+`promtool check rules alerts.yml` 和 `promtool check config prometheus.yml` 检查配置。
 
 ## 指标范围
 
@@ -41,6 +44,48 @@ HTTP 指标以请求方法、路由模板和状态码聚合，不包含用户、
 - `book_upload_write`
 - `cover_thumbnail`
 - `progress_save`
+- `chapter_render` 记录单章渲染引擎调用，包含磁盘缓存命中和渲染失败。参数校验、
+  HTTP 304 与网络响应传输不计入。
+- `pdfium_wait` 记录获取 PDFium 实例的时间，包括取消和超时，不包含初始化池、
+  搜索并发限制和打开文档的时间。
+- `book_content_search` 从单书查询参数通过校验到请求结束，包含排队、流式写出和取消。
+  `library_content_search` 单独统计通过并发限制后的书库正文搜索批次。
+- `tts_first_audio` 记录下文所述的浏览器首次播放耗时。
+
+`z_reader_operation_duration_seconds` 用秒计时，输出 `_bucket`、`_sum` 和 `_count`。
+有限桶从 1 毫秒到 180 秒。分位数由桶估算，流量少时请同时看样本数。没有读写或打开
+样本时，相关比例面板无数据。
+
+### 阅读、缓存与任务指标
+
+- `z_reader_render_cache_requests_total` 按磁盘缓存查询计数，含批量搜索读取。`result` 为 `hit` 或 `miss`。
+  无法读取或校验失败计为未命中，禁用缓存时不计数。一次请求可能多次查缓存。
+  `z_reader_render_cache_evictions_total` 仅计容量超限时成功移除的文件，手动清理和删书不计入。
+- `z_reader_progress_writes_total` 的 `result` 只有 `success`、`conflict`。冲突率为版本冲突数
+  除以成功与冲突之和，含仅创建时发生的冲突，排除无效请求、书籍不存在和存储错误。
+- `z_reader_task_backlog` 以书为单位，含正在执行的工作。`queue` 为 `preview` 或 `reparse`。
+  `preview` 覆盖已入队的预览任务及溢出队列，重启恢复扫描尚未入队的书不计入。
+  `reparse` 在抓取时读取当前批量更新任务中未提交结果的数量，取消或结束后归零。
+  若任务记录读取失败，该次抓取省略 `reparse` 样本。
+
+### 浏览器上报
+
+仅 `METRICS_ENABLED=true` 时，登录和访问验证成功响应带 `X-Reader-Metrics: 1`，
+并注册受书库访问控制保护的 `POST /api/client-metrics`。代理应保留此响应头。
+接口按客户端 IP 每分钟限 60 次，接受不超过 128 字节的 `application/json`，
+每次提交以下两种对象之一，成功返回 204。
+
+- `{"reader_open":true}` 或 `{"reader_open":false}` 计入 `z_reader_reader_opens_total`，
+  `result` 为 `success` 或 `failure`。初始页面或章节就绪算成功，初始化显示错误算失败，
+  离开页面导致的中止不计入，手动重试另计一次。失败率为失败次数除以两种结果的总数。
+- `{"tts_first_audio_ms":350}` 为 0 到 180000 的整数毫秒，服务端换算为秒。
+  从启动朗读会话（提取正文之前）到当前音源首次触发非静音、音量非零的 `playing` 事件，
+  每次会话最多一条。该事件无法确认扬声器实际发声。未播放、超出范围的样本不计入。
+
+浏览器不附带来源页面、书籍标识、文本、语音设置或错误详情。离线时跳过，发送失败不重试。
+旧客户端、未加载阅读器的页面和网络故障可能造成缺样。客户端上报只用于趋势分析。
+
+### 服务端 TTS、备份与限流
 
 当 TTS 首次被实际使用后，还会输出以下指标；单独访问 `/metrics` 不会初始化 TTS，
 也不会创建音频缓存目录：
@@ -84,10 +129,10 @@ histogram_quantile(
   )
 )
 
-# 五分钟服务端错误比例
-sum(rate(z_reader_http_requests_total{status=~"5.."}[5m]))
+# 五分钟服务端错误比例，分子与分母均排除健康检查、就绪探测和采集请求
+(sum(rate(z_reader_http_requests_total{status=~"5..",path!~"/metrics|/healthz|/readyz"}[5m])) or vector(0))
 /
-clamp_min(sum(rate(z_reader_http_requests_total[5m])), 0.001)
+clamp_min(sum(rate(z_reader_http_requests_total{path!~"/metrics|/healthz|/readyz"}[5m])), 0.001)
 ```
 
 ```promql
@@ -144,6 +189,13 @@ sum by (scope) (rate(z_reader_rate_limit_rejections_total[5m]))
 | 备份超期 | 已校验备份的年龄超过「配置间隔加 1 小时」与「24 小时 RPO」中的较小值 | 持续 15 分钟，警告；禁用自动备份时不触发 |
 | 数据盘空间不足 | Node exporter 的 `node_filesystem_avail_bytes / node_filesystem_size_bytes` | 少于 10%，警告；少于 5%，紧急 |
 | TTS 过载 | `z_reader_tts_queue_depth / z_reader_tts_queue_capacity` | 超过 80% 持续 5 分钟，警告 |
+| 章节渲染、PDFium 等常规操作慢 | 5 分钟至少 10 次 | P95 超过 1 秒持续 10 分钟 |
+| 单书正文搜索慢 | 15 分钟至少 5 次 | P95 超过 10 秒持续 5 分钟 |
+| TTS 首次播放慢 | 30 分钟至少 10 次 | P95 超过 5 秒持续 5 分钟 |
+| 阅读器打开失败 | 30 分钟至少 10 次打开 | 失败率超过 10% 持续 5 分钟 |
+| 进度冲突 | 15 分钟至少 20 次写入 | 冲突率超过 10% 持续 5 分钟 |
+| 后台任务积压 | 每个队列的未完成书籍数 | 超过 32 本持续 15 分钟 |
+| 渲染缓存频繁淘汰 | 15 分钟至少淘汰 100 个文件 | 未命中率超过 80% 持续 15 分钟 |
 
 备份超期规则只检查本机副本，不代表异地复制已经完成。若有意采用超过 24 小时的备份间隔和恢复目标，请同步调整告警规则与 Grafana 阈值。
 

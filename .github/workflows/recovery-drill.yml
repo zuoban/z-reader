@@ -1,0 +1,25 @@
+name: Recovery drill
+
+on:
+  schedule:
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Replicate and restore a synthetic library
+        working-directory: backend
+        env:
+          Z_READER_DRILL_BOOKS: '1000'
+        run: go test . ./backup -run '^Test(RecoveryDrill|ReplicateLatest|CreateVerifyRestoreAndReady)$' -count=1 -timeout=40m -v

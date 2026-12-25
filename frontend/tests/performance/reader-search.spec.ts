@@ -106,17 +106,29 @@ test('restores a distant page after scrolling and zooming a mixed-height PDF', a
   await page.goto(`/read/${bookID}`);
   await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeInViewport();
 
-  const scrollToPage = (index: number) => page.locator('.zr-pdf-scroll').evaluate((scroll, i) => {
-    const viewport = scroll.getBoundingClientRect();
-    const slot = scroll.querySelector(`[data-page-index="${i}"]`)!.getBoundingClientRect();
-    scroll.scrollTop += slot.top + slot.height / 2 - (viewport.top + viewport.height * 0.35);
-  }, index);
+  const scrollToPage = async (index: number) => {
+    const viewport = page.locator('.zr-pdf-scroll');
+    await viewport.hover();
+    const delta = await viewport.evaluate((scroll, i) => {
+      // Only the viewport exists in the DOM. Sum the fixture's known MediaBox heights.
+      const width = scroll.querySelector('.zr-pdf-page')!.getBoundingClientRect().width;
+      const height = (page: number) => width * (792 + (page % 3) * 80) / 612;
+      let top = parseFloat(getComputedStyle(scroll).paddingTop);
+      for (let page = 0; page < i; page++) top += height(page) + 16;
+      return top + height(i) / 2 - scroll.clientHeight * 0.35 - scroll.scrollTop;
+    }, index);
+    // Reader progress distinguishes user navigation from a layout-driven scroll.
+    await page.mouse.wheel(0, delta);
+  };
 
+  const status = page.getByRole('button', { name: /^(展开操作栏|收起顶部操作栏)$/ });
   await scrollToPage(160);
-  await expect(page.getByText('第 161/320 页', { exact: true })).toBeVisible();
+  await expect(status).toHaveAccessibleDescription(/第 161\/320 页/);
+  await expect(page.locator('[data-page-index="0"]')).toHaveCount(0);
+  await expect(page.locator('[data-page-index="160"] img')).toBeInViewport();
   await page.getByRole('button', { name: '放大页面' }).click();
   await scrollToPage(249);
-  await expect(page.getByText('第 250/320 页', { exact: true })).toBeVisible();
+  await expect(status).toHaveAccessibleDescription(/第 250\/320 页/);
   await expect.poll(async () => {
     const response = await context.request.get(`/api/progress/${bookID}`);
     expect(response.ok()).toBeTruthy();

@@ -11,7 +11,9 @@ import (
 	"time"
 )
 
-var durationBuckets = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10}
+var durationBuckets = []float64{
+	0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 180,
+}
 
 type operationMetric struct {
 	count        uint64
@@ -148,6 +150,8 @@ func AppendPrometheus(output *strings.Builder) {
 	for _, row := range rows {
 		fmt.Fprintf(output, "z_reader_operation_items_total{operation=%q} %d\n", row.name, row.metric.items)
 	}
+
+	appendReaderMetrics(output)
 
 	backupMetrics.mu.Lock()
 	backup := backupMetrics.metric

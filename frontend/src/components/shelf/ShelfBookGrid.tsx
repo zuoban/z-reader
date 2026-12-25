@@ -14,6 +14,7 @@ export interface ShelfBookGridProps {
   totalBookCount: number;
   resetKey: string;
   anchor: ShelfAnchor | null;
+  onVisibleItems?: (start: number, end: number) => void;
   onRestored: () => void;
   resultsLabel: string;
   isFiltered: boolean;
@@ -34,6 +35,7 @@ export function ShelfBookGrid({
   totalBookCount,
   resetKey,
   anchor,
+  onVisibleItems,
   onRestored,
   resultsLabel,
   isFiltered,
@@ -53,6 +55,7 @@ export function ShelfBookGrid({
       layout={viewMode}
       resetKey={resetKey}
       anchor={anchor}
+      onVisibleItems={onVisibleItems}
       onRestored={onRestored}
       canLoadMore={canAutoLoadMore}
       isLoadingMore={isLoadingMoreBooks}

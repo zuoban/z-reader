@@ -10,6 +10,9 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Added
 
+- Monitor rendering, search, cache use, progress conflicts, task queues, reader opens and first playback in Grafana and Prometheus.
+- Replicate verified snapshots to a mounted backup volume and run isolated restore drills with JSON recovery times.
+- Show per-file upload progress, failure details and an automatic countdown when uploads are rate limited.
 - Connect OPDS 1.2 clients from the shelf menu to browse, search and download original books.
 - Read CBZ comics in natural page order with zoom, page bookmarks, synced progress and offline reading.
 - Save books, chapters or PDF pages for offline reading. Manage local copies and sync
@@ -23,6 +26,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Changed
 
+- Restore deep shelf positions from a short-lived tab cache and refresh visible books on demand.
+- Mount only nearby PDF and CBZ pages during scrolling and skip irrelevant sections on repeated searches.
 - Metadata refresh fills gaps by default. Readers can also refresh automatically extracted
   fields or explicitly replace edited metadata and covers.
 - Batch metadata refresh now returns a background job. Check its progress from the shelf,

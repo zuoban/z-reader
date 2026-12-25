@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klippa-app/go-pdfium"
@@ -20,6 +22,7 @@ import (
 	"github.com/klippa-app/go-pdfium/responses"
 
 	"z-reader/backend/models"
+	"z-reader/backend/telemetry"
 )
 
 func buildTestTwoPagePDF(t *testing.T) string {
@@ -518,6 +521,40 @@ func TestPDFPageSourceRejectsReplacementAndClosesIt(t *testing.T) {
 	}
 	if _, err := awaitPDFTest(t, opened, "replacement open").Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("replacement file not closed: %v", err)
+	}
+}
+
+func TestPDFWaitIncludesCancelledAcquire(t *testing.T) {
+	waitSeconds := func() float64 {
+		var output strings.Builder
+		telemetry.AppendPrometheus(&output)
+		const prefix = `z_reader_operation_duration_seconds_sum{operation="pdfium_wait"} `
+		for line := range strings.SplitSeq(output.String(), "\n") {
+			if value, ok := strings.CutPrefix(line, prefix); ok {
+				n, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+		}
+		return 0
+	}
+	before := waitSeconds()
+	synctest.Test(t, func(t *testing.T) {
+		p := newPDFRuntime()
+		p.pool = pdfTestPool{acquire: func(ctx context.Context) (pdfium.Pdfium, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		if err := p.withDocument(ctx, nil, 0, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("acquire returned %v", err)
+		}
+	})
+	if delta := waitSeconds() - before; delta < 0.249999 || delta > 0.250001 {
+		t.Fatalf("PDFium wait = %g, want 0.25 seconds", delta)
 	}
 }
 

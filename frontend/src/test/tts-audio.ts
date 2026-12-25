@@ -18,6 +18,7 @@ export class TestAudio {
   sources: string[] = [];
   playError: Error | null = null;
   onplay: (() => void) | null = null;
+  onplaying: (() => void) | null = null;
   onpause: (() => void) | null = null;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;

@@ -302,13 +302,13 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
     const host = document.querySelector('[data-zr-reader="reflow"]');
     return Boolean(host?.shadowRoot?.textContent?.includes('首章正文已就绪'));
   });
+  const expand = page.getByRole('button', { name: '展开操作栏' });
+  if (await expand.isVisible()) await expand.click();
   await expect(page.getByRole('heading', { name: 'Performance Reader' })).toBeVisible();
   expect(fileRequests).toBe(0);
   // Only the external speech provider is deterministic; auth, upload, rendering and metadata use Go.
   await page.route('**/api/voices', route => route.fulfill({ json: [] }));
   await page.route('**/api/ssml', route => route.fulfill({ contentType: 'audio/wav', body: wave() }));
-  const expand = page.getByRole('button', { name: '展开操作栏' });
-  if (await expand.isVisible()) await expand.click();
   await page.evaluate(() => {
     document.addEventListener('click', event => {
       if (!(event.target instanceof Element)) return;
@@ -319,9 +319,19 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
       }
     }, { capture: true });
   });
+  const playbackSamples = async () => {
+    const response = await context.request.get('/metrics');
+    expect(response.ok()).toBeTruthy();
+    const count = (await response.text()).match(
+      /^z_reader_operation_duration_seconds_count\{operation="tts_first_audio"\} (\d+)$/m,
+    );
+    return Number(count?.[1] ?? 0);
+  };
+  const beforePlayback = await playbackSamples();
   await page.getByRole('button', { name: '朗读控制', exact: true }).first().click();
   await page.getByTitle('开始', { exact: true }).click();
   await expect.poll(async () => (await metrics(page)).firstAudio).toBeGreaterThan(0);
+  await expect.poll(playbackSamples).toBe(beforePlayback + 1);
   const [ttsOpenedAt, playbackRequestedAt] = await page.evaluate(() =>
     ['tts-open', 'tts-start'].map(name => performance.getEntriesByName(name, 'mark')[0].startTime),
   );

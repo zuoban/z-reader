@@ -20,6 +20,11 @@ import (
 
 func setupTestRouter(t *testing.T, maxRequestBodyBytes int64) (*gin.Engine, *storage.DB) {
 	t.Helper()
+	return setupConfiguredRouter(t, maxRequestBodyBytes, false, "")
+}
+
+func setupConfiguredRouter(t *testing.T, maxRequestBodyBytes int64, metrics bool, password string) (*gin.Engine, *storage.DB) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	tmpDir := t.TempDir()
@@ -34,6 +39,8 @@ func setupTestRouter(t *testing.T, maxRequestBodyBytes int64) (*gin.Engine, *sto
 	})
 
 	cfg := &config.Config{
+		MetricsEnabled:      metrics,
+		AccessPassword:      password,
 		UploadDir:           tmpDir,
 		MaxUploadBytes:      10 * 1024 * 1024,
 		MaxRequestBodyBytes: maxRequestBodyBytes,
@@ -68,6 +75,42 @@ func headerContainsToken(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestClientMetricsOptIn(t *testing.T) {
+	const path = "/api/client-metrics"
+	request := func(router *gin.Engine, method, url, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s status = %d, want %d, body = %s", url, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	off, _ := setupTestRouter(t, 1024)
+	request(off, http.MethodPost, path, `{}`, http.StatusNotFound)
+	if request(off, http.MethodGet, "/api/auth/verify", "", 200).Header().Get("X-Reader-Metrics") != "" {
+		t.Fatal("advertised disabled metrics")
+	}
+	locked, _ := setupConfiguredRouter(t, 1024, true, "secret")
+	request(locked, http.MethodPost, path, `{"reader_open":true}`, http.StatusUnauthorized)
+	on, _ := setupConfiguredRouter(t, 1024, true, "")
+	if request(on, http.MethodGet, "/api/auth/verify", "", 200).Header().Get("X-Reader-Metrics") != "1" {
+		t.Fatal("missing client metrics opt-in")
+	}
+	for range 60 {
+		request(on, http.MethodPost, path, `{"reader_open":true}`, http.StatusNoContent)
+	}
+	request(on, http.MethodPost, path, `{"reader_open":true}`, http.StatusTooManyRequests)
+	body := request(on, http.MethodGet, "/metrics", "", http.StatusOK).Body.String()
+	for _, want := range []string{`z_reader_task_backlog{queue="preview"} 0`, `z_reader_task_backlog{queue="reparse"} 0`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing gauge %s", want)
+		}
+	}
 }
 
 func TestBatchReparseJobRoutes(t *testing.T) {

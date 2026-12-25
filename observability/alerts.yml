@@ -12,7 +12,7 @@ groups:
 
       - alert: ZReaderHighServerErrorRate
         expr: |
-          sum by (instance) (rate(z_reader_http_requests_total{status=~"5.."}[5m]))
+          sum by (instance) (rate(z_reader_http_requests_total{status=~"5..",path!~"/metrics|/healthz|/readyz"}[5m]))
           /
           clamp_min(sum by (instance) (rate(z_reader_http_requests_total{path!~"/metrics|/healthz|/readyz"}[5m])), 0.001)
           > 0.05
@@ -27,16 +27,88 @@ groups:
         expr: |
           histogram_quantile(
             0.95,
-            sum by (operation, le) (
-              rate(z_reader_operation_duration_seconds_bucket[5m])
+            sum by (instance, operation, le) (
+              rate(z_reader_operation_duration_seconds_bucket{operation!~"tts_first_audio|book_content_search"}[5m])
             )
           ) > 1
+          and sum by (instance, operation) (increase(z_reader_operation_duration_seconds_count[5m])) >= 10
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: Z Reader operation p95 exceeds 1 second
           description: Operation {{ $labels.operation }} has exceeded a 1 second p95 for 10 minutes.
+
+      - alert: ZReaderSlowContentSearch
+        expr: |
+          histogram_quantile(0.95, sum by (instance, le) (
+            rate(z_reader_operation_duration_seconds_bucket{operation="book_content_search"}[15m])
+          )) > 10
+          and sum by (instance) (increase(z_reader_operation_duration_seconds_count{operation="book_content_search"}[15m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Book content search p95 exceeds 10 seconds
+          description: Check PDFium wait and render cache misses on {{ $labels.instance }}.
+
+      - alert: ZReaderSlowFirstAudio
+        expr: |
+          histogram_quantile(0.95, sum by (instance, le) (
+            rate(z_reader_operation_duration_seconds_bucket{operation="tts_first_audio"}[30m])
+          )) > 5
+          and sum by (instance) (increase(z_reader_operation_duration_seconds_count{operation="tts_first_audio"}[30m])) >= 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: TTS first playback p95 exceeds 5 seconds
+          description: Compare client latency with synthesis time and queue wait on {{ $labels.instance }}.
+
+      - alert: ZReaderOpenFailures
+        expr: |
+          sum by (instance) (increase(z_reader_reader_opens_total{result="failure"}[30m]))
+          / sum by (instance) (increase(z_reader_reader_opens_total[30m])) > 0.1
+          and sum by (instance) (increase(z_reader_reader_opens_total[30m])) >= 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10% of reader opens failed
+          description: Check manifest, section and page errors on {{ $labels.instance }}.
+
+      - alert: ZReaderProgressConflicts
+        expr: |
+          sum by (instance) (increase(z_reader_progress_writes_total{result="conflict"}[15m]))
+          / sum by (instance) (increase(z_reader_progress_writes_total[15m])) > 0.1
+          and sum by (instance) (increase(z_reader_progress_writes_total[15m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10% of progress writes conflict
+          description: Check multi-device sync and offline retry behavior on {{ $labels.instance }}.
+
+      - alert: ZReaderTaskBacklog
+        expr: z_reader_task_backlog > 32
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 32 books remain unfinished for 15 minutes
+          description: Inspect {{ $labels.queue }} worker progress and disk capacity on {{ $labels.instance }}.
+
+      - alert: ZReaderRenderCacheChurn
+        expr: |
+          sum by (instance) (rate(z_reader_render_cache_requests_total{result="miss"}[15m]))
+          / sum by (instance) (rate(z_reader_render_cache_requests_total[15m])) > 0.8
+          and sum by (instance) (increase(z_reader_render_cache_evictions_total[15m])) >= 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Render cache misses exceed 80% during frequent eviction
+          description: Check the render cache size and working set on {{ $labels.instance }}.
 
       - alert: ZReaderTTSQueueSaturation
         expr: |
@@ -67,10 +139,10 @@ groups:
           z_reader_backup_enabled == 1
           and z_reader_backup_last_success_timestamp_seconds > 0
           and time() - z_reader_backup_last_success_timestamp_seconds
-          > z_reader_backup_interval_seconds + 3600
+          > clamp_max(z_reader_backup_interval_seconds + 3600, 86400)
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: Z Reader backup is overdue
-          description: The latest verified backup is older than the configured interval plus one hour.
+          description: The latest verified backup is older than the configured interval plus one hour or 24 hours.

@@ -184,9 +184,11 @@ test('reports mixed imports and retries only recoverable files on a narrow phone
     if (filename === 'duplicate.epub') {
       return route.fulfill({ status: 409, json: { book: existing } });
     }
-    if (filename === 'retry.epub' && requests.filter((name) => name === filename).length === 1) {
+    if (filename === 'retry.epub' && requests.filter((name) => name === filename).length <= 3) {
       await release.promise;
-      return route.fulfill({ status: 503, json: { error: '服务器暂时不可用' } });
+      return route.fulfill({
+        status: 503, headers: { 'Retry-After': '1' }, json: { error: '服务器暂时不可用' },
+      });
     }
     const book = { ...existing, id: filename, title: filename, filename, cover_missing: true };
     shelf.books.push(book);
@@ -205,14 +207,17 @@ test('reports mixed imports and retries only recoverable files on a narrow phone
     const progress = panel.getByRole('progressbar', { name: '导入进度' });
     await expect(progress).toHaveAttribute('max', '4');
     await expect(progress).toHaveAttribute('value', '3');
+    await expect(panel.getByRole('progressbar', { name: 'retry.epub 上传进度' })).toBeVisible();
     await expect(page.getByRole('button', { name: '上传书籍', exact: true })).toBeDisabled();
   } finally {
     release.resolve();
   }
 
+  await expect(panel.getByRole('status')).toContainText('队列已暂停');
   await expect(panel.getByRole('status')).toHaveText('已添加 1 本 · 已在书库 1 本 · 未导入 2 个文件');
   await expect(panel.getByText('retry.epub', { exact: true })).toBeVisible();
   await expect(panel.getByText('服务器暂时不可用')).toBeVisible();
+  await expect(panel.getByText('HTTP 503 · 已尝试 3 次')).toBeVisible();
   await expect(panel.getByText('文件为空，请选择有效的电子书文件')).toBeVisible();
   const retry = panel.getByRole('button', { name: '重试 1 个文件' });
   await expect(retry).toBeInViewport({ ratio: 1 });
@@ -221,7 +226,7 @@ test('reports mixed imports and retries only recoverable files on a narrow phone
   await expect(panel.getByRole('status')).toHaveText('已添加 2 本 · 已在书库 1 本 · 未导入 1 个文件');
   await expect(panel).toBeFocused();
   await expect(panel.getByText('retry.epub', { exact: true })).toHaveCount(0);
-  expect(requests.sort()).toEqual(['added.epub', 'duplicate.epub', 'retry.epub', 'retry.epub']);
+  expect(requests.sort()).toEqual(['added.epub', 'duplicate.epub', ...Array(4).fill('retry.epub')]);
   await expect(page.getByRole('button', { name: '阅读《retry.epub》' })).toBeVisible();
   await panel.getByRole('button', { name: '关闭导入结果' }).click();
   await expect(panel).toBeHidden();

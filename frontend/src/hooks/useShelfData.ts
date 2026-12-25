@@ -1,24 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { automaticReadingStatus, UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';
-import type { Book, BookLibrarySummary, BookSort, ReadingStatus } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookPage, BookSort, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { removeOfflineBook } from '@/lib/offline-books';
+import { joinShelfPages, rememberShelfPosition, takeShelfSnapshot } from '@/lib/shelf-position';
+import type { ShelfAnchor } from '@/lib/shelf-position';
 
 const BOOK_PAGE_SIZE = 50;
 const MAX_CONCURRENT_UPLOADS = 3;
+const MAX_UPLOAD_ATTEMPTS = 3;
 const BOOK_PROCESSING_POLL_MS = 1500;
+
+interface ActiveFile {
+  index: number;
+  name: string;
+  size: number;
+  bytes: number;
+  attempt: number;
+}
 
 export interface UploadProgress {
   current: number;
   total: number;
+  active: ActiveFile[];
+  pause?: { reason: string; seconds: number };
 }
 
 interface UploadFailure {
   name: string;
   reason: string;
+  status?: number;
+  attempts?: number;
   retryFile?: File;
 }
 
@@ -27,6 +42,124 @@ export interface UploadResult {
   duplicates: number;
   cancelled?: boolean;
   failures: UploadFailure[];
+}
+
+interface UploadCooldown {
+  until: number;
+  reason: string;
+}
+
+async function uploadBatch(
+  files: readonly File[], signal: AbortSignal, isCurrent: () => boolean,
+  cooldown: UploadCooldown, report: (progress: UploadProgress) => void,
+) {
+  const active = new Map<number, ActiveFile>();
+  const retries: { index: number; attempt: number }[] = [];
+  const failures: UploadFailure[] = [];
+  let added = 0;
+  let duplicates = 0;
+  let unconfirmed = false;
+  let completed = 0;
+  let next = 0;
+  let limit = cooldown.until > Date.now() ? 1 : MAX_CONCURRENT_UPLOADS;
+  let successes = 0;
+  let timer: number | undefined;
+  let progressTimer: number | undefined;
+
+  function publish() {
+    window.clearTimeout(progressTimer);
+    progressTimer = undefined;
+    if (!isCurrent() || signal.aborted) return;
+    const seconds = Math.ceil((cooldown.until - Date.now()) / 1000);
+    report({
+      current: completed, total: files.length, active: Array.from(active.values()),
+      pause: seconds > 0 ? { reason: cooldown.reason, seconds } : undefined,
+    });
+  }
+
+  async function send(index: number, attempt: number) {
+    const file = files[index];
+    const { name, size } = file;
+    active.set(index, { index, name, size, bytes: 0, attempt });
+    const startedAfter = cooldown.until;
+    try {
+      const result = await api.uploadBook(file, signal, (bytes) => {
+        const item = active.get(index);
+        if (!item || item.bytes === bytes) return;
+        active.set(index, { ...item, bytes });
+        // Coalesce overlapping XHR events before rerendering the shelf.
+        if (bytes === size) publish();
+        else progressTimer ??= window.setTimeout(publish, 100);
+      });
+      if (signal.aborted || !isCurrent()) return;
+      if (result.duplicate) duplicates++;
+      else added++;
+      // Recover one slot per clean window. Older in-flight requests cannot end a pause.
+      if (limit < MAX_CONCURRENT_UPLOADS && startedAfter === cooldown.until && ++successes >= limit) {
+        limit++;
+        successes = 0;
+      }
+    } catch (error) {
+      if (signal.aborted || !isCurrent()) return;
+      const status = error instanceof ApiError ? error.status : undefined;
+      const interrupted = status === undefined || status >= 500 || status === 408;
+      const transient = interrupted || status === 429;
+      if (interrupted || status < 300) unconfirmed = true;
+      const reason = error instanceof Error && error.message.trim() ? error.message.trim() : '上传失败';
+      if (transient && !(error instanceof Error && error.name === 'AbortError')) {
+        const retryAfter = error instanceof ApiError ? error.retryAfterMs : undefined;
+        const delay = retryAfter ?? 1000 * 2 ** (attempt - 1);
+        const until = Date.now() + delay;
+        if (until >= cooldown.until) {
+          cooldown.until = until;
+          cooldown.reason = status === 429 ? '服务器限流' : reason;
+        }
+        limit = 1;
+        successes = 0;
+        if (attempt < MAX_UPLOAD_ATTEMPTS) {
+          retries.push({ index, attempt: attempt + 1 });
+          return;
+        }
+      }
+      failures[index] = { name, reason, status, attempts: attempt, retryFile: transient ? file : undefined };
+    } finally {
+      active.delete(index);
+    }
+    completed++;
+  }
+
+  // One dispatch point and one clock for the entire queue, including pending retries.
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  function pump() {
+    window.clearTimeout(timer);
+    if (signal.aborted || !isCurrent()) return resolve();
+    const remaining = cooldown.until - Date.now();
+    if (remaining > 0) {
+      timer = window.setTimeout(pump, Math.min(remaining, 1000));
+    } else {
+      while (active.size < limit && (retries.length || next < files.length)) {
+        const { index, attempt } = retries.shift() ?? { index: next++, attempt: 1 };
+        if (!files[index].size) {
+          failures[index] = { name: files[index].name, reason: '文件为空，请选择有效的电子书文件' };
+          completed++;
+          continue;
+        }
+        void send(index, attempt).then(pump, reject);
+      }
+    }
+    if (completed === files.length) resolve();
+    else publish();
+  }
+  signal.addEventListener('abort', pump, { once: true });
+  try {
+    pump();
+    await promise;
+  } finally {
+    window.clearTimeout(timer);
+    window.clearTimeout(progressTimer);
+    signal.removeEventListener('abort', pump);
+  }
+  return { added, duplicates, unconfirmed, failures: failures.filter(Boolean) };
 }
 
 function areBooksEqual(a: Book, b: Book): boolean {
@@ -63,11 +196,29 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)}G`;
 }
 
+function recordCursor(cursors: Map<string, string>, page: BookPage) {
+  const last = page.books?.at(-1);
+  if (last && page.next_cursor) cursors.set(last.id, page.next_cursor);
+}
+
+interface CachedPage {
+  cursor: string;
+  ids: string[];
+}
+
+interface ShelfIndex {
+  query: string;
+  generation: string | null;
+  cursors: Map<string, string>;
+  cached: Map<string, CachedPage>;
+  ids: Set<string>;
+}
+
 export function useShelfData(
   isAuthenticated: boolean, query: string, sort: BookSort,
   selectedCategoryId: string | null, setSelectedCategoryId: (category: string | null) => void,
   readingStatus?: ReadingStatus, favorite = false,
-  series = '', tag = '',
+  series = '', tag = '', anchor: ShelfAnchor | null = null,
 ) {
   const [books, setBooks] = useState<Book[]>([]);
   const [progressByBookId, setProgressByBookId] = useState<Record<string, number>>({});
@@ -80,6 +231,7 @@ export function useShelfData(
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   const activeUpload = useRef<AbortController | null>(null);
+  const uploadCooldown = useRef({ until: 0, reason: '' });
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isDeletingMany, setIsDeletingMany] = useState(false);
   const [isUpdatingManyCategories, setIsUpdatingManyCategories] = useState(false);
@@ -89,6 +241,7 @@ export function useShelfData(
   const summaryGenerationRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const moreAbortRef = useRef<AbortController | null>(null);
+  const indexRef = useRef<ShelfIndex | null>(null);
   const queryOptions = useMemo(() => ({
     ...(selectedCategoryId === UNCATEGORIZED_FILTER_ID ? { uncategorized: true }
       : selectedCategoryId ? { category: selectedCategoryId } : {}),
@@ -98,6 +251,7 @@ export function useShelfData(
     ...(series ? { series } : {}),
     ...(tag ? { tag } : {}),
   }), [query, selectedCategoryId, readingStatus, favorite, series, tag]);
+  const queryKey = useMemo(() => JSON.stringify([sort, queryOptions]), [sort, queryOptions]);
 
   const loadLibrarySummary = useCallback(async ({
     signal, clearOnError = true,
@@ -118,7 +272,7 @@ export function useShelfData(
       const ids = (items ?? []).map((book) => book.id);
       if (ids.length === 0) return;
       void api.listProgress({ bookIds: ids, signal }).then((progressData) => {
-        if (!isCurrent()) return;
+        if (!isCurrent() || !progressData.length) return;
         setProgressByBookId((current) => ({
           ...current,
           ...Object.fromEntries(progressData.map((item) => [item.book_id, item.percentage])),
@@ -144,7 +298,7 @@ export function useShelfData(
     });
   }, []);
 
-  const loadBooks = useCallback(async () => {
+  const loadBooks = useCallback(async (position: ShelfAnchor | null) => {
     loadAbortRef.current?.abort();
     moreAbortRef.current?.abort();
     const controller = new AbortController();
@@ -157,24 +311,52 @@ export function useShelfData(
     setIsLoadingBooks(true);
     setLoadError(null);
     setProgressByBookId({});
+    const generation = getAccessGeneration();
+    const index: ShelfIndex = {
+      query: queryKey, generation, cursors: new Map(), cached: new Map(), ids: new Set(),
+    };
+    indexRef.current = index;
+    const isCurrent = () => loadGeneration === loadGenerationRef.current &&
+      !controller.signal.aborted && getAccessGeneration() === generation;
+    const saved = takeShelfSnapshot(queryKey, position);
     // Aggregate data enriches the shelf; it must never hold up the first page.
     void loadLibrarySummary({ signal: controller.signal, clearOnError: false });
     try {
-      const firstPage = await api.listBooksPage(undefined, BOOK_PAGE_SIZE, sort, {
-        ...queryOptions, signal: controller.signal,
-      });
-      if (loadGeneration !== loadGenerationRef.current || controller.signal.aborted) return;
-
-      setBooks(firstPage.books || []);
-      setNextCursor(firstPage.next_cursor);
-      setIsLoadingBooks(false);
-      hydrateBooksProgress(
-        firstPage.books,
-        controller.signal,
-        () => loadGeneration === loadGenerationRef.current && !controller.signal.aborted,
-      );
+      const options = { ...queryOptions, signal: controller.signal };
+      const [firstPage, tail] = await Promise.all([
+        api.listBooksPage(undefined, BOOK_PAGE_SIZE, sort, options),
+        // A bad/expired cursor must not make the first page unavailable.
+        saved && saved.start > BOOK_PAGE_SIZE
+          ? api.listBooksPage(saved.cursor, 100, sort, options).catch(() => undefined)
+          : undefined,
+      ]);
+      if (!isCurrent()) return;
+      const joined = saved && tail && joinShelfPages(saved, firstPage, tail);
+      const items = joined?.books ?? firstPage.books ?? [];
+      recordCursor(index.cursors, firstPage);
+      if (joined && saved && tail) {
+        // Intermediate pages are only needed if the reader scrolls back up.
+        // Keep their original opaque keyset boundaries for lazy revalidation.
+        let block: CachedPage = { cursor: joined.cursor, ids: [] };
+        for (let i = firstPage.books.length; i < joined.end; i++) {
+          const id = items[i].id;
+          block.ids.push(id);
+          index.cached.set(id, block);
+          const cursor = saved.cursors.get(id);
+          if (cursor) {
+            index.cursors.set(id, cursor);
+            block = { cursor, ids: [] };
+          }
+        }
+        recordCursor(index.cursors, tail);
+        hydrateBooksProgress(tail.books, controller.signal, isCurrent);
+      }
+      for (const book of items) index.ids.add(book.id);
+      setBooks(items);
+      setNextCursor(joined ? tail?.next_cursor : firstPage.next_cursor);
+      hydrateBooksProgress(firstPage.books, controller.signal, isCurrent);
     } catch (err) {
-      if (loadGeneration !== loadGenerationRef.current || controller.signal.aborted) return;
+      if (!isCurrent()) return;
       setBooks([]);
       setProgressByBookId({});
       setNextCursor(undefined);
@@ -184,7 +366,9 @@ export function useShelfData(
         setIsLoadingBooks(false);
       }
     }
-  }, [queryOptions, sort, hydrateBooksProgress, loadLibrarySummary]);
+  }, [queryKey, queryOptions, sort, hydrateBooksProgress, loadLibrarySummary]);
+
+  const startLoad = useEffectEvent(() => loadBooks(anchor));
 
   const refreshBooks = useCallback(() => {
     setQueryRevision((revision) => revision + 1);
@@ -192,7 +376,9 @@ export function useShelfData(
 
   const loadMoreBooks = useCallback(async () => {
     const cursor = nextCursor;
-    if (!cursor || loadingMoreRef.current) return;
+    const index = indexRef.current;
+    if (!cursor || loadingMoreRef.current || index?.query !== queryKey ||
+        index.generation !== getAccessGeneration() || loadAbortRef.current?.signal.aborted) return;
 
     const loadGeneration = loadGenerationRef.current;
     // Progress for earlier pages can still be loading when the next page starts.
@@ -208,13 +394,24 @@ export function useShelfData(
         ...queryOptions, signal: controller.signal,
       });
       const isCurrent = () => !controller.signal.aborted &&
-        loadGeneration === loadGenerationRef.current;
+        loadGeneration === loadGenerationRef.current && index.generation === getAccessGeneration();
       if (!isCurrent()) return;
 
-      setBooks((currentBooks) => {
-        const byID = new Map(currentBooks.map((book) => [book.id, book]));
-        page.books.forEach((book) => byID.set(book.id, book));
-        return Array.from(byID.values());
+      recordCursor(index.cursors, page);
+      // Index each ID once. Only overlapping pages need to search for replacements.
+      const before = index.ids.size;
+      for (const book of page.books) index.ids.add(book.id);
+      const overlap = index.ids.size !== before + page.books.length;
+      setBooks(current => {
+        if (!overlap) return current.concat(page.books);
+        const additions = new Map(page.books.map(book => [book.id, book]));
+        const next = current.map(book => {
+          const replacement = additions.get(book.id);
+          additions.delete(book.id);
+          return replacement ?? book;
+        });
+        next.push(...additions.values());
+        return next;
       });
       setNextCursor(page.next_cursor);
       setFailedCursor(undefined);
@@ -230,7 +427,7 @@ export function useShelfData(
         setIsLoadingMoreBooks(false);
       }
     }
-  }, [queryOptions, sort, hydrateBooksProgress, nextCursor]);
+  }, [queryKey, queryOptions, sort, hydrateBooksProgress, nextCursor]);
 
   useEffect(() => () => {
     activeUpload.current?.abort();
@@ -239,6 +436,7 @@ export function useShelfData(
 
   useEffect(() => {
     if (!isAuthenticated) {
+      indexRef.current = null;
       loadGenerationRef.current += 1;
       summaryGenerationRef.current += 1;
       loadingMoreRef.current = false;
@@ -250,6 +448,7 @@ export function useShelfData(
       setProgressByBookId({});
       activeUpload.current?.abort();
       activeUpload.current = null;
+      uploadCooldown.current = { until: 0, reason: '' };
       setUploadProgress(null);
       setUploadResult(null);
       loadAbortRef.current?.abort();
@@ -258,7 +457,7 @@ export function useShelfData(
     }
 
     const timeoutId = window.setTimeout(() => {
-      void loadBooks();
+      void startLoad();
     }, 0);
 
     return () => {
@@ -422,6 +621,48 @@ export function useShelfData(
     });
   }, [books, selectedCategoryId, readingStatus, favorite, series, tag, progressByBookId]);
 
+  const rememberPosition = useCallback((openedId: string) => {
+    const index = indexRef.current;
+    if (index?.query !== queryKey || index.generation !== getAccessGeneration()) return;
+    rememberShelfPosition(openedId, sort === 'recent_read', {
+      query: queryKey, books: filteredBooks, cursors: index.cursors,
+    });
+  }, [filteredBooks, queryKey, sort]);
+
+  const refreshVisibleBooks = useCallback((start: number, end: number) => {
+    const signal = loadAbortRef.current?.signal;
+    const index = indexRef.current;
+    if (!signal || signal.aborted || !index?.cached.size || index.query !== queryKey ||
+        index.generation !== getAccessGeneration()) return;
+    for (let i = start; i < end; i++) {
+      const block = index.cached.get(filteredBooks[i].id);
+      if (!block) continue;
+      for (const id of block.ids) index.cached.delete(id);
+      const isCurrent = () => !signal.aborted && index.generation === getAccessGeneration();
+      void api.listBooksPage(block.cursor, block.ids.length, sort, { ...queryOptions, signal })
+        .then(page => {
+          if (!isCurrent()) return;
+          // A changed boundary invalidates the continuation. Restart from the
+          // server instead of sewing together two different index orders.
+          if (page.books.length !== block.ids.length ||
+              page.books.some((book, j) => book.id !== block.ids[j])) {
+            refreshBooks();
+            return;
+          }
+          setBooks(current => {
+            const offset = current.findIndex(book => book.id === block.ids[0]);
+            if (offset < 0 || block.ids.some((id, j) => current[offset + j]?.id !== id)) return current;
+            const next = current.slice();
+            next.splice(offset, block.ids.length, ...page.books);
+            return next;
+          });
+          hydrateBooksProgress(page.books, signal, isCurrent);
+        }).catch(() => {
+          if (isCurrent()) for (const id of block.ids) index.cached.set(id, block);
+        });
+    }
+  }, [queryKey, filteredBooks, sort, queryOptions, refreshBooks, hydrateBooksProgress]);
+
   // An empty grid has no virtualized end sentinel to request the next page.
   useEffect(() => {
     if (filteredBooks.length || !nextCursor ||
@@ -456,50 +697,16 @@ export function useShelfData(
     activeUpload.current = batch;
     const isCurrent = () => activeUpload.current === batch && getAccessGeneration() === generation;
     setUploadResult(null);
-    setUploadProgress({ current: 0, total: files.length });
-
-    let added = 0;
-    let duplicates = 0;
-    let unconfirmed = false;
-    const failures: UploadFailure[] = [];
-    let completed = 0;
-    let nextIndex = 0;
-    async function uploadWorker() {
-      while (nextIndex < files.length && isCurrent() && !batch.signal.aborted) {
-        const index = nextIndex++;
-        const file = files[index];
-        try {
-          if (file.size === 0) {
-            failures[index] = { name: file.name, reason: '文件为空，请选择有效的电子书文件' };
-          } else {
-            const result = await api.uploadBook(file, batch.signal);
-            if (result.duplicate) duplicates += 1;
-            else added += 1;
-          }
-        } catch (error) {
-          if (batch.signal.aborted) return;
-          const interrupted = !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
-          const canRetry = interrupted || error.status === 429;
-          if (interrupted || error.status < 300) unconfirmed = true;
-          failures[index] = {
-            name: file.name,
-            reason: error instanceof Error && error.message.trim() ? error.message.trim() : '上传失败',
-            retryFile: canRetry ? file : undefined,
-          };
-        } finally {
-          if (isCurrent()) setUploadProgress({ current: ++completed, total: files.length });
-        }
-      }
-    }
-
     try {
-      await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_UPLOADS, files.length) }, uploadWorker));
+      const { added, duplicates, unconfirmed, failures } = await uploadBatch(
+        files, batch.signal, isCurrent, uploadCooldown.current, setUploadProgress,
+      );
       if (!isCurrent()) return;
       setUploadResult({
         added: (prior?.added ?? 0) + added,
         duplicates: (prior?.duplicates ?? 0) + duplicates,
         ...(batch.signal.aborted && { cancelled: true }),
-        failures: (prior?.failures.filter((item) => !item.retryFile) ?? []).concat(failures.filter(Boolean)),
+        failures: (prior?.failures.filter((item) => !item.retryFile) ?? []).concat(failures),
       });
       // An interrupted response may belong to a file already committed by the server.
       if (added > 0 || duplicates > 0 || batch.signal.aborted || unconfirmed) refreshBooks();
@@ -635,6 +842,8 @@ export function useShelfData(
   return {
     books,
     progressByBookId,
+    rememberPosition,
+    refreshVisibleBooks,
     resumeBook: librarySummary?.resume_book ?? null,
     categories,
     isLoadingBooks,

@@ -129,7 +129,8 @@ export function ShelfEmptyLibraryState({
   );
 }
 
-export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDismiss }: {
+export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, onRetry, onDismiss }: {
+  formatSize: (bytes: number) => string;
   progress: UploadProgress | null;
   result: UploadResult | null;
   onCancel: () => void;
@@ -168,6 +169,29 @@ export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDis
             max={progress.total}
             className="shelf-upload-progress block h-1.5 w-full"
           />
+          {progress.pause && (
+            <p role="status" className="wrap-anywhere text-sm tabular-nums">
+              {progress.pause.reason}，队列已暂停，{progress.pause.seconds} 秒后自动继续
+            </p>
+          )}
+          {progress.active.map(({ index, name, size, bytes, attempt }) => (
+            <div key={index} className="space-y-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                <span className="min-w-0 truncate" title={name}>{name}</span>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {attempt > 1 && `第 ${attempt - 1} 次重试 · `}
+                  {formatSize(bytes)} / {formatSize(size)}
+                  {bytes === size && ' · 等待确认'}
+                </span>
+              </div>
+              <progress
+                className="shelf-upload-progress block h-1 w-full"
+                aria-label={`${name} 上传进度`}
+                value={bytes}
+                max={size}
+              />
+            </div>
+          ))}
           <Button
             size="sm"
             onClick={() => {
@@ -199,6 +223,11 @@ export function ShelfUploadFeedback({ progress, result, onCancel, onRetry, onDis
                 <li key={index} className="px-3 py-2">
                   <p className="wrap-anywhere text-sm font-medium">{item.name}</p>
                   <p className="mt-0.5 wrap-anywhere text-xs leading-5 text-muted-foreground">{item.reason}</p>
+                  {item.attempts && (
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {item.status && `HTTP ${item.status} · `}已尝试 {item.attempts} 次
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

@@ -20,6 +20,7 @@ import (
 	"z-reader/backend/logger"
 	"z-reader/backend/models"
 	"z-reader/backend/response"
+	"z-reader/backend/telemetry"
 )
 
 func (h *BooksHandler) openBookForRender(c *gin.Context) (*models.Book, *os.File, os.FileInfo, bool) {
@@ -205,11 +206,13 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 			return
 		}
 		var openErr error
+		startedAt := time.Now()
 		raw, err := h.renderEngine.GetSectionJSON(book, func() (*os.File, error) {
 			file, _, err := h.openUploadFile(book.Filename)
 			openErr = err
 			return file, err
 		}, index)
+		telemetry.Observe("chapter_render", time.Since(startedAt), 1)
 		if err != nil {
 			if openErr != nil {
 				respondOpenUploadError(c, openErr)
@@ -234,7 +237,9 @@ func (h *BooksHandler) GetSection(c *gin.Context) {
 		return
 	}
 
+	startedAt := time.Now()
 	section, err := h.renderEngine.GetSection(book, file, index)
+	telemetry.Observe("chapter_render", time.Since(startedAt), 1)
 	if err != nil {
 		respondRenderError(c, err, "渲染章节失败")
 		return
@@ -438,6 +443,9 @@ func (h *BooksHandler) SearchBookContent(c *gin.Context) {
 	if !ok {
 		return
 	}
+
+	startedAt := time.Now()
+	defer func() { telemetry.Observe("book_content_search", time.Since(startedAt), 1) }()
 
 	if h.contentSearchSem != nil {
 		select {

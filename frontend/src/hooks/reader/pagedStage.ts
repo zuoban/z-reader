@@ -7,6 +7,7 @@ import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { createPretextScrollLayout } from './pretextScrollLayout';
 import { scrollReaderViewport } from './scrollPaging';
 import { pdfSpanSeparator } from './pdfText';
+import { decodedBytes, displayWidth, PageWindow, pageBudget, rasterWidth } from './pageWindow';
 
 export interface PagedRelocateDetail {
   pageIndex: number;
@@ -53,18 +54,23 @@ export class PagedPDFStage {
   private highlightTarget: ParsedPagedLocator | null = null;
 
   private pageSlots = new Map<number, HTMLDivElement>();
-  private mountedPages = new Set<number>();
+  private readonly budget = pageBudget();
+  private layout: PageWindow | null = null;
+  private available = 0;
+  private paddingTop = 0;
+  private dpr = 1;
+  private scrollFrame: number | null = null;
+  private positionedTop: number | null = null;
+  private readonly imageQueue = new Map<HTMLImageElement, string>();
+  private readonly loading = new Set<HTMLImageElement>();
+  private prefetch: HTMLImageElement | null = null;
   private loadedTexts = new Map<number, RenderedPDFPageText>();
   private pendingTextFetches = new Map<number, { promise: Promise<RenderedPDFPageText | null>; signal?: AbortSignal }>();
   private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
-  private intersectionObserver: IntersectionObserver | null = null;
+  private textObserver: ResizeObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizeFrame: number | null = null;
-  private lastHostWidth = 0;
-  private lastZoomScale = 1;
-  private warmedImageUrls = new Set<string>();
   private unbindControls: (() => void) | undefined;
-  private scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(container: HTMLElement, callbacks: PagedStageCallbacks) {
     this.bookId = callbacks.bookId;
@@ -83,7 +89,8 @@ export class PagedPDFStage {
     this.scrollEl.tabIndex = -1;
 
     this.pagesWrapperEl = document.createElement('div');
-    this.pagesWrapperEl.className = 'mx-auto flex w-max min-w-full flex-col gap-4';
+    this.pagesWrapperEl.className = 'relative mx-auto w-max min-w-full';
+    this.scrollEl.style.overflowAnchor = 'none';
 
     this.zoomBarEl = document.createElement('div');
     this.zoomBarEl.dataset.readerInteractive = 'true';
@@ -127,20 +134,11 @@ export class PagedPDFStage {
     this.unbindControls = this.callbacks.bindReaderDocument(this.host);
     this.scrollEl.addEventListener('scroll', this.handleScroll, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => {
-        if (this.resizeFrame !== null) return;
-        this.resizeFrame = window.requestAnimationFrame(() => {
-          this.resizeFrame = null;
-          if (this.destroyed) return;
-          if (this.textMode) {
-            this.refreshTextLayouts();
-          } else {
-            this.refreshMountedPageSizes();
-          }
-        });
-      });
+      this.resizeObserver = new ResizeObserver(this.scheduleResize);
       this.resizeObserver.observe(this.host);
+      this.textObserver = new ResizeObserver(this.measureText);
     }
+    window.addEventListener('resize', this.scheduleResize);
     document.fonts?.addEventListener?.('loadingdone', this.handleFontLoad);
     this.updateTextTheme();
     this.rebuildMode();
@@ -183,6 +181,7 @@ export class PagedPDFStage {
       this.rebuildMode();
       this.goToPage(this.currentPageIndex, this.highlightTarget);
     } else if (this.textMode && textMetricsChanged) {
+      this.resizePages(true);
       this.refreshTextLayouts();
     }
   }
@@ -211,22 +210,9 @@ export class PagedPDFStage {
 
   private handleFontLoad = (): void => this.refreshTextLayouts(true);
 
-  private resetTextLayouts(): void {
-    for (const layout of this.textLayouts.values()) layout.reset();
-    this.textLayouts.clear();
-  }
-
   private updateZoomButtons(): void {
     this.zoomOutBtn.disabled = this.zoomScale <= PDF_ZOOM_STEPS[0] + 0.01;
     this.zoomInBtn.disabled = this.zoomScale >= PDF_ZOOM_STEPS[PDF_ZOOM_STEPS.length - 1] - 0.01;
-  }
-
-  private computeRequestImageWidth(pageWidthCss: number): number {
-    const dpr =
-      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
-        ? Math.max(1, window.devicePixelRatio)
-        : 1;
-    return Math.round(pageWidthCss * dpr) > 1400 || this.zoomScale > 1.25 ? 2000 : 1200;
   }
 
   private stepZoom(direction: -1 | 1): void {
@@ -239,165 +225,178 @@ export class PagedPDFStage {
     const nextScale = PDF_ZOOM_STEPS[nextIdx];
     if (nextScale === this.zoomScale) return;
     this.pageJump?.abort();
-    const prevScrollRatio =
-      this.theme.flow === 'scrolled' && this.scrollEl.scrollHeight > 0
-        ? this.scrollEl.scrollTop / this.scrollEl.scrollHeight
-        : null;
     this.zoomScale = nextScale;
     this.zoomLabelEl.textContent = `${Math.round(this.zoomScale * 100)}%`;
     this.updateZoomButtons();
-    this.refreshMountedPageSizes();
-    if (prevScrollRatio !== null && this.scrollEl.scrollHeight > 0) {
-      this.scrollEl.scrollTop = Math.round(prevScrollRatio * this.scrollEl.scrollHeight);
-    }
+    this.resizePages(true);
   }
 
-  private computeTargetPageWidth(sectionWidth = 612, containerW?: number): number {
-    const measuredW = containerW ?? (this.host.getBoundingClientRect().width || window.innerWidth || 960);
-    const baseW = Math.min(Math.max(280, measuredW - 32), Math.max(sectionWidth * 1.35, 860));
-    return Math.round(baseW * this.zoomScale);
-  }
+  private scheduleResize = () => {
+    if (this.resizeFrame !== null) return;
+    this.resizeFrame = window.requestAnimationFrame(() => {
+      this.resizeFrame = null;
+      if (this.destroyed) return;
+      this.resizePages();
+      if (this.textMode) this.refreshTextLayouts();
+    });
+  };
 
   private rebuildMode(): void {
-    if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
-    this.scrollTimer = null;
-    this.resetTextLayouts();
-    this.intersectionObserver?.disconnect();
-    this.intersectionObserver = null;
-    this.pageSlots.clear();
-    this.mountedPages.clear();
-    this.warmedImageUrls.clear();
-    this.pagesWrapperEl.replaceChildren();
+    this.clearPages();
+    this.layout = null;
+    this.resizePages(true);
+  }
 
-    if (this.theme.flow === 'scrolled') {
-      if (typeof IntersectionObserver !== 'undefined') {
-        this.intersectionObserver = new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const idx = Number.parseInt(
-                (entry.target as HTMLElement).dataset.pageIndex ?? '',
-                10,
-              );
-              if (Number.isFinite(idx)) {
-                this.mountPageContent(idx);
-              }
-            }
-          },
-          { root: this.scrollEl, rootMargin: '400px 0px' },
-        );
-      }
+  private clearPages() {
+    if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
+    this.scrollFrame = null;
+    this.prefetch?.removeAttribute('src');
+    this.prefetch = null;
+    for (const [index, slot] of this.pageSlots) this.evict(index, slot);
+  }
 
-      const containerW = this.host.getBoundingClientRect().width || window.innerWidth || 960;
-      const fragment = document.createDocumentFragment();
-      for (const sec of this.manifest.sections) {
-        const slot = this.createPageSlot(sec.index, sec.width || 612, sec.height || 792, containerW);
-        this.pageSlots.set(sec.index, slot);
-        fragment.append(slot);
+  private evict(index: number, slot: HTMLDivElement) {
+    this.textObserver?.unobserve(slot);
+    this.textLayouts.get(index)?.reset();
+    this.textLayouts.delete(index);
+    const img = slot.querySelector('img');
+    if (img) {
+      this.imageQueue.delete(img);
+      this.loading.delete(img);
+      img.onload = img.onerror = null;
+      img.removeAttribute('src');
+    }
+    this.pageSlots.delete(index);
+    slot.remove();
+  }
+
+  private pageWidth(index: number) {
+    if (this.layout) return this.layout.widths[index];
+    if (this.textMode) return Math.min(this.available, this.theme.maxInlineSize);
+    return displayWidth(this.manifest.sections[index].width || 612, this.available, this.zoomScale);
+  }
+
+  private resizePages(force = false) {
+    const scroll = this.scrollEl;
+    const css = getComputedStyle(scroll);
+    const available = Math.max(1, (scroll.clientWidth || window.innerWidth) -
+      (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0));
+    this.paddingTop = parseFloat(css.paddingTop) || 0;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const changed = force || this.available !== available || this.dpr !== dpr;
+    this.available = available;
+    this.dpr = dpr;
+    const previous = this.layout;
+    if (this.theme.flow === 'scrolled' && this.totalPages) {
+      if (changed) {
+        this.layout = new PageWindow(this.manifest, available, this.zoomScale,
+          this.textMode ? Math.min(this.theme.maxInlineSize, available) : undefined);
+        this.pagesWrapperEl.style.width = `${this.layout.maxWidth}px`;
+        this.pagesWrapperEl.style.height = `${this.layout.height}px`;
+        if (previous) {
+          const anchor = previous.pageAt(scroll.scrollTop);
+          const fraction = (scroll.scrollTop - previous.tops[anchor]) / previous.heights[anchor];
+          this.position(this.layout.tops[anchor] + fraction * this.layout.heights[anchor]);
+        }
       }
-      this.pagesWrapperEl.append(fragment);
-      if (this.intersectionObserver) {
-        for (const slot of this.pageSlots.values()) this.intersectionObserver.observe(slot);
+      if (previous && this.hasNavigated) this.renderWindow();
+    } else {
+      this.pagesWrapperEl.style.width = '';
+      this.pagesWrapperEl.style.height = '';
+    }
+    if (!changed) return;
+    this.prefetch?.removeAttribute('src');
+    this.prefetch = null;
+    for (const [index, slot] of this.pageSlots) {
+      if (this.layout && slot.dataset.zrPdfText === 'ready') {
+        // Request a fresh measurement even if this page kept its previous height.
+        this.textObserver?.unobserve(slot);
+        this.textObserver?.observe(slot);
       }
+      this.sizeSlot(index, slot);
+      const img = slot.querySelector('img');
+      if (!img || slot.querySelector('.zr-pdf-retry')) continue;
+      const src = this.imageUrl(index, rasterWidth(this.pageWidth(index), dpr));
+      if ((this.imageQueue.get(img) ?? img.getAttribute('src')) !== src) {
+        this.loadPageImage(slot, img, index, src);
+      }
+    }
+    for (const [index, slot] of this.pageSlots) {
+      const text = this.loadedTexts.get(index);
+      const layer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
+      if (text && layer) this.scaleTextLayerFonts(layer, text);
     }
   }
 
-  private createPageSlot(pageIdx: number, ptW: number, ptH: number, containerW?: number): HTMLDivElement {
+  private position(top: number) {
+    this.scrollEl.scrollTop = top;
+    this.positionedTop = this.scrollEl.scrollTop;
+  }
+
+  private measureText = (entries: ResizeObserverEntry[]) => {
+    const layout = this.layout;
+    if (!layout || !this.textMode) return;
+    const anchor = layout.pageAt(this.scrollEl.scrollTop);
+    const offset = this.scrollEl.scrollTop - layout.tops[anchor];
+    let first = this.totalPages;
+    for (const { target, contentRect } of entries) {
+      const index = Number((target as HTMLElement).dataset.pageIndex);
+      if (this.pageSlots.get(index) !== target || !contentRect.height ||
+          layout.heights[index] === contentRect.height) continue;
+      layout.heights[index] = contentRect.height;
+      first = Math.min(first, index);
+    }
+    if (first === this.totalPages) return;
+    layout.reindex(first);
+    this.pagesWrapperEl.style.height = `${layout.height}px`;
+    for (const [index, slot] of this.pageSlots) slot.style.top = `${layout.tops[index]}px`;
+    if (first < anchor) this.position(layout.tops[anchor] + offset);
+    this.renderWindow();
+  };
+
+  private sizeSlot(index: number, slot: HTMLDivElement) {
+    const section = this.manifest.sections[index];
+    slot.style.width = `${this.pageWidth(index)}px`;
+    if (this.layout) {
+      slot.style.position = 'absolute';
+      slot.style.insetInline = '0';
+      slot.style.top = `${this.layout.tops[index]}px`;
+    }
+    if (slot.dataset.zrPdfText !== 'ready') {
+      slot.style.aspectRatio = `${section.width || 612} / ${section.height || 792}`;
+    }
+  }
+
+  private renderWindow(target?: number, readyImage?: HTMLImageElement) {
+    const layout = this.layout!;
+    const top = this.scrollEl.scrollTop - this.paddingTop;
+    const bottom = top + this.scrollEl.clientHeight;
+    const { first, last } = layout.range(top, bottom, this.manifest, this.dpr, this.budget);
+    for (const [index, slot] of this.pageSlots) {
+      if (index < first || index > last) this.evict(index, slot);
+    }
+    if (target !== undefined) this.mountPage(target, readyImage);
+    const visible = Math.max(first, layout.pageAt(top));
+    for (let i = visible; i <= last; i++) this.mountPage(i);
+    for (let i = visible - 1; i >= first; i--) this.mountPage(i);
+    this.pumpImages();
+  }
+
+  private mountPage(index: number, readyImage?: HTMLImageElement) {
+    if (this.pageSlots.has(index)) return;
     const slot = document.createElement('div');
-    slot.dataset.pageIndex = String(pageIdx);
+    slot.dataset.pageIndex = String(index);
     slot.className =
       'zr-pdf-page relative mx-auto overflow-hidden rounded-sm bg-white shadow-md select-text';
-    const w = this.computeTargetPageWidth(ptW, containerW);
-    const ratio = ptW > 0 && ptH > 0 ? ptW / ptH : 612 / 792;
-    slot.style.width = this.textMode ? 'min(100%, var(--zr-pdf-text-width))' : `${w}px`;
-    slot.style.aspectRatio = `${ratio}`;
-    return slot;
-  }
-
-  private refreshMountedPageSizes(): void {
-    if (this.textMode) return;
-    const containerW = this.host.getBoundingClientRect().width || window.innerWidth || 960;
-    const roundedW = Math.floor(containerW);
-    if (roundedW === this.lastHostWidth && this.zoomScale === this.lastZoomScale) {
-      return;
+    this.sizeSlot(index, slot);
+    this.pageSlots.set(index, slot);
+    let next = this.pagesWrapperEl.firstElementChild as HTMLElement | null;
+    while (next && Number(next.dataset.pageIndex) < index) {
+      next = next.nextElementSibling as HTMLElement | null;
     }
-    this.lastHostWidth = roundedW;
-    this.lastZoomScale = this.zoomScale;
-    const updates: Array<{
-      pageIdx: number;
-      slot: HTMLDivElement;
-      w: number;
-      img: HTMLImageElement | null;
-      nextSrc: string | null;
-      textLayer: HTMLDivElement | null;
-      pageText: RenderedPDFPageText | undefined;
-    }> = [];
-    for (const [pageIdx, slot] of this.pageSlots) {
-      const sec = this.manifest.sections[pageIdx];
-      const w = this.computeTargetPageWidth(sec?.width || 612, containerW);
-      let img: HTMLImageElement | null = null;
-      let nextSrc: string | null = null;
-      let textLayer: HTMLDivElement | null = null;
-      let pageText: RenderedPDFPageText | undefined;
-      if (slot.childElementCount > 0) {
-        img = slot.querySelector('img');
-        if (img) {
-          const imageW = this.computeRequestImageWidth(w);
-          const candidateSrc = this.imageUrl(pageIdx, imageW);
-          if (img.getAttribute('src') !== candidateSrc) nextSrc = candidateSrc;
-        }
-        textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
-        pageText = textLayer ? this.loadedTexts.get(pageIdx) : undefined;
-      }
-      updates.push({ pageIdx, slot, w, img, nextSrc, textLayer, pageText });
-    }
-    for (const update of updates) {
-      update.slot.style.width = `${update.w}px`;
-    }
-    for (const update of updates) {
-      if (update.img && update.nextSrc) {
-        this.loadPageImage(update.slot, update.img, update.pageIdx, update.nextSrc);
-      }
-      if (update.textLayer && update.pageText) {
-        this.scaleTextLayerFonts(update.textLayer, update.pageText);
-      }
-    }
-  }
-
-  private pruneOffscreenPages(anchorPage: number, incomingPage: number): void {
-    if (this.theme.flow !== 'scrolled' || this.mountedPages.size <= 12) return;
-    const toPrune: Array<{ pageIdx: number; slot: HTMLDivElement | undefined; minHeight: string | null }> = [];
-    for (const mountedIdx of Array.from(this.mountedPages)) {
-      if (mountedIdx !== incomingPage && Math.abs(mountedIdx - anchorPage) > 6) {
-        const slot = this.pageSlots.get(mountedIdx);
-        const minHeight = slot?.dataset.zrPdfText === 'ready' ? `${slot.offsetHeight}px` : null;
-        toPrune.push({ pageIdx: mountedIdx, slot, minHeight });
-      }
-    }
-    for (const { pageIdx, slot, minHeight } of toPrune) {
-      if (slot) {
-        if (minHeight !== null) slot.style.minHeight = minHeight;
-        delete slot.dataset.zrPdfText;
-        slot.replaceChildren();
-      }
-      this.textLayouts.get(pageIdx)?.reset();
-      this.textLayouts.delete(pageIdx);
-      this.mountedPages.delete(pageIdx);
-    }
-  }
-
-  private mountPageContent(pageIdx: number, readyImage?: HTMLImageElement): void {
-    if (this.destroyed || this.mountedPages.has(pageIdx)) return;
-    const slot = this.pageSlots.get(pageIdx);
-    if (!slot) return;
-    this.mountedPages.add(pageIdx);
-    this.pruneOffscreenPages(this.currentPageIndex, pageIdx);
-
-    if (this.textMode && !readyImage) {
-      void this.mountReflowedPage(slot, pageIdx);
-    } else {
-      this.mountOriginalPage(slot, pageIdx, undefined, readyImage);
-    }
+    this.pagesWrapperEl.insertBefore(slot, next);
+    if (this.textMode && !readyImage) void this.mountReflowedPage(slot, index);
+    else this.mountOriginalPage(slot, index, undefined, readyImage);
   }
 
   private async mountReflowedPage(slot: HTMLDivElement, pageIdx: number): Promise<void> {
@@ -442,6 +441,7 @@ export class PagedPDFStage {
     slot.style.aspectRatio = 'auto';
     slot.style.minHeight = '';
     slot.dataset.zrPdfText = 'ready';
+    if (this.layout) this.textObserver?.observe(slot);
     const layout = createPretextScrollLayout(container, 1);
     if (layout) {
       this.textLayouts.set(pageIdx, layout);
@@ -476,8 +476,7 @@ export class PagedPDFStage {
     text?: RenderedPDFPageText | null,
     readyImage?: HTMLImageElement,
   ): void {
-    const sec = this.manifest.sections[pageIdx];
-    const imageW = this.computeRequestImageWidth(this.computeTargetPageWidth(sec?.width || 612));
+    const imageW = rasterWidth(this.pageWidth(pageIdx), this.dpr);
     const img = readyImage ?? document.createElement('img');
     img.alt = `第 ${pageIdx + 1} 页`;
     img.decoding = 'async';
@@ -492,17 +491,21 @@ export class PagedPDFStage {
     }
     if (this.manifest.format !== 'cbz') this.mountTextLayer(slot, pageIdx, text);
 
-    // Warm next page image silently once per URL.
-    if (!this.textMode && pageIdx + 1 < this.manifest.sections.length && typeof Image !== 'undefined') {
-      const nextUrl = this.imageUrl(pageIdx + 1, imageW);
-      if (!this.mountedPages.has(pageIdx + 1) && !this.warmedImageUrls.has(nextUrl)) {
-        if (this.warmedImageUrls.size > 32) this.warmedImageUrls.clear();
-        this.warmedImageUrls.add(nextUrl);
-        const pre = new Image();
-        pre.decoding = 'async';
-        pre.src = nextUrl;
-      }
-    }
+    if (readyImage) this.warmNext(pageIdx);
+  }
+
+  private warmNext(index: number) {
+    const next = index + 1;
+    if (this.layout || this.textMode || this.loading.size || !this.budget.neighbors ||
+        next >= this.totalPages) return;
+    const width = rasterWidth(this.pageWidth(next), this.dpr);
+    const current = rasterWidth(this.pageWidth(index), this.dpr);
+    if (decodedBytes(this.manifest, index, current) + decodedBytes(this.manifest, next, width)
+      > this.budget.bytes) return;
+    this.prefetch = new Image();
+    this.prefetch.decoding = 'async';
+    this.prefetch.fetchPriority = 'low';
+    this.prefetch.src = this.imageUrl(next, width);
   }
 
   private mountTextLayer(slot: HTMLDivElement, pageIdx: number, text?: RenderedPDFPageText | null) {
@@ -529,18 +532,28 @@ export class PagedPDFStage {
   private loadPageImage(
     slot: HTMLDivElement, img: HTMLImageElement, pageIdx: number, src: string,
   ): void {
-    const isMounted = () => !this.destroyed && this.pageSlots.get(pageIdx) === slot &&
-      img.parentElement === slot;
+    if (this.loading.delete(img)) img.removeAttribute('src');
     slot.querySelector('.zr-pdf-retry')?.remove();
     delete img.dataset.loaded;
     img.style.visibility = '';
-    img.onload = () => {
-      if (!isMounted()) return;
+    const loaded = () => {
+      if (img.onload !== onLoad) return;
+      this.loading.delete(img);
+      img.onload = img.onerror = null;
       img.dataset.loaded = 'true';
       this.reportLoadedPage(pageIdx);
+      this.warmNext(pageIdx);
+      this.pumpImages();
     };
-    img.onerror = () => {
-      if (!isMounted()) return;
+    const onLoad = () => {
+      if (img.decode) void img.decode().then(loaded, failed);
+      else loaded();
+    };
+    const failed = () => {
+      if (img.onload !== onLoad) return;
+      this.loading.delete(img);
+      img.onload = img.onerror = null;
+      this.pumpImages();
       img.style.visibility = 'hidden';
       img.removeAttribute('src');
       const retry = document.createElement('button');
@@ -549,10 +562,23 @@ export class PagedPDFStage {
       retry.title = '重新加载页面';
       retry.dataset.readerInteractive = 'true';
       retry.textContent = `第 ${pageIdx + 1} 页加载失败，点击重试`;
-      retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx, src));
+      retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx,
+        this.imageUrl(pageIdx, rasterWidth(this.pageWidth(pageIdx), this.dpr))));
       slot.append(retry);
     };
-    img.src = src;
+    img.onload = onLoad;
+    img.onerror = failed;
+    this.imageQueue.set(img, src);
+    this.pumpImages();
+  }
+
+  private pumpImages() {
+    for (const [image, src] of this.imageQueue) {
+      if (this.loading.size >= this.budget.concurrency) break;
+      this.imageQueue.delete(image);
+      this.loading.add(image);
+      image.src = src;
+    }
   }
 
   private reportLoadedPage(pageIdx: number): void {
@@ -680,33 +706,29 @@ export class PagedPDFStage {
       if (pageText) this.cachePageText(clamped, pageText);
       // A scrolled target may already contain a placeholder or an image that failed.
       const slot = this.pageSlots.get(clamped);
-      if (slot) {
-        this.textLayouts.get(clamped)?.reset();
-        this.textLayouts.delete(clamped);
-        this.mountedPages.delete(clamped);
-        delete slot.dataset.zrPdfText;
-      }
+      if (slot) this.evict(clamped, slot);
       this.commitPage(clamped, highlight, readyImage);
     } finally {
       signal.removeEventListener('abort', onAbort);
       if (this.pageJump === controller) this.pageJump = null;
+      if (!this.destroyed) this.pumpImages();
     }
   }
 
   private preparePageImage(pageIndex: number, signal: AbortSignal): Promise<HTMLImageElement> {
-    const sec = this.manifest.sections[pageIndex];
-    const width = this.computeRequestImageWidth(this.computeTargetPageWidth(sec?.width || 612));
+    const width = rasterWidth(this.pageWidth(pageIndex), this.dpr);
     const src = this.imageUrl(pageIndex, width);
     return new Promise((resolve, reject) => {
       const img = document.createElement('img');
       img.decoding = 'async';
       const timeout = setTimeout(fail, 30_000);
-      function cleanup() {
+      const cleanup = () => {
+        this.loading.delete(img);
         clearTimeout(timeout);
         img.onload = null;
         img.onerror = null;
         signal.removeEventListener('abort', abort);
-      }
+      };
       function fail() {
         cleanup();
         img.removeAttribute('src');
@@ -718,12 +740,33 @@ export class PagedPDFStage {
         reject(signal.reason);
       }
       img.onload = () => {
-        cleanup();
-        resolve(img);
+        const ready = () => {
+          cleanup();
+          resolve(img);
+        };
+        if (img.decode) void img.decode().then(ready, fail);
+        else ready();
       };
       img.onerror = fail;
       signal.addEventListener('abort', abort, { once: true });
+      this.prefetch?.removeAttribute('src');
+      this.prefetch = null;
+      this.loading.add(img);
       img.src = src;
+      // A slow speculative neighbor must not block an explicit jump. Resume on
+      // cancellation, or discard the old slot once the new page is committed.
+      if (this.loading.size > this.budget.concurrency) {
+        const last = Array.from(this.loading).at(-2)!;
+        const slot = last.parentElement as HTMLDivElement;
+        const replacement = last.cloneNode(false) as HTMLImageElement;
+        const previous = last.getAttribute('src')!;
+        this.loading.delete(last);
+        last.onload = last.onerror = null;
+        replacement.removeAttribute('src');
+        last.replaceWith(replacement);
+        last.removeAttribute('src');
+        this.loadPageImage(slot, replacement, Number(slot.dataset.pageIndex), previous);
+      }
     });
   }
 
@@ -742,8 +785,6 @@ export class PagedPDFStage {
     pageIndex: number, highlight?: ParsedPagedLocator | null, readyImage?: HTMLImageElement,
   ): void {
     if (this.destroyed || this.manifest.sections.length === 0) return;
-    if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
-    this.scrollTimer = null;
     this.hasNavigated = true;
     const previousPage = this.currentPageIndex;
     const clamped = clamp(pageIndex, 0, this.manifest.sections.length - 1);
@@ -751,34 +792,27 @@ export class PagedPDFStage {
     this.highlightTarget = highlight ?? null;
 
     if (this.theme.flow === 'paginated') {
-      this.resetTextLayouts();
-      this.pageSlots.clear();
-      this.mountedPages.clear();
-      const sec = this.manifest.sections[clamped];
-      const slot = this.createPageSlot(clamped, sec?.width || 612, sec?.height || 792);
+      this.clearPages();
+      this.scrollEl.scrollTop = 0;
+      this.scrollEl.scrollLeft = 0;
+      this.mountPage(clamped, readyImage);
+      const slot = this.pageSlots.get(clamped)!;
       slot.dataset.zrPageTransition = 'enter';
       slot.dataset.zrPageDirection = clamped > previousPage
         ? 'next'
         : clamped < previousPage
           ? 'prev'
           : 'same';
-      this.pageSlots.set(clamped, slot);
-      this.pagesWrapperEl.replaceChildren(slot);
-      this.scrollEl.scrollTop = 0;
-      this.scrollEl.scrollLeft = 0;
-      this.mountPageContent(clamped, readyImage);
     } else {
       this.removeHighlightClasses();
+      const wasMounted = this.pageSlots.has(clamped);
+      this.position(this.layout!.tops[clamped]);
+      this.renderWindow(clamped, readyImage);
       const slot = this.pageSlots.get(clamped);
-      const wasMounted = this.mountedPages.has(clamped);
-      this.mountPageContent(clamped, readyImage);
-      if (clamped + 1 < this.manifest.sections.length) this.mountPageContent(clamped + 1);
-      if (clamped > 0) this.mountPageContent(clamped - 1);
       if (slot) {
         const destination = highlight?.endBlock !== undefined
           ? slot.querySelector(`.zr-pdf-text-layer span[data-zr-block="${highlight.block}"]`) : null;
         if (destination) destination.scrollIntoView?.({ block: 'center' });
-        else slot.scrollIntoView?.({ block: 'start' });
         const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
         if (wasMounted && textLayer) {
           this.updateTextLayerHighlight(textLayer, clamped);
@@ -818,36 +852,23 @@ export class PagedPDFStage {
 
   private handleScroll = (): void => {
     if (this.destroyed || !this.hasNavigated || this.theme.flow !== 'scrolled') return;
-    if (this.scrollTimer !== null) clearTimeout(this.scrollTimer);
-    this.scrollTimer = setTimeout(() => {
-      this.scrollTimer = null;
-      if (this.destroyed) return;
-      const scrollRect = this.scrollEl.getBoundingClientRect();
-      const midY = scrollRect.top + scrollRect.height * 0.35;
-      // Scroll mode lays out one slot per page in order, even before its content loads.
-      const pageCenter = (index: number) => {
-        const rect = this.pageSlots.get(index)!.getBoundingClientRect();
-        return rect.top + rect.height / 2;
-      };
-      let low = 0;
-      let high = this.pageSlots.size - 1;
-      if (high < 0) return;
-      while (low < high) {
-        const mid = Math.floor((low + high) / 2);
-        if (pageCenter(mid) < midY) low = mid + 1;
-        else high = mid;
-      }
-      let bestIdx = low;
-      if (low > 0 && midY - pageCenter(low - 1) <= pageCenter(low) - midY) {
-        bestIdx = low - 1;
-      }
-      if (bestIdx !== this.currentPageIndex) {
+    if (this.scrollFrame !== null) return;
+    this.scrollFrame = window.requestAnimationFrame(() => {
+      this.scrollFrame = null;
+      const layout = this.layout;
+      if (!layout || this.destroyed || this.scrollEl.scrollTop === this.positionedTop) return;
+      this.positionedTop = null;
+      const { scrollTop, clientHeight, scrollHeight } = this.scrollEl;
+      const index = scrollTop <= 0 ? 0 : scrollTop + clientHeight >= scrollHeight - 1
+        ? this.totalPages - 1 : layout.pageAt(scrollTop + clientHeight * 0.35 - this.paddingTop);
+      const changed = index !== this.currentPageIndex;
+      if (changed) {
         this.pageJump?.abort();
-        this.currentPageIndex = bestIdx;
-        this.mountPageContent(bestIdx);
-        this.reportLoadedPage(bestIdx);
+        this.currentPageIndex = index;
       }
-    }, 100);
+      this.renderWindow();
+      if (changed) this.reportLoadedPage(index);
+    });
   };
 
   getBookmarkExcerpt(): string {
@@ -878,19 +899,15 @@ export class PagedPDFStage {
   destroy(): void {
     this.destroyed = true;
     this.pageJump?.abort();
-    if (this.scrollTimer !== null) {
-      clearTimeout(this.scrollTimer);
-      this.scrollTimer = null;
-    }
-    this.intersectionObserver?.disconnect();
-    this.intersectionObserver = null;
+    this.clearPages();
+    this.textObserver?.disconnect();
+    window.removeEventListener('resize', this.scheduleResize);
     if (this.resizeFrame !== null) {
       window.cancelAnimationFrame(this.resizeFrame);
       this.resizeFrame = null;
     }
     this.resizeObserver?.disconnect();
     document.fonts?.removeEventListener?.('loadingdone', this.handleFontLoad);
-    this.resetTextLayouts();
     this.unbindControls?.();
     this.unbindControls = undefined;
     this.scrollEl.removeEventListener('scroll', this.handleScroll);

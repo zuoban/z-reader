@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getFallbackCoverPalette, READING_STATUSES } from './constants';
 import { useLazyShelfMenu } from './loadShelfMenu';
+import { useShelfActionMenu } from './useShelfActionMenu';
 import { Badge, Button, Segmented, SegmentedItem } from '@/components/ui';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
@@ -176,6 +177,43 @@ interface ShelfListControlsProps {
   onToggleSelectionMode: () => void;
 }
 
+function ShelfManageMenu({
+  disabled, selectionMode, onOpenCategoryManager, onToggleSelectionMode,
+}: Pick<ShelfListControlsProps,
+  'disabled' | 'selectionMode' | 'onOpenCategoryManager' | 'onToggleSelectionMode'>) {
+  const { open, close, rootRef, triggerProps, menuProps } = useShelfActionMenu();
+  return (
+    <div ref={rootRef} className="relative flex">
+      <Button
+        {...triggerProps}
+        size="sm"
+        variant={selectionMode ? 'soft' : 'secondary'}
+        disabled={disabled}
+        aria-label="更多书库操作"
+        title="书库操作"
+        data-selection-mode={selectionMode}
+        className="shelf-toolbar-btn"
+      >
+        <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span><span className="hidden sm:inline">书库</span>管理</span>
+      </Button>
+      {open && (
+        <div {...menuProps} aria-label="书库操作" className="shelf-menu min-w-44">
+          <button type="button" role="menuitem" tabIndex={-1} disabled={disabled}
+            className="shelf-menu-item" onClick={() => { close(true); onOpenCategoryManager(); }}>
+            <Settings2 className="size-4" strokeWidth={1.6} aria-hidden="true" />管理分类
+          </button>
+          <button type="button" role="menuitem" tabIndex={-1} disabled={disabled}
+            className="shelf-menu-item" onClick={() => { close(true); onToggleSelectionMode(); }}>
+            <CheckSquare className="size-4" strokeWidth={1.6} aria-hidden="true" />
+            {selectionMode ? '取消选择' : '批量操作'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Secondary toolbar row: sort, view mode and library management. */
 export function ShelfListControls({
   sort,
@@ -205,15 +243,6 @@ export function ShelfListControls({
     handleLazyKeyDown: handleSortKeyDown,
     preloadShelfMenu: preloadSortMenu,
   } = useLazyShelfMenu();
-  const {
-    MenuComponent: ManageMenu,
-    opened: manageMenuOpened,
-    setOpened: setManageMenuOpened,
-    triggerRef: manageTriggerRef,
-    openLazyMenu: openManageMenu,
-    handleLazyKeyDown: handleManageKeyDown,
-    preloadShelfMenu: preloadManageMenu,
-  } = useLazyShelfMenu();
   const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
 
   const sortContent = (
@@ -230,14 +259,6 @@ export function ShelfListControls({
         strokeWidth={1.75}
         aria-hidden="true"
       />
-    </>
-  );
-  const manageContent = (
-    <>
-      <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-      <span>
-        <span className="hidden sm:inline">书库</span>管理
-      </span>
     </>
   );
 
@@ -279,49 +300,6 @@ export function ShelfListControls({
       }}
     >
       {sortContent}
-    </Button>
-  );
-
-  const manageTrigger = ManageMenu ? (
-    <ManageMenu.Target>
-      <Button
-        ref={manageTriggerRef}
-        size="sm"
-        variant={selectionMode ? 'soft' : 'secondary'}
-        disabled={disabled}
-        aria-label="更多书库操作"
-        title="书库操作"
-        data-selection-mode={selectionMode}
-        className="shelf-toolbar-btn"
-        onKeyDown={(event) => {
-          if (!disabled && !manageMenuOpened) handleManageKeyDown(event);
-        }}
-      >
-        {manageContent}
-      </Button>
-    </ManageMenu.Target>
-  ) : (
-    <Button
-      ref={manageTriggerRef}
-      size="sm"
-      variant={selectionMode ? 'soft' : 'secondary'}
-      disabled={disabled}
-      aria-label="更多书库操作"
-      aria-haspopup="menu"
-      aria-expanded={false}
-      title="书库操作"
-      data-selection-mode={selectionMode}
-      className="shelf-toolbar-btn"
-      onPointerEnter={preloadManageMenu}
-      onFocus={preloadManageMenu}
-      onClick={() => {
-        if (!disabled) openManageMenu();
-      }}
-      onKeyDown={(event) => {
-        if (!disabled) handleManageKeyDown(event);
-      }}
-    >
-      {manageContent}
     </Button>
   );
 
@@ -434,34 +412,12 @@ export function ShelfListControls({
           </SegmentedItem>
         </Segmented>
 
-        {ManageMenu ? (
-          <ManageMenu
-            opened={manageMenuOpened}
-            onChange={setManageMenuOpened}
-            width={176}
-            {...menuProps}
-          >
-            {manageTrigger}
-            <ManageMenu.Dropdown className="paper-menu max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5">
-              <ManageMenu.Item
-                disabled={disabled}
-                leftSection={<Settings2 strokeWidth={1.6} aria-hidden="true" />}
-                onClick={onOpenCategoryManager}
-              >
-                管理分类
-              </ManageMenu.Item>
-              <ManageMenu.Item
-                disabled={disabled}
-                leftSection={<CheckSquare strokeWidth={1.6} aria-hidden="true" />}
-                onClick={onToggleSelectionMode}
-              >
-                {selectionMode ? '取消选择' : '批量操作'}
-              </ManageMenu.Item>
-            </ManageMenu.Dropdown>
-          </ManageMenu>
-        ) : (
-          manageTrigger
-        )}
+        <ShelfManageMenu
+          disabled={disabled}
+          selectionMode={selectionMode}
+          onOpenCategoryManager={onOpenCategoryManager}
+          onToggleSelectionMode={onToggleSelectionMode}
+        />
       </div>
     </div>
   );

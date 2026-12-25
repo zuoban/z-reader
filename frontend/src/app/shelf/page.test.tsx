@@ -290,13 +290,12 @@ describe('ShelfPage', () => {
     expect(await screen.findByRole('menu')).toBeVisible();
 
     // First Escape closes the dropdown without exiting selection mode
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '更多书库操作' })).toHaveFocus();
     expect(screen.getByRole('region', { name: '书籍批量操作' })).toBeInTheDocument();
 
     // Second Escape (when no menu is open) exits selection mode
-    if (screen.queryByRole('menu')) {
-      fireEvent.click(screen.getByRole('button', { name: '更多书库操作' }));
-    }
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: '书籍批量操作' })).not.toBeInTheDocument();
   });

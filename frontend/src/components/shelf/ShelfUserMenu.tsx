@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   BookDown, ChartColumn, Check, LogOut, Monitor, Moon, Rss, Sun, SunMoon, UserRound,
 } from 'lucide-react';
 import { IconButton } from '@/components/ui';
+import { useShelfActionMenu } from './useShelfActionMenu';
 import type { Appearance } from '@/lib/appearance';
 
 const APPEARANCE_OPTIONS: ReadonlyArray<{
@@ -28,95 +28,21 @@ export interface ShelfUserMenuProps {
 export function ShelfUserMenu({
   appearance, onAppearanceChange, onLogout, onStats, onDownloads, onOpds,
 }: ShelfUserMenuProps) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuId = useId();
+  const { open, close, rootRef, triggerProps, menuProps } = useShelfActionMenu();
   const label = onLogout ? '账户与外观' : '外观设置';
   const TriggerIcon = onLogout ? UserRound : SunMoon;
-
-  const close = useCallback((restoreFocus: boolean) => {
-    setOpen(false);
-    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
-  }, []);
-
-  const getItems = useCallback(
-    () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []),
-    []
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    const items = getItems();
-    (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
-
-    function handlePointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    }
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [open, getItems]);
-
-  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const items = getItems();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    switch (event.key) {
-      case 'ArrowDown':
-        event.preventDefault();
-        items[(index + 1) % items.length]?.focus();
-        break;
-      case 'ArrowUp':
-        event.preventDefault();
-        items[(index - 1 + items.length) % items.length]?.focus();
-        break;
-      case 'Home':
-        event.preventDefault();
-        items[0]?.focus();
-        break;
-      case 'End':
-        event.preventDefault();
-        items[items.length - 1]?.focus();
-        break;
-      case 'Escape':
-        event.preventDefault();
-        event.stopPropagation();
-        close(true);
-        break;
-      case 'Tab':
-        close(false);
-        break;
-    }
-  }
 
   return (
     <div ref={rootRef} className="shelf-user-menu">
       <IconButton
-        ref={triggerRef}
+        {...triggerProps}
         label={label}
         variant="outline"
         icon={<TriggerIcon className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
         active={open}
-        onClick={() => setOpen((current) => !current)}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' && !open) {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
       />
       {open && (
-        <div
-          ref={menuRef}
-          id={menuId}
-          role="menu"
-          aria-label={label}
-          className="shelf-menu"
-          onKeyDown={handleMenuKeyDown}
-        >
+        <div {...menuProps} aria-label={label} className="shelf-menu">
           {onStats && <button type="button" role="menuitem" tabIndex={-1} className="shelf-menu-item"
             onClick={() => { close(false); onStats(); }}>
             <ChartColumn className="size-4" aria-hidden="true" />阅读统计

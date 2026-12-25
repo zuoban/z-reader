@@ -23,6 +23,7 @@ test.afterEach(async ({ page }) => {
 type Measurements = {
   lcp: number; cls: number; longestTask: number; firstAudio: number;
   interaction: number;
+  slowestEvent?: { name: string; inputMs: number; handlerMs: number; paintWaitMs: number };
   workers: string[];
 };
 async function observe(page: Page) {
@@ -42,9 +43,15 @@ async function observe(page: Page) {
     }
     new PerformanceObserver(list => {
       for (const entry of list.getEntries()) {
-        if ((entry as PerformanceEventTiming & { interactionId?: number }).interactionId) {
-          metrics.interaction = Math.max(metrics.interaction, entry.duration);
-        }
+        const event = entry as PerformanceEventTiming & { interactionId?: number };
+        if (!event.interactionId || event.duration <= metrics.interaction) continue;
+        metrics.interaction = event.duration;
+        metrics.slowestEvent = {
+          name: event.name,
+          inputMs: event.processingStart - event.startTime,
+          handlerMs: event.processingEnd - event.processingStart,
+          paintWaitMs: Math.max(0, event.startTime + event.duration - event.processingEnd),
+        };
       }
     }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
     const NativeWorker = window.Worker;
@@ -270,9 +277,19 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
   expect(shelfMs).toBeLessThan(budgets.shelfContentMs);
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(async () => (await metrics(page)).lcp).toBeGreaterThan(0);
-  await page.getByRole('button', { name: '更多书库操作' }).click();
+  const manage = page.getByRole('button', { name: '更多书库操作' });
+  await manage.click();
+  const menu = page.getByRole('menu', { name: '书库操作' });
+  await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(manage).toBeFocused();
+  // Event Timing reports after presentation, including the frame that dismissed the menu.
+  await page.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
   const shelf = await metrics(page);
+  console.log('[shelf interaction]', shelf.interaction, shelf.slowestEvent);
   expect(shelf.lcp).toBeLessThan(budgets.shelfContentMs);
   expect(shelf.cls).toBeLessThanOrEqual(0.15);
   expect(shelf.interaction).toBeLessThanOrEqual(budgets.shelfInteractionMs);

@@ -26,6 +26,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Changed
 
+- Open library management actions without loading an extra menu module and restore focus on Escape.
 - Prepare audio output when the narration panel opens and wait for playback before highlighting text.
 - Restore deep shelf positions from a short-lived tab cache and refresh visible books on demand.
 - Mount only nearby PDF and CBZ pages during scrolling and skip irrelevant sections on repeated searches.

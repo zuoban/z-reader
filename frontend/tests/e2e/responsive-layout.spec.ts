@@ -390,6 +390,24 @@ test.describe('responsive reading and shelf controls', () => {
     }
   });
 
+  test('library actions fit in landscape and return keyboard focus on Escape', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 260 });
+    await installBrowserStubs(page, { authenticated: true });
+    await mockAuthVerified(page);
+    await mockPopulatedShelfApis(page);
+    await gotoStable(page, '/shelf');
+    const trigger = page.getByRole('button', { name: '更多书库操作' });
+    await trigger.press('ArrowUp');
+    const menu = page.getByRole('menu', { name: '书库操作' });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole('menuitem', { name: '批量操作' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: '管理分类' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
   test('book actions stay reachable in a short landscape viewport', async ({ page }) => {
     await page.setViewportSize({ width: 568, height: 260 });
     await installBrowserStubs(page, { authenticated: true });

@@ -221,7 +221,10 @@ test.describe('responsive reading and shelf controls', () => {
 
       async function expectAlignedMenu() {
         const buttons = actions.getByRole('button');
-        await expect(buttons).toHaveCount(width < 640 ? 6 : 5);
+        await expect(buttons).toHaveText([
+          ...(width < 640 ? ['书内搜索'] : []),
+          '书签', '添加书签', '朗读', '阅读历史', '全屏', '快捷键',
+        ]);
         const geometry = await buttons.evaluateAll((elements) => elements.map((button) => {
           const row = button.getBoundingClientRect();
           const icon = button.firstElementChild!.getBoundingClientRect();

@@ -2,26 +2,11 @@ import { useRef } from 'react';
 import { fireEvent, render, screen } from '@/test/render';
 import { describe, expect, it } from 'vitest';
 import { ReaderImageZoomOverlay } from '@/components/reader/ReaderImageZoomOverlay';
-import { useReaderImageZoom } from '@/hooks/useReaderImageZoom';
+import { useReaderImagePreview } from '@/hooks/useReaderImagePreview';
 
 function ImageZoomHarness({ alt = '封面插画' }: { alt?: string }) {
   const pageRef = useRef<HTMLDivElement>(null);
-  const {
-    zoomedImage,
-    imageZoom,
-    imageInteracting,
-    imageZoomSurfaceRef,
-    handleImageOpen,
-    handleImageClose,
-    handleImageZoomIn,
-    handleImageZoomOut,
-    handleImageZoomReset,
-    handleImageSurfaceClick,
-    handleImageDoubleClick,
-    handleImagePointerDown,
-    handleImagePointerMove,
-    handleImagePointerEnd,
-  } = useReaderImageZoom(pageRef);
+  const { zoomedImage, handleImageOpen, handleImageClose } = useReaderImagePreview(pageRef);
 
   return (
     <div ref={pageRef}>
@@ -32,21 +17,7 @@ function ImageZoomHarness({ alt = '封面插画' }: { alt?: string }) {
         打开图片
       </button>
       {zoomedImage ? (
-        <ReaderImageZoomOverlay
-          image={zoomedImage}
-          imageZoom={imageZoom}
-          imageInteracting={imageInteracting}
-          surfaceRef={imageZoomSurfaceRef}
-          onClose={handleImageClose}
-          onZoomIn={handleImageZoomIn}
-          onZoomOut={handleImageZoomOut}
-          onResetZoom={handleImageZoomReset}
-          onSurfaceClick={handleImageSurfaceClick}
-          onDoubleClick={handleImageDoubleClick}
-          onPointerDown={handleImagePointerDown}
-          onPointerMove={handleImagePointerMove}
-          onPointerEnd={handleImagePointerEnd}
-        />
+        <ReaderImageZoomOverlay image={zoomedImage} onClose={handleImageClose} />
       ) : null}
     </div>
   );

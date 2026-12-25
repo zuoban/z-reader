@@ -1,6 +1,6 @@
 import type { MutableRefObject } from 'react';
 import { useEffect, useRef } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 const TTS_RESUME_TOAST_ID = 'tts-resume-hint';
 

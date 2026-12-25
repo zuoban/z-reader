@@ -1,5 +1,12 @@
 /* Shared surfaces (dialogs, menus, placeholders) used by authenticated shelf and reader routes. */
 
+/* Keep document defaults stable before and after the first Mantine overlay. */
+@layer mantine {
+  body {
+    line-height: 1.55;
+  }
+}
+
 @layer components {
   .scrollbar-none {
     -ms-overflow-style: none;

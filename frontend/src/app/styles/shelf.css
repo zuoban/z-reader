@@ -1145,25 +1145,25 @@
     letter-spacing: 0.06em;
   }
 
-  .shelf-skeleton-container {
+  .shelf-grid-container {
     container-type: inline-size;
   }
 
-  .shelf-skeleton-grid {
+  .shelf-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--shelf-grid-mobile-gap);
   }
 
   @container (min-width: 640px) {
-    .shelf-skeleton-grid {
+    .shelf-grid {
       grid-template-columns: repeat(auto-fill, minmax(var(--shelf-grid-sm-column), 1fr));
       gap: var(--shelf-grid-desktop-gap);
     }
   }
 
   @container (min-width: 1024px) {
-    .shelf-skeleton-grid {
+    .shelf-grid {
       grid-template-columns: repeat(auto-fill, minmax(var(--shelf-grid-lg-column), 1fr));
     }
   }

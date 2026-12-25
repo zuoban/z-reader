@@ -28,7 +28,7 @@ groups:
           histogram_quantile(
             0.95,
             sum by (instance, operation, le) (
-              rate(z_reader_operation_duration_seconds_bucket{operation!~"tts_first_audio|book_content_search"}[5m])
+              rate(z_reader_operation_duration_seconds_bucket{operation!~"tts_first_audio|book_content_search|reader_ready|reader_interaction|reader_long_task"}[5m])
             )
           ) > 1
           and sum by (instance, operation) (increase(z_reader_operation_duration_seconds_count[5m])) >= 10

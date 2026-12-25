@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Drawer } from '@mantine/core';
+import { withMantine } from '@/components/MantineAppProvider';
 import '@/app/styles/mantine-drawer.css';
 import { X } from 'lucide-react';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { useComposingEscapeGuard } from '@/hooks/useComposingEscapeGuard';
 import { getModernReaderSurface, getReaderPanelThemeVars } from '@/lib/reader-ui';
 import { cn } from '@/lib/utils';
+
+const DrawerRoot = withMantine(Drawer.Root);
 
 export function ReaderSheetJumpStatus({
   pending,
@@ -107,7 +110,7 @@ export function ReaderSheet({
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
 
   return (
-    <Drawer.Root
+    <DrawerRoot
       opened={open}
       onClose={onClose}
       position="bottom"
@@ -161,7 +164,7 @@ export function ReaderSheet({
           {children}
         </div>
       </Drawer.Content>
-    </Drawer.Root>
+    </DrawerRoot>
   );
 }
 

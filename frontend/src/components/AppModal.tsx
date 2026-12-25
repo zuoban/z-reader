@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
 import { Modal } from '@mantine/core';
+import { withMantine } from './MantineAppProvider';
 import '@/app/styles/mantine-modal.css';
 import '@/app/styles/dialog.css';
 import { X } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
 import { useComposingEscapeGuard } from '@/hooks/useComposingEscapeGuard';
 import { cn } from '@/lib/utils';
+
+const ModalRoot = withMantine(Modal.Root);
 
 export interface AppModalProps {
   open: boolean;
@@ -41,7 +44,7 @@ export function AppModal({
   useComposingEscapeGuard(open);
 
   return (
-    <Modal.Root
+    <ModalRoot
       opened={open}
       onClose={onClose}
       size={size}
@@ -77,6 +80,6 @@ export function AppModal({
 
         {children}
       </Modal.Content>
-    </Modal.Root>
+    </ModalRoot>
   );
 }

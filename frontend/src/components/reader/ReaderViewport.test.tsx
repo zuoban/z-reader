@@ -7,20 +7,9 @@ import { PRESET_STYLES } from '@/hooks/useReaderTheme';
 
 const imageZoom = {
   zoomedImage: null,
-  imageZoom: { scale: 1, x: 0, y: 0 },
-  imageInteracting: false,
-  imageZoomSurfaceRef: { current: null },
   handleImageOpen: vi.fn(),
   handleImageClose: vi.fn(),
-  handleImageZoomIn: vi.fn(),
-  handleImageZoomOut: vi.fn(),
-  handleImageZoomReset: vi.fn(),
-  handleImageSurfaceClick: vi.fn(),
-  handleImageDoubleClick: vi.fn(),
-  handleImagePointerDown: vi.fn(),
-  handleImagePointerMove: vi.fn(),
-  handleImagePointerEnd: vi.fn(),
-} as unknown as Parameters<typeof ReaderViewport>[0]['imageZoom'];
+};
 
 function renderViewport(
   overrides: Partial<Parameters<typeof ReaderViewport>[0]> = {},

@@ -566,7 +566,7 @@ export function useProgress({
 
     const versionBeforeLoad = versionRef.current;
     try {
-      const data = await api.getProgress(bookId, signal);
+      const data = await api.getProgress(bookId, signal, 'open');
       if (signal.aborted || getAccessGeneration() !== generation) return;
       // A save or replay may have completed while this GET was in flight.
       if (versionRef.current === versionBeforeLoad && !conflictRef.current &&

@@ -1,65 +1,30 @@
 import {
-  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from 'react';
 import { ImageOff, Minus, Plus, X } from 'lucide-react';
 import {
   READER_MAX_IMAGE_SCALE,
   READER_MIN_IMAGE_SCALE,
-  type ReaderImageZoomState,
 } from '@/lib/reader-page';
+import { useReaderImageZoom } from '@/hooks/useReaderImageZoom';
 
 interface ReaderImageZoomOverlayProps {
   image: { src: string; alt: string };
-  imageZoom: ReaderImageZoomState;
-  imageInteracting: boolean;
-  surfaceRef: RefObject<HTMLDivElement | null>;
   onClose: () => void;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
-  onResetZoom: () => void;
-  onSurfaceClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
-  onDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
-  onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onPointerEnd: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onWheelZoom?: (deltaY: number, clientX: number, clientY: number) => void;
 }
 
-export function ReaderImageZoomOverlay({
-  image,
-  imageZoom,
-  imageInteracting,
-  surfaceRef,
-  onClose,
-  onZoomIn,
-  onZoomOut,
-  onResetZoom,
-  onSurfaceClick,
-  onDoubleClick,
-  onPointerDown,
-  onPointerMove,
-  onPointerEnd,
-  onWheelZoom,
-}: ReaderImageZoomOverlayProps) {
+export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  useEffect(() => {
-    const surface = surfaceRef.current;
-    if (!surface || !onWheelZoom) return;
-    function handleWheel(event: WheelEvent) {
-      event.preventDefault();
-      event.stopPropagation();
-      onWheelZoom?.(event.deltaY, event.clientX, event.clientY);
-    }
-    surface.addEventListener('wheel', handleWheel, { passive: false });
-    return () => surface.removeEventListener('wheel', handleWheel);
-  }, [onWheelZoom, surfaceRef, image.src]);
+  const {
+    imageZoom, imageInteracting, imageZoomSurfaceRef: surfaceRef,
+    handleImageZoomIn: onZoomIn, handleImageZoomOut: onZoomOut,
+    handleImageZoomReset: onResetZoom, handleImageSurfaceClick: onSurfaceClick,
+    handleImageDoubleClick: onDoubleClick, handleImagePointerDown: onPointerDown,
+    handleImagePointerMove: onPointerMove, handleImagePointerEnd: onPointerEnd,
+  } = useReaderImageZoom(image, onClose);
   const hasLoadError = failedSrc === image.src;
   const isZoomed = imageZoom.scale > READER_MIN_IMAGE_SCALE + 0.01;
   const isMaxZoom = imageZoom.scale >= READER_MAX_IMAGE_SCALE - 0.01;

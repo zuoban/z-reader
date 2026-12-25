@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -27,24 +26,21 @@ func ReportClientMetric(c *gin.Context) {
 		response.BadRequest(c, invalid)
 		return
 	}
-	switch {
-	case fields["reader_open"] != nil:
+	for field, raw := range fields {
+		if field != "reader_open" {
+			var ms *int
+			if json.Unmarshal(raw, &ms) != nil || ms == nil || !telemetry.ObserveClientDuration(field, *ms) {
+				response.BadRequest(c, invalid)
+				return
+			}
+			break
+		}
 		var success *bool
-		if json.Unmarshal(fields["reader_open"], &success) != nil || success == nil {
+		if json.Unmarshal(raw, &success) != nil || success == nil {
 			response.BadRequest(c, invalid)
 			return
 		}
 		telemetry.ObserveReaderOpen(*success)
-	case fields["tts_first_audio_ms"] != nil:
-		var ms *int
-		if json.Unmarshal(fields["tts_first_audio_ms"], &ms) != nil || ms == nil || *ms < 0 || *ms > 180000 {
-			response.BadRequest(c, invalid)
-			return
-		}
-		telemetry.Observe("tts_first_audio", time.Duration(*ms)*time.Millisecond, 1)
-	default:
-		response.BadRequest(c, invalid)
-		return
 	}
 	c.Status(http.StatusNoContent)
 }

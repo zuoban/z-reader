@@ -17,6 +17,7 @@ import type {
 
 const REFLOW_MANIFEST: BookManifest = {
   book_id: 'epub-1',
+  content_hash: 'epub-hash',
   format: 'epub',
   mode: 'reflow',
   title: 'Server EPUB',
@@ -134,9 +135,9 @@ describe('useServerReader', () => {
     expect(result.current.renderMode).toBe('reflow');
     expect(result.current.isTtsSupported).toBe(true);
     expect(manifestSpy).toHaveBeenCalledWith('epub-1', expect.any(AbortSignal));
-    expect(sectionSpy).toHaveBeenCalledWith('epub-1', 0, expect.any(AbortSignal));
+    expect(sectionSpy).toHaveBeenCalledWith('epub-1', 0, expect.any(AbortSignal), 'epub-hash');
     // Adjacent chapter 1 prefetched in background
-    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal)));
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal), 'epub-hash'));
 
     const host = container.querySelector('[data-zr-reader="reflow"]') as HTMLElement & {
       __zrHandle?: ReaderViewHandle;
@@ -363,7 +364,11 @@ describe('useServerReader', () => {
       return { view, sync };
     });
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(410); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(reader.result.current.view.loading).toBe(true);
+      if (pdf) expect(api.getBookSection).not.toHaveBeenCalled();
+      else expect(api.getBookSection).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(310); });
       expect(reader.result.current.view.loading).toBe(false);
       expect(reader.result.current.view.currentCFI).toContain(pdf ? 'page=0' : 'sec=0');
       expect(reader.result.current.sync.progress).toBeNull();
@@ -405,7 +410,7 @@ describe('useServerReader', () => {
     );
 
     await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
-    expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal));
+    expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal), 'epub-hash');
     const host = container.querySelector('[data-zr-reader="reflow"]');
     expect(host?.shadowRoot?.textContent).toContain('第二章 续篇');
   });

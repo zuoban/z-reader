@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { useLocation, useParams } from "react-router";
 import { useAppNavigation } from "@/lib/navigation";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
@@ -14,7 +14,7 @@ import { useReaderChrome } from "@/hooks/useReaderChrome";
 import { useReaderHistory } from "@/hooks/useReaderHistory";
 import { useReaderBookmarks } from "@/hooks/useReaderBookmarks";
 import { bookmarkJumpTarget } from "@/lib/reader-annotations";
-import { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
+import { useReaderImagePreview } from "@/hooks/useReaderImagePreview";
 import { useReaderSheets } from "@/hooks/useReaderSheets";
 import { useReaderTTSBridge } from "@/hooks/useReaderTTSBridge";
 import { useServerReader } from "@/hooks/useServerReader";
@@ -186,7 +186,7 @@ function Reader({ bookId }: { bookId: string }) {
     void viewRef.current?.next?.();
   }, []);
 
-  const imageZoom = useReaderImageZoom(pageRef);
+  const imageZoom = useReaderImagePreview(pageRef);
 
   const handleBack = useCallback(() => {
     saveNow();

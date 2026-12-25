@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react';
+import { Suspense, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { LoadingSpinner } from '@/components/AppShell';
-import { BookCardSkeletonGrid } from '@/components/BookCardSkeleton';
+import { BookCardSkeletonGrid, shelfGridStyle } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
-import { VirtualBookGrid } from '@/components/VirtualBookGrid';
+import { lazyModule } from '@/lib/lazy-module';
 import { Button } from '@/components/ui';
 import type { Book } from '@/lib/api';
 import type { ShelfAnchor } from '@/lib/shelf-position';
@@ -29,6 +29,52 @@ export interface ShelfBookGridProps {
   renderBookCard: (book: Book, index: number) => ReactNode;
 }
 
+const VirtualBookGrid = lazyModule(async () => {
+  const module = await import('@/components/VirtualBookGrid');
+  return { default: module.VirtualBookGrid<Book> };
+});
+
+// A complete shelf of at most four phone rows needs neither observers nor a virtualizer.
+const INLINE_BOOKS = 8;
+
+function SmallShelf({ filteredBooks, getBookItemKey, renderBookCard, viewMode, anchor, onRestored }:
+  Pick<ShelfBookGridProps, 'filteredBooks' | 'getBookItemKey' | 'renderBookCard' | 'viewMode' |
+    'anchor' | 'onRestored'>) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!anchor) return;
+    const frame = requestAnimationFrame(() => {
+      const found = filteredBooks.findIndex(book => book.id === anchor.id);
+      const index = found < 0 ? Math.min(anchor.index, filteredBooks.length - 1) : found;
+      const item = root.current?.querySelector<HTMLElement>(`[data-shelf-index="${index}"]`);
+      if (item) {
+        const rect = item.getBoundingClientRect();
+        const top = Math.max(1 - rect.height, Math.min(anchor.top, window.innerHeight - 1));
+        window.scrollBy({ top: rect.top - top, behavior: 'instant' });
+      }
+      onRestored();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [anchor, filteredBooks, onRestored]);
+
+  const list = viewMode === 'list';
+  return (
+    <div ref={root} className="shelf-grid-container">
+      <div className={list ? 'shelf-book-ledger-list' : 'shelf-grid'}
+        style={list ? undefined : shelfGridStyle}>
+        {filteredBooks.map((book, index) => {
+          const key = getBookItemKey(book);
+          return (
+            <div key={key} data-shelf-item={key} data-shelf-index={index} className="min-w-0">
+              {renderBookCard(book, index)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function ShelfBookGrid({
   books,
   filteredBooks,
@@ -49,20 +95,26 @@ export function ShelfBookGrid({
   getBookItemKey,
   renderBookCard,
 }: ShelfBookGridProps) {
-  const bookGrid = (
-    <VirtualBookGrid
-      items={filteredBooks}
-      layout={viewMode}
-      resetKey={resetKey}
-      anchor={anchor}
-      onVisibleItems={onVisibleItems}
-      onRestored={onRestored}
-      canLoadMore={canAutoLoadMore}
-      isLoadingMore={isLoadingMoreBooks}
-      onEndReached={onLoadMore}
-      getItemKey={getBookItemKey}
-      renderItem={renderBookCard}
-    />
+  const inline = !hasMoreBooks && Math.max(totalBookCount, filteredBooks.length) <= INLINE_BOOKS;
+  const bookGrid = inline ? (
+    <SmallShelf filteredBooks={filteredBooks} getBookItemKey={getBookItemKey}
+      renderBookCard={renderBookCard} viewMode={viewMode} anchor={anchor} onRestored={onRestored} />
+  ) : (
+    <Suspense fallback={<BookCardSkeletonGrid viewMode={viewMode} />}>
+      <VirtualBookGrid
+        items={filteredBooks}
+        layout={viewMode}
+        resetKey={resetKey}
+        anchor={anchor}
+        onVisibleItems={onVisibleItems}
+        onRestored={onRestored}
+        canLoadMore={canAutoLoadMore}
+        isLoadingMore={isLoadingMoreBooks}
+        onEndReached={onLoadMore}
+        getItemKey={getBookItemKey}
+        renderItem={renderBookCard}
+      />
+    </Suspense>
   );
 
   return (

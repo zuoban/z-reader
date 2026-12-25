@@ -3,7 +3,7 @@ import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ReaderResumePrompt } from "@/components/reader/ReaderResumePrompt";
 import { ReaderLoadingOverlay } from "@/components/reader/ReaderStateViews";
-import type { useReaderImageZoom } from "@/hooks/useReaderImageZoom";
+import type { useReaderImagePreview } from "@/hooks/useReaderImagePreview";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getReaderChromeThemeVars } from "@/lib/reader-ui";
 
@@ -66,7 +66,7 @@ interface ReaderViewportProps {
   resumePromptVisible: boolean;
   resumePromptMessage: string;
   onResumeTTS: () => void;
-  imageZoom: ReturnType<typeof useReaderImageZoom>;
+  imageZoom: ReturnType<typeof useReaderImagePreview>;
   shortcutsOpen: boolean;
   onShortcutsOpenChange: (open: boolean) => void;
   overlayContainer: HTMLDivElement | null;
@@ -208,19 +208,7 @@ export function ReaderViewport({
       {imageZoom.zoomedImage && (
         <ReaderImageZoomOverlay
           image={imageZoom.zoomedImage}
-          imageZoom={imageZoom.imageZoom}
-          imageInteracting={imageZoom.imageInteracting}
-          surfaceRef={imageZoom.imageZoomSurfaceRef}
           onClose={imageZoom.handleImageClose}
-          onZoomIn={imageZoom.handleImageZoomIn}
-          onZoomOut={imageZoom.handleImageZoomOut}
-          onResetZoom={imageZoom.handleImageZoomReset}
-          onSurfaceClick={imageZoom.handleImageSurfaceClick}
-          onDoubleClick={imageZoom.handleImageDoubleClick}
-          onPointerDown={imageZoom.handleImagePointerDown}
-          onPointerMove={imageZoom.handleImagePointerMove}
-          onPointerEnd={imageZoom.handleImagePointerEnd}
-          onWheelZoom={imageZoom.handleImageWheelZoom}
         />
       )}
 

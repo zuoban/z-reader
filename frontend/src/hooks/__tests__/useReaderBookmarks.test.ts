@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { useReaderBookmarks } from '@/hooks/useReaderBookmarks';
 import { api, type Bookmark } from '@/lib/api';
 import { ACCESS_GENERATION_KEY, setAccessGeneration } from '@/lib/library-access';
@@ -15,7 +15,7 @@ vi.mock('@/lib/api', () => ({
     deleteBookmark: vi.fn(),
   },
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const options = {
   currentCFI: 'epubcfi(/6/2)',

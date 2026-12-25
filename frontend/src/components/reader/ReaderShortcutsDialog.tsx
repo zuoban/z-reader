@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Modal } from "@mantine/core";
+import { withMantine } from '@/components/MantineAppProvider';
 import "@/app/styles/mantine-modal.css";
 import { X } from "lucide-react";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, getReaderPanelThemeVars } from "@/lib/reader-ui";
+
+const ModalRoot = withMantine(Modal.Root);
 
 interface ShortcutItem {
   label: string;
@@ -118,7 +121,7 @@ export function ReaderShortcutsDialog({
   }, [open, onOpenChange]);
 
   return (
-    <Modal.Root
+    <ModalRoot
       opened={open}
       onClose={() => onOpenChange(false)}
       centered
@@ -211,6 +214,6 @@ export function ReaderShortcutsDialog({
           按 Esc 关闭
         </div>
       </Modal.Content>
-    </Modal.Root>
+    </ModalRoot>
   );
 }

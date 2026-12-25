@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAppNavigation } from '@/lib/navigation';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import '../styles/app-surfaces.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
@@ -371,10 +371,17 @@ export default function ShelfPage() {
 
   const handleReadBook = useCallback(
     (bookId: string) => {
+      if (prefetchTimerRef.current !== null) {
+        clearTimeout(prefetchTimerRef.current);
+        prefetchTimerRef.current = null;
+      }
+      if (isAuthenticated && !isOffline) {
+        api.prefetchReader(bookId, books.find((book) => book.id === bookId));
+      }
       rememberPosition(bookId);
       router.push(`/read/${bookId}`, { fromShelf: true });
     },
-    [router, rememberPosition]
+    [books, isAuthenticated, isOffline, router, rememberPosition]
   );
 
   const handlePrefetchBook = useCallback(
@@ -384,13 +391,15 @@ export default function ShelfPage() {
       }
       prefetchTimerRef.current = setTimeout(() => {
         prefetchTimerRef.current = null;
-        api.prefetchBookManifest(bookId);
+        if (isAuthenticated && !isOffline && navigator.onLine !== false) {
+          api.prefetchBookManifest(bookId);
+        }
       }, 120);
       if (prefetchedBookIdsRef.current.has(bookId)) return;
       prefetchedBookIdsRef.current.add(bookId);
       router.prefetch(`/read/${bookId}`);
     },
-    [router]
+    [isAuthenticated, isOffline, router]
   );
 
   const renderBookCard = useCallback(

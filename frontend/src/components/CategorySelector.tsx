@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { CategoryPickerModal } from '@/components/CategoryPickerModal';
 import { api } from '@/lib/api';
 

@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useReaderImageZoom } from '@/hooks/useReaderImageZoom';
+import { useReaderImagePreview } from '@/hooks/useReaderImagePreview';
 
 function createSurfaceElement() {
   const surface = document.createElement('div');
@@ -91,7 +92,10 @@ describe('useReaderImageZoom', () => {
 
   function renderZoomHook(pageRefOverride?: { current: HTMLDivElement | null }) {
     const pageRef = pageRefOverride ?? { current: page };
-    const rendered = renderHook(() => useReaderImageZoom(pageRef));
+    const rendered = renderHook(() => {
+      const preview = useReaderImagePreview(pageRef);
+      return { ...preview, ...useReaderImageZoom(preview.zoomedImage, preview.handleImageClose) };
+    });
     rendered.result.current.imageZoomSurfaceRef.current = surface;
     return rendered;
   }
@@ -634,13 +638,15 @@ describe('useReaderImageZoom', () => {
     cancelSpy.mockRestore();
   });
 
-  it('supports handleImageWheelZoom and clears suppress timer on timeout or unmount', () => {
+  it('clears the suppress timer on timeout or unmount', () => {
     vi.useFakeTimers();
     const { result, unmount } = renderZoomHook();
 
     act(() => {
       result.current.handleImageOpen({ src: 'https://example.com/img.png', alt: 'plate' });
-      result.current.handleImageWheelZoom(-200, 100, 100);
+    });
+    act(() => {
+      surface.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 100, clientY: 100 }));
     });
     expect(result.current.imageZoom.scale).toBeGreaterThan(1);
 

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { Field, Input } from '@/components/ui/Input';
 import '@mantine/core/styles/Input.layer.css';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
 import { AppModal } from '@/components/AppModal';
 import { api } from '@/lib/api';

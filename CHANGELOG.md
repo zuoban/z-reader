@@ -11,6 +11,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 ### Added
 
 - Monitor rendering, search, cache use, progress conflicts, task queues, reader opens and first playback in Grafana and Prometheus.
+- Track reader readiness, sampled interaction latency and long tasks in Grafana when metrics are enabled.
 - Replicate verified snapshots to a mounted backup volume and run isolated restore drills with JSON recovery times.
 - Show per-file upload progress, failure details and an automatic countdown when uploads are rate limited.
 - Connect OPDS 1.2 clients from the shelf menu to browse, search and download original books.
@@ -26,6 +27,8 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Changed
 
+- Load dialogs, notifications and image gestures on demand and skip virtualization for small libraries.
+- Fetch reading progress alongside the book manifest and reuse recently opened chapters when the book version and access are unchanged.
 - Open library management actions without loading an extra menu module and restore focus on Escape.
 - Prepare audio output when the narration panel opens and wait for playback before highlighting text.
 - Restore deep shelf positions from a short-lived tab cache and refresh visible books on demand.

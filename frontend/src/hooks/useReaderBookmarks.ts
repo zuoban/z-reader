@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { api, type Bookmark, type BookmarkMark } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { getBookmarkExcerpt } from '@/lib/reader-page';

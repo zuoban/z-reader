@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { automaticReadingStatus, UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';

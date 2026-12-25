@@ -6,10 +6,6 @@ type MenuComponent = typeof MantineMenu;
 let cachedMenu: MenuComponent | null = null;
 let menuPromise: Promise<MenuComponent> | null = null;
 
-export function getLoadedShelfMenu(): MenuComponent | null {
-  return cachedMenu;
-}
-
 export function loadShelfMenu(): Promise<MenuComponent> {
   if (cachedMenu) return Promise.resolve(cachedMenu);
   if (!menuPromise) {
@@ -31,7 +27,8 @@ export function preloadShelfMenu(): void {
 }
 
 export function useLazyShelfMenu() {
-  const [MenuComponent, setMenuComponent] = useState<MenuComponent | null>(() => getLoadedShelfMenu());
+  // A cached module must not mount a provider for every newly visible book card.
+  const [MenuComponent, setMenuComponent] = useState<MenuComponent | null>(null);
   const [opened, setOpened] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
@@ -45,6 +42,10 @@ export function useLazyShelfMenu() {
 
   const ensureLoaded = useCallback(() => {
     if (MenuComponent) return;
+    if (cachedMenu) {
+      setMenuComponent(() => cachedMenu);
+      return;
+    }
     void loadShelfMenu()
       .then((loaded) => {
         if (mountedRef.current) {

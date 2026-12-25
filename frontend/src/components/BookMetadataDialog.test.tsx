@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@/test/render';
 import { deferred } from '@/test/deferred';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { BookMetadataDialog } from '@/components/BookMetadataDialog';
 import { api } from '@/lib/api';
 
-vi.mock('sonner', () => ({
+vi.mock('@/lib/toast', () => ({
   toast: {
     success: vi.fn(),
     error: vi.fn(),

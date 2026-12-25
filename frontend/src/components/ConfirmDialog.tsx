@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from '@mantine/core';
+import { withMantine } from './MantineAppProvider';
 import '@/app/styles/mantine-modal.css';
 import '@/app/styles/dialog.css';
 import { Button } from '@/components/ui/Button';
+
+const ModalRoot = withMantine(Modal.Root);
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -85,7 +88,7 @@ export function ConfirmDialog({
   }, [confirmDisabled, isBusy, onConfirm]);
 
   return (
-    <Modal.Root
+    <ModalRoot
       opened={open}
       onClose={handleClose}
       centered
@@ -127,6 +130,6 @@ export function ConfirmDialog({
           </Button>
         </div>
       </Modal.Content>
-    </Modal.Root>
+    </ModalRoot>
   );
 }

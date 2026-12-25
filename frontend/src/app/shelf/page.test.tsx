@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { fireEvent, render, screen, waitFor, within } from '@/test/render';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import type { AuthStatus } from '@/hooks/useAuth';
 import type { ReparseState } from '@/hooks/useReparseJob';
 import type { Book } from '@/lib/api';
@@ -82,7 +82,7 @@ vi.mock('@/lib/navigation', () => ({
   useAppNavigation: () => mockRouter,
 }));
 
-vi.mock('sonner', { spy: true });
+vi.mock('@/lib/toast', { spy: true });
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => mockAuthState,
@@ -102,28 +102,6 @@ vi.mock('@/hooks/useShelfTheme', () => ({
     isDark: false,
     preset: 'light',
   }),
-}));
-
-const capturedItemKeys: string[] = [];
-
-vi.mock('@/components/VirtualBookGrid', () => ({
-  VirtualBookGrid: ({
-    items,
-    getItemKey,
-    renderItem,
-  }: {
-    items: Book[];
-    getItemKey: (item: Book, index: number) => string;
-    renderItem: (item: Book, index: number) => ReactNode;
-  }) => (
-    <div data-testid="mock-virtual-grid">
-      {items.map((item, index) => {
-        const key = getItemKey(item, index);
-        capturedItemKeys.push(key);
-        return <div key={key}>{renderItem(item, index)}</div>;
-      })}
-    </div>
-  ),
 }));
 
 const bookCardRenderProps: Array<{
@@ -179,7 +157,6 @@ describe('ShelfPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.removeItem('z-reader-shelf-view-mode');
-    capturedItemKeys.length = 0;
     bookCardRenderProps.length = 0;
     mockAuthState.isLoading = false;
     mockAuthState.isAuthenticated = true;
@@ -433,12 +410,11 @@ describe('ShelfPage', () => {
     };
 
     const { rerender } = render(<ShelfPage />);
-    expect(capturedItemKeys).toEqual(['book-1']);
+    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '打开弹窗 book-1' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
 
-    capturedItemKeys.length = 0;
     const processedBook: Book = {
       ...pendingBook,
       processing_state: 'ready',
@@ -453,7 +429,7 @@ describe('ShelfPage', () => {
 
     rerender(<ShelfPage />);
 
-    expect(capturedItemKeys).toEqual(['book-1']);
+    expect(screen.getByTestId('mock-book-card-book-1')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toHaveTextContent('已打开 book-1');
   });
 
@@ -588,7 +564,7 @@ describe('ShelfPage', () => {
 
   it('switches view via the toolbar toggle and persists it across remounts', () => {
     const { container, unmount } = render(<ShelfPage />);
-    expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-book-card-book-1')).toHaveAttribute('data-layout', 'grid');
 
     fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
 
@@ -603,7 +579,7 @@ describe('ShelfPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '网格视图' }));
 
     expect(window.localStorage.getItem('z-reader-shelf-view-mode')).toBe('grid');
-    expect(screen.getByTestId('mock-virtual-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-book-card-book-1')).toHaveAttribute('data-layout', 'grid');
   });
 
   it('focuses the shelf search box when pressing "/" outside inputs', async () => {

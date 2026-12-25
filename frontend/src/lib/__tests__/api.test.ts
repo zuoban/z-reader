@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { deferred } from '@/test/deferred';
 import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse } from '@/lib/api';
 import {
-  getAccessGeneration, getOfflineLibrary, recentSearchesKey, setAccessGeneration,
+  ACCESS_GENERATION_KEY, getAccessGeneration, getOfflineLibrary, recentSearchesKey, setAccessGeneration,
 } from '@/lib/library-access';
 import { offlineProgressKey, offlineProgressQueueKey } from '@/lib/offline-progress-storage';
 import type { Book, ContentSearchStreamEvent } from '@/lib/api';
@@ -259,6 +259,82 @@ describe('server-render reader APIs', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('starts reader requests together and isolates an aborted chapter consumer', async () => {
+    const id = 'open-now';
+    const section = deferred<Response>();
+    const progress = { cfi: '', percentage: 0 };
+    const chapter = { index: 0, html: 'first', css: '' };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(sampleManifest))
+      .mockResolvedValueOnce(Response.json(progress))
+      .mockReturnValueOnce(section.promise)
+      .mockResolvedValueOnce(Response.json({ cfi: 'newer' }));
+    globalThis.fetch = fetch;
+    api.prefetchReader(id, {
+      id, user_id: 'u', format: 'epub', content_hash: 'v1', title: 'Book', author: '',
+      filename: 'book.epub', created_at: '', size: 42,
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      `/api/books/${id}/manifest`, `/api/progress/${id}`, `/api/books/${id}/sections/0`,
+    ]);
+    await expect(api.getBookManifest(id)).resolves.toEqual(sampleManifest);
+    await expect(api.getProgress(id, undefined, 'open')).resolves.toEqual(progress);
+    const controller = new AbortController();
+    const cancelled = api.getBookSection(id, 0, controller.signal, 'v1');
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    section.resolve(Response.json(chapter));
+    await expect(api.getBookSection(id, 0, undefined, 'v1')).resolves.toEqual(chapter);
+    await expect(api.getBookSection(id, 0, undefined, 'v1')).resolves.toEqual(chapter);
+    await expect(api.getProgress(id, undefined, 'open')).resolves.toEqual({ cfi: 'newer' });
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('drops cached sections on content, access and metadata changes', async () => {
+    const id = 'reopen';
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => Response.json({ html: String(++calls), css: '' }));
+    const read = (hash: string) => api.getBookSection(id, 0, new AbortController().signal, hash);
+    expect((await read('old')).html).toBe('1');
+    expect((await read('old')).html).toBe('1');
+    expect((await read('new')).html).toBe('2');
+    const previous = getAccessGeneration();
+    try {
+      setAccessGeneration('another-session');
+      expect((await read('new')).html).toBe('3');
+      await api.updateBook(id, { title: 'Edited' });
+      expect((await read('new')).html).toBe('5');
+    } finally {
+      if (previous === null) localStorage.removeItem(ACCESS_GENERATION_KEY);
+      else setAccessGeneration(previous);
+    }
+  });
+
+  it('does not warm network data when opening an offline copy', () => {
+    globalThis.fetch = vi.fn();
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      api.prefetchReader('offline');
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it('keeps conflict checks fresh and invalidates opening progress on save', async () => {
+    const id = 'progress-save';
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(sampleManifest))
+      .mockResolvedValueOnce(Response.json({ cfi: 'old' }))
+      .mockResolvedValueOnce(Response.json({ cfi: 'remote' }))
+      .mockResolvedValueOnce(Response.json({ cfi: 'saved' }))
+      .mockResolvedValueOnce(Response.json({ cfi: 'latest' }));
+    api.prefetchReader(id);
+    await expect(api.getProgress(id)).resolves.toEqual({ cfi: 'remote' });
+    await api.saveProgress(id, 'saved', 50);
+    await expect(api.getProgress(id, undefined, 'open')).resolves.toEqual({ cfi: 'latest' });
   });
 
   it('refetches a prefetched manifest after editing book metadata', async () => {

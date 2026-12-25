@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 var readerMetrics struct {
@@ -38,6 +39,28 @@ func ObserveReaderOpen(success bool) {
 	} else {
 		readerMetrics.failures.Add(1)
 	}
+}
+
+// ObserveClientDuration only maps known wire fields to fixed histogram labels.
+func ObserveClientDuration(field string, ms int) bool {
+	if ms < 0 || ms > 180000 {
+		return false
+	}
+	var operation string
+	switch field {
+	case "tts_first_audio_ms":
+		operation = "tts_first_audio"
+	case "reader_ready_ms":
+		operation = "reader_ready"
+	case "reader_interaction_ms":
+		operation = "reader_interaction"
+	case "reader_long_task_ms":
+		operation = "reader_long_task"
+	default:
+		return false
+	}
+	Observe(operation, time.Duration(ms)*time.Millisecond, 1)
+	return true
 }
 
 func appendReaderMetrics(output *strings.Builder) {

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { MantineProvider, type MantineColorSchemeManager } from '@mantine/core';
+import { useContext, type ComponentType, type ReactNode } from 'react';
+import { MantineContext, MantineProvider, type MantineColorSchemeManager } from '@mantine/core';
 import '@/app/styles/mantine.css';
 import { useEffectiveDark } from '@/components/ThemeProvider';
 import {
@@ -18,6 +18,15 @@ const colorSchemeManager: MantineColorSchemeManager = {
   unsubscribe: () => {},
   clear: () => {},
 };
+
+// Mount theme context with the lazy overlay, sharing an existing provider for nested dialogs.
+export function withMantine<Props extends object>(Component: ComponentType<Props>) {
+  return function ThemedOverlay(props: Props) {
+    const parent = useContext(MantineContext);
+    const overlay = <Component {...props} />;
+    return parent ? overlay : <MantineAppProvider>{overlay}</MantineAppProvider>;
+  };
+}
 
 export function MantineAppProvider({ children }: { children: ReactNode }) {
   const isDark = useEffectiveDark();

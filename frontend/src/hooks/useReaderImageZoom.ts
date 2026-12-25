@@ -5,7 +5,6 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from 'react';
 import {
   getNextImageZoomScale,
@@ -13,10 +12,7 @@ import {
   type ReaderImageZoomState,
 } from '@/lib/reader-page';
 
-export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
-  const [zoomedImage, setZoomedImage] = useState<{ src: string; alt: string } | null>(
-    null
-  );
+export function useReaderImageZoom(zoomedImage: { src: string; alt: string } | null, handleImageClose: () => void) {
   const [imageZoom, setImageZoom] = useState<ReaderImageZoomState>({
     scale: 1,
     x: 0,
@@ -25,7 +21,6 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
   const [imageInteracting, setImageInteracting] = useState(false);
 
   const imageZoomSurfaceRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const suppressBackdropCloseRef = useRef(false);
   const suppressBackdropTimerRef = useRef<number | null>(null);
   const imageMoveFrameRef = useRef<number | null>(null);
@@ -51,32 +46,6 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     x: number;
     y: number;
   } | null>(null);
-
-  const handleImageOpen = useCallback((image: { src: string; alt: string }) => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    suppressBackdropCloseRef.current = false;
-    setImageZoom({ scale: 1, x: 0, y: 0 });
-    setImageInteracting(false);
-    setZoomedImage(image);
-  }, []);
-
-  const handleImageClose = useCallback(() => {
-    setZoomedImage(null);
-    setImageZoom({ scale: 1, x: 0, y: 0 });
-    setImageInteracting(false);
-    suppressBackdropCloseRef.current = false;
-    imagePointersRef.current.clear();
-    imageDragRef.current = null;
-    imageGestureRef.current = null;
-    imageLastTapRef.current = null;
-
-    const previousFocus = previousFocusRef.current;
-    previousFocusRef.current = null;
-    if (previousFocus && previousFocus.isConnected) {
-      previousFocus.focus();
-    }
-  }, []);
 
   const handleImageZoomReset = useCallback(() => {
     setImageZoom({ scale: 1, x: 0, y: 0 });
@@ -348,15 +317,6 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
   );
 
   useEffect(() => {
-    if (!pageRef.current) return;
-    if (zoomedImage) {
-      pageRef.current.dataset.readerImageZoomOpen = 'true';
-    } else {
-      delete pageRef.current.dataset.readerImageZoomOpen;
-    }
-  }, [pageRef, zoomedImage]);
-
-  useEffect(() => {
     if (!zoomedImage) return;
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -419,20 +379,10 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     };
   }, [zoomedImage]);
 
-  const handleImageWheelZoom = useCallback((deltaY: number, clientX: number, clientY: number) => {
-    setImageZoom((state) => {
-      const nextScale = state.scale * Math.exp(-deltaY * 0.0015);
-      return getZoomedState(state, nextScale, clientX, clientY);
-    });
-  }, []);
-
   return {
-    zoomedImage,
     imageZoom,
     imageInteracting,
     imageZoomSurfaceRef,
-    handleImageOpen,
-    handleImageClose,
     handleImageZoomIn,
     handleImageZoomOut,
     handleImageZoomReset,
@@ -442,6 +392,5 @@ export function useReaderImageZoom(pageRef: RefObject<HTMLDivElement | null>) {
     handleImagePointerDown,
     handleImagePointerMove,
     handleImagePointerEnd,
-    handleImageWheelZoom,
   };
 }

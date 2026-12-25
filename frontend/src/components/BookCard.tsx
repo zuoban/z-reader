@@ -1,7 +1,7 @@
 import { lazyComponent } from '@/lib/lazy-component';
 import { memo, useState, type CSSProperties } from 'react';
 import { Check, Loader2, Star } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { api, ApiError, type Book, type ReparseMode } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { BookCardDropdown } from '@/components/BookCardDropdown';

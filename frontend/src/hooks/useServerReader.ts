@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { api, ApiError } from '@/lib/api';
 import { reportClientMetric } from '@/lib/client-metrics';
 import { copyPath, getOfflineBook, hasOfflineSection, readOfflinePart } from '@/lib/offline-books';
@@ -351,7 +351,7 @@ export function useServerReader({
       if (copy && !hasOfflineSection(copy, index)) throw new Error('此章节未保存到本机');
       const pending = (copy
         ? readOfflinePart<RenderedSection>(copy, `sections/${index}`, sharedSignal)
-        : api.getBookSection(bookId, index, sharedSignal))
+        : api.getBookSection(bookId, index, sharedSignal, manifestRef.current?.content_hash))
         .then((section) => {
           if (epoch === mountEpochRef.current) {
             sectionCacheRef.current.set(index, section);
@@ -741,6 +741,7 @@ export function useServerReader({
         setLoadingMsg('获取书籍目录…');
         setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
 
+        const startedAt = performance.now();
         const copy = localCopy();
         const manifest = copy ? await readOfflinePart<BookManifest>(copy, 'manifest', signal)
           : await api.getBookManifest(bookId, signal);
@@ -759,23 +760,29 @@ export function useServerReader({
           : import('./reader/reflowStage');
         void stagePromise.catch(() => {});
 
-        if (progressLoadingRef.current) {
+        // The progress GET starts alongside the manifest. Count both against the same wait.
+        const remaining = 400 - (performance.now() - startedAt);
+        if (progressLoadingRef.current && remaining > 0) {
           setLoadingDetail('同步阅读进度（最多约 0.4 秒）');
-          await new Promise<void>((resolve) => {
-            if (signal.aborted || !progressLoadingRef.current) {
-              resolve();
-              return;
-            }
-            const finish = () => {
-              window.clearTimeout(timer);
-              signal.removeEventListener('abort', finish);
-              progressWaitersRef.current.delete(finish);
-              resolve();
-            };
-            const timer = window.setTimeout(finish, 400);
-            progressWaitersRef.current.add(finish);
-            signal.addEventListener('abort', finish, { once: true });
-          });
+          const { promise, resolve } = Promise.withResolvers<void>();
+          // Give fast progress responses a chance to select the actual chapter first.
+          const fallback = !copy && !offlineRef.current && navigator.onLine !== false &&
+            manifest.mode === 'reflow' && manifest.sections.length > 0
+            ? window.setTimeout(() => {
+                void fetchSection(0, signal).catch(() => {});
+              }, Math.max(0, remaining - 350))
+            : undefined;
+          const finish = () => {
+            window.clearTimeout(fallback);
+            window.clearTimeout(timer);
+            signal.removeEventListener('abort', finish);
+            progressWaitersRef.current.delete(finish);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, remaining);
+          progressWaitersRef.current.add(finish);
+          signal.addEventListener('abort', finish, { once: true });
+          await promise;
         }
         if (signal.aborted || !containerRef.current) return;
 

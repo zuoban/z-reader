@@ -1,7 +1,10 @@
-import { Toaster } from 'sonner';
+import { useEffect } from 'react';
+import { Toaster, toast } from 'sonner';
 import '@/app/styles/toaster.css';
 
-export function AppToaster() {
+export function AppToaster({ attach }: { attach: (target: typeof toast) => () => void }) {
+  // Sonner subscribes in the child effect. Deliver messages only after that subscription.
+  useEffect(() => attach(toast), [attach]);
   return (
     <Toaster
       position="top-center"

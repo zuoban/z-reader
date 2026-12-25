@@ -51,6 +51,9 @@ HTTP 指标以请求方法、路由模板和状态码聚合，不包含用户、
 - `book_content_search` 从单书查询参数通过校验到请求结束，包含排队、流式写出和取消。
   `library_content_search` 单独统计通过并发限制后的书库正文搜索批次。
 - `tts_first_audio` 记录下文所述的浏览器首次播放耗时。
+- `reader_ready`、`reader_interaction`、`reader_long_task` 分别记录阅读器就绪耗时、
+  交互事件延迟和长任务时长。Grafana 按实例展示最近 30 分钟的 P50、P95、P99。
+  这些客户端数据不参与服务端慢操作告警。
 
 `z_reader_operation_duration_seconds` 用秒计时，输出 `_bucket`、`_sum` 和 `_count`。
 有限桶从 1 毫秒到 180 秒。分位数由桶估算，流量少时请同时看样本数。没有读写或打开
@@ -73,12 +76,19 @@ HTTP 指标以请求方法、路由模板和状态码聚合，不包含用户、
 仅 `METRICS_ENABLED=true` 时，登录和访问验证成功响应带 `X-Reader-Metrics: 1`，
 并注册受书库访问控制保护的 `POST /api/client-metrics`。代理应保留此响应头。
 接口按客户端 IP 每分钟限 60 次，接受不超过 128 字节的 `application/json`，
-每次提交以下两种对象之一，成功返回 204。
+每次提交以下对象之一，成功返回 204。耗时均为 0 到 180000 的整数毫秒，服务端换算为秒。
 
 - `{"reader_open":true}` 或 `{"reader_open":false}` 计入 `z_reader_reader_opens_total`，
   `result` 为 `success` 或 `failure`。初始页面或章节就绪算成功，初始化显示错误算失败，
   离开页面导致的中止不计入，手动重试另计一次。失败率为失败次数除以两种结果的总数。
-- `{"tts_first_audio_ms":350}` 为 0 到 180000 的整数毫秒，服务端换算为秒。
+- `{"reader_ready_ms":628}` 从阅读路由提交到首次初始化成功，包含路由提交后等待的模块加载时间，
+  不含应用启动到路由提交之前的耗时。首次失败后的重试只统计打开结果。
+- `{"reader_interaction_ms":64}` 取浏览器 Event Timing 中有交互 ID 的事件从发生到下次绘制的
+  时长，观察阈值为 16 毫秒。该分布只代表采样事件，不能当作页面级 INP。
+- `{"reader_long_task_ms":83}` 取浏览器 Long Tasks API 报告的主线程长任务时长（至少 50 毫秒）。
+  交互和长任务只在支持对应 API 的阅读页面采集，页面隐藏时跳过，每类每 30 秒至多上报首个
+  符合条件的样本，样本数不能直接用于推算事件总量。
+- `{"tts_first_audio_ms":350}` 记录首次播放耗时。
   从启动朗读会话（提取正文之前）到当前音源首次触发非静音、音量非零的 `playing` 事件，
   每次会话最多一条。该事件无法确认扬声器实际发声。未播放、超出范围的样本不计入。
 

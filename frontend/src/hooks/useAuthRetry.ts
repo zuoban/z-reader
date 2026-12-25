@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import type { AuthStatus } from '@/hooks/useAuth';
 
 export function useAuthRetry(checkAuth: () => Promise<AuthStatus>) {

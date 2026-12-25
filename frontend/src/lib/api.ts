@@ -30,14 +30,52 @@ const MAX_SEARCH_EVENT_CHARS = 4 * 1024 * 1024;
 const MANIFEST_PREFETCH_TTL_MS = 30_000;
 const MAX_MANIFEST_PREFETCH_CACHE = 24;
 
-interface CachedManifestEntry {
+interface Prefetch<T> {
   generation: string | null;
   expiresAt: number;
-  promise: Promise<BookManifest>;
+  promise: Promise<T>;
 }
 
-const manifestPrefetchCache = new Map<string, CachedManifestEntry>();
-onAccessRotate(() => manifestPrefetchCache.clear());
+const manifestPrefetchCache = new Map<string, Prefetch<BookManifest>>();
+let openingProgress: (Prefetch<Progress> & { id: string }) | undefined;
+interface RecentSection extends Prefetch<RenderedSection> {
+  id: string;
+  hash: string;
+  shareable: boolean;
+}
+const recentSections = new Map<string, RecentSection>();
+const MAX_RECENT_SECTIONS = 4;
+const MAX_SECTION_CHARS = 512 * 1024;
+
+function invalidateBook(id: string) {
+  manifestPrefetchCache.delete(id);
+  if (openingProgress?.id === id) openingProgress = undefined;
+  for (const [key, section] of recentSections) {
+    if (section.id === id) recentSections.delete(key);
+  }
+}
+
+onAccessRotate(() => {
+  manifestPrefetchCache.clear();
+  openingProgress = undefined;
+  recentSections.clear();
+});
+
+async function waitForPrefetch<T>(entry: Prefetch<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  let result = entry.promise;
+  if (signal) {
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    entry.promise.then(resolve, reject);
+    result = promise.finally(() => signal.removeEventListener('abort', onAbort));
+  }
+  const value = await result;
+  signal?.throwIfAborted();
+  assertCurrentAccess(entry.generation);
+  return value;
+}
 
 export interface ContentSearchStreamEvent {
   type: 'progress' | 'results' | 'done';
@@ -128,7 +166,7 @@ const REPARSE_PATH = '/api/books/batch/reparse';
 
 function receiveReparseJob(job: BatchReparseBooksResponse) {
   // A reader may have prefetched an old manifest while this job was running.
-  job.updated_ids.forEach((id) => manifestPrefetchCache.delete(id));
+  job.updated_ids.forEach(invalidateBook);
   return job;
 }
 
@@ -260,7 +298,7 @@ export const api = {
       body: JSON.stringify(data),
     });
     if (data.title !== undefined || data.author !== undefined) {
-      manifestPrefetchCache.delete(id);
+      invalidateBook(id);
     }
     return book;
   },
@@ -307,7 +345,7 @@ export const api = {
 
   deleteBook: async (id: string): Promise<void> => {
     await fetchApi(`/api/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    manifestPrefetchCache.delete(id);
+    invalidateBook(id);
   },
 
   deleteBooks: async (ids: string[]): Promise<{ deleted_ids: string[] }> => {
@@ -315,9 +353,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     });
-    (result.deleted_ids ?? ids).forEach((id) => {
-      manifestPrefetchCache.delete(id);
-    });
+    (result.deleted_ids ?? ids).forEach(invalidateBook);
     return result;
   },
 
@@ -338,7 +374,7 @@ export const api = {
         emptyError: '无法确认元数据解析结果，请刷新书架',
       });
     } finally {
-      manifestPrefetchCache.delete(id);
+      invalidateBook(id);
     }
   },
 
@@ -380,23 +416,7 @@ export const api = {
       cached.generation === generation &&
       cached.expiresAt > Date.now()
     ) {
-      const manifest = await (signal
-        ? new Promise<BookManifest>((resolve, reject) => {
-            const onAbort = () => reject(new DOMException('已取消加载目录', 'AbortError'));
-            signal.addEventListener('abort', onAbort, { once: true });
-            cached.promise.then(
-              (value) => {
-                signal.removeEventListener('abort', onAbort);
-                resolve(value);
-              },
-              (err) => {
-                signal.removeEventListener('abort', onAbort);
-                reject(err);
-              },
-            );
-          })
-        : cached.promise);
-      assertCurrentAccess(generation);
+      const manifest = await waitForPrefetch(cached, signal);
       if (manifestPrefetchCache.get(id) === cached) {
         manifestPrefetchCache.delete(id);
       }
@@ -444,17 +464,70 @@ export const api = {
     });
   },
 
+  prefetchReader: (id: string, book?: Book): void => {
+    if (!id || navigator.onLine === false) return;
+    api.prefetchBookManifest(id);
+    const generation = getAccessGeneration();
+    if (openingProgress?.id !== id || openingProgress.generation !== generation ||
+        openingProgress.expiresAt <= Date.now()) {
+      const promise = api.getProgress(id);
+      openingProgress = { id, generation, promise, expiresAt: Date.now() + 5000 };
+      void promise.catch(() => {
+        if (openingProgress?.promise === promise) openingProgress = undefined;
+      });
+    }
+    // Only predict chapter zero for an unopened, versioned reflow book.
+    if (book?.id === id && book.content_hash && !book.last_read_at &&
+        /^(epub|mobi|azw3)$/i.test(book.format)) {
+      void api.getBookSection(id, 0, undefined, book.content_hash).catch(() => {});
+    }
+  },
+
   getBookSection: async (
     id: string,
     index: number,
     signal?: AbortSignal,
+    hash?: string,
   ): Promise<RenderedSection> => {
-    return fetchApi<RenderedSection>(
+    signal?.throwIfAborted();
+    const key = `${id}:${index}`;
+    const cached = hash && recentSections.get(key);
+    const generation = getAccessGeneration();
+    if (cached && cached.shareable && cached.hash === hash && cached.generation === generation &&
+        cached.expiresAt > Date.now()) {
+      recentSections.delete(key);
+      recentSections.set(key, cached);
+      return waitForPrefetch(cached, signal);
+    }
+    const promise = fetchApi<RenderedSection>(
       `/api/books/${encodeURIComponent(id)}/sections/${index}`,
       { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: '加载章节失败', emptyError: '章节内容为空' },
     );
+    if (!hash) return promise;
+    // Only the shelf's signal-free request can be shared before it settles.
+    const entry = {
+      id, hash, generation, promise, shareable: !signal,
+      expiresAt: Date.now() + MANIFEST_PREFETCH_TTL_MS,
+    };
+    const discard = () => {
+      if (recentSections.get(key) === entry) recentSections.delete(key);
+    };
+    recentSections.delete(key);
+    if (recentSections.size >= MAX_RECENT_SECTIONS) {
+      recentSections.delete(recentSections.keys().next().value!);
+    }
+    recentSections.set(key, entry);
+    try {
+      const section = await promise;
+      if (signal?.aborted || section.html.length + section.css.length > MAX_SECTION_CHARS) discard();
+      else entry.shareable = true;
+      return section;
+    } catch (error) {
+      discard();
+      throw error;
+    }
   },
 
   getBookPDFPageText: async (
@@ -618,7 +691,16 @@ export const api = {
     }
   },
 
-  getProgress: async (bookId: string, signal?: AbortSignal): Promise<Progress> => {
+  getProgress: async (
+    bookId: string, signal?: AbortSignal, purpose?: 'open',
+  ): Promise<Progress> => {
+    // Conflict resolution and offline downloads always require a fresh read.
+    if (purpose === 'open' && openingProgress?.id === bookId &&
+        openingProgress.generation === getAccessGeneration() && openingProgress.expiresAt > Date.now()) {
+      const entry = openingProgress;
+      openingProgress = undefined;
+      return waitForPrefetch(entry, signal);
+    }
     return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, { signal });
   },
 
@@ -639,11 +721,16 @@ export const api = {
     options: { expectedUpdatedAt?: string; createOnly?: boolean; deviceId?: string } = {},
   ): Promise<Progress> => {
     const body = buildProgressPayload(cfi, percentage, options);
-    return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, {
-      method: 'POST',
-      body,
-      keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024,
-    });
+    if (openingProgress?.id === bookId) openingProgress = undefined;
+    try {
+      return await fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, {
+        method: 'POST',
+        body,
+        keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024,
+      });
+    } finally {
+      if (openingProgress?.id === bookId) openingProgress = undefined;
+    }
   },
 
   listBookmarks: async (bookId: string, signal?: AbortSignal): Promise<Bookmark[]> => {

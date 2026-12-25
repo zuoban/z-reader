@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@/test/render';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { ReaderBookmarksSheet } from '@/components/reader/ReaderBookmarksSheet';
 import { ReaderTOCSheet } from '@/components/reader/ReaderTOCSheet';
@@ -9,7 +9,7 @@ import type { Bookmark } from '@/lib/api';
 import * as bookmarksExport from '@/lib/bookmarks-export';
 import type { TOCItem } from '@/lib/types';
 
-vi.mock('sonner', () => ({
+vi.mock('@/lib/toast', () => ({
   toast: {
     success: vi.fn(),
     error: vi.fn(),

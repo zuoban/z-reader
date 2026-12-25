@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { AppModal } from '@/components/AppModal';
 import { Button, IconButton } from '@/components/ui';
 import { api } from '@/lib/api';

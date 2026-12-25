@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { deferred } from '@/test/deferred';
 import { UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useShelfData as useLibraryData } from '@/hooks/useShelfData';
@@ -37,7 +37,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 vi.mock('@/lib/offline-books', () => ({ removeOfflineBook: vi.fn() }));
 
 // Mock toast
-vi.mock('sonner', () => ({
+vi.mock('@/lib/toast', () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),

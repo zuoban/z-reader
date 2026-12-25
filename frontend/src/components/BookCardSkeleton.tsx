@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { SHELF_GRID_GAP_PX, SHELF_GRID_MIN_COL_PX } from '@/lib/shelf-grid';
 
-const skeletonGridStyle = {
+export const shelfGridStyle = {
   '--shelf-grid-mobile-gap': `${SHELF_GRID_GAP_PX.mobile}px`,
   '--shelf-grid-desktop-gap': `${SHELF_GRID_GAP_PX.desktop}px`,
   '--shelf-grid-sm-column': `${SHELF_GRID_MIN_COL_PX.sm}px`,
@@ -67,7 +67,7 @@ export function BookCardSkeletonGrid({
 }) {
   return (
     <div
-      className="shelf-skeleton-container"
+      className="shelf-grid-container"
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -92,7 +92,7 @@ export function BookCardSkeletonGrid({
           </div>
         </div>
       ) : (
-        <div className="shelf-skeleton-grid" style={skeletonGridStyle} aria-hidden="true">
+        <div className="shelf-grid" style={shelfGridStyle} aria-hidden="true">
           {Array.from({ length: count }, (_, index) => (
             <BookCardSkeleton key={index} />
           ))}

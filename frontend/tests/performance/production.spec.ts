@@ -80,14 +80,14 @@ async function metrics(page: Page) {
 // Stored padding makes transfer size reproducible; compressed chapters exercise ZIP workers.
 function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
   '<h1>首章正文已就绪</h1><p>这是一段用于生产性能验证的真实书籍正文。阅读器应当快速呈现这一段文字。</p>',
-  repeat = 0) {
+  repeat = 0, title = 'Performance Reader') {
   // Repeats share a library. Vary only the stored padding to avoid duplicate uploads.
   const padding = Buffer.alloc(paddingBytes, 97);
   if (repeat) padding.writeUInt32LE(repeat);
   const files: Array<[string, string | Buffer, boolean?]> = [
     ['mimetype', 'application/epub+zip'],
     ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
-    ['book.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-reader</dc:identifier><dc:title>Performance Reader</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>', true],
+    ['book.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-reader</dc:identifier><dc:title>${title}</dc:title><dc:language>zh-CN</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>`, true],
     ['chapter.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>性能章节</title></head><body>${body}</body></html>`, true],
     ['padding.bin', padding],
   ];
@@ -266,6 +266,48 @@ libraryTest('prepares the first speech sentences of a 1,000-paragraph EPUB chapt
   }
 });
 
+async function samples(context: BrowserContext, operation: 'reader_ready' | 'tts_first_audio') {
+  const response = await context.request.get('/metrics');
+  expect(response.ok()).toBeTruthy();
+  const key = `z_reader_operation_duration_seconds_count{operation="${operation}"} `;
+  const line = (await response.text()).split('\n').find(row => row.startsWith(key));
+  return Number(line?.slice(key.length) ?? 0);
+}
+
+libraryTest('shelf click and warm reopen reuse the current chapter', async ({ page, context }) => {
+  const title = `Shelf Journey ${libraryTest.info().repeatEachIndex}`;
+  const id = await uploadPerformanceBook(context, largeEpub(undefined, undefined, 0, title));
+  const before = await samples(context, 'reader_ready');
+  const requests = { manifest: 0, chapter: 0, progress: 0 };
+  page.on('request', request => {
+    if (request.method() !== 'GET') return;
+    const path = new URL(request.url()).pathname;
+    if (path === `/api/books/${id}/manifest`) requests.manifest++;
+    if (path === `/api/books/${id}/sections/0`) requests.chapter++;
+    if (path === `/api/progress/${id}`) requests.progress++;
+  });
+  await page.goto('/shelf');
+  const card = page.getByRole('button', { name: `阅读《${title}》`, exact: true });
+  const open = async () => {
+    await expect(card).toBeVisible();
+    const start = Date.now();
+    await card.click();
+    await page.waitForFunction(() => document.querySelector('[data-zr-reader="reflow"]')
+      ?.shadowRoot?.textContent?.includes('首章正文已就绪'));
+    return Date.now() - start;
+  };
+  const firstMs = await open();
+  await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 1);
+  expect(requests).toEqual({ manifest: 1, chapter: 1, progress: 1 });
+  const expand = page.getByRole('button', { name: '展开操作栏' });
+  if (await expand.isVisible()) await expand.click();
+  await page.getByTitle('返回书库').click();
+  const reopenMs = await open();
+  await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 2);
+  console.log('[shelf to reader]', { firstMs, reopenMs, requests });
+  expect(requests).toEqual({ manifest: 2, chapter: 1, progress: 2 });
+});
+
 libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {
   const epub = largeEpub(undefined, undefined, libraryTest.info().repeatEachIndex);
   const bookID = await uploadPerformanceBook(context, epub);
@@ -344,14 +386,7 @@ libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and fir
       }
     }, { capture: true });
   });
-  const playbackSamples = async () => {
-    const response = await context.request.get('/metrics');
-    expect(response.ok()).toBeTruthy();
-    const count = (await response.text()).match(
-      /^z_reader_operation_duration_seconds_count\{operation="tts_first_audio"\} (\d+)$/m,
-    );
-    return Number(count?.[1] ?? 0);
-  };
+  const playbackSamples = () => samples(context, 'tts_first_audio');
   const beforePlayback = await playbackSamples();
   await page.getByRole('button', { name: '朗读控制', exact: true }).first().click();
   await page.getByTitle('开始', { exact: true }).click();

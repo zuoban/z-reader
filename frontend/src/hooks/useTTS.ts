@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { backendTTS, buildAzureSSML, getTextFromSSML, loadTTSSettings } from '@/lib/tts';
 import {
   TTS_BUFFER_SECONDS,

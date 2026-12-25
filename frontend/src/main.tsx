@@ -4,12 +4,20 @@ import { BrowserRouter, Route, Routes, useLocation, useNavigationType } from 're
 import AppLayout from './app/layout';
 import { loadHome, loadLogin, loadReader, loadShelf } from './app/route-loaders';
 import { lazyModule } from './lib/lazy-module';
+import { trackReaderRoute } from './lib/client-metrics';
 
 const Home = lazyModule(loadHome);
 const Login = lazyModule(loadLogin);
 const Shelf = lazyModule(loadShelf);
 const Reader = lazyModule(loadReader);
 const NotFound = lazyModule(() => import('./app/not-found'));
+
+// Start before the lazy reader resolves, including on direct visits.
+function RouteMetrics() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => trackReaderRoute(/^\/read\/[^/]+\/?$/i.test(pathname)), [pathname]);
+  return null;
+}
 
 function AppRoutes() {
   const { pathname, hash } = useLocation();
@@ -34,6 +42,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <AppLayout buildUrl={import.meta.url}>
+        <RouteMetrics />
         <Suspense fallback={null}>
           <AppRoutes />
         </Suspense>

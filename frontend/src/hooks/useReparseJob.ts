@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { api, ApiError } from '@/lib/api';
 import { accessStorageKey, getAccessGeneration, subscribeAccessGeneration } from '@/lib/library-access';
 import type { BatchReparseBooksResponse as Job, ReparseMode } from '@/lib/api';

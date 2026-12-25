@@ -55,6 +55,8 @@ func TestClientMetricValidation(t *testing.T) {
 		`{"reader_open":true,"book":"private-text"}`, `{"reader_open":true,"reader_open":false}`,
 		`{"tts_first_audio_ms":-1}`, `{"tts_first_audio_ms":180001}`, `{"tts_first_audio_ms":null}`,
 		`{"tts_first_audio_ms":0.5}`, `{"reader_open":false} {}`,
+		`{"reader_ready_ms":-1}`, `{"reader_interaction_ms":180001}`, `{"reader_long_task_ms":null}`,
+		`{"private-text":123}`, `{"reader_ready_ms":1,"reader_open":true}`,
 	} {
 		post(body, http.StatusBadRequest)
 	}
@@ -62,10 +64,16 @@ func TestClientMetricValidation(t *testing.T) {
 	post(`{"reader_open":false}`, http.StatusNoContent)
 	post(`{"reader_open":true}`, http.StatusNoContent)
 	post(`{"tts_first_audio_ms":350}`, http.StatusNoContent)
+	post(`{"reader_ready_ms":180000}`, http.StatusNoContent)
+	post(`{"reader_interaction_ms":40}`, http.StatusNoContent)
+	post(`{"reader_long_task_ms":80}`, http.StatusNoContent)
 	after := metricCounts(t)
 	for _, name := range []string{
 		`z_reader_reader_opens_total{result="success"}`, `z_reader_reader_opens_total{result="failure"}`,
 		`z_reader_operation_duration_seconds_count{operation="tts_first_audio"}`,
+		`z_reader_operation_duration_seconds_bucket{operation="reader_ready",le="180"}`,
+		`z_reader_operation_duration_seconds_bucket{operation="reader_interaction",le="0.05"}`,
+		`z_reader_operation_duration_seconds_bucket{operation="reader_long_task",le="0.1"}`,
 		`z_reader_operation_duration_seconds_bucket{operation="tts_first_audio",le="0.5"}`,
 	} {
 		if delta := after[name] - before[name]; delta != 1 {

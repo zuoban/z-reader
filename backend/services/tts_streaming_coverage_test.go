@@ -561,6 +561,35 @@ func computeWSAcceptForTest(wsKey string) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
+func TestReadTTSBoundariesRejectsInvalidFiles(t *testing.T) {
+	runtime := installTTSTestRuntime(t, nil)
+	runtime.config.Dir = filepath.Join(t.TempDir(), "cache")
+	key := strings.Repeat("c", 64)
+	if _, ok := ReadTTSBoundariesJSON(key); ok {
+		t.Fatal("expected a miss before cache directory creation")
+	}
+	if err := os.Mkdir(runtime.config.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := diskTTSBoundariesPath(runtime.config, key)
+	if err := os.WriteFile(path, make([]byte, 2*1024*1024+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadTTSBoundariesJSON(key); ok {
+		t.Fatal("accepted oversized timing data")
+	}
+	if err := os.WriteFile(path, []byte(`{"w":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	linkKey := strings.Repeat("a", 64)
+	if err := os.Symlink(path, diskTTSBoundariesPath(runtime.config, linkKey)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, ok := ReadTTSBoundariesJSON(linkKey); ok {
+		t.Fatal("accepted a symbolic link to timing data")
+	}
+}
+
 func TestTTSWSFramingBoundariesAndFallbackEdgeCases(t *testing.T) {
 	// parseWSPath without Path header and appendWSBoundaries invalid JSON.
 	if p, body := parseWSPath("Header:value\r\n\r\nhello"); p != "" || body != "hello" {
@@ -573,6 +602,9 @@ func TestTTSWSFramingBoundariesAndFallbackEdgeCases(t *testing.T) {
 	}
 
 	// writeFrame + readMessage covering 126/127-byte lengths, masked frame, and oversize rejection.
+	if err := (&wsConn{}).writeFrame(wsOpText, make([]byte, wsMaxFrameBytes+1)); err == nil {
+		t.Fatal("expected oversized outgoing frame to be rejected")
+	}
 	c1, c2 := net.Pipe()
 	defer c1.Close()
 	defer c2.Close()

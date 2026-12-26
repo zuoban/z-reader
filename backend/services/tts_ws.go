@@ -271,6 +271,9 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 }
 
 func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
+	if len(payload) > wsMaxFrameBytes {
+		return errors.New("websocket frame too large")
+	}
 	var hdr [14]byte
 	hdr[0] = 0x80 | opcode
 	n := len(payload)

@@ -1,8 +1,9 @@
 package handlers
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -13,19 +14,28 @@ import (
 )
 
 func opdsAuth(password string) gin.HandlerFunc {
-	expected := sha256.Sum256([]byte(password))
+	// OPDS authenticates every cover and page. Compare fixed-size tags with a
+	// per-router random key that lives only in memory.
+	enabled := password != ""
+	var key [32]byte
+	rand.Read(key[:])
+	tag := func(value string) []byte {
+		mac := hmac.New(sha256.New, key[:])
+		mac.Write([]byte(value))
+		return mac.Sum(nil)
+	}
+	expected := tag(password)
 	var failures opdsFailures
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		c.Writer.Header().Add("Vary", "Authorization")
-		if password == "" {
+		if !enabled {
 			return
 		}
 		// Clients may send a request without credentials before every challenge.
 		if c.GetHeader("Authorization") != "" {
 			user, pass, ok := c.Request.BasicAuth()
-			provided := sha256.Sum256([]byte(pass))
-			valid := subtle.ConstantTimeCompare(provided[:], expected[:]) == 1 && ok && user == "reader"
+			valid := hmac.Equal(tag(pass), expected) && ok && user == "reader"
 			if wait := failures.check(c.ClientIP(), valid); wait > 0 {
 				c.Header("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 				c.AbortWithStatus(http.StatusTooManyRequests)

@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,14 +120,29 @@ func ReadTTSBoundariesJSON(key string) ([]byte, bool) {
 	if runtime.config.Dir == "" {
 		return nil, false
 	}
-	path := diskTTSBoundariesPath(runtime.config, key)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
-		info.Size() > 2*1024*1024 || time.Since(info.ModTime()) > runtime.config.TTL {
+	root, err := os.OpenRoot(runtime.config.Dir)
+	if err != nil {
 		return nil, false
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
+	defer root.Close()
+	const maxBytes = 2 * 1024 * 1024
+	name := key + ".boundaries.json"
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
+		info.Size() > maxBytes || time.Since(info.ModTime()) > runtime.config.TTL {
+		return nil, false
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxBytes {
 		return nil, false
 	}
 	return data, true

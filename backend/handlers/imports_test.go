@@ -78,6 +78,31 @@ func TestImportScans(t *testing.T) {
 	}
 }
 
+func TestImportDiscardsChangedSource(t *testing.T) {
+	_, h, db, uploads, _ := newRenderTestRouter(t)
+	data := buildRenderHandlerTestEPUB(t)
+	name := filepath.Join(t.TempDir(), "incoming.epub")
+	if err := os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	_, err = h.ingestBook(t.Context(), file, "incoming.epub", int64(len(data)),
+		"epub", ".epub", func() bool { return false })
+	if !errors.Is(err, errWriteBook) {
+		t.Fatalf("changed source: %v", err)
+	}
+	if files, err := os.ReadDir(uploads); err != nil || len(files) != 0 {
+		t.Fatalf("left temporary copies: %d, %v", len(files), err)
+	}
+	if summary, err := db.GetBookLibrarySummary(storage.PersonalLibrary); err != nil || summary.Total != 0 {
+		t.Fatalf("published changed book: %d, %v", summary.Total, err)
+	}
+}
+
 func TestImportWorker(t *testing.T) {
 	_, h, db, _, _ := newRenderTestRouter(t)
 	h.cfg.ImportDir = t.TempDir()

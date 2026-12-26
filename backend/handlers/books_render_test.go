@@ -122,7 +122,14 @@ func newRenderTestRouter(t *testing.T) (*gin.Engine, *BooksHandler, *storage.DB,
 		RenderCacheMaxBytes: 64 * 1024 * 1024,
 	}
 	h := NewBooksHandler(cfg, db)
-	t.Cleanup(func() { _ = h.Close(t.Context()) })
+	t.Cleanup(func() {
+		// The test context is already canceled when cleanup starts.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := h.Close(ctx); err != nil {
+			t.Errorf("drain book workers: %v", err)
+		}
+	})
 
 	r := gin.New()
 	r.GET("/api/books/:id/manifest", h.GetManifest)

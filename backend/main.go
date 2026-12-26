@@ -169,18 +169,7 @@ func main() {
 			logger.Error("Failed to force close server", "error", closeErr)
 		}
 	}
-	booksCloseCtx, booksCloseCancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer booksCloseCancel()
-	booksClosed := true
-	if err := booksHandler.Close(booksCloseCtx); err != nil {
-		booksClosed = false
-		logger.Warn("Timed out waiting for background book workers", "error", err)
-	}
-	ttsCloseCtx, ttsCloseCancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer ttsCloseCancel()
-	if err := ttsHandler.Close(ttsCloseCtx); err != nil {
-		logger.Warn("Timed out waiting for TTS disk cache writes", "error", err)
-	}
+	// Imports can enqueue book previews until their last scan has stopped.
 	wgDone := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -192,6 +181,18 @@ func main() {
 	case <-time.After(5 * time.Second):
 		workersDrained = false
 		logger.Warn("Timed out waiting for background workers")
+	}
+	booksCloseCtx, booksCloseCancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer booksCloseCancel()
+	booksClosed := true
+	if err := booksHandler.Close(booksCloseCtx); err != nil {
+		booksClosed = false
+		logger.Warn("Timed out waiting for background book workers", "error", err)
+	}
+	ttsCloseCtx, ttsCloseCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer ttsCloseCancel()
+	if err := ttsHandler.Close(ttsCloseCtx); err != nil {
+		logger.Warn("Timed out waiting for TTS disk cache writes", "error", err)
 	}
 	if workersDrained && booksClosed {
 		if err := db.Close(); err != nil {

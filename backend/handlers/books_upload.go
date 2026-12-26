@@ -83,6 +83,9 @@ func (h *BooksHandler) ingestBook(ctx context.Context, src multipart.File, name 
 		return nil, err
 	}
 
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	bookID := uuid.New().String()
 	filename := bookID + ext
 	var dst *os.File

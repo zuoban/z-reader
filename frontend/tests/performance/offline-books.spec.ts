@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, type Route } from '@playwright/test';
-import { test, unlockLibrary, uploadBook } from './library';
+import { expect, test, type Route } from '@playwright/test';
+import { unlockLibrary, uploadBook } from './library';
 
 for (const pdf of [false, true]) {
   test(`offline ${pdf ? 'PDF page range' : 'EPUB'} survives a cold start and logout purges it`, async ({ page, context }) => {
+    // Logout invalidates the session on the server, so use a separate login per test.
     await unlockLibrary(context.request);
     const name = pdf ? 'sample.pdf' : 'sample.epub';
     const data = Buffer.concat([readFileSync(path.join(__dirname, '../e2e/fixtures', name)),

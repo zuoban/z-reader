@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { unlockLibrary } from './library';
+import { test as libraryTest } from './library';
 
 const smoke = { tag: '@reader-smoke' };
 
@@ -73,10 +73,9 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
   expect(await readerDocumentCount()).toBe('1');
 });
 
-test('a controlled page gets authenticated API responses without caching them', smoke, async ({
+libraryTest('a controlled page gets authenticated API responses without caching them', smoke, async ({
   page, context,
 }) => {
-  await unlockLibrary(context.request);
   await openControlledHome(page);
   const endpoint = '/api/auth/verify';
   const [networkResponse, online] = await Promise.all([
@@ -102,7 +101,7 @@ test('a controlled page gets authenticated API responses without caching them', 
 });
 
 for (const replacementWorks of [true, false]) {
-  test(`open tab recovers from a removed lazy chunk ${replacementWorks ? 'after reload' : 'without a reload loop'}`, smoke, async ({
+  libraryTest(`open tab recovers from a removed lazy chunk ${replacementWorks ? 'after reload' : 'without a reload loop'}`, smoke, async ({
     page, context,
   }) => {
     const manifest = JSON.parse(await readFile('dist/.vite/manifest.json', 'utf8'));
@@ -127,7 +126,6 @@ for (const replacementWorks of [true, false]) {
       }
     });
 
-    await unlockLibrary(context.request);
     await openControlledHome(page);
     // Change the server's asset availability while the original document stays open.
     deployed = true;

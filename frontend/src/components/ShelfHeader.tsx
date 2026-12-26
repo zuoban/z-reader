@@ -14,6 +14,7 @@ interface ShelfHeaderProps {
   onStats?: () => void;
   onDownloads?: () => void;
   onOpds?: () => void;
+  onPrivacy?: () => void;
   /** Global search; omitted while the library is empty, offline or failed to load. */
   search?: ReactNode;
   /** Primary call to action (upload). */
@@ -29,6 +30,7 @@ export function ShelfHeader({
   onStats,
   onDownloads,
   onOpds,
+  onPrivacy,
   search,
   action,
 }: ShelfHeaderProps) {
@@ -61,6 +63,7 @@ export function ShelfHeader({
             onStats={onStats}
             onDownloads={onDownloads}
             onOpds={onOpds}
+            onPrivacy={onPrivacy}
           />
         </div>
       </div>

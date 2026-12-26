@@ -1,9 +1,9 @@
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
+import { CLIENT_TTS_CACHE_PREFIX } from '@/lib/speech-privacy';
 import type { TTSBoundaries } from '@/lib/tts/boundaries';
 
 const TTS_AUDIO_FORMAT = 'audio-16khz-32kbitrate-mono-mp3';
-const CLIENT_TTS_CACHE_PREFIX = 'z-reader-tts-audio-v1:';
 const MAX_CLIENT_TTS_CACHE_ITEMS = 64;
 
 export type TTSAudioSource =

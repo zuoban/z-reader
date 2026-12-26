@@ -1,6 +1,7 @@
 import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
+import type { SpeechProvider } from '@/lib/auth-api';
 import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
 import { ACCESS_GENERATION_KEY, clearRecentSearches, getAccessGeneration } from '@/lib/library-access';
 
@@ -11,6 +12,7 @@ const AUTH_CACHE_TTL_MS = 60_000;
 interface CachedAuthState {
   generation: string | null;
   passwordRequired: boolean;
+  ttsProvider?: SpeechProvider;
   verifiedAt: number;
 }
 
@@ -44,6 +46,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
     initialCachedAuth ? initialCachedAuth.passwordRequired : true
   );
 
+  const [ttsProvider, setTTSProvider] = useState(initialCachedAuth?.ttsProvider);
   const isLoading = authStatus === 'loading';
   const isAuthenticated = authStatus === 'authenticated';
   const isOffline = authStatus === 'offline';
@@ -60,10 +63,12 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
       cachedAuthState = {
         generation,
         passwordRequired: res.password_required,
+        ttsProvider: res.tts_provider,
         verifiedAt: Date.now(),
       };
       setAuthStatus('authenticated');
       setPasswordRequired(res.password_required);
+      setTTSProvider(res.tts_provider);
       return 'authenticated';
     } catch (error) {
       if (seq !== checkSeqRef.current || generation !== getAccessGeneration()) {
@@ -126,10 +131,12 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
     cachedAuthState = {
       generation: getAccessGeneration(),
       passwordRequired: nextPasswordRequired,
+      ttsProvider: res?.tts_provider,
       verifiedAt: Date.now(),
     };
     setAuthStatus('authenticated');
     setPasswordRequired(nextPasswordRequired);
+    setTTSProvider(res?.tts_provider);
     router.replace('/shelf');
   }
 
@@ -147,6 +154,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
     isOffline,
     authStatus,
     passwordRequired,
+    ttsProvider,
     login,
     logout,
     checkAuth,

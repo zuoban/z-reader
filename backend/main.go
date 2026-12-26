@@ -366,8 +366,6 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 
 	api := r.Group("/api")
 	api.Use(middleware.AuthRequired(db, cfg.AccessPassword))
-	ttsIPLimiter := middleware.NewRateLimiter(30, time.Minute)
-	ttsHandler.SetSynthesisRateLimiter(ttsIPLimiter.AllowWithRetryAfter)
 	{
 		api.GET("/auth/verify", authHandler.Verify)
 		if cfg.MetricsEnabled {
@@ -413,11 +411,16 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 		api.POST("/progress/:id", progressHandler.Save)
 		handlers.RegisterReadingStats(api, db)
 
-		api.GET("/tts", ttsHandler.TTS)
-		api.POST("/ssml", ttsHandler.SSML)
-		api.GET("/tts/boundaries", ttsHandler.Boundaries)
-		api.POST("/tts/warmup", middleware.RateLimit(middleware.NewRateLimiter(10, time.Minute)), ttsHandler.Warmup)
-		api.GET("/voices", ttsHandler.VoiceList)
+		api.DELETE("/library/tts-cache", middleware.RateLimit(middleware.NewRateLimiter(5, time.Minute)), ttsHandler.ClearCache)
+		if !cfg.TTSDisabled {
+			ttsIPLimiter := middleware.NewRateLimiter(30, time.Minute)
+			ttsHandler.SetSynthesisRateLimiter(ttsIPLimiter.AllowWithRetryAfter)
+			api.GET("/tts", ttsHandler.TTS)
+			api.POST("/ssml", ttsHandler.SSML)
+			api.GET("/tts/boundaries", ttsHandler.Boundaries)
+			api.POST("/tts/warmup", middleware.RateLimit(middleware.NewRateLimiter(10, time.Minute)), ttsHandler.Warmup)
+			api.GET("/voices", ttsHandler.VoiceList)
+		}
 	}
 
 	return r, nil

@@ -54,6 +54,7 @@ describe('useAuth', () => {
       vi.mocked(authApi.verify).mockResolvedValue({
         valid: true,
         password_required: passwordRequired,
+        tts_provider: passwordRequired ? 'custom' : 'disabled',
       });
 
       const { result } = renderHook(() => useAuth());
@@ -69,6 +70,7 @@ describe('useAuth', () => {
       expect(result.current.isOffline).toBe(false);
       expect(result.current.authStatus).toBe('authenticated');
       expect(result.current.passwordRequired).toBe(passwordRequired);
+      expect(result.current.ttsProvider).toBe(passwordRequired ? 'custom' : 'disabled');
       expect(clearCoverUrlCache).not.toHaveBeenCalled();
     },
   );

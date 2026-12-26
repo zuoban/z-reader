@@ -1,5 +1,5 @@
 import {
-  BookDown, ChartColumn, Check, LogOut, Monitor, Moon, Rss, Sun, SunMoon, UserRound,
+  BookDown, ChartColumn, Check, LogOut, Monitor, Moon, Rss, ShieldCheck, Sun, SunMoon, UserRound,
 } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { useShelfActionMenu } from './useShelfActionMenu';
@@ -22,11 +22,12 @@ export interface ShelfUserMenuProps {
   onStats?: () => void;
   onDownloads?: () => void;
   onOpds?: () => void;
+  onPrivacy?: () => void;
 }
 
 /** Account and appearance menu: a small native popover with roving keyboard focus. */
 export function ShelfUserMenu({
-  appearance, onAppearanceChange, onLogout, onStats, onDownloads, onOpds,
+  appearance, onAppearanceChange, onLogout, onStats, onDownloads, onOpds, onPrivacy,
 }: ShelfUserMenuProps) {
   const { open, close, rootRef, triggerProps, menuProps } = useShelfActionMenu();
   const label = onLogout ? '账户与外观' : '外观设置';
@@ -55,7 +56,11 @@ export function ShelfUserMenu({
             onClick={() => { close(false); onOpds(); }}>
             <Rss className="size-4" aria-hidden="true" />连接 OPDS
           </button>}
-          {(onStats || onDownloads || onOpds) && <div role="separator" className="shelf-menu-separator" />}
+          {onPrivacy && <button type="button" role="menuitem" tabIndex={-1} className="shelf-menu-item"
+            onClick={() => { close(false); onPrivacy(); }}>
+            <ShieldCheck className="size-4" aria-hidden="true" />备份与隐私
+          </button>}
+          {(onStats || onDownloads || onOpds || onPrivacy) && <div role="separator" className="shelf-menu-separator" />}
           <div role="presentation" className="shelf-menu-heading">
             外观
           </div>

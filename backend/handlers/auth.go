@@ -15,7 +15,9 @@ import (
 	"z-reader/backend/middleware"
 	"z-reader/backend/models"
 	"z-reader/backend/response"
+	"z-reader/backend/services"
 	"z-reader/backend/storage"
+	"z-reader/backend/telemetry"
 )
 
 type AuthHandler struct {
@@ -25,10 +27,15 @@ type AuthHandler struct {
 	verifier       []byte
 	hashMu         sync.Mutex
 	metricsEnabled bool
+	ttsProvider    string
 }
 
 func NewAuthHandler(cfg *config.Config, db *storage.DB) *AuthHandler {
 	h := &AuthHandler{db: db, password: cfg.AccessPassword, metricsEnabled: cfg.MetricsEnabled}
+	h.ttsProvider = "disabled"
+	if !cfg.TTSDisabled {
+		h.ttsProvider = services.TTSProviderKind()
+	}
 	if h.password != "" {
 		rand.Read(h.salt[:])
 		h.verifier = h.hashPassword(h.password)
@@ -111,7 +118,10 @@ func (h *AuthHandler) Verify(c *gin.Context) {
 	if h.metricsEnabled {
 		c.Header("X-Reader-Metrics", "1")
 	}
-	c.JSON(http.StatusOK, gin.H{"valid": true, "password_required": h.password != ""})
+	c.JSON(http.StatusOK, gin.H{
+		"valid": true, "password_required": h.password != "",
+		"tts_provider": h.ttsProvider, "backup": telemetry.CurrentBackupStatus(),
+	})
 }
 
 func setAccessCookie(c *gin.Context, token string, maxAge int) {

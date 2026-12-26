@@ -123,6 +123,7 @@ function Reader({ bookId }: { bookId: string }) {
     isLoading: authLoading,
     isAuthenticated,
     isOffline,
+    ttsProvider,
     checkAuth,
   } = useAuth();
   const { isRetryingAuth, handleRetryConnection } = useAuthRetry(checkAuth);
@@ -478,7 +479,7 @@ function Reader({ bookId }: { bookId: string }) {
     );
   }
 
-  const showTTS = isAuthenticated && reader.isTtsSupported;
+  const showTTS = isAuthenticated && ttsProvider !== "disabled" && reader.isTtsSupported;
   const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
   const miniPlayerActive = tts.ttsState !== "stopped";
   const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
@@ -499,6 +500,7 @@ function Reader({ bookId }: { bookId: string }) {
       <div className="relative flex h-full min-h-0 flex-col">
         {showTTS && tts.ttsRequested && (
           <ReaderTTSRuntime
+            provider={ttsProvider}
             viewRef={viewRef}
             bookId={bookId}
             expanded={tts.ttsOpen}

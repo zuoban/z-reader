@@ -4,6 +4,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import { speechProviderName } from '@/lib/speech-privacy';
+import type { SpeechProvider } from '@/lib/auth-api';
 import { ReaderSheet } from '@/components/reader/ReaderSheet';
 import { TTSPlaybackButtons, TTSRateButtons } from '@/components/tts/TTSPlaybackControls';
 import {
@@ -18,6 +20,7 @@ import type { ThemeColors } from '@/hooks/useReaderTheme';
 import type { TTSSettings, TTSState, Voice } from '@/lib/tts';
 
 export interface TTSControlsProps {
+  provider?: SpeechProvider;
   state: TTSState;
   preparing?: boolean;
   settings: TTSSettings;
@@ -45,6 +48,7 @@ export interface TTSControlsProps {
 }
 
 export function TTSControls({
+  provider,
   state,
   preparing = false,
   settings,
@@ -173,6 +177,12 @@ export function TTSControls({
       contentDataAttributes={{ 'data-reader-tts-popup': 'true' }}
     >
       <div className="reader-pad-x shrink-0 space-y-2 border-b border-[var(--reader-panel-rule)] pb-3">
+        {!isActive && (
+          <p className="text-xs leading-5">
+            开始朗读后，服务器会将所读正文和预读片段发送至{speechProviderName(provider)}合成语音。
+            音频会缓存在服务器和此浏览器，可在书架的「备份与隐私」中清理。
+          </p>
+        )}
         <TTSPlaybackButtons
           isActive={isActive}
           isPlaying={isPlaying}

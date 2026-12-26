@@ -339,8 +339,12 @@ func OpenTTSAudioFromSsmlContext(
 		ttsStreams.mu.Unlock()
 
 		persist := !refresh
+		runtime.cacheUse.RLock()
 		trackDisk := runtime.tryStartDiskWrite()
-		go runTTSStreamFlight(workCtx, flight, provider, key, ssml, outputFormat, persist, trackDisk)
+		go func() {
+			defer runtime.cacheUse.RUnlock()
+			runTTSStreamFlight(workCtx, flight, provider, key, ssml, outputFormat, persist, trackDisk)
+		}()
 	} else {
 		ttsStreams.mu.Unlock()
 	}

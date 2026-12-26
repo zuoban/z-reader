@@ -57,6 +57,16 @@ func (h *TTSHandler) synthesisLimiterFor(c *gin.Context) services.TTSRateLimitFu
 	}
 }
 
+func (h *TTSHandler) ClearCache(c *gin.Context) {
+	if err := services.ClearTTSCache(); errors.Is(err, services.ErrTTSBusy) {
+		response.Conflict(c, "正在合成语音，请稍后重试")
+	} else if err != nil {
+		response.InternalError(c, "语音缓存清理未完成，请检查缓存目录权限")
+	} else {
+		c.Status(http.StatusNoContent)
+	}
+}
+
 // Warmup triggers a non-blocking endpoint token and TLS connection pre-warm.
 func (h *TTSHandler) Warmup(c *gin.Context) {
 	if h.warmup != nil {

@@ -4,10 +4,13 @@ package telemetry
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +37,7 @@ type backupMetric struct {
 	failures        uint64
 	lastSuccessUnix int64
 	lastDurationSec float64
+	lastFailure     string
 }
 
 var backupMetrics struct {
@@ -63,6 +67,19 @@ func RecordExistingBackup(createdAt time.Time) {
 	backupMetrics.mu.Unlock()
 }
 
+type BackupStatus struct {
+	Enabled         bool   `json:"enabled"`
+	LastSuccessUnix int64  `json:"last_success_unix"`
+	LastFailure     string `json:"last_failure,omitempty"`
+}
+
+func CurrentBackupStatus() BackupStatus {
+	backupMetrics.mu.Lock()
+	defer backupMetrics.mu.Unlock()
+	m := backupMetrics.metric
+	return BackupStatus{Enabled: m.enabled, LastSuccessUnix: m.lastSuccessUnix, LastFailure: m.lastFailure}
+}
+
 // ObserveBackup records one completed verified-backup attempt. It deliberately
 // stores no path, user, or error text in metrics.
 func ObserveBackup(startedAt time.Time, err error) {
@@ -71,8 +88,17 @@ func ObserveBackup(startedAt time.Time, err error) {
 	backupMetrics.metric.attempts++
 	if err != nil {
 		backupMetrics.metric.failures++
+		switch {
+		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
+			backupMetrics.metric.lastFailure = "permission"
+		case errors.Is(err, syscall.ENOSPC):
+			backupMetrics.metric.lastFailure = "no_space"
+		default:
+			backupMetrics.metric.lastFailure = "failed"
+		}
 		return
 	}
+	backupMetrics.metric.lastFailure = ""
 	// Freshness is the age of recoverable data, not the age of its verification.
 	backupMetrics.metric.lastSuccessUnix = startedAt.Unix()
 	backupMetrics.metric.lastDurationSec = time.Since(startedAt).Seconds()

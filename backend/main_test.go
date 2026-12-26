@@ -25,6 +25,11 @@ func setupTestRouter(t *testing.T, maxRequestBodyBytes int64) (*gin.Engine, *sto
 
 func setupConfiguredRouter(t *testing.T, maxRequestBodyBytes int64, metrics bool, password string) (*gin.Engine, *storage.DB) {
 	t.Helper()
+	return setupRouterWithSpeech(t, maxRequestBodyBytes, metrics, password, false)
+}
+
+func setupRouterWithSpeech(t *testing.T, maxRequestBodyBytes int64, metrics bool, password string, ttsDisabled bool) (*gin.Engine, *storage.DB) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	tmpDir := t.TempDir()
@@ -39,6 +44,7 @@ func setupConfiguredRouter(t *testing.T, maxRequestBodyBytes int64, metrics bool
 	})
 
 	cfg := &config.Config{
+		TTSDisabled:         ttsDisabled,
 		MetricsEnabled:      metrics,
 		AccessPassword:      password,
 		UploadDir:           tmpDir,
@@ -323,5 +329,36 @@ func TestLoginRateLimiterRunsPerIPBeforeGlobal(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code == http.StatusTooManyRequests {
 		t.Fatalf("legitimate second IP was locked out with 429")
+	}
+}
+
+func TestDisabledSpeechAndLibraryPrivacy(t *testing.T) {
+	t.Setenv("TTS_ENABLED", "false")
+	cfg, err := config.Load()
+	if err != nil || !cfg.TTSDisabled {
+		t.Fatalf("TTS_ENABLED=false: %v, %v", cfg, err)
+	}
+	router, _ := setupRouterWithSpeech(t, 1024, false, "", cfg.TTSDisabled)
+	for path, method := range map[string]string{
+		"/api/voices": "GET", "/api/tts": "GET", "/api/ssml": "POST",
+		"/api/tts/boundaries": "GET", "/api/tts/warmup": "POST",
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		if rec.Code != 404 {
+			t.Errorf("%s returned %d", path, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/api/auth/verify", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tts_provider":"disabled"`) ||
+		!strings.Contains(rec.Body.String(), `"backup":`) {
+		t.Fatalf("unexpected status: %s", rec.Body)
+	}
+	locked, _ := setupConfiguredRouter(t, 1024, false, "secret")
+	rec = httptest.NewRecorder()
+	locked.ServeHTTP(rec, httptest.NewRequest("DELETE", "/api/library/tts-cache", nil))
+	if rec.Code != 401 {
+		t.Fatalf("cache deletion without login: %d", rec.Code)
 	}
 }

@@ -25,6 +25,7 @@ type Config struct {
 	MaxRequestBodyBytes int64
 	AllowedOrigins      []string
 	TrustedProxies      []string
+	TTSDisabled         bool
 	MetricsEnabled      bool
 	PprofEnabled        bool
 	BackupDir           string
@@ -141,6 +142,7 @@ func Load() (*Config, error) {
 		MaxRequestBodyBytes: getEnvInt64("MAX_REQUEST_BODY_BYTES", 1024*1024),
 		AllowedOrigins:      allowedOrigins,
 		TrustedProxies:      getEnvSlice("TRUSTED_PROXIES", []string{"127.0.0.1", "::1"}),
+		TTSDisabled:         !getEnvBool("TTS_ENABLED", true),
 		MetricsEnabled:      getEnvBool("METRICS_ENABLED", false),
 		PprofEnabled:        getEnvBool("PPROF_ENABLED", false),
 		BackupDir:           getEnv("BACKUP_DIR", "./backups"),

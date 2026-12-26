@@ -8,7 +8,15 @@ import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
 import { clearOfflineBooks } from '@/lib/offline-books';
 import { setClientMetricsEnabled } from '@/lib/client-metrics';
 
+export type SpeechProvider = 'microsoft' | 'azure' | 'custom' | 'disabled';
+
 export interface AccessStatus {
+  tts_provider?: SpeechProvider;
+  backup?: {
+    enabled: boolean;
+    last_success_unix: number;
+    last_failure?: 'permission' | 'no_space' | 'failed';
+  };
   valid: boolean;
   password_required: boolean;
 }

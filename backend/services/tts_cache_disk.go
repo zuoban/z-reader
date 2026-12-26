@@ -414,3 +414,54 @@ func removeStaleDiskCache(path string) {
 		logger.Warn("Failed to remove TTS disk cache", "path", path, "error", err)
 	}
 }
+
+// ClearTTSCache removes only Z Reader audio and timing files in the configured directory.
+func ClearTTSCache() error {
+	r := getTTSRuntime()
+	if !r.cacheUse.TryLock() {
+		return ErrTTSBusy
+	}
+	defer r.cacheUse.Unlock()
+	r.waitDiskWrites()
+	r.cache.mutex.Lock()
+	clear(r.cache.items)
+	r.cache.order.Init()
+	r.cache.bytes = 0
+	r.cache.mutex.Unlock()
+
+	r.diskIndexMu.Lock()
+	defer r.diskIndexMu.Unlock()
+	r.diskIndexLoaded = false
+	r.diskIndex = nil
+	r.diskTotalBytes = 0
+	dir := r.config.Dir
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, entry := range entries {
+		name := entry.Name()
+		key, audio := strings.CutSuffix(name, ".audio")
+		if !audio {
+			var bounds bool
+			key, bounds = strings.CutSuffix(name, ".boundaries.json")
+			if !bounds {
+				continue
+			}
+		}
+		if !isValidTTSCacheKey(key) || !entry.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = errors.Join(failures, err)
+		}
+	}
+	return failures
+}

@@ -74,6 +74,18 @@ func ActiveTTSProvider() TTSProvider {
 	return microsoftTranslatorProvider{}
 }
 
+// TTSProviderKind intentionally excludes endpoint addresses, credentials and regions.
+func TTSProviderKind() string {
+	switch ActiveTTSProvider().(type) {
+	case *customTTSProvider:
+		return "custom"
+	case *azureTTSProvider:
+		return "azure"
+	default:
+		return "microsoft"
+	}
+}
+
 // TTSError carries a finite, public failure code without retaining provider bodies or credentials.
 type TTSError struct {
 	Kind       string

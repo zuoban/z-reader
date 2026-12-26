@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -94,5 +95,58 @@ func TestAppendPrometheusGroupsOperationMetricFamilies(t *testing.T) {
 		alphaCount >= itemsHelp || betaCount >= itemsHelp ||
 		alphaItems <= itemsType || betaItems <= itemsType {
 		t.Fatalf("operation metric families are not cleanly grouped:\n%s", body)
+	}
+}
+
+func TestReaderMetricLabelsAndDurationBounds(t *testing.T) {
+	for _, value := range []bool{true, false} {
+		ObserveRenderCache(value)
+		ObserveProgressWrite(value)
+		ObserveReaderOpen(value)
+	}
+	RecordRenderEviction()
+	for _, field := range []string{"tts_first_audio", "reader_ready", "reader_interaction", "reader_long_task"} {
+		if !ObserveClientDuration(field+"_ms", 0) || !ObserveClientDuration(field+"_ms", 180000) {
+			t.Fatalf("rejected valid duration for %s", field)
+		}
+	}
+	if ObserveClientDuration("book_name", 100) || ObserveClientDuration("reader_ready_ms", -1) ||
+		ObserveClientDuration("reader_ready_ms", 180001) {
+		t.Fatal("accepted invalid metric")
+	}
+	var output strings.Builder
+	AppendPrometheus(&output)
+	for _, name := range []string{
+		`render_cache_requests_total{result="hit"}`, `render_cache_requests_total{result="miss"}`,
+		"render_cache_evictions_total", `progress_writes_total{result="success"}`,
+		`progress_writes_total{result="conflict"}`, `reader_opens_total{result="success"}`,
+		`reader_opens_total{result="failure"}`, `operation_duration_seconds_count{operation="reader_ready"}`,
+	} {
+		prefix := "z_reader_" + name + " "
+		if !strings.Contains(output.String(), prefix) || strings.Contains(output.String(), prefix+"0\n") {
+			t.Errorf("missing observations for %s", name)
+		}
+	}
+}
+
+func TestBackupStatusOnlyExposesCurrentFailureKind(t *testing.T) {
+	resetBackupMetrics(t)
+	ConfigureBackupSchedule(time.Hour)
+	RecordExistingBackup(time.Time{})
+	Observe("", 0, 0)
+	stamp := time.Now()
+	ObserveBackup(stamp, nil)
+	for err, reason := range map[error]string{
+		syscall.EACCES: "permission", syscall.EROFS: "permission", syscall.ENOSPC: "no_space",
+		errors.New("/private/path"): "failed",
+	} {
+		ObserveBackup(stamp, err)
+		if got := CurrentBackupStatus(); !got.Enabled || got.LastSuccessUnix != stamp.Unix() || got.LastFailure != reason {
+			t.Fatalf("status: %+v", got)
+		}
+	}
+	ObserveBackup(stamp, nil)
+	if CurrentBackupStatus().LastFailure != "" {
+		t.Fatal("successful retry retained failure")
 	}
 }

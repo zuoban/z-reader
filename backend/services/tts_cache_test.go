@@ -331,3 +331,81 @@ func TestTTSCacheEdgeCasesAndSlotCancellation(t *testing.T) {
 		t.Fatalf("waitDiskWritesContext(nil) failed: %v", err)
 	}
 }
+
+func TestClearTTSCache(t *testing.T) {
+	dir := t.TempDir()
+	r := newTTSRuntimeState(ttsCacheConfig{Dir: dir, MaxBytes: 1024, MaxItems: 4, TTL: time.Hour})
+	previous := getTTSRuntime()
+	ttsRuntime.state.Store(r)
+	t.Cleanup(func() { ttsRuntime.state.Store(previous) })
+	key := ttsCacheKey("test", "sample", "mp3")
+	r.cache.set(key, []byte("audio"))
+	r.cacheUse.RLock()
+	err := ClearTTSCache()
+	r.cacheUse.RUnlock()
+	if !errors.Is(err, ErrTTSBusy) {
+		t.Fatalf("expected busy, got %v", err)
+	}
+	for _, name := range []string{"private.audio", key + ".txt", key + ".boundaries.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("sample"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !r.tryStartDiskWrite() {
+		t.Fatal("disk writer unavailable")
+	}
+	go func() {
+		defer r.diskWG.Done()
+		if err := writeDiskTTSCacheFile(r.config, key, []byte("audio")); err != nil {
+			t.Error(err)
+		}
+	}()
+	for range 2 {
+		if err := ClearTTSCache(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, found := r.cache.get(key); found || r.cache.bytes != 0 || r.cache.order.Len() != 0 {
+		t.Fatal("memory cache retained audio")
+	}
+	for _, name := range []string{key + ".audio", key + ".boundaries.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("retained %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"private.audio", key + ".txt"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.config.Dir = filepath.Join(dir, "private.audio")
+	if ClearTTSCache() == nil {
+		t.Fatal("did not report directory error")
+	}
+	r.config.Dir = filepath.Join(dir, "absent")
+	if err := ClearTTSCache(); err != nil {
+		t.Fatal(err)
+	}
+	r.config.Dir = ""
+	if err := ClearTTSCache(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTTSProviderKind(t *testing.T) {
+	t.Setenv("TTS_CUSTOM_ENDPOINT", "")
+	t.Setenv("AZURE_TTS_KEY", "")
+	t.Setenv("AZURE_TTS_REGION", "")
+	if TTSProviderKind() != "microsoft" {
+		t.Fatal("default provider")
+	}
+	t.Setenv("AZURE_TTS_KEY", "example")
+	t.Setenv("AZURE_TTS_REGION", "westus")
+	if TTSProviderKind() != "azure" {
+		t.Fatal("azure provider")
+	}
+	t.Setenv("TTS_CUSTOM_ENDPOINT", "http://local.invalid/private")
+	if TTSProviderKind() != "custom" {
+		t.Fatal("custom provider")
+	}
+}

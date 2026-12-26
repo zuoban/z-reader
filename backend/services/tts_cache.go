@@ -58,6 +58,9 @@ type ttsRuntimeState struct {
 	queue     chan struct{}
 	metrics   ttsMetrics
 
+	// Readers hold this through synthesis. Clearing uses TryLock to report busy
+	// instead of blocking HTTP clients behind a slow provider.
+	cacheUse        sync.RWMutex
 	diskIndexMu     sync.Mutex
 	diskIndexLoaded bool
 	diskIndexDir    string

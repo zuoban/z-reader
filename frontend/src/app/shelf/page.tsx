@@ -49,6 +49,8 @@ const OfflineLibrary = lazyComponent(() => import('@/components/shelf/OfflineBoo
   .then(module => module.OfflineLibrary));
 const SaveOfflineDialog = lazyComponent(() => import('@/components/shelf/OfflineBooks')
   .then(module => module.SaveOfflineDialog));
+const PrivacyDialog = lazyComponent(() => import('@/components/shelf/PrivacyDialog')
+  .then(module => module.PrivacyDialog));
 const OpdsDialog = lazyComponent(() => import('@/components/shelf/OpdsDialog')
   .then(module => module.OpdsDialog));
 const ReadingStatsDialog = lazyComponent(() => import('@/components/shelf/ReadingStatsDialog')
@@ -183,7 +185,7 @@ export default function ShelfPage() {
   }, [trimmedSearch, searchQuery]);
 
   const { isLoading, isAuthenticated, isOffline, passwordRequired, logout, checkAuth } = useAuth();
-  const [tool, setTool] = useState<'stats' | 'downloads' | 'opds' | 'search' | { update: string }>();
+  const [tool, setTool] = useState<'stats' | 'downloads' | 'opds' | 'privacy' | 'search' | { update: string }>();
   const closeTool = useCallback(() => setTool(undefined), []);
   useReadingStatsSync(isAuthenticated);
   useEffect(() => {
@@ -505,6 +507,7 @@ export default function ShelfPage() {
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
         onStats={isOffline ? undefined : () => setTool('stats')}
         onDownloads={isOffline ? undefined : () => setTool('downloads')}
+        onPrivacy={isOffline ? undefined : () => setTool('privacy')}
         onOpds={isOffline ? undefined : () => setTool('opds')}
         search={showHeaderSearch ? (
           <ShelfSearch
@@ -562,6 +565,7 @@ export default function ShelfPage() {
         />
 
         {!isOffline && tool === 'stats' && <ReadingStatsDialog onClose={closeTool} />}
+        {!isOffline && tool === 'privacy' && <PrivacyDialog onClose={closeTool} />}
         {!isOffline && tool === 'opds' && (
           <OpdsDialog passwordRequired={passwordRequired} onClose={closeTool} />
         )}

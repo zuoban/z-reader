@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { TTSControls } from '@/components/TTSControls';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { useTTS } from '@/hooks/useTTS';
+import type { SpeechProvider } from '@/lib/auth-api';
 import type { TTSState } from '@/lib/tts';
 import type { ReaderViewHandle } from '@/lib/types';
 
@@ -20,6 +21,7 @@ export interface ReaderTTSBridgeActions {
 }
 
 export interface ReaderTTSRuntimeProps {
+  provider?: SpeechProvider;
   viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId: string;
   expanded: boolean;
@@ -31,6 +33,7 @@ export interface ReaderTTSRuntimeProps {
 }
 
 export function ReaderTTSRuntime({
+  provider,
   viewRef,
   bookId,
   expanded,
@@ -105,6 +108,7 @@ export function ReaderTTSRuntime({
 
   return (
     <TTSControls
+      provider={provider}
       expanded={expanded}
       onExpandedChange={onExpandedChange}
       state={state}

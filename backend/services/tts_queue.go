@@ -19,6 +19,8 @@ func callTTSAPIWithCacheContext(ctx context.Context, ssml, outputFormat string) 
 
 func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh bool) (data []byte, err error) {
 	runtime := getTTSRuntime()
+	runtime.cacheUse.RLock()
+	defer runtime.cacheUse.RUnlock()
 	defer func() { runtime.metrics.recordResult(err) }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -48,6 +50,12 @@ func synthesizeTTSAudio(ctx context.Context, ssml, outputFormat string, refresh 
 	var audio []byte
 	budget := max(defaultTTSSynthesisTimeout, runtime.config.QueueWait+25*time.Second)
 	audio, _, _, err = ttsInflight.DoContext(ctx, key, budget, func(workCtx context.Context) ([]byte, error) {
+		// Shared work can outlive the requesting client.
+		runtime.cacheUse.RLock()
+		defer runtime.cacheUse.RUnlock()
+		if err := workCtx.Err(); err != nil {
+			return nil, err
+		}
 		logger.Info("TTS cache miss", "key", key, "ssml_bytes", len(ssml))
 		result, synthErr := callTTSAPIThrottled(workCtx, provider, ssml, outputFormat)
 		// A browser decode failure can be local to that client. Recovery leaves

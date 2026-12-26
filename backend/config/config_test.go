@@ -185,16 +185,22 @@ func TestImportConfig(t *testing.T) {
 	t.Setenv("IMPORT_DIR", "")
 	t.Setenv("IMPORT_INTERVAL_SECONDS", "")
 	cfg, err := Load()
-	if err != nil || cfg.ImportDir != "" || cfg.ImportIntervalSeconds != 300 {
-		t.Fatal(cfg, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ImportDir != "" || cfg.ImportIntervalSeconds != 300 {
+		t.Fatalf("import dir = %q, interval = %d", cfg.ImportDir, cfg.ImportIntervalSeconds)
 	}
 	t.Setenv("IMPORT_DIR", "/books")
 	t.Setenv("IMPORT_INTERVAL_SECONDS", "10")
 	cfg, err = Load()
-	if err != nil || cfg.ImportDir != "/books" || cfg.ImportIntervalSeconds != 10 {
-		t.Fatal(cfg, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, invalid := range []string{"0", "86401"} {
+	if cfg.ImportDir != "/books" || cfg.ImportIntervalSeconds != 10 {
+		t.Fatalf("import dir = %q, interval = %d", cfg.ImportDir, cfg.ImportIntervalSeconds)
+	}
+	for _, invalid := range []string{"-1", "0", "86401", "oops"} {
 		t.Setenv("IMPORT_INTERVAL_SECONDS", invalid)
 		if _, err := Load(); err == nil {
 			t.Fatal("invalid import interval", invalid)

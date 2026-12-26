@@ -131,8 +131,8 @@ func Load() (*Config, error) {
 	if int64(intervalHours) > math.MaxInt64/int64(time.Hour) {
 		return nil, fmt.Errorf("BACKUP_INTERVAL_HOURS exceeds the supported duration")
 	}
-	importInterval := getEnvInt("IMPORT_INTERVAL_SECONDS", 300)
-	if importInterval < 1 || importInterval > 86400 {
+	importInterval, err := strconv.Atoi(strings.TrimSpace(getEnv("IMPORT_INTERVAL_SECONDS", "300")))
+	if err != nil || importInterval < 1 || importInterval > 86400 {
 		return nil, fmt.Errorf("IMPORT_INTERVAL_SECONDS must be between 1 and 86400")
 	}
 	dbPath := getEnv("DB_PATH", "./data.db")

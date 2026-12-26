@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"z-reader/backend/storage"
 )
 
 func TestImportScans(t *testing.T) {
@@ -77,7 +79,7 @@ func TestImportScans(t *testing.T) {
 }
 
 func TestImportWorker(t *testing.T) {
-	_, h, _, uploads, _ := newRenderTestRouter(t)
+	_, h, db, _, _ := newRenderTestRouter(t)
 	h.cfg.ImportDir = t.TempDir()
 	h.cfg.ImportIntervalSeconds = 1
 	name := filepath.Join(h.cfg.ImportDir, "new.epub")
@@ -96,11 +98,11 @@ func TestImportWorker(t *testing.T) {
 		case <-done:
 			t.Fatal("worker stopped before import")
 		case <-time.After(50 * time.Millisecond):
-			matches, err := filepath.Glob(filepath.Join(uploads, "*.epub"))
+			summary, err := db.GetBookLibrarySummary(storage.PersonalLibrary)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(matches) == 1 {
+			if summary.Total == 1 {
 				cancel()
 				select {
 				case <-done:

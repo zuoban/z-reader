@@ -4,6 +4,33 @@
 和相近运行时版本下重新测量，并在 PR 中说明差异。任何 P95、吞吐或首屏 JS 体积超过 10%
 的退化都应说明原因并获得批准。
 
+#### 仅限一次性书库的上传压测
+
+上传场景默认关闭。只在独立的一次性 Z Reader 实例上使用它；为该实例配置单独的 `DB_PATH`
+和 `UPLOAD_DIR`，并使用专用访问密码。不要把个人书库或生产实例作为目标。确认目标隔离后，
+显式选择 `upload` 场景并传入确认参数：
+
+```bash
+cd backend
+Z_READER_LOADTEST_PASSWORD='disposable-instance-password' \
+  go run ./cmd/loadtest \
+  --base-url http://127.0.0.1:8080 \
+  --password-env Z_READER_LOADTEST_PASSWORD \
+  --scenarios upload \
+  --upload-confirm-disposable \
+  --concurrency 2 \
+  --duration 30s
+```
+
+该参数是操作者对隔离目标的确认，不会替你创建或识别独立实例。压测会先保存书库 ID 快照，
+每个 multipart EPUB 夹具最多 1 MiB，并为每次请求生成唯一标记。达到时长或收到 SIGINT 后，
+工具会等正在进行的上传返回，再删除本次成功响应中的新 ID；若响应丢失，也会按本次随机标记
+查找新书。冲突响应中的已有 ID 不会被加入删除集合。完成后工具会再次列出书籍，并要求 ID
+集合与开始时完全一致。清理或核对失败会使命令以错误退出，应检查该一次性实例。
+
+上传报告包含请求数、失败数、吞吐量、P50、P95 和 P99。默认 `shelf,search,progress` 场景
+保持不变；这些场景不会上传或删除书籍。
+
 ## 2026-12-25 首屏资源与阅读器启动
 
 `npm run build && npm run test:js-budget` 统计 Vite 入口及路由静态依赖的未压缩体积。

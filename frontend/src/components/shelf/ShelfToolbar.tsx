@@ -412,12 +412,12 @@ export function ShelfListControls({
           </SegmentedItem>
         </Segmented>
 
-        <ShelfManageMenu
+        {import.meta.env.MODE !== 'demo' && <ShelfManageMenu
           disabled={disabled}
           selectionMode={selectionMode}
           onOpenCategoryManager={onOpenCategoryManager}
           onToggleSelectionMode={onToggleSelectionMode}
-        />
+        />}
       </div>
     </div>
   );

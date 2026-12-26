@@ -345,7 +345,9 @@ export default function ShelfPage() {
   const showBatchBar =
     showCategoryFilters && !isSearching && selectionMode && filteredBooks.length > 0;
 
+  const demo = import.meta.env.MODE === 'demo';
   const canDropBookFiles =
+    !demo &&
     !isOffline &&
     !isLoadingBooks &&
     !loadError &&
@@ -506,9 +508,9 @@ export default function ShelfPage() {
         onAppearanceChange={setAppearance}
         onLogout={!isOffline && passwordRequired ? handleLogout : undefined}
         onStats={isOffline ? undefined : () => setTool('stats')}
-        onDownloads={isOffline ? undefined : () => setTool('downloads')}
-        onPrivacy={isOffline ? undefined : () => setTool('privacy')}
-        onOpds={isOffline ? undefined : () => setTool('opds')}
+        onDownloads={demo || isOffline ? undefined : () => setTool('downloads')}
+        onPrivacy={demo || isOffline ? undefined : () => setTool('privacy')}
+        onOpds={demo || isOffline ? undefined : () => setTool('opds')}
         search={showHeaderSearch ? (
           <ShelfSearch
             searchText={searchText}
@@ -518,7 +520,7 @@ export default function ShelfPage() {
             onSearchContent={() => setTool('search')}
           />
         ) : undefined}
-        action={!isOffline && !showEmptyLibrary ? (
+        action={demo ? <span className="text-sm">Demo · 只读书库</span> : !isOffline && !showEmptyLibrary ? (
           <FileUploadAction
             accept={SUPPORTED_FORMATS_ACCEPT}
             onChange={handleUpload}

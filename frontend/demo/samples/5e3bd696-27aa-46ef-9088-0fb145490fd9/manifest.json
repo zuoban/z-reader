@@ -1,0 +1,57 @@
+{
+  "book_id": "5e3bd696-27aa-46ef-9088-0fb145490fd9",
+  "content_hash": "180bb9cc1b4a5b83dd92cbfee489048e08619746e3ad22f9f6eff38c94308f30",
+  "format": "cbz",
+  "mode": "paged",
+  "title": "归航",
+  "author": "小舟",
+  "dir": "ltr",
+  "total_weight": 4000,
+  "toc": [],
+  "sections": [
+    {
+      "index": 0,
+      "id": "page-0",
+      "label": "第 1 页",
+      "weight": 1000,
+      "start_frac": 0,
+      "end_frac": 0.25,
+      "linear": true,
+      "width": 720,
+      "height": 1024
+    },
+    {
+      "index": 1,
+      "id": "page-1",
+      "label": "第 2 页",
+      "weight": 1000,
+      "start_frac": 0.25,
+      "end_frac": 0.5,
+      "linear": true,
+      "width": 720,
+      "height": 1024
+    },
+    {
+      "index": 2,
+      "id": "page-2",
+      "label": "第 3 页",
+      "weight": 1000,
+      "start_frac": 0.5,
+      "end_frac": 0.75,
+      "linear": true,
+      "width": 720,
+      "height": 1024
+    },
+    {
+      "index": 3,
+      "id": "page-3",
+      "label": "第 4 页",
+      "weight": 1000,
+      "start_frac": 0.75,
+      "end_frac": 1,
+      "linear": true,
+      "width": 720,
+      "height": 1024
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "book_id": "b5a93ccb-436b-4911-9ad4-27aef3b9f1e2",
+  "content_hash": "eb20d19acd01657f620b5c8ec747ba8c256d832f96fa131de92d3cfc9298482b",
+  "format": "epub",
+  "mode": "reflow",
+  "title": "Field Notes",
+  "author": "Ada Lin",
+  "dir": "ltr",
+  "language": "en",
+  "total_weight": 656,
+  "toc": [
+    {
+      "label": "A forest in miniature",
+      "href": "zr:v1:sec=0",
+      "section": 0
+    },
+    {
+      "label": "The second visit",
+      "href": "zr:v1:sec=1",
+      "section": 1
+    }
+  ],
+  "sections": [
+    {
+      "index": 0,
+      "id": "c0.xhtml",
+      "label": "A forest in miniature",
+      "weight": 385,
+      "start_frac": 0,
+      "end_frac": 0.586890243902439,
+      "linear": true
+    },
+    {
+      "index": 1,
+      "id": "c1.xhtml",
+      "label": "The second visit",
+      "weight": 271,
+      "start_frac": 0.586890243902439,
+      "end_frac": 1,
+      "linear": true
+    }
+  ]
+}

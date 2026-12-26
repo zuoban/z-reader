@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:demo": "tsc --noEmit && vite build --mode demo --base=/z-reader/ --outDir dist-demo && node -e \"require('node:fs').cpSync('demo/samples', 'dist-demo/samples', {recursive:true})\"",
     "lint": "eslint",
     "lint:strict": "eslint --max-warnings=0",
+    "test:demo": "playwright test --config playwright.demo.config.ts",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:coverage:check": "npm run test:coverage && node scripts/check-coverage-baseline.mjs coverage/coverage-summary.json coverage-baseline.json",

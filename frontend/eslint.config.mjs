@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['dist/**', '.next/**', 'next-env.d.ts', 'coverage/**', 'playwright-report/**', 'test-results/**', 'performance-results/**']),
+  globalIgnores(['dist/**', 'dist-demo/**', '.next/**', 'next-env.d.ts', 'coverage/**', 'playwright-report/**', 'test-results/**', 'performance-results/**']),
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.{ts,tsx}'],

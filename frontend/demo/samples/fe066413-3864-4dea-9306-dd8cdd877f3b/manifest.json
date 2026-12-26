@@ -1,0 +1,57 @@
+{
+  "book_id": "fe066413-3864-4dea-9306-dd8cdd877f3b",
+  "content_hash": "982425017027b6d0c591a9a5995cdb9001df73c1fb0509b9f3d58bb08ce656ab",
+  "format": "pdf",
+  "mode": "paged",
+  "title": "Paper Cities",
+  "author": "Robin He",
+  "dir": "ltr",
+  "total_weight": 4000,
+  "toc": [],
+  "sections": [
+    {
+      "index": 0,
+      "id": "page-0",
+      "label": "第 1 页",
+      "weight": 1000,
+      "start_frac": 0,
+      "end_frac": 0.25,
+      "linear": true,
+      "width": 540,
+      "height": 768
+    },
+    {
+      "index": 1,
+      "id": "page-1",
+      "label": "第 2 页",
+      "weight": 1000,
+      "start_frac": 0.25,
+      "end_frac": 0.5,
+      "linear": true,
+      "width": 540,
+      "height": 768
+    },
+    {
+      "index": 2,
+      "id": "page-2",
+      "label": "第 3 页",
+      "weight": 1000,
+      "start_frac": 0.5,
+      "end_frac": 0.75,
+      "linear": true,
+      "width": 540,
+      "height": 768
+    },
+    {
+      "index": 3,
+      "id": "page-3",
+      "label": "第 4 页",
+      "weight": 1000,
+      "start_frac": 0.75,
+      "end_frac": 1,
+      "linear": true,
+      "width": 540,
+      "height": 768
+    }
+  ]
+}

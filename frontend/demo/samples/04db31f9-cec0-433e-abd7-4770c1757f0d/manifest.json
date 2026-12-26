@@ -1,0 +1,43 @@
+{
+  "book_id": "04db31f9-cec0-433e-abd7-4770c1757f0d",
+  "content_hash": "9524ea5f215db2f75d9d5b4b8d7c369d487bd36438a0fd8bb2331884d2208f77",
+  "format": "epub",
+  "mode": "reflow",
+  "title": "The Night Sky",
+  "author": "Sam Yu",
+  "dir": "ltr",
+  "language": "en",
+  "total_weight": 545,
+  "toc": [
+    {
+      "label": "Dusk",
+      "href": "zr:v1:sec=0",
+      "section": 0
+    },
+    {
+      "label": "A winter map",
+      "href": "zr:v1:sec=1",
+      "section": 1
+    }
+  ],
+  "sections": [
+    {
+      "index": 0,
+      "id": "c0.xhtml",
+      "label": "Dusk",
+      "weight": 262,
+      "start_frac": 0,
+      "end_frac": 0.48073394495412847,
+      "linear": true
+    },
+    {
+      "index": 1,
+      "id": "c1.xhtml",
+      "label": "A winter map",
+      "weight": 283,
+      "start_frac": 0.48073394495412847,
+      "end_frac": 1,
+      "linear": true
+    }
+  ]
+}

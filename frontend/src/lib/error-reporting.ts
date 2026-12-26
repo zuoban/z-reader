@@ -6,6 +6,7 @@ const reporting = new Set<ClientErrorSource>();
 
 // Reports carry coarse categories. Error details may include library content.
 export async function reportClientError(error: unknown, component: ClientErrorSource) {
+  if (import.meta.env.MODE === 'demo') return;
   if (typeof window === 'undefined' || reporting.has(component)) return;
 
   const path = window.location.pathname;

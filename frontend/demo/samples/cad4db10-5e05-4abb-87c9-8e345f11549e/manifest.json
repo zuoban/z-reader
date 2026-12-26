@@ -1,0 +1,43 @@
+{
+  "book_id": "cad4db10-5e05-4abb-87c9-8e345f11549e",
+  "content_hash": "34279b3f1d4feafa8770d3f8b1edca8354f702062139174881dae8f04fdd329e",
+  "format": "epub",
+  "mode": "reflow",
+  "title": "雾中列车",
+  "author": "陆青",
+  "dir": "ltr",
+  "language": "zh-CN",
+  "total_weight": 711,
+  "toc": [
+    {
+      "label": "上篇 车站",
+      "href": "zr:v1:sec=0",
+      "section": 0
+    },
+    {
+      "label": "下篇 山谷",
+      "href": "zr:v1:sec=1",
+      "section": 1
+    }
+  ],
+  "sections": [
+    {
+      "index": 0,
+      "id": "c0.xhtml",
+      "label": "上篇 车站",
+      "weight": 384,
+      "start_frac": 0,
+      "end_frac": 0.540084388185654,
+      "linear": true
+    },
+    {
+      "index": 1,
+      "id": "c1.xhtml",
+      "label": "下篇 山谷",
+      "weight": 327,
+      "start_frac": 0.540084388185654,
+      "end_frac": 1,
+      "linear": true
+    }
+  ]
+}

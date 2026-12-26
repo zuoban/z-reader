@@ -306,7 +306,7 @@ export const BookCard = memo(function BookCard({
     ? `${selected ? '取消选择' : '选择'}《${titleLabel}》`
     : `阅读《${titleLabel}》`;
 
-  const dropdownMenu = !selectionMode && (
+  const dropdownMenu = import.meta.env.MODE !== 'demo' && !selectionMode && (
     <BookCardDropdown
       bookId={book.id}
       bookTitle={titleLabel}

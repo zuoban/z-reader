@@ -7,6 +7,7 @@ export async function postBookFile(
   signal?: AbortSignal,
   onProgress?: (bytes: number) => void,
 ): Promise<Response> {
+  if (import.meta.env.MODE === 'demo') throw new Error('Demo library is read-only');
   signal?.throwIfAborted();
   const xhr = new XMLHttpRequest();
   const body = new FormData();

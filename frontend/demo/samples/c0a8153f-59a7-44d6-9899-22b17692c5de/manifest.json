@@ -1,0 +1,57 @@
+{
+  "book_id": "c0a8153f-59a7-44d6-9899-22b17692c5de",
+  "content_hash": "d5b4ae8e8ed0a75f02a6b65dbd1f7b3fba48e8b0cc832f5a10493f4119d91ae8",
+  "format": "epub",
+  "mode": "reflow",
+  "title": "潮汐来信",
+  "author": "林澄",
+  "dir": "ltr",
+  "language": "zh-CN",
+  "total_weight": 2866,
+  "toc": [
+    {
+      "label": "第一章 海边的慢邮局",
+      "href": "zr:v1:sec=0",
+      "section": 0
+    },
+    {
+      "label": "第二章 信封上的盐",
+      "href": "zr:v1:sec=1",
+      "section": 1
+    },
+    {
+      "label": "第三章 灯塔",
+      "href": "zr:v1:sec=2",
+      "section": 2
+    }
+  ],
+  "sections": [
+    {
+      "index": 0,
+      "id": "c0.xhtml",
+      "label": "第一章 海边的慢邮局",
+      "weight": 1800,
+      "start_frac": 0,
+      "end_frac": 0.6280530355896721,
+      "linear": true
+    },
+    {
+      "index": 1,
+      "id": "c1.xhtml",
+      "label": "第二章 信封上的盐",
+      "weight": 619,
+      "start_frac": 0.6280530355896721,
+      "end_frac": 0.8440334961618982,
+      "linear": true
+    },
+    {
+      "index": 2,
+      "id": "c2.xhtml",
+      "label": "第三章 灯塔",
+      "weight": 447,
+      "start_frac": 0.8440334961618982,
+      "end_frac": 1,
+      "linear": true
+    }
+  ]
+}

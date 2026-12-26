@@ -131,7 +131,9 @@ export async function requestApi(
   else if (abortRequest) options.signal?.addEventListener('abort', cancel, { once: true });
 
   try {
-    const res = await fetch(path, {
+    const request = import.meta.env.MODE === 'demo'
+      ? (await import('../../demo/api')).demoRequest : fetch;
+    const res = await request(path, {
       ...options,
       credentials: options.credentials ?? 'include',
       cache: options.cache ?? 'no-store',

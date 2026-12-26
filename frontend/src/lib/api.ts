@@ -544,6 +544,10 @@ export const api = {
   },
 
   getBookPageImageUrl: (id: string, page: number, format: string, width = 1200): string => {
+    if (import.meta.env.MODE === 'demo') {
+      const ext = format === 'cbz' ? 'jpg' : 'png';
+      return `${import.meta.env.BASE_URL}samples/${encodeURIComponent(id)}/${page}.${ext}`;
+    }
     const path = `/api/books/${encodeURIComponent(id)}/pages/${page}/image`;
     return format === 'cbz' ? path : `${path}?w=${width > 1400 ? 2000 : 1200}`;
   },

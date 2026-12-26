@@ -90,7 +90,13 @@ export default defineConfig(({ mode }) => {
     ...loadEnv(mode, root, devPrefixes),
   };
   return {
-    plugins: [stripFontsourceWoff(), react(), offlineShell()],
+    plugins: [stripFontsourceWoff(), react(), mode === 'demo' ? {
+      name: 'static-demo',
+      transformIndexHtml(html) {
+        return html.replace(/<link rel="(?:manifest|related)"[^>]*>/g, '')
+          .replace('<head>', '<head><meta name="robots" content="noindex">');
+      },
+    } : offlineShell()],
     resolve: { alias: { '@': resolve(root, 'src') } },
     server: {
       host: '0.0.0.0',

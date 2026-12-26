@@ -1,17 +1,9 @@
-## Summary
+## Change and motivation
 
-- 
+Describe the user-visible change. Link the issue if applicable.
 
-## Why
+## Verification
 
-- 
-
-## Validation
-
-- [ ] `cd backend && go test ./...`
-- [ ] `cd frontend && npm run lint`
-- [ ] `cd frontend && npm run build`
-
-## Notes
-
-- 
+List the commands you ran and their results. Use `make check-backend` or
+`make check-frontend` for the affected area. For UI changes include a screenshot
+with sample data. For storage changes describe upgrade and recovery behavior.

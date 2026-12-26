@@ -7,6 +7,7 @@ import {
   mockEmptyShelfApis,
   mockMutableShelfApis,
   mockPopulatedShelfApis,
+  mockShelfLoadError,
   mockReaderHappyPath,
 } from './helpers/fixtures';
 
@@ -29,6 +30,24 @@ test.describe('accessibility', () => {
     await gotoStable(page, '/shelf');
     await expect(page.getByText('书架还是空的')).toBeVisible({ timeout: 15_000 });
 
+    await expectNoSeriousA11yViolations(page);
+  });
+
+  test('load failure supports keyboard retry and recovery', async ({ page }) => {
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    await mockAuthVerified(page);
+    await mockShelfLoadError(page);
+    await gotoStable(page, '/shelf');
+    await expect(page.getByText('书架暂时无法加载')).toBeVisible({ timeout: 15_000 });
+    const retry = page.getByRole('button', { name: '重新加载' });
+    await expect(retry).toBeEnabled();
+    await expectNoSeriousA11yViolations(page);
+
+    await mockEmptyShelfApis(page);
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('书架还是空的')).toBeVisible();
+    await expect(retry).toHaveCount(0);
     await expectNoSeriousA11yViolations(page);
   });
 

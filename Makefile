@@ -1,3 +1,4 @@
+.PHONY: setup doctor test-e2e docker-smoke
 .PHONY: run build build-production deps clean dev dev-backend dev-frontend check check-gofmt check-backend check-scripts check-frontend check-release
 
 run:
@@ -50,3 +51,17 @@ check-release: check-gofmt check-scripts
 		go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile="$$tmp" && \
 		go run ./cmd/check-coverage --profile "$$tmp" --baseline coverage-baseline.json
 	cd frontend && npm run lint:strict && npm run test:coverage:check && npm run build && npm run test:js-budget
+
+setup:
+	cd backend && go mod download
+	npm --prefix frontend ci
+
+doctor:
+	node scripts/doctor.mjs
+
+test-e2e:
+	npm --prefix frontend run test:e2e:ci -- --workers=1
+
+docker-smoke:
+	docker build -t z-reader:ci .
+	bash docker/smoke-test.sh z-reader:ci

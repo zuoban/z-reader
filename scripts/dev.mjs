@@ -39,7 +39,7 @@ function readAppPort(filePath) {
   }
 }
 
-function probePort(port) {
+export function probePort(port) {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);

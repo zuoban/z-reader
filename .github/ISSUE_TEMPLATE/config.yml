@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: 部署与格式兼容性 · Questions and ideas
+    url: https://github.com/zuoban/z-reader/discussions
+    about: Get setup help, discuss formats or share an idea.
+  - name: 私密报告安全问题 · Report a vulnerability
+    url: https://github.com/zuoban/z-reader/security/advisories/new
+    about: Use private reporting for sensitive issues.

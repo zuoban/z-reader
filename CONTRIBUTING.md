@@ -20,62 +20,33 @@
 
 认领前请在 issue 下留言，避免重复劳动。安全漏洞不要开公开 issue。
 
-当前种子任务示例：
-
-- [#50](https://github.com/zuoban/z-reader/issues/50) docs: production Web Vitals measurement steps (`good first issue`)
-- [#51](https://github.com/zuoban/z-reader/issues/51) test: a11y for empty/error shelf states (`good first issue`)
-- [#52](https://github.com/zuoban/z-reader/issues/52) loadtest upload/TTS scenarios (`help wanted`)
-- [#53](https://github.com/zuoban/z-reader/issues/53) production Web Vitals archive script (`help wanted`)
-
 ## 本地开发
 
-```bash
-cp .env.example .env
-cd frontend && npm install && cd ..
+安装 Go（版本见 [go.mod](backend/go.mod)）和 Node.js 22.12+，在仓库根目录执行以下命令。
 
-# start both backend and frontend
+```sh
+make doctor
+make setup
 make dev
-
-# or run separately
-make dev-backend
-make dev-frontend
 ```
 
-## 提交前检查
+在浏览器打开 http://localhost:3000 。开发服务器需要 3000 端口，后端默认用 8080，冲突时自动选择空闲端口。按需参考 [.env.example](.env.example) 配置。Docker 用于容器验证。
 
-```bash
-(
-  cd backend
-  go test ./...
-  go test ./backup ./bookrender ./config ./handlers ./internal/epubzip ./internal/singleflight ./middleware ./services ./storage ./telemetry -coverprofile=coverage.out
-  go run ./cmd/check-coverage --profile coverage.out --baseline coverage-baseline.json
-)
+## 日常检查
 
-(
-  cd frontend
-  npm run lint:strict
-  npm run test:unit
-  npm run test:coverage:check
-  npm run build
-  npm run test:js-budget
-)
+| 改动 | 命令 |
+| --- | --- |
+| 后端 | `make check-backend` |
+| 前端 | `make check-frontend` |
+| 跨模块 | `make check` |
+| 浏览器交互 | 首次运行 `cd frontend && npx playwright install chromium`，然后在根目录运行 `make test-e2e`，可用 `PLAYWRIGHT_PORT=3187` 选择独立端口 |
+| 容器构建与持久化 | `make docker-smoke` 使用独立临时卷 |
 
-# 功能 E2E（与 CI 门禁一致：auth / 虚拟书架 / 阅读器 / 串联 / 搜索 / 批量 / a11y / 性能预算；首次需安装浏览器）
-(
-  cd frontend
-  npx playwright install chromium
-  npm run test:e2e:ci
+发布维护者运行 `make check-release`。生产性能、Linux 视觉基线和发布流程见[发布清单](docs/release-checklist.md)与[详细命令](docs/guide.md#常用命令)。
 
-  # 改了纸质 UI / 布局时：用 Docker 更新 Linux 基线（与 CI 一致）
-  # npm run test:visual:update:linux
-  # 本机 macOS 可选：npm run test:visual:update  （写入 darwin/）
-)
-```
+## 社区
 
-CI 在 PR 按改动路径运行后端测试、前端 lint/unit/build、reader smoke 与容器检查；发布标签及手动扩展检查还会运行功能 E2E、性能检查与 **Linux 视觉回归**。  
-视觉截图以 `frontend/tests/e2e/visual-regression.spec.ts-snapshots/linux/` 为准；请用 Docker 脚本更新，勿直接提交 macOS 截图当 Linux 基线。
-
-如果你的改动影响了 API、环境变量、部署方式或交互行为，请同步更新文档。
+在 [Discussions](https://github.com/zuoban/z-reader/discussions) 的 Ideas 提议功能，Q&A 讨论部署与格式兼容性，Show and tell 展示书库，General 讨论开发，Announcements 查看公告。可复现缺陷请附版本、浏览器、文件格式和脱敏步骤。
 
 ## Pull Request 建议
 

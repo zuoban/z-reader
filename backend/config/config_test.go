@@ -180,3 +180,24 @@ func TestLoadReleaseDefaultAllowedOriginsOmitsDevPort(t *testing.T) {
 		}
 	}
 }
+
+func TestImportConfig(t *testing.T) {
+	t.Setenv("IMPORT_DIR", "")
+	t.Setenv("IMPORT_INTERVAL_SECONDS", "")
+	cfg, err := Load()
+	if err != nil || cfg.ImportDir != "" || cfg.ImportIntervalSeconds != 300 {
+		t.Fatal(cfg, err)
+	}
+	t.Setenv("IMPORT_DIR", "/books")
+	t.Setenv("IMPORT_INTERVAL_SECONDS", "10")
+	cfg, err = Load()
+	if err != nil || cfg.ImportDir != "/books" || cfg.ImportIntervalSeconds != 10 {
+		t.Fatal(cfg, err)
+	}
+	for _, invalid := range []string{"0", "86401"} {
+		t.Setenv("IMPORT_INTERVAL_SECONDS", invalid)
+		if _, err := Load(); err == nil {
+			t.Fatal("invalid import interval", invalid)
+		}
+	}
+}

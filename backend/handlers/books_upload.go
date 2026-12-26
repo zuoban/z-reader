@@ -50,10 +50,37 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 	}
 	defer src.Close()
 
-	epubArchive, epubRoot, err := validateUploadedBookStream(src, file.Size, format, maxExpandedBytes)
-	if err != nil {
+	book, err := h.ingestBook(c.Request.Context(), src, file.Filename, file.Size, format, ext, nil)
+	switch err {
+	case nil:
+		c.JSON(http.StatusOK, book)
+	case storage.ErrDuplicateBookContent:
+		if book == nil {
+			response.Conflict(c, "这本书已在书架中，请勿重复上传")
+			return
+		}
+		respondDuplicateBook(c, book)
+	case errWriteBook, errCheckDuplicate, errSaveBook:
+		response.InternalError(c, err.Error())
+	default:
 		response.BadRequest(c, err.Error())
-		return
+	}
+}
+
+var (
+	errWriteBook      = errors.New("保存文件失败")
+	errCheckDuplicate = errors.New("检查重复图书失败")
+	errSaveBook       = errors.New("保存书籍失败")
+)
+
+// ingestBook publishes a validated copy. A watched source may change while we read it.
+func (h *BooksHandler) ingestBook(ctx context.Context, src multipart.File, name string,
+	size int64, format, ext string, unchanged func() bool,
+) (*models.Book, error) {
+	maxExpandedBytes := maxEPUBExpansionLimit(h.cfg.MaxUploadBytes)
+	epubArchive, epubRoot, err := validateUploadedBookStream(src, size, format, maxExpandedBytes)
+	if err != nil {
+		return nil, err
 	}
 
 	bookID := uuid.New().String()
@@ -68,8 +95,7 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		response.InternalError(c, "保存文件失败")
-		return
+		return nil, errWriteBook
 	}
 
 	writeStartedAt := time.Now()
@@ -77,20 +103,21 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 	telemetry.Observe("book_upload_write", time.Since(writeStartedAt), 1)
 	if err != nil {
 		h.removeUploadFiles(filename)
-		response.InternalError(c, "保存文件失败")
-		return
+		return nil, errWriteBook
 	}
 
-	existing, err := h.findDuplicateBook(c.Request.Context(), contentHash)
+	if ctx.Err() != nil || (unchanged != nil && !unchanged()) {
+		h.removeUploadFiles(filename)
+		return nil, errWriteBook
+	}
+	existing, err := h.findDuplicateBook(ctx, contentHash)
 	if err != nil {
 		h.removeUploadFiles(filename)
-		response.InternalError(c, "检查重复图书失败")
-		return
+		return nil, errCheckDuplicate
 	}
 	if existing != nil {
 		h.removeUploadFiles(filename)
-		respondDuplicateBook(c, existing)
-		return
+		return existing, storage.ErrDuplicateBookContent
 	}
 
 	book := &models.Book{
@@ -102,27 +129,24 @@ func (h *BooksHandler) Upload(c *gin.Context) {
 		ContentHash: contentHash,
 		CreatedAt:   time.Now(),
 	}
-	book.Title = fallbackBookTitle(file.Filename)
+	book.Title = fallbackBookTitle(name)
 	book.TitleOrigin.Automatic = true
 	book.ProcessingState = models.BookProcessingPending
 
 	if err := h.db.CreateBook(book); err != nil {
 		h.removeUploadFiles(filename)
 		if errors.Is(err, storage.ErrDuplicateBookContent) {
-			existing, findErr := h.findDuplicateBook(c.Request.Context(), contentHash)
-			if findErr == nil && existing != nil {
-				respondDuplicateBook(c, existing)
-				return
+			existing, findErr := h.findDuplicateBook(ctx, contentHash)
+			if findErr == nil {
+				return existing, storage.ErrDuplicateBookContent
 			}
-			response.Conflict(c, "这本书已在书架中，请勿重复上传")
-			return
+			return nil, errCheckDuplicate
 		}
-		response.InternalError(c, "保存书籍失败")
-		return
+		return nil, errSaveBook
 	}
 
 	h.enqueueBookProcessing(book)
-	c.JSON(http.StatusOK, book)
+	return book, nil
 }
 
 func inferUploadedBookFormat(file *multipart.FileHeader, maxExpandedBytes int64) (string, string, bool) {

@@ -126,6 +126,12 @@ func main() {
 		}()
 	}
 
+	if cfg.ImportDir != "" {
+		wg.Go(func() {
+			booksHandler.WatchImports(ctx)
+		})
+	}
+
 	server := &http.Server{
 		Addr:              net.JoinHostPort(os.Getenv("APP_HOST"), cfg.AppPort),
 		Handler:           r,

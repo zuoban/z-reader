@@ -112,7 +112,7 @@ export function SaveOfflineDialog({ bookId, onClose }: DownloadProps) {
 
   const boundary = (label: string, value: number, set: (value: number) => void) => (
     <label className="grid min-w-0 flex-1 gap-1 text-xs text-muted-foreground">
-      {label}{unit}
+      {label}
       <input type="number" min={1} max={total} step={1} inputMode="numeric" value={value || ''}
         onChange={event => set(Number(event.target.value))}
         className="min-h-11 w-full rounded-[var(--radius-control)] border border-input bg-card px-3 text-base tabular-nums text-foreground focus-visible:outline-ring" />
@@ -135,19 +135,20 @@ export function SaveOfflineDialog({ bookId, onClose }: DownloadProps) {
               <label key={String(range)} className="flex min-h-11 cursor-pointer items-center gap-3">
                 <input type="radio" name="scope" checked={partial === range}
                   className="size-4 accent-primary" onChange={() => setPartial(range)} />
-                {range ? t('指定{0}', paged ? '页码' : '章节') : t('整本 · 共 {0} {1}', total, unit)}
+                {range ? (paged ? t('指定页码') : t('指定章节')) : t('整本 · 共 {0} {1}', total, unit)}
               </label>
             ))}
             {partial && (
               <div className="ml-7">
                 <div className="flex items-start gap-3">
-                  {boundary(t('起始'), start, setStart)}{boundary(t('结束'), end, setEnd)}
+                  {boundary(paged ? t('起始页') : t('起始章'), start, setStart)}
+                  {boundary(paged ? t('结束页') : t('结束章'), end, setEnd)}
                 </div>
-                {!valid && <p role="alert" className="mt-2 text-destructive">{t('请输入 1 至')} {total} {t('之间的连续范围')}</p>}
+                {!valid && <p role="alert" className="mt-2 text-destructive">{t('请输入 1 至 {0} 之间的连续范围', total)}</p>}
                 {end < total && <label className="flex min-h-11 cursor-pointer items-center gap-2">
                   <input type="checkbox" checked={ahead} className="size-4 accent-primary"
                     onChange={event => setAhead(event.target.checked)} />
-                  {t('同时缓存后')} {Math.min(total - end, 2)} {unit}
+                  {t('同时缓存后 {0} {1}', Math.min(total - end, 2), unit)}
                 </label>}
               </div>
             )}

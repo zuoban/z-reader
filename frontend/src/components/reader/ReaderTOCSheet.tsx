@@ -494,7 +494,7 @@ export function ReaderTOCSheet({
                       className="font-mono text-xs tabular-nums"
                       style={{ color: surface.muted }}
                     >
-                      {t('第')} {currentChapterIndex + 1} / {flatTOC.length} {t('章')}
+                      {t('第 {0} / {1} 章', currentChapterIndex + 1, flatTOC.length)}
                     </span>
                   ) : null}
                 </div>

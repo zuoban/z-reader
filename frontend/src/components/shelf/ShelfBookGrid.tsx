@@ -127,7 +127,9 @@ export function ShelfBookGrid({
           </p>
           <div className="flex shrink-0 items-center gap-2">
             <p className="text-xs tabular-nums text-muted-foreground" role="status">
-              {t('{0}{1} 本', hasMoreBooks ? '已显示 ' : '共 ', filteredBooks.length)}
+              {hasMoreBooks
+                ? t('已显示 {0} 本', filteredBooks.length)
+                : t('共 {0} 本', filteredBooks.length)}
             </p>
             {filteredBooks.length > 0 && (
               <Button

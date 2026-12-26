@@ -561,6 +561,19 @@ describe('server-render reader APIs', () => {
     expect(api.getBookDownloadUrl('book/1')).toBe('/api/books/book%2F1/file?download=1');
   });
 
+  it('loads PDF and comic images under the static demo base path', () => {
+    vi.stubEnv('MODE', 'demo');
+    vi.stubEnv('BASE_URL', '/z-reader/');
+    try {
+      expect(api.getBookPageImageUrl('book/1', 3, 'pdf', 1800))
+        .toBe('/z-reader/samples/book%2F1/3.png');
+      expect(api.getBookPageImageUrl('book/1', 0, 'cbz'))
+        .toBe('/z-reader/samples/book%2F1/0.jpg');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('streams content search events across split chunks and falls back to text', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

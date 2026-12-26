@@ -167,7 +167,7 @@ describe('speech request recovery policy', () => {
     const fakeCache = {
       match: vi.fn(async (key: string) => store.get(key)?.clone()),
       put: vi.fn(async (key: string, resp: Response) => { store.set(key, resp.clone()); }),
-      keys: vi.fn(async () => Array.from(store.keys())),
+      keys: vi.fn(async () => Array.from(store.keys(), url => ({ url }))),
       delete: vi.fn(async (key: string) => store.delete(key)),
     };
     vi.stubGlobal('caches', { open: vi.fn(async () => fakeCache) });
@@ -187,6 +187,8 @@ describe('speech request recovery policy', () => {
     const refreshed = await requestTTSAudio('<speak>cache-me</speak>', new AbortController().signal, true);
     expect(await refreshed.text()).toBe('fresh-mp3');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Refresh writes in the background. Keep this cache installed until that write settles.
+    await vi.waitFor(() => expect(fakeCache.keys).toHaveBeenCalledTimes(2));
   });
 
   it('skips full audio cache scan on steady-state writes and does not persist in-flight boundaries', async () => {

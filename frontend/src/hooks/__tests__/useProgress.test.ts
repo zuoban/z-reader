@@ -875,6 +875,26 @@ describe('useProgress', () => {
     expect(api.saveProgress).toHaveBeenCalledTimes(1);
   });
 
+  it('tracks queue edits from another tab and refreshes on visibility', async () => {
+    const key = 'z-reader-offline-pending-sync-books';
+    const refresh = vi.fn();
+    const { result } = renderHook(() => useShelfProgressSync(false, refresh));
+    await act(async () => {});
+    localStorage.setItem(key, '["a"]');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'other' })); });
+    expect(result.current.pending).toBe(0);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+    expect(result.current.pending).toBe(1);
+    localStorage.removeItem(key);
+    setDocumentVisibility('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(result.current.pending).toBe(1);
+    setDocumentVisibility('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(result.current.pending).toBe(0);
+    expect(api.saveProgress).not.toHaveBeenCalled();
+  });
+
   it('replays on a visible shelf, refreshing successful saves and retaining conflicts', async () => {
     const queue = 'z-reader-offline-pending-sync-books';
     const prefix = 'z-reader-offline-progress:';

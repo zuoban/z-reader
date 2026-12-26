@@ -35,6 +35,58 @@ describe('useReaderBookmarks', () => {
   beforeEach(() => vi.resetAllMocks());
   afterEach(() => localStorage.removeItem(ACCESS_GENERATION_KEY));
 
+  it('keeps bookmarks and annotations distinct and deduplicates retried saves', async () => {
+    const first = bookmark('book');
+    const annotation = {
+      cfi: first.cfi, mark: 'yellow' as const, quote: '摘录', note: '', chapter: '', percentage: 20,
+    };
+    const marked = { ...first, ...annotation, id: 'selection' };
+    vi.mocked(api.listBookmarks).mockResolvedValue([first]);
+    vi.mocked(api.createBookmark).mockResolvedValue(marked);
+    vi.mocked(api.updateBookmark).mockResolvedValue({ ...marked, mark: 'blue' });
+    const { result } = renderHook(() =>
+      useReaderBookmarks({ ...options, bookId: 'book', isAuthenticated: true }));
+    await waitFor(() => expect(result.current.bookmarks).toEqual([first]));
+    await act(async () => {
+      expect(await result.current.handleCreateBookmark()).toBe(false);
+      expect(await result.current.handleCreateAnnotation(annotation)).toBe(true);
+    });
+    expect(toast.error).toHaveBeenCalledWith('该位置已添加书签');
+    await act(async () => {
+      expect(await result.current.handleCreateAnnotation(annotation)).toBe(false);
+      expect(await result.current.handleUpdateBookmarkNote('selection', '', 'blue')).toBe(true);
+    });
+    expect(toast.error).toHaveBeenCalledWith('这段文字已标注，可在书签中编辑');
+    expect(api.createBookmark).toHaveBeenCalledOnce();
+    expect(result.current.bookmarks[1].mark).toBe('blue');
+    const another = { ...annotation, cfi: 'another' };
+    await act(async () => { await result.current.handleCreateAnnotation(another); });
+    expect(result.current.bookmarks).toHaveLength(2);
+  });
+
+  it('reports failed annotation changes and leaves the saved list intact', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.mocked(api.listBookmarks).mockResolvedValue([bookmark('book')]);
+      vi.mocked(api.createBookmark).mockRejectedValue(new Error('offline'));
+      vi.mocked(api.updateBookmark).mockRejectedValue(new Error('offline'));
+      const { result } = renderHook(() =>
+        useReaderBookmarks({ ...options, bookId: 'book', isAuthenticated: true }));
+      await waitFor(() => expect(result.current.bookmarks).toHaveLength(1));
+      await act(async () => {
+        expect(await result.current.handleCreateAnnotation({
+          cfi: 'other', mark: 'blue', note: '', chapter: '', quote: '摘录', percentage: 42,
+        })).toBe(false);
+        expect(await result.current.handleUpdateBookmarkNote('id', '', 'yellow')).toBe(false);
+      });
+      expect(toast.error).toHaveBeenCalledWith('标注未保存，请重试');
+      expect(toast.error).toHaveBeenCalledWith('更新标注失败');
+      expect(result.current.bookmarks).toEqual([bookmark('book')]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('loads only the active book and ignores a late list response', async () => {
     const oldList = deferred<Bookmark[]>();
     const list = vi.mocked(api.listBookmarks)

@@ -632,7 +632,9 @@ func TestHandlersRenderHashed304SummaryAndPDFPreview(t *testing.T) {
 		t.Fatalf("expected PDF preview ready with cover, got %+v err=%v", updated, err)
 	}
 
-	// TTS unfiltered VoiceList ETag 304.
+	// Use the offline fallback so both ETags describe the same voice list.
+	t.Setenv("TTS_CUSTOM_ENDPOINT", "https://custom.local/tts")
+	t.Setenv("TTS_CUSTOM_VOICES_ENDPOINT", "")
 	tts := NewTTSHandler()
 	rec = httptest.NewRecorder()
 	ctx, _ = gin.CreateTestContext(rec)

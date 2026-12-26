@@ -340,7 +340,7 @@ export function useProgress({
     data: PendingProgress; version: string | null; checkpoint: string | null;
   } | null>(null);
   const queueSyncRef = useRef<QueueSync | null>(null);
-  const flushPendingRef = useRef<(force?: boolean) => void>(() => {});
+  const flushPendingRef = useRef<((force?: boolean) => void) | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleAutoSaveRef = useRef<(() => void) | null>(null);
@@ -660,7 +660,7 @@ export function useProgress({
 
     const handleOnline = () => {
       void flush(true);
-      if (pendingSaveRef.current && !conflictRef.current) flushPendingRef.current(true);
+      if (pendingSaveRef.current && !conflictRef.current) flushPendingRef.current?.(true);
     };
     const handleOffline = () => {
       clearRetry();
@@ -818,7 +818,7 @@ export function useProgress({
 
   useEffect(() => {
     return () => {
-      flushPendingRef.current();
+      flushPendingRef.current?.();
     };
   }, []);
 

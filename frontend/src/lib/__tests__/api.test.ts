@@ -261,6 +261,70 @@ describe('server-render reader APIs', () => {
     vi.useRealTimers();
   });
 
+  it('encodes collection and reading filters together', async () => {
+    const fetch = mockFetch({ body: { books: [] } });
+    globalThis.fetch = fetch;
+    await api.listBooksPage(undefined, 20, 'series', {
+      series: '科幻', tag: 'A&B', readingStatus: 'reading', favorite: true,
+    });
+    const url = new URL(fetch.mock.calls[0][0], 'https://reader.test');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      series: '科幻', tag: 'A&B', reading_status: 'reading', favorite: 'true',
+    });
+  });
+
+  it('retries failed reader predictions and invalidates a concurrent save', async () => {
+    const id = 'prediction';
+    const book: Book = {
+      id, user_id: 'u', format: 'epub', content_hash: 'v1', title: 'Book', author: '',
+      filename: 'book.epub', created_at: '', size: 42,
+    };
+    const save = deferred<Response>();
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(sampleManifest))
+      .mockRejectedValueOnce(new Error('progress'))
+      .mockRejectedValueOnce(new Error('chapter'))
+      .mockReturnValueOnce(save.promise)
+      .mockImplementation(async () => Response.json({ html: 'new', css: '' }));
+    globalThis.fetch = fetch;
+    api.prefetchReader(id, book);
+    api.prefetchReader(id, book);
+    await expect(api.getBookSection(id, 0, undefined, 'v1')).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const saving = api.saveProgress(id, 'new', 20);
+    api.prefetchReader(id, book);
+    save.resolve(Response.json({ cfi: 'new' }));
+    await saving;
+    await api.getProgress(id, undefined, 'open');
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sections/0'))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/progress/'))).toHaveLength(4);
+    api.prefetchReader(id);
+    await api.deleteBook(id);
+    await api.getProgress(id, undefined, 'open');
+    expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/progress/'))).toHaveLength(6);
+  });
+
+  it('evicts old and oversized sections and keeps a newer pending replacement', async () => {
+    const id = 'evict';
+    const old = deferred<Response>();
+    const fetch = vi.fn().mockReturnValueOnce(old.promise)
+      .mockImplementation(async () => Response.json({ html: 'current', css: '' }));
+    globalThis.fetch = fetch;
+    const read = (index: number) => api.getBookSection(id, index, undefined, 'v1');
+    const obsolete = api.getBookSection(id, 0, undefined, 'old');
+    await read(0);
+    old.reject(new Error('stale'));
+    await expect(obsolete).rejects.toThrow();
+    expect((await read(0)).html).toBe('current');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (let i = 1; i <= 4; i++) await read(i);
+    await read(0);
+    expect(fetch).toHaveBeenCalledTimes(7);
+    fetch.mockResolvedValueOnce(Response.json({ html: 'x'.repeat(524289), css: '' }));
+    await read(5);
+    expect((await read(5)).html).toBe('current');
+  });
+
   it('starts reader requests together and isolates an aborted chapter consumer', async () => {
     const id = 'open-now';
     const section = deferred<Response>();

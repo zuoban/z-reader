@@ -427,6 +427,31 @@ describe('useShelfData', () => {
     expect(currentSignal?.aborted).toBe(true);
   });
 
+  it('filters changed collections and counts tags while the summary is unavailable', async () => {
+    const book = mockBook({ series: '银河', tags: ['星际'], processing_state: 'pending' });
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [
+      book, { ...book, id: 'other', series: '太阳' }, { ...book, id: 'third', tags: ['旅行'] },
+    ], next_cursor: 'more' }).mockRejectedValueOnce(new Error('temporary'));
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    const { result } = renderHook(() => useLibraryData(
+      true, '', 'series', null, vi.fn(), undefined, false, '银河', '星际',
+    ));
+    await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+    act(() => result.current.refreshBooks());
+    await waitFor(() => expect(result.current.filteredBooks).toEqual([book]));
+    expect(result.current.bookCounts.series).toEqual({ 银河: 2, 太阳: 1 });
+    expect(result.current.bookCounts.tags).toEqual({ 星际: 2, 旅行: 1 });
+    vi.mocked(api.listBooksPage).mockRejectedValueOnce(new Error('retry later'));
+    await act(() => result.current.loadMoreBooks());
+    expect(result.current.canAutoLoadMore).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith('retry later');
+    vi.mocked(api.getBooksStatus)
+      .mockResolvedValueOnce([{ ...book, tags: ['星际'] }])
+      .mockResolvedValue([{ ...book, tags: ['旅行'] }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(result.current.filteredBooks).toHaveLength(0);
+  });
+
   it('requests every page with collections and keeps unseen filters in the summary', async () => {
     const first = mockBook({ id: 'a', series: '银河', tags: ['太空'], category: '科幻' });
     const next = { ...first, id: 'b' };
@@ -622,10 +647,19 @@ describe('useShelfData', () => {
       expect(result.current.books[depth - 1].title).toBe('Fresh neighbour');
       expect(result.current.progressByBookId[updated.id]).toBe(78);
       expect(progress.mock.calls.every(([options]) => (options?.bookIds?.length ?? 0) <= 100)).toBe(true);
+      pages.mockRejectedValueOnce(new Error('temporary'));
+      await act(async () => { result.current.refreshVisibleBooks(104, 110); });
+      expect(result.current.books[105].title).not.toBe('Changed upstream');
       await act(async () => { result.current.refreshVisibleBooks(104, 110); });
       expect(result.current.books[105].title).toBe('Changed upstream');
       await act(() => result.current.loadMoreBooks());
       expect(result.current.books.map(book => book.id)).toEqual(order.map(book => book.id));
+      result.current.rememberPosition(updated.id);
+      if (depth === 500) {
+        pages.mockResolvedValueOnce({ books: [] });
+        await act(async () => { result.current.refreshVisibleBooks(205, 206); });
+        await waitFor(() => expect(result.current.books).toHaveLength(50));
+      }
     } finally {
       card.remove();
       history.replaceState(original, '');

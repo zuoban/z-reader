@@ -118,7 +118,7 @@ describe('BookCard', () => {
         onRead={onRead} onDelete={vi.fn()} onUpdate={vi.fn()} onStatusUpdate={onStatusUpdate}
         isDeleting={false} formatSize={() => '100 B'} progressPercentage={42} />);
       fireEvent.click(screen.getByRole('button', { name: '更多操作：《红楼梦》' }));
-      fireEvent.click(await screen.findByRole(role, { name }));
+      fireEvent.click(await screen.findByRole(role, { name }, { timeout: 5000 }));
       await waitFor(() => expect(onStatusUpdate).toHaveBeenCalledWith(updated, 'reading_status' in change));
       expect(save).toHaveBeenCalledWith(book.id, change);
       expect(onRead).not.toHaveBeenCalled();

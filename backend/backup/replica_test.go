@@ -85,3 +85,63 @@ func TestReplicateLatest(t *testing.T) {
 		t.Fatal("damaged source was published or silently skipped")
 	}
 }
+
+func TestReplicaConflictsAndUnchangedUploads(t *testing.T) {
+	db, cfg := newConsistencyFixture(t)
+	book := seedBackupBook(t, db, cfg.UploadDir, "unchanged")
+	target := t.TempDir()
+	if _, _, err := LatestSnapshot(""); err == nil {
+		t.Fatal("accepted empty source")
+	}
+	for _, source := range []string{"", filepath.Join(target, "absent")} {
+		if _, err := ReplicateLatest(t.Context(), source, target); err == nil {
+			t.Fatalf("accepted source %q", source)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(target, ".z-reader-replica"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := Create(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(target, filepath.Base(source))
+	if err := os.WriteFile(dest, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []bool{false, true} {
+		if directory {
+			if err := os.Mkdir(dest, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := ReplicateLatest(t.Context(), cfg.Dir, target); err == nil {
+			t.Fatal("overwrote existing destination")
+		}
+		if err := os.Remove(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := ReplicateLatest(t.Context(), cfg.Dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(db, cfg); err != nil {
+		t.Fatal(err)
+	}
+	second, err := ReplicateLatest(t.Context(), cfg.Dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := func(dir string) os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(filepath.Join(dir, "uploads", book.Filename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	if first == second || !os.SameFile(upload(first), upload(second)) {
+		t.Fatal("expected unchanged upload to be linked across replicas")
+	}
+}

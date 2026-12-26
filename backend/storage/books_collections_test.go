@@ -102,3 +102,32 @@ func TestCollectionIndexesFollowProgressCategoryAndDelete(t *testing.T) {
 		t.Fatalf("updated summary = %+v, %v", summary, err)
 	}
 }
+
+func TestShelfStatusFilterUsesProgressUnlessExplicit(t *testing.T) {
+	db := openTestDB(t)
+	for _, id := range []string{"unread", "reading", "finished", "manual"} {
+		book := &models.Book{ID: id, UserID: PersonalLibrary, Favorite: true}
+		if id == "manual" {
+			book.ReadingStatus = "finished"
+		}
+		if err := db.CreateBook(book); err != nil {
+			t.Fatal(err)
+		}
+		if id != "unread" {
+			progress := &models.Progress{BookID: id, Percentage: 10, CFI: "saved"}
+			if id == "finished" {
+				progress.Percentage = 100
+			}
+			if err := db.CreateProgress(progress, PersonalLibrary); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for status, want := range map[string]int{"unread": 1, "reading": 1, "finished": 2} {
+		filter := BookFilter{ReadingStatus: status, Favorite: true}
+		got, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 10, "title", filter)
+		if err != nil || len(got) != want || (want == 1 && got[0].ID != status) {
+			t.Fatalf("%s filter = %+v, %v", status, got, err)
+		}
+	}
+}

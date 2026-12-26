@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatPagedLocator,
+  formatPagedRange,
   formatReflowPoint,
   formatReflowRange,
   formatReflowSection,
@@ -11,6 +12,16 @@ import {
 import type { TTSSentence } from '../types';
 
 describe('reader-locator', () => {
+  it('round-trips paged selections and keeps the first end page', () => {
+    const cross = formatPagedRange(1, 0, 3, 2, 1, 4);
+    expect(parseReaderLocator(cross + '&epage=9')).toEqual({
+      kind: 'paged', page: 1, block: 0, offset: 3, endPage: 2, endBlock: 1, endOffset: 4,
+    });
+    expect(parseReaderLocator(formatPagedRange(1, 0, 3, 1, 0, 5))).toEqual({
+      kind: 'paged', page: 1, block: 0, offset: 3, endBlock: 0, endOffset: 5,
+    });
+  });
+
   it('only emits readable indices and encodes malformed anchor text safely', () => {
     expect(formatReflowRange(NaN, Infinity, 2 ** 53, -1, 3.5, true))
       .toBe('zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=3');

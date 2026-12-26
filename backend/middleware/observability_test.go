@@ -215,3 +215,16 @@ func TestMetricsHandlerGroupsPrometheusFamiliesAndDisablesCache(t *testing.T) {
 		t.Fatalf("HTTP metric families are not cleanly grouped:\n%s", body)
 	}
 }
+
+func TestMetricsTaskBacklogPartialFailure(t *testing.T) {
+	for _, err := range []error{nil, http.ErrServerClosed} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		MetricsHandler(func() (int, int, error) { return 7, 3, err })(ctx)
+		body := rec.Body.String()
+		if !strings.Contains(body, `z_reader_task_backlog{queue="preview"} 7`) ||
+			strings.Contains(body, `z_reader_task_backlog{queue="reparse"} 3`) != (err == nil) {
+			t.Fatalf("incorrect backlog with error %v: %s", err, body)
+		}
+	}
+}

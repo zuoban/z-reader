@@ -28,8 +28,15 @@ Z Reader 是一个面向个人书架场景的在线电子书阅读器，提供�
 - 服务端按需解析与渲染（纯 Go 解析 EPUB/MOBI/AZW3，WebAssembly PDFium 按页渲染 PDF），浏览器无需下载整本书即可秒开阅读
 - 个人书库，可通过环境变量设置全局访问密码
 - 移动端和桌面端都可用的阅读界面
-- 可选 TTS 能力
-  TTS 需要额外部署配置，开源仓库不会附带可直接使用的第三方服务凭据
+- 朗读面板标明语音服务，书架菜单的「备份与隐私」显示最近校验通过的备份时间、失败原因和语音缓存清理入口
+
+### 朗读与数据处理
+
+默认启用朗读。打开面板时会请求音色和预热连接，点击播放后，服务器将朗读及预读的正文片段、音色和语速等设置发送到语音服务。默认使用微软在线语音服务。只想在本机阅读时，可在启动前设置 `TTS_ENABLED=false`，重启后朗读入口、语音请求和预热都会停用。
+
+- 服务端优先使用 `TTS_CUSTOM_ENDPOINT`，其次是完整配置的 Azure 语音服务。自建服务示例为 `TTS_CUSTOM_ENDPOINT=http://speech:9000/tts`，其中 `speech` 是同一 Docker 网络内的服务名。服务需接受 SSML POST 并按请求格式返回音频。可额外设置 `TTS_CUSTOM_VOICES_ENDPOINT` 提供兼容音色列表。
+- 「清理语音缓存」会删除当前浏览器和共享服务器上的缓存音频及时间标记。其他浏览器可分别清理。外部服务的数据处理由对应服务提供方管理。
+- 离线书籍由当前浏览器保存，在「离线书库」中管理。开启 `METRICS_ENABLED` 后，客户端还会上报阅读器启动、交互和朗读耗时等指标。诊断端点仅供内网使用。
 
 ### 连接 OPDS 阅读器
 
@@ -69,7 +76,9 @@ docker run -d \
 启动后在 Docker 宿主机打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，
 或运行 `curl -fsS http://127.0.0.1:8080/readyz`。
 
-默认直接进入书架。需要密码时，在 `.env` 中设置 `ACCESS_PASSWORD`。Docker 用户在创建容器时加上
+容器将数据库、渲染及语音缓存和自动备份保存在 `/app/data`，原书保存在 `/app/uploads`。升级前请停服并复制这两个卷。v0.7.0 可以直接升级到 `ghcr.io/zuoban/z-reader:v0.9.0`。旧版 `.env` 若包含原生运行路径，请按新版 `.env.example` 注释路径变量，确保镜像使用上述目录。稳定版标签 `latest` 随正式版本更新，开发镜像使用 `main`。
+
+默认直接进入书架。需要密码时，复制 `.env.example` 为 `.env` 并设置 `ACCESS_PASSWORD`。Docker 用户在创建容器时加上
 `--env-file .env`，Compose 用户重新执行 `docker compose up -d`。更换密码后，已有设备需要重新解锁。
 启用密码后，会话 Cookie 始终带有 `Secure` 标志。其他设备（包括局域网设备）请通过 HTTPS 登录，
 本机开发可用 `http://localhost:8080`。浏览器若拒绝保存本机 HTTP 的安全 Cookie，请改用 HTTPS。
@@ -141,19 +150,20 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 | `FRONTEND_DIR` | Go 提供的 Vite 构建目录 | 空（仅 API），Docker 为 `/app/frontend` |
 | `DEV_API_URL` | Vite 开发代理的 Go 地址 | `http://127.0.0.1:<APP_PORT>` |
 | `DEV_ALLOWED_HOSTS` | 额外允许的 Vite 开发主机名，逗号分隔 | 空 |
+| `TTS_ENABLED` | 启用语音合成、音色和预热 | `true` |
 | `TTS_CACHE_DIR` | TTS 磁盘缓存目录 | `./data/tts-cache` |
 | `TTS_CACHE_MAX_BYTES` | TTS 缓存最大字节数 | `67108864` |
-| `TTS_CACHE_MAX_ITEMS` | TTS 缓存最大条目数 | `128` |
-| `TTS_CACHE_TTL_SECONDS` | TTS 缓存保留秒数 | `86400` |
+| `TTS_CACHE_MAX_ITEMS` | TTS 缓存最大条目数 | `4096`，Compose 和示例配置为 `128` |
+| `TTS_CACHE_TTL_SECONDS` | TTS 缓存保留秒数 | `604800`，Compose 和示例配置为 `86400` |
 | `TTS_MAX_CONCURRENCY` | TTS 合成请求最大并发数 | `3` |
 | `TTS_MAX_QUEUED` | TTS 等待队列最大请求数 | `12` |
 | `TTS_QUEUE_WAIT_SECONDS` | TTS 请求最大排队秒数 | `30` |
 | `METRICS_ENABLED` | 是否启用 Prometheus 格式的 `/metrics`（仅供内网采集） | `false` |
 | `PPROF_ENABLED` | 是否启用 Go pprof 性能诊断端点（仅受信任内网短时启用） | `false` |
-| `BACKUP_DIR` | 自动备份目录 | `./backups` |
+| `BACKUP_DIR` | 自动备份目录 | `./backups`，Docker 为 `/app/data/backups` |
 | `BACKUP_INTERVAL_HOURS` | 自动备份间隔；设为 `0` 可关闭 | `12` |
 | `BACKUP_RETENTION_DAYS` | 备份保留天数；设为 `0` 不自动清理 | `7` |
-| `REPAIR_VOLUME_OWNERSHIP` | Docker 启动时是否修复旧数据卷属主 | `true` |
+| `REPAIR_VOLUME_OWNERSHIP` | Docker 启动时是否修复旧数据卷属主 | `false` |
 | `AZURE_TTS_KEY` / `AZURE_TTS_REGION` | 可选 Azure 语音服务密钥与区域 | 空 |
 | `TTS_CUSTOM_ENDPOINT` / `TTS_CUSTOM_API_KEY` / `TTS_CUSTOM_VOICES_ENDPOINT` | 可选自定义 TTS 合成与声线端点配置 | 空 |
 
@@ -176,7 +186,12 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 - 部署、升级、回滚、备份恢复和常见故障的可执行步骤见
   [`docs/operations-runbook.md`](docs/operations-runbook.md)。
 - 面向个人/家庭部署的初始恢复目标是：RPO 不超过 24 小时、RTO 不超过 30 分钟。每月用异地备份完成一次上述恢复，并记录耗时和问题；实际部署后可据此调整目标。
-- 如需启用 TTS，请使用你自己的语音服务配置，不要把可直接使用的密钥提交到仓库
+- 语音服务凭据仅在服务器配置，提交前请确认环境文件和本机书库数据已被 Git 忽略。
+
+## 第三方声明
+
+- 镜像中的 `/app/licenses/` 包含项目、Go、Go 依赖（含 go-pdfium 与 wazero）和 [PDFium](docker/LICENSE-PDFium.txt) 的许可文本及相关声明。
+- 前端构建会在 `dist/third-party-licenses.txt` 中生成打包依赖的许可清单。Crimson Text、Noto Serif SC 和 LXGW WenKai TC 随附 SIL Open Font License 1.1，见 [fonts](frontend/public/fonts/)。
 
 ## 常用命令
 

@@ -8,8 +8,13 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Added
 
+- View the latest verified backup timestamp and failure category in the shelf menu.
+- Check which service processes narration before starting playback. Clear speech audio
+  and timing data from this browser and the server, or set `TTS_ENABLED=false`.
 - Monitor rendering, search, cache use, progress conflicts, task queues, reader opens and first playback in Grafana and Prometheus.
 - Track reader readiness, sampled interaction latency and long tasks in Grafana when metrics are enabled.
 - Replicate verified snapshots to a mounted backup volume and run isolated restore drills with JSON recovery times.
@@ -40,9 +45,30 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Fixed
 
+- Store automatic Docker backups on the persistent data volume. Using the example
+  environment file now preserves the image's writable paths and built-in web interface.
+- Reserve the Docker `latest` alias for stable tags. Verify published digests and both
+  Linux architectures before creating a GitHub Release from this changelog.
 - Opening a book before its saved position loads no longer replaces that position with
   the first page. Progress saves use the version seen by the current reader even when
   browser storage is blocked. Conflicts keep both positions available for a decision.
+
+### Upgrade notes
+
+Upgrade directly from v0.7.0 to `ghcr.io/zuoban/z-reader:v0.9.0`. The v0.8.0 tag
+did not produce a published image. Stop the old service and copy both data and uploads
+volumes before starting the new version. Keep both copies for rollback. Review older
+environment files and remove native overrides for `DB_PATH`, `UPLOAD_DIR`, `BACKUP_DIR`,
+`TTS_CACHE_DIR`, `RENDER_CACHE_DIR` and `FRONTEND_DIR` when using the image defaults.
+Refresh open tabs after upgrading. Check `/readyz`, open a book and confirm the latest
+verified snapshot in the shelf menu. See the [upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.9.0/docs/operations-runbook.md#升级与回滚).
+
+### Known limitations
+
+- The library and its password are shared. OPDS clients download originals and manage
+  their own progress. Offline copies are browser-specific.
+- Speech synthesis is enabled by default and sends passages to the configured provider.
+  Set `TTS_ENABLED=false` before startup to disable it. Image-only CBZ pages lack text narration.
 
 ## [0.8.0] - 2026-12-23
 
@@ -116,9 +142,7 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ### Upgrade notes
 
-- Verify a current backup, keep `/app/data` and `/app/uploads` mounted, and
-  upgrade to `ghcr.io/zuoban/z-reader:v0.8.0`. Refresh open browser tabs so the
-  updated service worker and CSS/JS bundles take effect.
+- The v0.8.0 release checks failed before image publication. Use the v0.9.0 upgrade steps above.
 - Readers now open with the toolbar hidden by default. Click the middle of the page or
   press `H` once to keep it visible; the choice is remembered per browser.
 - Default TTS output format changed to `audio-16khz-32kbitrate-mono-mp3`. Previously
@@ -690,8 +714,9 @@ observability assets, and CI gates.
 - Production Web Vitals baselines are documented for manual capture; CI uses a
   catastrophic LCP ceiling on the dev server plus hard first-screen JS budgets.
 
-[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/zuoban/z-reader/releases/tag/v0.8.0
+[Unreleased]: https://github.com/zuoban/z-reader/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/zuoban/z-reader/releases/tag/v0.9.0
+[0.8.0]: https://github.com/zuoban/z-reader/tree/v0.8.0
 [0.7.0]: https://github.com/zuoban/z-reader/releases/tag/v0.7.0
 [0.6.1]: https://github.com/zuoban/z-reader/releases/tag/v0.6.1
 [0.6.0]: https://github.com/zuoban/z-reader/releases/tag/v0.6.0

@@ -3,7 +3,12 @@ import {
   DEFAULT_TIMEOUT,
   normalizeRequestError,
 } from '@/lib/config';
-import { clearRecentSearches, getAccessGeneration, setAccessGeneration } from '@/lib/library-access';
+import {
+  clearRecentSearches,
+  getAccessGeneration,
+  newClientId,
+  setAccessGeneration,
+} from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
 import { clearOfflineBooks } from '@/lib/offline-books';
 import { setClientMetricsEnabled } from '@/lib/client-metrics';
@@ -47,7 +52,7 @@ export function onAccessRotate(listener: () => void): () => void {
 
 function rotateAccess(generation: string | null, reason: 'expired' | 'login' | 'logout') {
   if (typeof window === 'undefined' || getAccessGeneration() !== generation) return false;
-  const next = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+  const next = newClientId();
   if (reason !== 'login') setClientMetricsEnabled(false);
   clearOfflineBooks();
   transitionOfflineProgress(generation, next, reason);

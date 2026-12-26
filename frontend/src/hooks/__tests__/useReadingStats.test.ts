@@ -66,6 +66,15 @@ describe('reading time', () => {
     ]);
   });
 
+  it('uses Web Crypto for session IDs on LAN hosts without randomUUID', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const hook = renderHook(() => useReadingStats('a', true, true));
+    await vi.advanceTimersByTimeAsync(2000);
+    hook.unmount();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(uploads()[0].session_id).toMatch(/^[a-f0-9]{32}$/);
+  });
+
   it('caps idle time and resumes on keyboard input without backfilling the gap', async () => {
     const hook = renderHook(() => useReadingStats('a', true, true), { wrapper: StrictMode });
     await vi.advanceTimersByTimeAsync(600_000);

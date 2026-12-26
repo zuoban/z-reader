@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { getAccessGeneration } from '@/lib/library-access';
+import { getAccessGeneration, newClientId } from '@/lib/library-access';
 import { localReadingDay, queueReadingTime, syncReadingStats } from '@/lib/reading-stats';
 
 const idleMs = 120_000;
@@ -41,7 +41,7 @@ export function useReadingStats(bookId: string, active: boolean, authenticated: 
 
   useEffect(() => {
     if (!active || !bookId) return;
-    const session = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const session = newClientId();
     let nextSync = Date.now() + syncMs;
     let last = 0;
     let deadline = 0;

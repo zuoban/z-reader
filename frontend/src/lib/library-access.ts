@@ -5,6 +5,13 @@ let inMemoryGeneration: string | null = null;
 let generationWriteFailed = false;
 const generationListeners = new Set<() => void>();
 
+export function newClientId(): string {
+  // LAN readers over HTTP may have Web Crypto without randomUUID.
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function notifyGenerationListeners(): void {
   for (const listener of generationListeners) {
     listener();

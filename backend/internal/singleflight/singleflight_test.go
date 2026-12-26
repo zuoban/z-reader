@@ -6,8 +6,46 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestGroupCloseWaitsForCanceledWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var group Group[string]
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		_, _, completed, err := group.DoContext(ctx, "manifest", 0, func(work context.Context) (string, error) {
+			cancel()
+			<-work.Done()
+			<-release
+			return "", work.Err()
+		})
+		if completed || !errors.Is(err, context.Canceled) || group.Waiters("manifest") != 0 {
+			t.Fatalf("unexpected waiter result: completed=%v, err=%v", completed, err)
+		}
+
+		closed := make(chan struct{})
+		go func() {
+			group.Close()
+			close(closed)
+		}()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("Close returned before the canceled worker finished")
+		default:
+		}
+		close(release)
+		<-closed
+		if _, err := group.Do("manifest", func() (string, error) {
+			return "unexpected", nil
+		}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("call after close: %v", err)
+		}
+	})
+}
 
 func TestGroupDoDeduplicatesConcurrentCalls(t *testing.T) {
 	var group Group[string]

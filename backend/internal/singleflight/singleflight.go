@@ -24,8 +24,19 @@ type call[T any] struct {
 // The shared work cancels only when every active waiter stops waiting or the
 // optional timeout expires.
 type Group[T any] struct {
-	mu    sync.Mutex
-	calls map[string]*call[T]
+	mu      sync.Mutex
+	calls   map[string]*call[T]
+	workers sync.WaitGroup
+	closed  bool
+}
+
+// Close rejects new calls and waits for all workers, including canceled calls
+// that have already lost their last waiter and left the calls map.
+func (g *Group[T]) Close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+	g.workers.Wait()
 }
 
 // Do deduplicates concurrent calls for key without caller cancellation.
@@ -54,13 +65,16 @@ func (g *Group[T]) DoContext(
 	}
 
 	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return val, 0, false, context.Canceled
+	}
 	if g.calls == nil {
 		g.calls = make(map[string]*call[T])
 	}
 	c, ok := g.calls[key]
 	if ok && c.ctx.Err() == nil {
 		c.waiters.Add(1)
-		g.mu.Unlock()
 	} else {
 		var workCtx context.Context
 		var cancel context.CancelFunc
@@ -76,9 +90,8 @@ func (g *Group[T]) DoContext(
 		}
 		c.waiters.Store(1)
 		g.calls[key] = c
-		g.mu.Unlock()
 
-		go func() {
+		g.workers.Go(func() {
 			defer func() {
 				if r := recover(); r != nil {
 					logger.Error("singleflight call panicked", "key", key, "panic", r, "stack", string(debug.Stack()))
@@ -95,8 +108,9 @@ func (g *Group[T]) DoContext(
 				close(c.done)
 			}()
 			c.val, c.err = fn(workCtx)
-		}()
+		})
 	}
+	g.mu.Unlock()
 
 	select {
 	case <-c.done:

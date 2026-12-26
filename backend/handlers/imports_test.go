@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"z-reader/backend/models"
 	"z-reader/backend/storage"
 )
 
@@ -123,11 +124,20 @@ func TestImportWorker(t *testing.T) {
 		case <-done:
 			t.Fatal("worker stopped before import")
 		case <-time.After(50 * time.Millisecond):
-			summary, err := db.GetBookLibrarySummary(storage.PersonalLibrary)
+			books, err := db.ListBooksPaginated(storage.PersonalLibrary, 1, 2)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if summary.Total == 1 {
+			if len(books) == 0 {
+				continue
+			}
+			if len(books) > 1 {
+				t.Fatal("duplicate import")
+			}
+			switch books[0].ProcessingState {
+			case models.BookProcessingFailed:
+				t.Fatal("imported book processing failed")
+			case models.BookProcessingReady:
 				cancel()
 				select {
 				case <-done:

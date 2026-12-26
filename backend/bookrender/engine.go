@@ -87,6 +87,14 @@ func (e *Engine) Close() error {
 	if e == nil {
 		return nil
 	}
+	// A canceled request can return while its shared render still writes to disk.
+	e.manifestRawSF.Close()
+	e.manifestSF.Close()
+	e.sectionRawSF.Close()
+	e.sectionSF.Close()
+	e.pdfImgSF.Close()
+	e.pdfTextRawSF.Close()
+	e.pdfTextSF.Close()
 	e.mobiText.purge("")
 	e.mobiResources.purge("")
 	e.epubResources.purge("")

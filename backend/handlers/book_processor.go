@@ -306,23 +306,24 @@ func (h *BooksHandler) Close(ctx context.Context) error {
 		}
 	}
 
-	h.closeUploadRoot()
-	if h.renderEngine != nil {
-		closeDone := make(chan error, 1)
-		go func() {
-			h.renderCloseOnce.Do(func() {
-				h.renderCloseErr = h.renderEngine.Close()
-			})
-			closeDone <- h.renderCloseErr
-		}()
-		select {
-		case err := <-closeDone:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if h.renderEngine == nil {
+		h.closeUploadRoot()
+		return nil
 	}
-	return nil
+	closeDone := make(chan error, 1)
+	go func() {
+		h.renderCloseOnce.Do(func() {
+			h.renderCloseErr = h.renderEngine.Close()
+			h.closeUploadRoot()
+		})
+		closeDone <- h.renderCloseErr
+	}()
+	select {
+	case err := <-closeDone:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *BooksHandler) processBookPreview(job bookProcessingJob) {

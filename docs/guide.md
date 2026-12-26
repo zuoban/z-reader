@@ -252,4 +252,4 @@ z-reader/
 - `CodeQL`（`.github/workflows/codeql.yml`）
   - 分析 Go 与 TypeScript/JavaScript 代码；在 PR、主分支变更及每周定时运行
 - `Dependabot`（`.github/dependabot.yml`）
-  - 每月检查 GitHub Actions、Docker、Go modules 与 npm 依赖更新。
+  - 每月检查 GitHub Actions、Docker、Go modules 与 npm 依赖更新。Docker 与 npm 仅合并同一主版本内的更新，跨主版本单独评估。

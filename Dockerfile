@@ -1,5 +1,5 @@
 # Stage 1: Build Go backend
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS backend-builder
 
 WORKDIR /app/backend
 
@@ -27,7 +27,7 @@ COPY frontend/ ./
 RUN npm run build && rm -rf dist/.vite
 
 # Stage 3: Go runtime serving the API and static SPA
-FROM alpine:3.23 AS final
+FROM alpine:3.25 AS final
 
 LABEL maintainer="zuoban"
 LABEL org.opencontainers.image.source="https://github.com/zuoban/z-reader"

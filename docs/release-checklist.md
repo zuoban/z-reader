@@ -50,7 +50,9 @@ source of truth for the Docker image version and the GitHub Release.
 - [ ] Verify the backup/restore instructions still match the supported migration path.
 - [ ] Confirm the container smoke test targets the Go listener on `8080` and checks
   persistence across container replacement.
-- [ ] Ensure the target commit has passed every required GitHub check and an approved PR review.
+- [ ] Run **Actions → CI → Run workflow** on the target `main` commit with heavy checks
+  enabled and publishing and snapshot regeneration disabled. Confirm every check passes.
+- [ ] Preview the release text with `bash scripts/release-notes.sh vMAJOR.MINOR.PATCH`.
 
 ## Tag and publish
 
@@ -71,7 +73,7 @@ container smoke test before publishing. Documentation-only pushes follow the sam
 can publish the new tip if they supersede a pending publication.
 
 The publisher builds `linux/amd64` and `linux/arm64` images with an SBOM and a provenance
-attestation. `main` pushes publish `main` and `latest`. Stable releases publish the Git tag,
+attestation. `main` pushes publish only `main`. Stable releases publish the Git tag,
 the version without `v`, the `MAJOR.MINOR` alias, and `latest`. Prereleases publish the Git tag
 and the prerelease version without `v`.
 
@@ -91,13 +93,14 @@ boundary. Keep release tags immutable.
 Publication jobs share a queue and run one at a time. Before logging in to GHCR, each job checks
 that the remote ref still resolves to the tested commit. If `main` advances after that check,
 the active build and upload can finish before a newer successful run publishes its image.
-`latest` is shared by `main` and stable releases, and stable releases also share their
-minor-version alias.
+Stable releases share `latest` and their minor-version alias. After pushing, the publisher
+checks all aliases against the build digest and confirms both Linux platforms. The release
+job then creates a GitHub Release using the dated section in `CHANGELOG.md`. A retry
+preserves the release notes of an existing release.
 
 ## After CI and publication succeed
 
-- [ ] Create the GitHub Release for the same tag and paste the corresponding
-  `CHANGELOG.md` section as release notes.
+- [ ] Verify the GitHub Release and its upgrade notes match the tag.
 - [ ] Verify the published `linux/amd64` and `linux/arm64` image tags, SBOM, and
   provenance attestation.
 - [ ] Deploy to a non-production environment and verify login, upload, reading,

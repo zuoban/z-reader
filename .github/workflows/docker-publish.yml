@@ -45,8 +45,9 @@ jobs:
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-') }}
           flavor: |
-            latest=auto
+            latest=false
 
       - name: Verify the ref still points to the verified commit
         shell: bash
@@ -87,6 +88,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           sbom: true
+
+      - name: Verify published aliases and both Linux architectures
+        env:
+          EXPECTED_DIGEST: ${{ steps.build-push.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          test -n "$IMAGE_TAGS"
+          image="$REGISTRY/$IMAGE_NAME@$EXPECTED_DIGEST"
+          docker buildx imagetools inspect --raw "$image" | jq -e '
+            [.manifests[].platform | select(.os == "linux") | .architecture]
+            | contains(["amd64", "arm64"])'
+          while read -r tag; do
+            [[ -n "$tag" ]] || continue
+            actual=$(docker buildx imagetools inspect "$tag" | awk '$1 == "Digest:" {print $2}')
+            if [[ "$actual" != "$EXPECTED_DIGEST" ]]; then
+              echo "Digest mismatch for $tag: $actual"
+              exit 1
+            fi
+          done <<< "$IMAGE_TAGS"
 
       - name: Generate artifact attestation
         uses: actions/attest@v4

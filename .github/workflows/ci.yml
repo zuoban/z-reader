@@ -56,6 +56,14 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Validate release version and notes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq -e --arg v "$version" '.version == $v' frontend/package.json
+          jq -e --arg v "$version" '.version == $v and .packages[""].version == $v' frontend/package-lock.json
+          bash scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - name: Compute affected scopes
         id: filter
         env:
@@ -64,6 +72,11 @@ jobs:
           PUBLISH_IMAGE: ${{ inputs.publish_image }}
         run: |
           set -euo pipefail
+
+          if [[ "$UPDATE_VISUAL" == true && "$PUBLISH_IMAGE" == true ]]; then
+            echo "Snapshot regeneration and publication must run separately."
+            exit 1
+          fi
 
           backend=false
           frontend=false
@@ -537,3 +550,33 @@ jobs:
       attestations: write
       artifact-metadata: write
       id-token: write
+
+  github-release:
+    name: Publish GitHub Release
+    needs: publish-image
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/')
+        && needs.publish-image.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Create the release for the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          bash scripts/release-notes.sh "$tag" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          flags=()
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --verify-tag --title "$tag" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

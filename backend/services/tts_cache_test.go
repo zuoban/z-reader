@@ -311,21 +311,26 @@ func TestTTSCacheEdgeCasesAndSlotCancellation(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	// Waiting on semaphore with canceled context.
+	// An already canceled request should never occupy a queue slot.
 	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled waiting for semaphore, got %v", err)
+		t.Fatalf("expected context.Canceled with busy semaphore, got %v", err)
 	}
 	// Fill queue slot to hit ErrTTSBusy and canceled queue check.
 	rt.queue <- struct{}{}
 	if _, err := acquireTTSSlot(rt); !errors.Is(err, ErrTTSBusy) {
 		t.Fatalf("expected ErrTTSBusy when queue is full, got %v", err)
 	}
-	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) &&
-		!errors.Is(err, ErrTTSBusy) {
-		t.Fatalf("expected context.Canceled or ErrTTSBusy, got %v", err)
+	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled with full queue, got %v", err)
 	}
 	<-rt.queue
 	release()
+	if _, err := acquireTTSSlotContext(canceled, rt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled with free semaphore, got %v", err)
+	}
+	if len(rt.queue) != 0 || len(rt.semaphore) != 0 {
+		t.Fatal("canceled request retained a TTS slot")
+	}
 
 	if err := rt.waitDiskWritesContext(nil); err != nil {
 		t.Fatalf("waitDiskWritesContext(nil) failed: %v", err)

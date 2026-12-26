@@ -118,10 +118,12 @@ func acquireTTSSlot(runtime *ttsRuntimeState) (func(), error) {
 }
 
 func acquireTTSSlotContext(ctx context.Context, runtime *ttsRuntimeState) (func(), error) {
+	// A select may choose a free slot even when cancellation is already ready.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case runtime.queue <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	default:
 		return nil, ErrTTSBusy
 	}
@@ -130,10 +132,15 @@ func acquireTTSSlotContext(ctx context.Context, runtime *ttsRuntimeState) (func(
 	defer timer.Stop()
 	select {
 	case runtime.semaphore <- struct{}{}:
-		return func() {
+		release := func() {
 			<-runtime.queue
 			<-runtime.semaphore
-		}, nil
+		}
+		if err := ctx.Err(); err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
 	case <-timer.C:
 		<-runtime.queue
 		return nil, ErrTTSBusy

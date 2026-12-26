@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'frontend/**'
+      - 'docs/social-preview.jpg'
       - '.github/workflows/demo.yml'
   workflow_dispatch:
 

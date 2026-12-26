@@ -92,9 +92,20 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [stripFontsourceWoff(), react(), mode === 'demo' ? {
       name: 'static-demo',
+      async generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'social-preview.jpg',
+          source: await readFile(resolve(root, '../docs/social-preview.jpg')),
+        });
+      },
       transformIndexHtml(html) {
+        const image = 'https://zuoban.github.io/z-reader/social-preview.jpg';
         return html.replace(/<link rel="(?:manifest|related)"[^>]*>/g, '')
-          .replace('<head>', '<head><meta name="robots" content="noindex">');
+          .replace('<head>', '<head><meta name="robots" content="noindex">')
+          .replace('<meta name="twitter:card" content="summary" />', `<meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:image" content="${image}" />
+    <meta name="twitter:image" content="${image}" />`);
       },
     } : offlineShell()],
     resolve: { alias: { '@': resolve(root, 'src') } },

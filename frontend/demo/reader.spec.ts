@@ -80,3 +80,20 @@ test('switches languages across the shelf and reader without translating book co
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page.getByRole('heading', { name: '我的书库' })).toBeVisible();
 });
+
+test('opens the English demo and locates a passage across books', async ({ page }) => {
+  await page.goto('./?lang=en');
+  const filter = page.getByRole('searchbox', { name: 'Search by title or author' });
+  await filter.fill('Field Notes');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Read “Field Notes”' })).toBeVisible();
+  await filter.clear();
+  await page.getByRole('button', { name: 'Search across books' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search inside books' });
+  const query = dialog.getByRole('searchbox', { name: 'Search all books' });
+  await query.fill('damp wall');
+  await query.press('Enter');
+  await dialog.getByRole('button').filter({ hasText: 'damp wall' }).first().click();
+  await expect(page.locator('.zr-chapter-body').first()).toContainText('Kneel by a damp wall');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});

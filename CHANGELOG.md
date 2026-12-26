@@ -8,6 +8,15 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+### Added
+
+- Try six original EPUB, PDF and CBZ samples in the read-only browser demo. Progress and
+  annotations are local to the tab and reset daily.
+- Switch between Simplified Chinese and English on the home page, at sign-in or in the library.
+- Set `IMPORT_DIR` to copy stable files from a read-only directory into the library.
+  See [NAS setup](docs/nas.md) for the scan interval and duplicate handling.
+- Use `make doctor`, `make setup`, `make test-e2e` and `make docker-smoke` for local checks.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added

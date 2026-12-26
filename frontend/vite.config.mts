@@ -104,6 +104,6 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    build: { manifest: true, assetsInlineLimit: 0 },
+    build: { manifest: true, assetsInlineLimit: 0, license: { fileName: 'third-party-licenses.txt' } },
   };
 });

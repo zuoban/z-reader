@@ -20,13 +20,15 @@ backend/data.db
 uploads/
 
 # Local backups
+/data/
+/backend/data/
 /backups/
 /backend/backups/
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 .mcp.json
 
 # IDE

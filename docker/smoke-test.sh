@@ -46,6 +46,11 @@ assert_serving() {
   docker exec "${container_name}" sh -ec '
     origin="http://127.0.0.1:${APP_PORT:-8080}"
     grep -qx z-reader /proc/1/comm
+    test -s /app/licenses/LICENSE-PDFium.txt
+    test -s /app/frontend/third-party-licenses.txt
+    for font in Crimson-Text LXGW-WenKai-TC Noto-Serif-SC; do
+      test -s "/app/frontend/fonts/LICENSE-$font.txt"
+    done
     for executable in node caddy; do
       if command -v "$executable" >/dev/null; then
         printf "%s is present in the production container\n" "$executable" >&2
@@ -69,7 +74,8 @@ assert_serving() {
       html=$(request --fail "$origin$route")
       printf "%s" "$html" | grep -q "<title>Z Reader</title>"
     done
-    for route in /healthz /readyz /manifest.json /sw.js /api/auth/verify; do
+    assert_status "$2" /api/auth/verify
+    for route in /healthz /readyz /manifest.json /sw.js; do
       assert_status 200 "$route"
     done
     for route in /metrics /debug/pprof/; do
@@ -78,7 +84,7 @@ assert_serving() {
     for route in /api/missing /assets/missing.js; do
       assert_status 404 "$route"
     done
-  ' sh "$1"
+  ' sh "$1" "$2"
 }
 
 start_container() {
@@ -100,7 +106,26 @@ docker volume create "${uploads_volume}" >/dev/null
 
 start_container
 wait_for_healthy
-assert_serving 404
+assert_serving 404 200
+
+# A published backup must survive replacement and pass the built-in verification.
+snapshot=$(docker exec -u zreader "${container_name}" sh -ec '
+  for i in $(seq 1 20); do
+    for manifest in /app/data/backups/backup-*/manifest.json; do
+      if [ -f "$manifest" ]; then
+        echo "${manifest%/*}"
+        exit 0
+      fi
+    done
+    sleep 1
+  done
+  exit 1
+') || show_logs_and_fail
+docker exec -u zreader "${container_name}" sh -ec '
+  mkdir /tmp/replica
+  touch /tmp/replica/.z-reader-replica
+  /app/z-reader backup-sync --from /app/data/backups --to /tmp/replica
+'
 
 docker exec "${container_name}" sh -c \
   "printf '%s\\n' retained > /app/data/${marker_file}"
@@ -108,9 +133,11 @@ docker exec "${container_name}" sh -c \
   "printf '%s\\n' retained > /app/uploads/${marker_file}"
 
 docker rm --force "${container_name}" >/dev/null
-start_container --env METRICS_ENABLED=true --env PPROF_ENABLED=true
+start_container --env-file .env.example --env ACCESS_PASSWORD="${run_id}" \
+  --env METRICS_ENABLED=true --env PPROF_ENABLED=true
 wait_for_healthy
-assert_serving 200
+assert_serving 200 401
+docker exec -u zreader "${container_name}" test -s "${snapshot}/manifest.json"
 
 docker exec "${container_name}" grep -qx retained "/app/data/${marker_file}"
 docker exec "${container_name}" grep -qx retained "/app/uploads/${marker_file}"

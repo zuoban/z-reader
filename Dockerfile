@@ -9,8 +9,10 @@ COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 
 COPY backend/ ./
+COPY docker/collect-licenses.sh /app/collect-licenses.sh
 ARG TARGETOS
 ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH sh /app/collect-licenses.sh /app/licenses
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-w -s" -o /app/z-reader .
 
 # Stage 2: Build Vite frontend
@@ -37,6 +39,9 @@ RUN apk add --no-cache ca-certificates curl tzdata su-exec && \
     mkdir -p /app/data /app/uploads && \
     chown zreader:zreader /app/data /app/uploads
 
+COPY --from=backend-builder /app/licenses /app/licenses
+COPY LICENSE docker/LICENSE-PDFium.txt /app/licenses/
+
 # Copy backend binary
 COPY --from=backend-builder /app/z-reader /app/z-reader
 RUN machine="$(od -An -t x1 -j 18 -N 2 /app/z-reader | tr -d '[:space:]')" && \
@@ -56,6 +61,8 @@ ENV APP_PORT=8080
 ENV GIN_MODE=release
 ENV UPLOAD_DIR=/app/uploads
 ENV DB_PATH=/app/data/data.db
+ENV BACKUP_DIR=/app/data/backups
+ENV TTS_CACHE_DIR=/app/data/tts-cache
 ENV FRONTEND_DIR=/app/frontend
 
 EXPOSE 8080

@@ -49,6 +49,21 @@ async function openSpeech(page: Page) {
 test.describe('background TTS', () => {
   test.setTimeout(90_000);
 
+  test('explains the configured speech provider in English before playback', async ({ page }) => {
+    await installBrowserStubs(page, { authenticated: true, readerChrome: 'visible' });
+    await mockReaderHappyPath(page);
+    await page.route('**/api/auth/verify**', route => route.fulfill({
+      json: { valid: true, password_required: true, tts_provider: 'microsoft' },
+    }));
+    await gotoStable(page, '/read/book-1?lang=en');
+    await page.getByRole('button', { name: 'Playback controls', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Playback controls' });
+    await expect(dialog).toContainText('sends current and upcoming passages to Microsoft online speech');
+    await expect(dialog).toContainText('Clear both caches under Backup and privacy');
+    await dialog.getByRole('button', { name: 'Close playback controls' }).click();
+    await expect(dialog).toBeHidden();
+  });
+
   test('reads detached chapters without navigating the renderer', async ({ page }) => {
     await installBrowserStubs(page, { authenticated: true });
     await mockReaderHappyPath(page);

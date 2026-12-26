@@ -2,6 +2,7 @@ import { api } from '@/lib/api';
 import { formatPagedLocator, type ParsedPagedLocator } from '@/lib/reader-locator';
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
 import { FONT_FAMILY_OPTIONS, PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
+import { t } from '@/locales';
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { createPretextScrollLayout } from './pretextScrollLayout';
@@ -95,13 +96,13 @@ export class PagedPDFStage {
     this.zoomBarEl = document.createElement('div');
     this.zoomBarEl.dataset.readerInteractive = 'true';
     this.zoomBarEl.setAttribute('role', 'toolbar');
-    this.zoomBarEl.setAttribute('aria-label', '页面缩放');
+    this.zoomBarEl.setAttribute('aria-label', t('页面缩放'));
     this.zoomBarEl.className =
       'zr-pdf-zoom-bar fixed bottom-[calc(var(--status-bar-reserved,2.75rem)+0.75rem)] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs tabular-nums text-popover-foreground shadow-sm';
 
     this.zoomOutBtn = document.createElement('button');
     this.zoomOutBtn.type = 'button';
-    this.zoomOutBtn.setAttribute('aria-label', '缩小页面');
+    this.zoomOutBtn.setAttribute('aria-label', t('缩小页面'));
     this.zoomOutBtn.className = 'zr-pdf-zoom-btn inline-flex min-h-8 min-w-8 items-center justify-center rounded px-1.5 py-0.5 font-semibold cursor-pointer hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11';
     this.zoomOutBtn.textContent = '−';
     this.zoomOutBtn.addEventListener('click', () => this.stepZoom(-1));
@@ -114,7 +115,7 @@ export class PagedPDFStage {
 
     this.zoomInBtn = document.createElement('button');
     this.zoomInBtn.type = 'button';
-    this.zoomInBtn.setAttribute('aria-label', '放大页面');
+    this.zoomInBtn.setAttribute('aria-label', t('放大页面'));
     this.zoomInBtn.className = 'zr-pdf-zoom-btn inline-flex min-h-8 min-w-8 items-center justify-center rounded px-1.5 py-0.5 font-semibold cursor-pointer hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11';
     this.zoomInBtn.textContent = '+';
     this.zoomInBtn.addEventListener('click', () => this.stepZoom(1));
@@ -148,9 +149,9 @@ export class PagedPDFStage {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'zr-pdf-text-mode cursor-pointer rounded-full px-2 py-1 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15';
-    button.textContent = '文本重排';
-    button.title = '切换文本重排';
-    button.setAttribute('aria-label', '切换文本重排');
+    button.textContent = t('文本重排');
+    button.title = t('切换文本重排');
+    button.setAttribute('aria-label', t('切换文本重排'));
     button.setAttribute('aria-pressed', 'false');
     button.addEventListener('click', () => {
       this.textMode = !this.textMode;
@@ -478,7 +479,7 @@ export class PagedPDFStage {
   ): void {
     const imageW = rasterWidth(this.pageWidth(pageIdx), this.dpr);
     const img = readyImage ?? document.createElement('img');
-    img.alt = `第 ${pageIdx + 1} 页`;
+    img.alt = t('第 {0} 页', pageIdx + 1);
     img.decoding = 'async';
     img.draggable = false;
     img.className = 'block h-full w-full object-contain pointer-events-none';
@@ -559,9 +560,9 @@ export class PagedPDFStage {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'zr-pdf-retry absolute inset-0 z-10 m-auto size-fit rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm';
-      retry.title = '重新加载页面';
+      retry.title = t('重新加载页面');
       retry.dataset.readerInteractive = 'true';
-      retry.textContent = `第 ${pageIdx + 1} 页加载失败，点击重试`;
+      retry.textContent = t('第 {0} 页加载失败，点击重试', pageIdx + 1);
       retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx,
         this.imageUrl(pageIdx, rasterWidth(this.pageWidth(pageIdx), this.dpr))));
       slot.append(retry);
@@ -675,7 +676,7 @@ export class PagedPDFStage {
     signal: AbortSignal,
     requireHighlight = false,
   ): Promise<void> {
-    if (this.destroyed || !this.totalPages) throw new Error('无法加载页面');
+    if (this.destroyed || !this.totalPages) throw new Error(t('无法加载页面'));
     const clamped = clamp(pageIndex, 0, this.totalPages - 1);
     this.pageJump?.abort();
     const controller = new AbortController();
@@ -698,7 +699,7 @@ export class PagedPDFStage {
       }
       requestSignal.throwIfAborted();
       if (highlightBlock !== undefined && !pageText?.spans.some((span) => span.index === highlightBlock)) {
-        throw new Error('无法加载 PDF 匹配位置');
+        throw new Error(t('无法加载 PDF 匹配位置'));
       }
       const hasText = this.textMode && pageText?.spans.some((span) => span.text.trim());
       const readyImage = hasText ? undefined : await this.preparePageImage(clamped, requestSignal);
@@ -732,7 +733,7 @@ export class PagedPDFStage {
       function fail() {
         cleanup();
         img.removeAttribute('src');
-        reject(new Error(`第 ${pageIndex + 1} 页加载失败`));
+        reject(new Error(t('第 {0} 页加载失败', pageIndex + 1)));
       }
       function abort() {
         cleanup();
@@ -878,7 +879,7 @@ export class PagedPDFStage {
       const normalized = normalizeBookmarkExcerpt(combined);
       if (normalized) return normalized;
     }
-    return `第 ${this.currentPageIndex + 1} 页`;
+    return t('第 {0} 页', this.currentPageIndex + 1);
   }
 
   private emitRelocate(): void {
@@ -891,7 +892,7 @@ export class PagedPDFStage {
       pageIndex: this.currentPageIndex,
       cfi: formatPagedLocator(this.currentPageIndex),
       percentage: clamp(pct, 0, 100),
-      pageLabel: `第 ${this.currentPageIndex + 1}/${total} 页`,
+      pageLabel: t('第 {0}/{1} 页', this.currentPageIndex + 1, total),
       excerpt: this.getBookmarkExcerpt(),
     });
   }

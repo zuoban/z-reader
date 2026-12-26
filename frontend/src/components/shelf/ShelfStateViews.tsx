@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { t } from '@/locales';
 import type { ChangeEvent } from 'react';
 import { AlertCircle, BookOpen, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
 import { AppScreen, LoadingSpinner } from '@/components/AppShell';
@@ -17,11 +18,11 @@ export function ShelfAuthLoadingView() {
           role="status"
           aria-live="polite"
           aria-busy="true"
-          aria-label="正在加载书库"
+          aria-label={t('正在加载书库')}
         >
           <div className="flex flex-col items-center gap-4">
             <LoadingSpinner className="h-9 w-9 border-primary/20" />
-            <p className="text-xs font-medium text-muted-foreground">正在加载书库</p>
+            <p className="text-xs font-medium text-muted-foreground">{t('正在加载书库')}</p>
           </div>
         </div>
       </main>
@@ -42,8 +43,8 @@ export function ShelfOfflineState({
     <div>
       <EmptyState
         icon={WifiOff}
-        title="当前处于离线状态"
-        description="检查网络连接后重试"
+        title={t('当前处于离线状态')}
+        description={t('检查网络连接后重试')}
         action={
           <Button
             variant="primary"
@@ -60,7 +61,7 @@ export function ShelfOfflineState({
             }
             onClick={() => void onRetryConnection()}
           >
-            <span>{isRetryingAuth ? '连接中…' : '重试连接'}</span>
+            <span>{isRetryingAuth ? t('连接中…') : t('重试连接')}</span>
           </Button>
         }
       />
@@ -79,12 +80,12 @@ export function ShelfLoadErrorState({ loadError, onRetry }: ShelfLoadErrorStateP
       <EmptyState
         icon={AlertCircle}
         tone="error"
-        title="书架暂时无法加载"
-        description="确认服务器可用后重新加载"
-        detail={`错误信息：${loadError}`}
+        title={t('书架暂时无法加载')}
+        description={t('确认服务器可用后重新加载')}
+        detail={t('错误信息：{0}', loadError)}
         action={
           <Button variant="primary" onClick={onRetry}>
-            重新加载
+            {t('重新加载')}
           </Button>
         }
       />
@@ -107,17 +108,17 @@ export function ShelfEmptyLibraryState({
     <div>
       <EmptyState
         icon={BookOpen}
-        title="书架还是空的"
-        description="上传 EPUB、MOBI、AZW3、PDF 或 CBZ 开始阅读"
+        title={t('书架还是空的')}
+        description={t('上传 EPUB、MOBI、AZW3、PDF 或 CBZ 开始阅读')}
         detail={
-          <span className="hidden sm:inline">也可以将文件拖放到书库批量导入</span>
+          <span className="hidden sm:inline">{t('也可以将文件拖放到书库批量导入')}</span>
         }
         action={
           <FileUploadAction
             accept={SUPPORTED_FORMATS_ACCEPT}
             onChange={onUpload}
             disabled={isUploading}
-            label="添加第一本书"
+            label={t('添加第一本书')}
             statusLabel={uploadStatusLabel}
             multiple
             wrapperClassName="w-full sm:w-auto"
@@ -140,10 +141,10 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
   const panelRef = useRef<HTMLDivElement>(null);
   const retryCount = result?.failures.reduce((count, item) => count + Number(Boolean(item.retryFile)), 0) ?? 0;
   const summary = result ? [
-    result.cancelled && '已停止上传',
-    result.added > 0 && `已添加 ${result.added} 本`,
-    result.duplicates > 0 && `已在书库 ${result.duplicates} 本`,
-    result.failures.length > 0 && `未导入 ${result.failures.length} 个文件`,
+    result.cancelled && t('已停止上传'),
+    result.added > 0 && t('已添加 {0} 本', result.added),
+    result.duplicates > 0 && t('已在书库 {0} 本', result.duplicates),
+    result.failures.length > 0 && t('未导入 {0} 个文件', result.failures.length),
   ].filter(Boolean).join(' · ') : '';
 
   return (
@@ -151,27 +152,27 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
       ref={panelRef}
       tabIndex={-1}
       role="region"
-      aria-label="导入书籍"
+      aria-label={t('导入书籍')}
       padding="none"
       className="shelf-feedback"
     >
       {progress ? (
         <div className="space-y-3 py-3">
           <div className="flex items-center justify-between gap-2 text-sm">
-            <h2 className="font-semibold">正在导入书籍</h2>
+            <h2 className="font-semibold">{t('正在导入书籍')}</h2>
             <span className="tabular-nums text-muted-foreground">
-              已处理 {progress.current} / {progress.total}
+              {t('已处理')} {progress.current} / {progress.total}
             </span>
           </div>
           <progress
-            aria-label="导入进度"
+            aria-label={t('导入进度')}
             value={progress.current}
             max={progress.total}
             className="shelf-upload-progress block h-1.5 w-full"
           />
           {progress.pause && (
             <p role="status" className="wrap-anywhere text-sm tabular-nums">
-              {progress.pause.reason}，队列已暂停，{progress.pause.seconds} 秒后自动继续
+              {progress.pause.reason}{t('，队列已暂停，')}{progress.pause.seconds} {t('秒后自动继续')}
             </p>
           )}
           {progress.active.map(({ index, name, size, bytes, attempt }) => (
@@ -179,14 +180,14 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
                 <span className="min-w-0 truncate" title={name}>{name}</span>
                 <span className="text-xs tabular-nums text-muted-foreground">
-                  {attempt > 1 && `第 ${attempt - 1} 次重试 · `}
+                  {attempt > 1 && t('第 {0} 次重试 · ', attempt - 1)}
                   {formatSize(bytes)} / {formatSize(size)}
-                  {bytes === size && ' · 等待确认'}
+                  {bytes === size && t(' · 等待确认')}
                 </span>
               </div>
               <progress
                 className="shelf-upload-progress block h-1 w-full"
-                aria-label={`${name} 上传进度`}
+                aria-label={t('{0} 上传进度', name)}
                 value={bytes}
                 max={size}
               />
@@ -199,20 +200,20 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
               onCancel();
             }}
           >
-            取消上传
+            {t('取消上传')}
           </Button>
         </div>
       ) : result && (
         <>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 py-2">
-              <h2 className="text-sm font-semibold">导入结果</h2>
+              <h2 className="text-sm font-semibold">{t('导入结果')}</h2>
               <p role="status" className="mt-0.5 text-sm tabular-nums text-subtle-foreground">
                 {summary}
               </p>
             </div>
             <IconButton
-              label="关闭导入结果"
+              label={t('关闭导入结果')}
               icon={<X className="size-4" strokeWidth={1.75} aria-hidden="true" />}
               onClick={onDismiss}
             />
@@ -225,7 +226,7 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
                   <p className="mt-0.5 wrap-anywhere text-xs leading-5 text-muted-foreground">{item.reason}</p>
                   {item.attempts && (
                     <p className="text-xs tabular-nums text-muted-foreground">
-                      {item.status && `HTTP ${item.status} · `}已尝试 {item.attempts} 次
+                      {item.status && `HTTP ${item.status} · `}{t('已尝试')} {item.attempts} {t('次')}
                     </p>
                   )}
                 </li>
@@ -242,7 +243,7 @@ export function ShelfUploadFeedback({ progress, result, formatSize, onCancel, on
                 onRetry();
               }}
             >
-              <span>重试 {retryCount} 个文件</span>
+              <span>{t('重试')} {retryCount} {t('个文件')}</span>
             </Button>
           )}
         </>

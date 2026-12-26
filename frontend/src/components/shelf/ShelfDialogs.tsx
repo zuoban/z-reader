@@ -1,4 +1,5 @@
 import { lazyComponent } from '@/lib/lazy-component';
+import { t } from '@/locales';
 
 const CategoryPickerModal = lazyComponent(
   () => import('@/components/CategoryPickerModal').then((module) => module.CategoryPickerModal),
@@ -52,9 +53,9 @@ export function ShelfDialogs({
         <ConfirmDialog
           open
           onOpenChange={onBatchDeleteOpenChange}
-          title="删除所选图书"
-          description={`确定删除选中的 ${selectedCount} 本图书吗？删除后将无法恢复。`}
-          confirmLabel={isDeletingMany ? '删除中…' : '确认删除'}
+          title={t('删除所选图书')}
+          description={t('确定删除选中的 {0} 本图书吗？删除后将无法恢复。', selectedCount)}
+          confirmLabel={isDeletingMany ? t('删除中…') : t('确认删除')}
           confirmDisabled={selectedCount === 0 || isDeletingMany}
           loading={isDeletingMany}
           onConfirm={onConfirmBatchDelete}
@@ -64,8 +65,8 @@ export function ShelfDialogs({
         <CategoryPickerModal
           open
           onOpenChange={onBatchCategoryOpenChange}
-          title="批量设置分类"
-          subtitle={`将对已选择的 ${selectedCount} 本图书生效`}
+          title={t('批量设置分类')}
+          subtitle={t('将对已选择的 {0} 本图书生效', selectedCount)}
           categories={categories}
           bookCounts={bookCounts}
           listVariant="chips"
@@ -73,8 +74,8 @@ export function ShelfDialogs({
           zIndex={90}
           returnFocus={false}
           showClearButton
-          clearLabel="清空分类"
-          clearingLabel="清空中…"
+          clearLabel={t('清空分类')}
+          clearingLabel={t('清空中…')}
           isSaveDisabled={(selectedCategory) => !selectedCategory}
           onSave={onSaveBatchCategory}
         />

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { toast } from '@/lib/toast';
+import { t } from '@/locales';
 import type { AuthStatus } from '@/hooks/useAuth';
 
 export function useAuthRetry(checkAuth: () => Promise<AuthStatus>) {
@@ -11,7 +12,7 @@ export function useAuthRetry(checkAuth: () => Promise<AuthStatus>) {
     try {
       const status = await checkAuth();
       if (status === 'offline') {
-        toast.error('仍无法连接服务器，请检查网络后再试');
+        toast.error(t('仍无法连接服务器，请检查网络后再试'));
       }
     } finally {
       setIsRetryingAuth(false);

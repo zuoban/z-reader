@@ -2,6 +2,7 @@ import { ApiError, assertCurrentAccess, parseApiError, requestApi } from '@/lib/
 import { createAbortController } from '@/lib/config';
 import { getAccessGeneration } from '@/lib/library-access';
 import { parseReaderLocator } from '@/lib/reader-locator';
+import { t } from '@/locales';
 
 const PAGE_BOOKS = 8;
 const PAGE_BUDGET_MS = 60_000;
@@ -43,7 +44,7 @@ async function searchBatch(
     const response = await requestApi(`/api/books/content-search?${params}`, {
       signal: controller.signal,
     }, null);
-    if (!response.ok) throw await parseApiError(response, '全文搜索失败，请重试');
+    if (!response.ok) throw await parseApiError(response, t('全文搜索失败，请重试'));
     const page: LibrarySearchPage = await response.json();
     assertCurrentAccess(generation);
     controller.signal.throwIfAborted();
@@ -60,8 +61,8 @@ async function searchBatch(
     return page;
   } catch (error) {
     if (signal.aborted || error instanceof ApiError) throw error;
-    if (controller.signal.aborted) throw new Error('全文搜索超时，请重试');
-    throw new Error('全文搜索中断，请检查网络后重试');
+    if (controller.signal.aborted) throw new Error(t('全文搜索超时，请重试'));
+    throw new Error(t('全文搜索中断，请检查网络后重试'));
   } finally {
     signal.removeEventListener('abort', abort);
     clearTimeout(timeoutId);
@@ -91,7 +92,7 @@ export async function searchLibraryContent(
     signal.throwIfAborted();
     assertCurrentAccess(generation);
     if (batch.books.length > remaining || (batch.next_cursor && batch.next_cursor === cursor)) {
-      throw new Error('全文搜索中断，请重试');
+      throw new Error(t('全文搜索中断，请重试'));
     }
     cursor = batch.next_cursor ?? '';
     page = {

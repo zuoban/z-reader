@@ -1,6 +1,7 @@
 import { toast } from '@/lib/toast';
 import { CategoryPickerModal } from '@/components/CategoryPickerModal';
 import { api } from '@/lib/api';
+import { t } from '@/locales';
 
 interface CategorySelectorProps {
   bookId: string;
@@ -28,17 +29,17 @@ export function CategorySelector({
 
   async function handleSave(nextCategory: string | null) {
     if (nextCategory !== null && nextCategory.length > 50) {
-      toast.error('分类名称不能超过 50 个字符');
+      toast.error(t('分类名称不能超过 50 个字符'));
       return;
     }
 
     try {
       await api.updateBook(bookId, { category: nextCategory });
-      toast.success(nextCategory ? `已归入「${nextCategory}」` : '已移除分类');
+      toast.success(nextCategory ? t('已归入「{0}」', nextCategory) : t('已移除分类'));
       onUpdate();
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '设置分类失败');
+      toast.error(err instanceof Error ? err.message : t('设置分类失败'));
     }
   }
 
@@ -46,22 +47,22 @@ export function CategorySelector({
     <CategoryPickerModal
       open={open}
       onOpenChange={onOpenChange}
-      title="设置分类"
+      title={t('设置分类')}
       subtitle={
         normalizedCurrentCategory
-          ? `当前分类：${normalizedCurrentCategory}`
-          : '将此书归入分类，便于整理查找'
+          ? t('当前分类：{0}', normalizedCurrentCategory)
+          : t('将此书归入分类，便于整理查找')
       }
       initialCategory={normalizedCurrentCategory}
       categories={filteredCategories}
       bookCounts={bookCounts}
       listVariant="list"
       showClearButton={Boolean(normalizedCurrentCategory)}
-      clearLabel="移除分类"
-      clearingLabel="移除中…"
+      clearLabel={t('移除分类')}
+      clearingLabel={t('移除中…')}
       willClearMessage={(_trimmed, selectedCategory) =>
         normalizedCurrentCategory && !selectedCategory
-          ? `保存后将移除当前分类「${normalizedCurrentCategory}」`
+          ? t('保存后将移除当前分类「{0}」', normalizedCurrentCategory)
           : null
       }
       isSaveDisabled={(selectedCategory) => selectedCategory === normalizedCurrentCategory}

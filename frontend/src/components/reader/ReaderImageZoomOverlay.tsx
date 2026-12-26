@@ -9,6 +9,7 @@ import {
   READER_MIN_IMAGE_SCALE,
 } from '@/lib/reader-page';
 import { useReaderImageZoom } from '@/hooks/useReaderImageZoom';
+import { t } from '@/locales';
 
 interface ReaderImageZoomOverlayProps {
   image: { src: string; alt: string };
@@ -78,7 +79,7 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
     <div
       ref={dialogRef}
       aria-modal="true"
-      aria-label="图片预览"
+      aria-label={t('图片预览')}
       className="reader-image-overlay paper-reveal-soft fixed inset-0 z-[var(--z-reader-overlay)] flex flex-col gap-2"
       data-reader-interactive="true"
       role="dialog"
@@ -87,15 +88,15 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
     >
       {!hasLoadError && (
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-          当前缩放 {zoomPercent}%
+          {t('当前缩放')} {zoomPercent}%
         </div>
       )}
 
       <button
-        aria-label="关闭图片预览"
+        aria-label={t('关闭图片预览')}
         autoFocus
         className="reader-image-close absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[max(0.75rem,env(safe-area-inset-top,0px))] z-10 sm:right-[max(1.25rem,env(safe-area-inset-right,0px))] sm:top-[max(1.25rem,env(safe-area-inset-top,0px))]"
-        title="关闭图片预览（Esc）"
+        title={t('关闭图片预览（Esc）')}
         type="button"
         onClick={(event) => {
           event.stopPropagation();
@@ -124,14 +125,14 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
             onClick={(event) => event.stopPropagation()}
           >
             <ImageOff className="h-6 w-6 text-white/65" strokeWidth={1.6} aria-hidden="true" />
-            <p className="text-sm font-medium">图片暂时无法加载</p>
+            <p className="text-sm font-medium">{t('图片暂时无法加载')}</p>
             <p className="text-xs leading-5 text-white/60">
-              点击空白处或按 Esc 返回阅读
+              {t('点击空白处或按 Esc 返回阅读')}
             </p>
           </div>
         ) : (
           <img
-            alt={caption || '放大的书籍图片'}
+            alt={caption || t('放大的书籍图片')}
             className="reader-image-zoom-img max-h-full max-w-full select-none object-contain"
             data-interacting={imageInteracting ? 'true' : undefined}
             draggable={false}
@@ -155,16 +156,16 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
         {!hasLoadError && (
           <>
             <div
-              aria-label="图片缩放控制"
+              aria-label={t('图片缩放控制')}
               className="reader-image-dock pointer-events-auto"
               role="group"
               onClick={(event) => event.stopPropagation()}
             >
               <button
-                aria-label="缩小图片"
+                aria-label={t('缩小图片')}
                 className="reader-image-control"
                 disabled={!isZoomed}
-                title="缩小（-）"
+                title={t('缩小（-）')}
                 type="button"
                 onClick={onZoomOut}
               >
@@ -174,10 +175,10 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
               <span aria-hidden="true" className="h-4 w-px bg-white/12" />
 
               <button
-                aria-label={isZoomed ? `重置缩放（当前 ${zoomPercent}%）` : '当前 100%'}
+                aria-label={isZoomed ? t('重置缩放（当前 {0}%）', zoomPercent) : t('当前 100%')}
                 className="reader-image-control w-16 tabular-nums disabled:opacity-100"
                 disabled={!isZoomed}
-                title={isZoomed ? '重置为 100%（0）' : '原始尺寸'}
+                title={isZoomed ? t('重置为 100%（0）') : t('原始尺寸')}
                 type="button"
                 onClick={onResetZoom}
               >
@@ -187,10 +188,10 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
               <span aria-hidden="true" className="h-4 w-px bg-white/12" />
 
               <button
-                aria-label="放大图片"
+                aria-label={t('放大图片')}
                 className="reader-image-control"
                 disabled={isMaxZoom}
-                title="放大（+）"
+                title={t('放大（+）')}
                 type="button"
                 onClick={onZoomIn}
               >
@@ -199,10 +200,10 @@ export function ReaderImageZoomOverlay({ image, onClose }: ReaderImageZoomOverla
             </div>
 
             <p className="select-none text-center text-xs text-white/65 sm:hidden">
-              双击或双指缩放 · 拖动查看
+              {t('双击或双指缩放 · 拖动查看')}
             </p>
             <p className="hidden select-none text-center text-xs text-white/65 sm:block">
-              双击或滚轮缩放 · 拖动查看
+              {t('双击或滚轮缩放 · 拖动查看')}
             </p>
           </>
         )}

@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 export const TTS_SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
 export interface TTSSessionSnapshot {
@@ -25,14 +26,14 @@ export function getTTSSessionKey(bookId?: string): string | null {
 }
 
 export function formatRemainingTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '即将结束';
+  if (!Number.isFinite(seconds) || seconds <= 0) return t('即将结束');
 
   const rounded = Math.ceil(seconds);
-  if (rounded < 60) return `剩余 ${rounded} 秒`;
+  if (rounded < 60) return t('剩余 {0} 秒', rounded);
 
   const minutes = Math.floor(rounded / 60);
   const restSeconds = rounded % 60;
-  return restSeconds > 0 ? `剩余 ${minutes} 分 ${restSeconds} 秒` : `剩余 ${minutes} 分`;
+  return restSeconds > 0 ? t('剩余 {0} 分 {1} 秒', minutes, restSeconds) : t('剩余 {0} 分', minutes);
 }
 
 export function normalizeMetadataText(value: unknown): string {

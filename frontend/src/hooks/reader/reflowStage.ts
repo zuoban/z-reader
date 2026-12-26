@@ -6,6 +6,7 @@ import {
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
 import { PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
 import { READER_CHROME_PRESETS, withOpacity } from '@/lib/reader-ui';
+import { t } from '@/locales';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import { bindImageZoomRoot } from './imageZoom';
@@ -220,13 +221,13 @@ export class ReflowReaderStage {
 
     this.scrollFooterEl = document.createElement('nav');
     this.scrollFooterEl.className = 'zr-scroll-footer';
-    this.scrollFooterEl.setAttribute('aria-label', '章节切换');
+    this.scrollFooterEl.setAttribute('aria-label', t('章节切换'));
     this.scrollFooterEl.dataset.readerInteractive = 'true';
 
     this.prevChapterBtn = document.createElement('button');
     this.prevChapterBtn.type = 'button';
     this.prevChapterBtn.className = 'zr-chapter-nav-btn';
-    this.prevChapterBtn.textContent = '上一章';
+    this.prevChapterBtn.textContent = t('上一章');
     this.prevChapterBtn.addEventListener('click', () => {
       if (this.currentSection && this.currentSection.index > 0) {
         this.callbacks.onRequestSection(this.currentSection.index - 1, { atEnd: false });
@@ -236,7 +237,7 @@ export class ReflowReaderStage {
     this.nextChapterBtn = document.createElement('button');
     this.nextChapterBtn.type = 'button';
     this.nextChapterBtn.className = 'zr-chapter-nav-btn';
-    this.nextChapterBtn.textContent = '下一章';
+    this.nextChapterBtn.textContent = t('下一章');
     this.nextChapterBtn.addEventListener('click', () => {
       if (
         this.currentSection &&
@@ -1230,8 +1231,8 @@ export class ReflowReaderStage {
       : null;
     const pageLabel =
       this.theme.flow === 'paginated'
-        ? `本章 ${this.pageIndex + 1}/${this.totalPages} 页`
-        : `第 ${secIdx + 1}/${this.manifest.sections.length} 章`;
+        ? t('本章 {0}/{1} 页', this.pageIndex + 1, this.totalPages)
+        : t('第 {0}/{1} 章', secIdx + 1, this.manifest.sections.length);
 
     this.callbacks.onRelocate({
       sectionIndex: secIdx,

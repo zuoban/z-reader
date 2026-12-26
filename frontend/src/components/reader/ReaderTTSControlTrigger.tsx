@@ -1,4 +1,5 @@
 import { Loader2, Pause, Play, Volume2 } from "lucide-react";
+import { t } from '@/locales';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TTSState } from "@/lib/tts";
 
@@ -32,12 +33,12 @@ export function ReaderTTSControlTrigger({
 }: ReaderTTSControlTriggerProps) {
   const isActive = state !== "stopped";
   const label = isLoading
-    ? "正在加载朗读控制"
+    ? t('正在加载朗读控制')
     : state === "playing"
-      ? "朗读控制（正在播放）"
+      ? t('朗读控制（正在播放）')
       : state === "paused"
-        ? "朗读控制（已暂停）"
-        : "朗读控制";
+        ? t('朗读控制（已暂停）')
+        : t('朗读控制');
 
   const sharedProps = {
     type: "button" as const,
@@ -45,7 +46,7 @@ export function ReaderTTSControlTrigger({
     "data-reader-interactive": "true",
     "data-reader-tts-trigger": "true",
     "data-reader-tts-active": isActive ? "true" : undefined,
-    title: isLoading ? "正在加载朗读控制…" : label,
+    title: isLoading ? t('正在加载朗读控制…') : label,
     "aria-label": label,
     "aria-busy": isLoading || undefined,
     "aria-expanded": expanded,
@@ -57,7 +58,7 @@ export function ReaderTTSControlTrigger({
 
   if (slot === "status-bar") {
     const playbackAction = isActive ? onTogglePlayback : undefined;
-    const playbackLabel = state === "playing" ? "暂停朗读" : "继续朗读";
+    const playbackLabel = state === "playing" ? t('暂停朗读') : t('继续朗读');
     const Icon = !playbackAction ? Volume2 : state === "playing" ? Pause : Play;
     return (
       <button
@@ -110,7 +111,7 @@ export function ReaderTTSControlTrigger({
             aria-hidden="true"
           />
           <span className={isMobileMenu ? undefined : "sr-only"}>
-            {isMobileMenu ? "加载中…" : "正在加载朗读控制"}
+            {isMobileMenu ? t('加载中…') : t('正在加载朗读控制')}
           </span>
         </>
       ) : (
@@ -124,7 +125,7 @@ export function ReaderTTSControlTrigger({
           {!isMobileMenu && state === "playing" && (
             <span aria-hidden="true" className="reader-tts-live-dot" />
           )}
-          <span className={isMobileMenu ? undefined : "sr-only"}>朗读</span>
+          <span className={isMobileMenu ? undefined : "sr-only"}>{t('朗读')}</span>
         </>
       )}
     </button>

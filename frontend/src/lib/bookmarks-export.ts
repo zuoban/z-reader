@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { Bookmark } from "@/lib/api";
 import { annotationStyles } from "@/lib/reader-annotations";
 
@@ -60,7 +61,7 @@ export function formatBookmarksAsMarkdown(
   bookmarks: Bookmark[],
   exportedAt: Date = new Date(),
 ): string {
-  const title = singleLine(book.title) || "未命名书籍";
+  const title = singleLine(book.title) || t('未命名书籍');
   const author = singleLine(book.author);
   const safeExportDate = Number.isNaN(exportedAt.getTime())
     ? new Date()
@@ -68,31 +69,31 @@ export function formatBookmarksAsMarkdown(
 
   const metaLines: string[] = [];
   if (author) {
-    metaLines.push(`> 作者：${author}`);
+    metaLines.push(t('> 作者：{0}', author));
   }
   metaLines.push(
-    `> 导出时间：${formatDateTime(safeExportDate)} · 共 ${bookmarks.length} 条书签`,
+    t('> 导出时间：{0} · 共 {1} 条书签', formatDateTime(safeExportDate), bookmarks.length),
   );
 
   const sections = [`# ${title}`, metaLines.join("\n")];
 
   if (bookmarks.length === 0) {
-    sections.push("暂无书签。");
+    sections.push(t('暂无书签。'));
     return `${sections.join("\n\n")}\n`;
   }
 
   const chapters = new Map<string, string[]>();
   for (const { bookmark, date } of sortBookmarksChronologically(bookmarks)) {
-    const chapter = singleLine(bookmark.chapter) || "未识别章节";
-    const createdPart = date ? ` · **时间**：${formatDateTime(date)}` : "";
+    const chapter = singleLine(bookmark.chapter) || t('未识别章节');
+    const createdPart = date ? t(' · **时间**：{0}', formatDateTime(date)) : "";
     const style = bookmark.mark && annotationStyles[bookmark.mark];
-    const entry = [`- **进度**：${formatPercentage(bookmark.percentage)}${createdPart}`];
+    const entry = [t('- **进度**：{0}{1}', formatPercentage(bookmark.percentage), createdPart)];
     if (bookmark.quote) {
-      entry.push(`**${style?.label ?? "摘录"}**`, formatBlockquote(bookmark.quote));
+      entry.push(`**${style?.label ?? t('摘录')}**`, formatBlockquote(bookmark.quote));
     }
     const note = bookmark.note && formatBlockquote(bookmark.note);
     if (note) {
-      if (bookmark.quote) entry.push("**笔记**");
+      if (bookmark.quote) entry.push(t('**笔记**'));
       entry.push(note);
     }
     const group = chapters.get(chapter) ?? [`## ${chapters.size + 1}. ${chapter}`];
@@ -120,7 +121,7 @@ export function buildBookmarksMarkdownFilename(title: string): string {
   }
 
   const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *\./i.test(cleaned);
-  return `${reserved ? "_" : ""}${cleaned}-书签.md`;
+  return t('{0}{1}-书签.md', reserved ? "_" : "", cleaned);
 }
 
 export function downloadMarkdownFile(filename: string, content: string): void {

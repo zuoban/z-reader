@@ -1,4 +1,5 @@
 import { Undo2, X } from "lucide-react";
+import { t } from '@/locales';
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getReaderPanelThemeVars } from "@/lib/reader-ui";
@@ -40,7 +41,7 @@ export function ReaderJumpBackPill({
     >
       <div
         role="group"
-        aria-label="返回原位"
+        aria-label={t('返回原位')}
         data-reader-interactive="true"
         className="reader-jump-back-pill paper-reveal-soft pointer-events-auto inline-flex items-center overflow-hidden rounded-full backdrop-blur-md"
         style={panelThemeVars}
@@ -49,8 +50,8 @@ export function ReaderJumpBackPill({
           type="button"
           data-reader-interactive="true"
           onClick={onReturn}
-          title={`返回跳转前位置 (${formattedPercentage})`}
-          aria-label={`返回原位 · ${formattedPercentage}`}
+          title={t('返回跳转前位置 ({0})', formattedPercentage)}
+          aria-label={t('返回原位 · {0}', formattedPercentage)}
           className="reader-jump-back-return"
         >
           <Undo2
@@ -60,7 +61,7 @@ export function ReaderJumpBackPill({
             aria-hidden="true"
           />
           <span>
-            返回原位 ·{" "}
+            {t('返回原位 ·')}{" "}
             <span className="font-mono tabular-nums">{formattedPercentage}</span>
           </span>
         </button>
@@ -75,8 +76,8 @@ export function ReaderJumpBackPill({
           type="button"
           data-reader-interactive="true"
           onClick={onDismiss}
-          title="忽略返回原位"
-          aria-label="忽略返回原位"
+          title={t('忽略返回原位')}
+          aria-label={t('忽略返回原位')}
           className="reader-jump-back-dismiss"
         >
           <X className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />

@@ -2,6 +2,7 @@ import { buildAzureSSML, isSkippableTTSText } from '@/lib/tts';
 import { buildPlainAzureSSML } from '@/lib/tts/ssml';
 import { estimateSpokenSeconds, speechSpeed } from '@/lib/tts-text';
 import { firstEndingAfter, sliceReaderLocator } from '@/lib/reader-locator';
+import { t } from '@/locales';
 import type { TTSMark, TTSSettings } from '@/lib/tts';
 import type { TTSSentence, TTSSentenceIterator, TTSSentenceSource } from '@/lib/types';
 
@@ -342,7 +343,7 @@ export class TTSSpeechBuffer {
       rawBytes = conservativeBytes(rawRoot, sentence.text);
     }
     if (rawBytes > MAX_CHUNK_BYTES - ENVELOPE_BYTES)
-      throw new Error('朗读片段超出语音服务限制');
+      throw new Error(t('朗读片段超出语音服务限制'));
     this.sentences.push({ sentence, sourceIndex,
       sentenceCfi: source.originalSentence?.cfi ?? source.cfi,
       sentenceText: source.originalSentence?.text ?? source.text, rawRoot, rawBytes,
@@ -455,7 +456,7 @@ export class TTSSpeechBuffer {
       }
       const addedBytes = entry.rawBytes + (addPause ? 21 : 0);
       if (bytes + addedBytes > MAX_CHUNK_BYTES) {
-        if (!batch.length) throw new Error('朗读片段超出语音服务限制');
+        if (!batch.length) throw new Error(t('朗读片段超出语音服务限制'));
         break;
       }
       if (addPause) pausesAfter[pausesAfter.length - 1] = true;
@@ -508,7 +509,7 @@ export class TTSSpeechBuffer {
       ssml = buildAzureSSML(speak, settings);
     }
     if (encoder.encode(ssml).length > MAX_CHUNK_BYTES)
-      throw new Error('朗读片段超出语音服务限制');
+      throw new Error(t('朗读片段超出语音服务限制'));
     return { ssml, marks, startIndex, endIndex: startIndex + batch.length - 1, estimatedSeconds };
   }
 }

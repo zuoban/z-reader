@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { ChevronDown, ChevronUp, Clock, Eraser, Loader2, RotateCw, Search, Square, X } from "lucide-react";
+import { t } from '@/locales';
 
 import {
   MAX_BOOK_SEARCH_RESULTS,
@@ -231,7 +232,7 @@ export function ReaderSearchSheet({
       }
       if (!validSearchTerm(trimmed)) {
         resetSearchState();
-        setSearchError("请输入不超过 200 个字符的有效关键词");
+        setSearchError(t('请输入不超过 200 个字符的有效关键词'));
         return;
       }
       reset();
@@ -278,14 +279,14 @@ export function ReaderSearchSheet({
         setUnsupported(!outcome.supported);
         setTruncated(Boolean(outcome.truncated));
         if (outcome.skippedSections) {
-          setSearchError(`有 ${outcome.skippedSections} 个章节或页面未能搜索，请重试`);
+          setSearchError(t('有 {0} 个章节或页面未能搜索，请重试', outcome.skippedSections));
         }
         if (outcome.supported) {
           setProgress(1);
         }
       } catch {
         if (!isCurrent()) return;
-        setSearchError("搜索失败，请稍后重试");
+        setSearchError(t('搜索失败，请稍后重试'));
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
@@ -311,10 +312,10 @@ export function ReaderSearchSheet({
 
   const progressPercent = Math.round(Math.max(0, Math.min(progress, 1)) * 100);
   const summaryText = searchStopped
-    ? `已停止，找到 ${results.length} 处匹配`
+    ? t('已停止，找到 {0} 处匹配', results.length)
     : truncated
-      ? `已显示前 ${results.length || MAX_BOOK_SEARCH_RESULTS} 处匹配`
-      : `找到 ${results.length} 处匹配`;
+      ? t('已显示前 {0} 处匹配', results.length || MAX_BOOK_SEARCH_RESULTS)
+      : t('找到 {0} 处匹配', results.length);
   const activeIndex = activeCfi
     ? results.findIndex((item) => item.cfi === activeCfi)
     : -1;
@@ -354,15 +355,15 @@ export function ReaderSearchSheet({
       size="lg"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
-      closeLabel="关闭书内搜索"
-      title="书内搜索"
+      closeLabel={t('关闭书内搜索')}
+      title={t('书内搜索')}
       subtitle={
         <p
           className="mt-1 truncate text-xs leading-5"
           style={{ color: surface.muted }}
-          title={bookTitle || "当前书籍"}
+          title={bookTitle || t('当前书籍')}
         >
-          {bookTitle || "当前书籍"}
+          {bookTitle || t('当前书籍')}
         </p>
       }
       headerExtra={
@@ -403,15 +404,15 @@ export function ReaderSearchSheet({
                     }
                   }
                 }}
-                placeholder="输入关键词搜索全书"
-                aria-label="书内全文搜索"
+                placeholder={t('输入关键词搜索全书')}
+                aria-label={t('书内全文搜索')}
               />
               {query ? (
                 <button
                   type="button"
                   onClick={handleClearQuery}
-                  aria-label="清空搜索词"
-                  title="清空"
+                  aria-label={t('清空搜索词')}
+                  title={t('清空')}
                   className="reader-panel-icon"
                 >
                   <X
@@ -434,7 +435,7 @@ export function ReaderSearchSheet({
                   strokeWidth={1.6}
                   aria-hidden="true"
                 />
-                <span>停止</span>
+                <span>{t('停止')}</span>
               </button>
             ) : (
               <button
@@ -442,7 +443,7 @@ export function ReaderSearchSheet({
                 disabled={!query.trim()}
                 className="reader-panel-action px-3 text-xs"
               >
-                <span>搜索</span>
+                <span>{t('搜索')}</span>
               </button>
             )}
           </form>
@@ -460,15 +461,15 @@ export function ReaderSearchSheet({
                     aria-hidden="true"
                   />
                   <span>
-                    正在搜索…{" "}
-                    {results.length > 0 ? `已找到 ${results.length} 处` : ""}
+                    {t('正在搜索…')}{" "}
+                    {results.length > 0 ? t('已找到 {0} 处', results.length) : ""}
                   </span>
                 </span>
                 <span className="tabular-nums">{progressPercent}%</span>
               </div>
               <div
                 role="progressbar"
-                aria-label="搜索进度"
+                aria-label={t('搜索进度')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progressPercent}
@@ -507,15 +508,15 @@ export function ReaderSearchSheet({
                 {results.length > 1 && (
                   <div
                     role="group"
-                    aria-label="切换匹配结果"
+                    aria-label={t('切换匹配结果')}
                     className="inline-flex items-center gap-0.5"
                   >
                     <button
                       type="button"
                       disabled={pending}
                       onClick={() => handleStepResult(-1)}
-                      aria-label="上一处匹配"
-                      title="上一处匹配 (Shift+F3)"
+                      aria-label={t('上一处匹配')}
+                      title={t('上一处匹配 (Shift+F3)')}
                       className="reader-panel-icon"
                     >
                       <ChevronUp className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -524,8 +525,8 @@ export function ReaderSearchSheet({
                       type="button"
                       disabled={pending}
                       onClick={() => handleStepResult(1)}
-                      aria-label="下一处匹配"
-                      title="下一处匹配 (F3)"
+                      aria-label={t('下一处匹配')}
+                      title={t('下一处匹配 (F3)')}
                       className="reader-panel-icon"
                     >
                       <ChevronDown className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -542,7 +543,7 @@ export function ReaderSearchSheet({
                     strokeWidth={1.6}
                     aria-hidden="true"
                   />
-                  <span>清除高亮</span>
+                  <span>{t('清除高亮')}</span>
                 </button>
               </div>
             </div>
@@ -578,7 +579,7 @@ export function ReaderSearchSheet({
           <div role="status" className="mb-3 flex items-center justify-between gap-2 text-sm">
             <span>{searchError}</span>
             <button type="button" className="reader-panel-secondary" onClick={retrySearch}>
-              重试
+              {t('重试')}
             </button>
           </div>
         )}
@@ -614,8 +615,8 @@ export function ReaderSearchSheet({
                     const isActive = activeCfi === item.cfi;
                     const excerptText = `${item.excerpt.pre}${item.excerpt.match}${item.excerpt.post}`;
                     const ariaLabel = item.sectionLabel
-                      ? `跳转到 ${item.sectionLabel}：${excerptText}`
-                      : `跳转到匹配结果 ${index + 1}：${excerptText}`;
+                      ? t('跳转到 {0}：{1}', item.sectionLabel, excerptText)
+                      : t('跳转到匹配结果 {0}：{1}', index + 1, excerptText);
 
                     return (
                       <button
@@ -663,7 +664,7 @@ export function ReaderSearchSheet({
               className="text-sm font-medium"
               style={{ color: surface.fg }}
             >
-              正在全书范围内搜索…
+              {t('正在全书范围内搜索…')}
             </p>
           </div>
         ) : unsupported ? (
@@ -671,16 +672,16 @@ export function ReaderSearchSheet({
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
             descriptionWidthClassName="max-w-[18rem]"
-            title="当前书籍暂不支持全文搜索"
-            description="部分扫描版或非文本格式暂无法索引正文内容"
+            title={t('当前书籍暂不支持全文搜索')}
+            description={t('部分扫描版或非文本格式暂无法索引正文内容')}
             uiScheme={uiScheme}
           />
         ) : searchStopped ? (
           <ReaderEmptyState
             icon={<Square className="size-4" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
-            title="已停止搜索"
-            description="停止前尚未找到匹配内容"
+            title={t('已停止搜索')}
+            description={t('停止前尚未找到匹配内容')}
             uiScheme={uiScheme}
             action={
               <button
@@ -688,7 +689,7 @@ export function ReaderSearchSheet({
                 onClick={retrySearch}
                 className="reader-panel-action mt-4 px-3.5 text-xs"
               >
-                重新搜索
+                {t('重新搜索')}
               </button>
             }
           />
@@ -697,7 +698,7 @@ export function ReaderSearchSheet({
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
             title={searchError}
-            description={submittedQuery ? "请检查书籍状态或稍后再试" : "请修改关键词后再搜索"}
+            description={submittedQuery ? t('请检查书籍状态或稍后再试') : t('请修改关键词后再搜索')}
             uiScheme={uiScheme}
             action={submittedQuery && (
               <button
@@ -706,7 +707,7 @@ export function ReaderSearchSheet({
                 className="reader-panel-action mt-4 px-3.5 text-xs"
               >
                 <RotateCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                <span>重试搜索</span>
+                <span>{t('重试搜索')}</span>
               </button>
             )}
           />
@@ -714,16 +715,16 @@ export function ReaderSearchSheet({
           <ReaderEmptyState
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
-            title="未找到匹配内容"
-            description="试试更换其他关键词，或缩短搜索词组"
+            title={t('未找到匹配内容')}
+            description={t('试试更换其他关键词，或缩短搜索词组')}
             uiScheme={uiScheme}
           />
         ) : (
           <ReaderEmptyState
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             descriptionWidthClassName="max-w-[18rem]"
-            title="输入关键词在全书范围内搜索"
-            description="按回车开始搜索，点击结果即可跳转并高亮正文"
+            title={t('输入关键词在全书范围内搜索')}
+            description={t('按回车开始搜索，点击结果即可跳转并高亮正文')}
             uiScheme={uiScheme}
             action={
               recentSearches.length > 0 && generation === getAccessGeneration() ? (
@@ -734,16 +735,16 @@ export function ReaderSearchSheet({
                       style={{ color: surface.muted }}
                     >
                       <Clock className="h-3 w-3 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                      <span>最近搜索</span>
+                      <span>{t('最近搜索')}</span>
                     </span>
                     <button
                       type="button"
                       onClick={handleClearRecentSearches}
-                      aria-label="清空最近搜索"
+                      aria-label={t('清空最近搜索')}
                       className="cursor-pointer rounded px-1.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
                       style={{ color: surface.muted, outlineColor: uiScheme.link }}
                     >
-                      清空记录
+                      {t('清空记录')}
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">

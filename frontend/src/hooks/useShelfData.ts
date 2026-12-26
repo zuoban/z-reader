@@ -3,6 +3,7 @@ import { toast } from '@/lib/toast';
 import { automaticReadingStatus, UNCATEGORIZED_FILTER_ID } from '@/components/shelf/constants';
 import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';
+import { locale, t } from '@/locales';
 import type { Book, BookLibrarySummary, BookPage, BookSort, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { removeOfflineBook } from '@/lib/offline-books';
@@ -105,14 +106,14 @@ async function uploadBatch(
       const interrupted = status === undefined || status >= 500 || status === 408;
       const transient = interrupted || status === 429;
       if (interrupted || status < 300) unconfirmed = true;
-      const reason = error instanceof Error && error.message.trim() ? error.message.trim() : '上传失败';
+      const reason = error instanceof Error && error.message.trim() ? error.message.trim() : t('上传失败');
       if (transient && !(error instanceof Error && error.name === 'AbortError')) {
         const retryAfter = error instanceof ApiError ? error.retryAfterMs : undefined;
         const delay = retryAfter ?? 1000 * 2 ** (attempt - 1);
         const until = Date.now() + delay;
         if (until >= cooldown.until) {
           cooldown.until = until;
-          cooldown.reason = status === 429 ? '服务器限流' : reason;
+          cooldown.reason = status === 429 ? t('服务器限流') : reason;
         }
         limit = 1;
         successes = 0;
@@ -140,7 +141,7 @@ async function uploadBatch(
       while (active.size < limit && (retries.length || next < files.length)) {
         const { index, attempt } = retries.shift() ?? { index: next++, attempt: 1 };
         if (!files[index].size) {
-          failures[index] = { name: files[index].name, reason: '文件为空，请选择有效的电子书文件' };
+          failures[index] = { name: files[index].name, reason: t('文件为空，请选择有效的电子书文件') };
           completed++;
           continue;
         }
@@ -185,7 +186,7 @@ function deriveCategories(items: Book[]): string[] {
         .map((book) => book.category?.trim())
         .filter((category): category is string => Boolean(category))
     )
-  ).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  ).sort((a, b) => a.localeCompare(b, locale));
 }
 
 function formatFileSize(bytes: number): string {
@@ -360,7 +361,7 @@ export function useShelfData(
       setBooks([]);
       setProgressByBookId({});
       setNextCursor(undefined);
-      setLoadError(err instanceof Error ? err.message : '书架加载失败');
+      setLoadError(err instanceof Error ? err.message : t('书架加载失败'));
     } finally {
       if (loadGeneration === loadGenerationRef.current) {
         setIsLoadingBooks(false);
@@ -419,7 +420,7 @@ export function useShelfData(
     } catch (err) {
       if (!controller.signal.aborted && loadGeneration === loadGenerationRef.current) {
         setFailedCursor(cursor);
-        toast.error(err instanceof Error ? err.message : '加载更多图书失败');
+        toast.error(err instanceof Error ? err.message : t('加载更多图书失败'));
       }
     } finally {
       if (moreAbortRef.current === controller) {
@@ -572,7 +573,7 @@ export function useShelfData(
 
   const categories = useMemo(() => {
     if (!librarySummary) return deriveCategories(books);
-    return Object.keys(librarySummary.categories).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    return Object.keys(librarySummary.categories).sort((a, b) => a.localeCompare(b, locale));
   }, [books, librarySummary]);
 
   useEffect(() => {
@@ -742,9 +743,9 @@ export function useShelfData(
       setBooks((prev) => prev.filter((book) => book.id !== id));
       omitProgressIds([id]);
       void loadLibrarySummary();
-      toast.success('图书已删除');
+      toast.success(t('图书已删除'));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '删除失败');
+      toast.error(err instanceof Error ? err.message : t('删除失败'));
     } finally {
       setDeletingId(null);
     }
@@ -763,10 +764,10 @@ export function useShelfData(
       setBooks((prev) => prev.filter((book) => !deletedSet.has(book.id)));
       omitProgressIds(deletedSet);
       void loadLibrarySummary();
-      toast.success(`已删除 ${deletedIds.length} 本图书`);
+      toast.success(t('已删除 {0} 本图书', deletedIds.length));
       return { successCount: deletedIds.length, failedCount: 0 };
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '删除失败');
+      toast.error(err instanceof Error ? err.message : t('删除失败'));
       return { successCount: 0, failedCount: uniqueIds.length };
     } finally {
       setIsDeletingMany(false);
@@ -779,7 +780,7 @@ export function useShelfData(
     if (uniqueIds.length === 0) return { successCount: 0, failedCount: 0 };
 
     if (nextCategory !== null && nextCategory.length > 50) {
-      toast.error('分类不能超过 50 个字符');
+      toast.error(t('分类不能超过 50 个字符'));
       return { successCount: 0, failedCount: uniqueIds.length };
     }
 
@@ -790,10 +791,10 @@ export function useShelfData(
       const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
       setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
       void loadLibrarySummary();
-      toast.success(nextCategory ? `已设置为「${nextCategory}」` : '已清空所选分类');
+      toast.success(nextCategory ? t('已设置为「{0}」', nextCategory) : t('已清空所选分类'));
       return { successCount: updatedBooks.length, failedCount: 0 };
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '设置分类失败');
+      toast.error(err instanceof Error ? err.message : t('设置分类失败'));
       return { successCount: 0, failedCount: uniqueIds.length };
     } finally {
       setIsUpdatingManyCategories(false);
@@ -827,10 +828,10 @@ export function useShelfData(
       });
       if (selectedCategoryId === currentCategory) setSelectedCategoryId(normalized);
       refreshBooks();
-      toast.success(normalized ? `已设置为「${normalized}」` : '已清空分类');
+      toast.success(normalized ? t('已设置为「{0}」', normalized) : t('已清空分类'));
       return { successCount: result.updated_ids.length, failedCount: 0 };
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '修改分类失败');
+      toast.error(err instanceof Error ? err.message : t('修改分类失败'));
       return { successCount: 0, failedCount: 1 };
     } finally {
       setIsUpdatingManyCategories(false);

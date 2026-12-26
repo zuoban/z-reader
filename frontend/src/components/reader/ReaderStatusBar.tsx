@@ -1,5 +1,6 @@
 import { memo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { t } from '@/locales';
 
 import { getReaderStatusThemeVars } from "@/lib/reader-ui";
 import { cn } from "@/lib/utils";
@@ -7,11 +8,11 @@ import type { ProgressSyncStatus } from '@/hooks/useProgress';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 
 const SYNC_LABELS: Record<ProgressSyncStatus, string> = {
-  pending: '进度已存到本机，等待同步',
-  synced: '阅读进度已同步',
-  conflict: '进度冲突，请选择阅读位置',
-  'local-error': '进度未能保存到本机',
-  'sync-error': '阅读进度同步失败',
+  pending: t('进度已存到本机，等待同步'),
+  synced: t('阅读进度已同步'),
+  conflict: t('进度冲突，请选择阅读位置'),
+  'local-error': t('进度未能保存到本机'),
+  'sync-error': t('阅读进度同步失败'),
 };
 
 interface ReaderStatusBarProps {
@@ -48,11 +49,11 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
     : 0;
   const activePercentage = draftPercentage ?? clampedPercentage;
   const formattedPercentage = `${activePercentage.toFixed(1)}%`;
-  const actionLabel = isToolbarVisible ? "收起顶部操作栏" : "展开操作栏";
+  const actionLabel = isToolbarVisible ? t('收起顶部操作栏') : t('展开操作栏');
   const bookProgressLabel = draftPercentage !== null
-    ? `跳转 ${formattedPercentage}`
-    : `全书 ${formattedPercentage}`;
-  const description = [`全书 ${clampedPercentage.toFixed(1)}%`, currentChapter, currentPageLabel]
+    ? t('跳转 {0}', formattedPercentage)
+    : t('全书 {0}', formattedPercentage);
+  const description = [t('全书 {0}%', clampedPercentage.toFixed(1)), currentChapter, currentPageLabel]
     .filter(Boolean)
     .join(" · ");
   const isSyncQuiet = syncStatus === 'synced';
@@ -163,13 +164,13 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
         {onOpenConflict && (
           <button
             type="button"
-            aria-label="进度冲突 · 选择阅读位置"
+            aria-label={t('进度冲突 · 选择阅读位置')}
             aria-haspopup="dialog"
             data-reader-interactive="true"
             onClick={onOpenConflict}
             className="h-11 shrink-0 cursor-pointer px-3 text-xs font-medium text-[var(--reader-status-accent)] underline underline-offset-4"
           >
-            进度冲突<span className="hidden sm:inline"> · 选择阅读位置</span>
+            {t('进度冲突')}<span className="hidden sm:inline"> {t('· 选择阅读位置')}</span>
           </button>
         )}
 
@@ -182,7 +183,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
                 max={100}
                 step={0.1}
                 value={activePercentage}
-                aria-label="阅读进度跳转"
+                aria-label={t('阅读进度跳转')}
                 data-reader-interactive="true"
                 onPointerDown={() => {
                   isDraggingRef.current = true;

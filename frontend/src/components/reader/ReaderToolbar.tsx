@@ -22,6 +22,7 @@ import {
   MoreHorizontal,
   Search,
 } from "lucide-react";
+import { t } from '@/locales';
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getReaderChromeThemeVars, handleRovingListKeyDown } from "@/lib/reader-ui";
@@ -275,8 +276,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
           <button
             type="button"
             onClick={onBack}
-            title="返回书库"
-            aria-label="返回书库"
+            title={t('返回书库')}
+            aria-label={t('返回书库')}
             className="reader-chrome-icon reader-toolbar-edge"
           >
             <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -286,7 +287,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               className="reader-toolbar-title min-w-0 truncate text-sm leading-5 font-medium"
               title={bookTitle || undefined}
             >
-              {bookTitle || "阅读中"}
+              {bookTitle || t('阅读中')}
             </h1>
             {author && (
               <span className="reader-toolbar-author hidden max-w-[10rem] shrink-0 truncate text-xs leading-4 xl:inline">
@@ -300,8 +301,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
           {onOpenSearch && (
             <button
               type="button"
-              title="书内搜索 (Ctrl/⌘+F)"
-              aria-label="书内搜索"
+              title={t('书内搜索 (Ctrl/⌘+F)')}
+              aria-label={t('书内搜索')}
               aria-expanded={searchOpen}
               aria-haspopup="dialog"
               className="reader-chrome-icon reader-toolbar-edge hidden sm:flex"
@@ -314,8 +315,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             </button>
           )}
           {renderToolbarButton({
-            title: "目录",
-            ariaLabel: "目录",
+            title: t('目录'),
+            ariaLabel: t('目录'),
             expanded: tocOpen,
             hasPopup: "dialog",
             className: "reader-toolbar-toc",
@@ -330,8 +331,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               <>
                 <span aria-hidden="true" className="reader-toolbar-divider" />
                 {renderToolbarButton({
-                  title: "书签",
-                  srLabel: "书签",
+                  title: t('书签'),
+                  srLabel: t('书签'),
                   expanded: bookmarksOpen,
                   hasPopup: "dialog",
                   className: "relative",
@@ -352,8 +353,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                   ),
                 })}
                 {renderToolbarButton({
-                  title: canCreateBookmark ? "添加当前位置为书签" : "当前位置尚未就绪",
-                  srLabel: isSavingBookmark ? "添加中..." : "添加书签",
+                  title: canCreateBookmark ? t('添加当前位置为书签') : t('当前位置尚未就绪'),
+                  srLabel: isSavingBookmark ? t('添加中...') : t('添加书签'),
                   disabled: !canCreateBookmark || isSavingBookmark,
                   busy: isSavingBookmark,
                   dataBookmarked: isCurrentBookmarked,
@@ -386,8 +387,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             )}
           </div>
           {renderToolbarButton({
-            title: "字号与排版",
-            ariaLabel: "字号与排版",
+            title: t('字号与排版'),
+            ariaLabel: t('字号与排版'),
             expanded: themeSettingsOpen,
             hasPopup: "dialog",
             className: "reader-toolbar-aa",
@@ -399,11 +400,11 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               ref={actionsButtonRef}
               aria-expanded={actionsOpen}
               aria-haspopup="dialog"
-              aria-label="更多阅读操作"
+              aria-label={t('更多阅读操作')}
               aria-controls={actionsOpen ? actionsMenuId : undefined}
               className="reader-chrome-icon reader-toolbar-edge"
               onClick={() => setActionsOpen((open) => !open)}
-              title="更多阅读操作"
+              title={t('更多阅读操作')}
               type="button"
             >
               <MoreHorizontal className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -413,7 +414,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               id={actionsMenuId}
               aria-hidden={!actionsOpen}
               inert={!actionsOpen || undefined}
-              aria-label="阅读操作"
+              aria-label={t('阅读操作')}
               className={cn(
                 "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] scrollbar-none",
                 actionsOpen
@@ -432,19 +433,19 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               {!isDesktop && (
                 <>
                   {!isSm && onOpenSearch && renderMenuItem({
-                    label: "书内搜索",
+                    label: t('书内搜索'),
                     icon: <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                     onAction: onOpenSearch,
                   })}
                   {showBookmarks && (
                     <>
                       {renderMenuItem({
-                        label: "书签",
+                        label: t('书签'),
                         icon: <BookmarkIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                         onAction: () => onBookmarksOpenChange(true),
                       })}
                       {renderMenuItem({
-                        label: isSavingBookmark ? "添加中..." : "添加书签",
+                        label: isSavingBookmark ? t('添加中...') : t('添加书签'),
                         disabled: !canCreateBookmark || isSavingBookmark,
                         busy: isSavingBookmark,
                         icon: isSavingBookmark ? (
@@ -465,12 +466,12 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                 </>
               )}
               {onOpenHistory && renderMenuItem({
-                label: "阅读历史",
+                label: t('阅读历史'),
                 icon: <History className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                 onAction: onOpenHistory,
               })}
               {isFullscreenSupported && renderMenuItem({
-                label: isFullscreen ? "退出全屏" : "全屏",
+                label: isFullscreen ? t('退出全屏') : t('全屏'),
                 pressed: isFullscreen,
                 icon: isFullscreen ? (
                   <Minimize className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -480,7 +481,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                 onAction: onToggleFullscreen,
               })}
               {onOpenShortcuts && renderMenuItem({
-                label: "快捷键",
+                label: t('快捷键'),
                 icon: <KeyboardIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
                 onAction: onOpenShortcuts,
               })}

@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { MouseEvent, RefObject } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -159,8 +160,8 @@ export function ReaderViewport({
                 type="button"
                 data-reader-interactive="true"
                 onClick={onPrev}
-                aria-label="上一页"
-                title="上一页 (←)"
+                aria-label={t('上一页')}
+                title={t('上一页 (←)')}
                 className="reader-edge-nav-btn"
               >
                 <ChevronLeft className="size-5" strokeWidth={1.6} aria-hidden="true" />
@@ -171,8 +172,8 @@ export function ReaderViewport({
                 type="button"
                 data-reader-interactive="true"
                 onClick={onNext}
-                aria-label="下一页"
-                title="下一页 (→)"
+                aria-label={t('下一页')}
+                title={t('下一页 (→)')}
                 className="reader-edge-nav-btn"
               >
                 <ChevronRight className="size-5" strokeWidth={1.6} aria-hidden="true" />

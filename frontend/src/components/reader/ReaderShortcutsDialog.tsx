@@ -3,6 +3,7 @@ import { Modal } from "@mantine/core";
 import { withMantine } from '@/components/MantineAppProvider';
 import "@/app/styles/mantine-modal.css";
 import { X } from "lucide-react";
+import { t } from '@/locales';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, getReaderPanelThemeVars } from "@/lib/reader-ui";
 
@@ -23,44 +24,44 @@ function getReaderShortcutGroups(
   showBookmarksShortcut: boolean,
 ): ShortcutGroup[] {
   const overlayItems: ShortcutItem[] = [
-    { label: "目录", keys: ["T"] },
+    { label: t('目录'), keys: ["T"] },
     ...(showBookmarksShortcut
       ? [
-          { label: "书签", keys: ["B"] },
-          { label: "快速添加书签", keys: ["M"] },
+          { label: t('书签'), keys: ["B"] },
+          { label: t('快速添加书签'), keys: ["M"] },
         ]
       : []),
-    { label: "排版与外观", keys: ["S"] },
-    { label: "书内搜索", keys: ["⌘/Ctrl + F"] },
-    ...(isFullscreenSupported ? [{ label: "切换全屏", keys: ["F"] }] : []),
-    { label: "快捷键帮助", keys: ["?"] },
+    { label: t('排版与外观'), keys: ["S"] },
+    { label: t('书内搜索'), keys: ["⌘/Ctrl + F"] },
+    ...(isFullscreenSupported ? [{ label: t('切换全屏'), keys: ["F"] }] : []),
+    { label: t('快捷键帮助'), keys: ["?"] },
     {
       label: isFullscreenSupported
-        ? "退出全屏 / 关闭浮层 / 返回书库"
-        : "关闭浮层 / 返回书库",
+        ? t('退出全屏 / 关闭浮层 / 返回书库')
+        : t('关闭浮层 / 返回书库'),
       keys: ["Esc"],
     },
   ];
 
   return [
     {
-      title: "翻页导航",
+      title: t('翻页导航'),
       items: [
-        { label: "上一页", keys: ["←", "PageUp", "K", "Shift + Space"] },
-        { label: "下一页", keys: ["→", "PageDown", "J", "Space"] },
+        { label: t('上一页'), keys: ["←", "PageUp", "K", "Shift + Space"] },
+        { label: t('下一页'), keys: ["→", "PageDown", "J", "Space"] },
       ],
     },
     {
-      title: "视图与浮层",
+      title: t('视图与浮层'),
       items: overlayItems,
     },
     {
-      title: "外观与调节",
+      title: t('外观与调节'),
       items: [
-        { label: "切换纸面主题", keys: ["P"] },
-        { label: "调节字号", keys: ["[", "]"] },
-        { label: "切换沉浸模式", keys: ["H"] },
-        { label: "图片预览缩放", keys: ["+", "-", "0"] },
+        { label: t('切换纸面主题'), keys: ["P"] },
+        { label: t('调节字号'), keys: ["[", "]"] },
+        { label: t('切换沉浸模式'), keys: ["H"] },
+        { label: t('图片预览缩放'), keys: ["+", "-", "0"] },
       ],
     },
   ];
@@ -159,14 +160,14 @@ export function ReaderShortcutsDialog({
       <Modal.Content data-reader-interactive="true">
         <div className="reader-panel-header reader-pad-x flex shrink-0 items-center justify-between gap-3 py-3">
           <Modal.Title className="reader-sheet-title min-w-0" style={{ color: surface.fg }}>
-            键盘快捷键
+            {t('键盘快捷键')}
           </Modal.Title>
           <button
             type="button"
             data-autofocus
             onClick={() => onOpenChange(false)}
-            aria-label="关闭快捷键帮助"
-            title="关闭 (Esc)"
+            aria-label={t('关闭快捷键帮助')}
+            title={t('关闭 (Esc)')}
             className="reader-panel-icon"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -211,7 +212,7 @@ export function ReaderShortcutsDialog({
             color: surface.muted,
           }}
         >
-          按 Esc 关闭
+          {t('按 Esc 关闭')}
         </div>
       </Modal.Content>
     </ModalRoot>

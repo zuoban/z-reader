@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { Modal } from '@mantine/core';
 import { withMantine } from './MantineAppProvider';
@@ -37,7 +38,7 @@ export function AppModal({
   returnFocus,
   closeDisabled = false,
   closeOnEscape = !closeDisabled,
-  closeLabel = '关闭',
+  closeLabel = t('关闭'),
   contentClassName,
   children,
 }: AppModalProps) {
@@ -71,7 +72,7 @@ export function AppModal({
           </div>
           <IconButton
             label={closeLabel}
-            title="关闭 (Esc)"
+            title={t('关闭 (Esc)')}
             disabled={closeDisabled}
             onClick={onClose}
             icon={<X className="size-4" aria-hidden="true" />}

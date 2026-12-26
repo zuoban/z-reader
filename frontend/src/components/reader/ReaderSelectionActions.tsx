@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { AnnotationMarkPicker } from '@/components/reader/AnnotationMarkPicker';
 import { observeAnnotations, readPassage } from '@/hooks/reader/annotations';
+import { t } from '@/locales';
 import type { ReaderAnnotation } from '@/hooks/useReaderBookmarks';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import type { Bookmark, BookmarkMark } from '@/lib/api';
@@ -59,7 +60,7 @@ export function ReaderSelectionActions({
       setPassage({
         cfi: selection.cfi,
         quote: selection.quote,
-        chapter: chapter || (selection.page !== undefined ? `第 ${selection.page + 1} 页` : ''),
+        chapter: chapter || (selection.page !== undefined ? t('第 {0} 页', selection.page + 1) : ''),
         percentage: selection.percentage ?? percentage,
         above: (selection.bottom ?? 0) > window.innerHeight / 2,
       });
@@ -126,7 +127,7 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
 
   return (
     <section
-      aria-label="标注选中文字"
+      aria-label={t('标注选中文字')}
       data-reader-interactive="true"
       className="reader-state-card fixed inset-x-3 z-50 mx-auto max-h-[75dvh] w-fit max-w-[calc(100%-1.5rem)] overflow-auto rounded-[var(--radius-card)] p-2 text-sm shadow-[var(--shadow-2)]"
       style={{
@@ -149,7 +150,7 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
     >
       <div className="flex items-center justify-between gap-1">
         <AnnotationMarkPicker value={mark} onChange={setMark} disabled={saving} />
-        <button type="button" className="reader-panel-icon" aria-label="取消标注" title="取消标注"
+        <button type="button" className="reader-panel-icon" aria-label={t('取消标注')} title={t('取消标注')}
           onClick={dismiss} disabled={saving}>
           <X className="size-4" aria-hidden="true" />
         </button>
@@ -161,18 +162,18 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
           </blockquote>
           <textarea
             autoFocus
-            aria-label="标注笔记"
+            aria-label={t('标注笔记')}
             className="reader-bookmark-editor my-2"
             rows={3}
             value={note}
             maxLength={10240}
             readOnly={saving}
-            placeholder="写下想法…"
+            placeholder={t('写下想法…')}
             onChange={(event) => setNote(event.currentTarget.value)}
           />
         </>
       )}
-      {tooLong && <p role="alert" className="px-2 py-1">选中文字过长，请缩短选区。</p>}
+      {tooLong && <p role="alert" className="px-2 py-1">{t('选中文字过长，请缩短选区。')}</p>}
       <div className="flex items-center justify-between gap-2">
         <span aria-live="polite" className="pl-2 text-xs text-[var(--reader-panel-muted)]">
           {annotationStyles[mark].label}
@@ -180,12 +181,12 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
         <div className="flex gap-2">
           {!editing && (
             <button type="button" className="reader-panel-secondary" onClick={() => setEditing(true)} disabled={saving}>
-              <Pencil aria-hidden="true" className="size-3.5" />写笔记
+              <Pencil aria-hidden="true" className="size-3.5" />{t('写笔记')}
             </button>
           )}
           <button type="button" className="reader-panel-action" onClick={() => void save()}
             aria-busy={saving} disabled={saving || tooLong} aria-keyshortcuts="Control+Enter Meta+Enter">
-            {saving ? '保存中…' : '保存标注'}
+            {saving ? t('保存中…') : t('保存标注')}
           </button>
         </div>
       </div>

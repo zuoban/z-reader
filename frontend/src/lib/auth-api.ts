@@ -12,6 +12,7 @@ import {
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
 import { clearOfflineBooks } from '@/lib/offline-books';
 import { setClientMetricsEnabled } from '@/lib/client-metrics';
+import { t, translateError } from '@/locales';
 
 export type SpeechProvider = 'microsoft' | 'azure' | 'custom' | 'disabled';
 
@@ -69,7 +70,7 @@ function rotateAccess(generation: string | null, reason: 'expired' | 'login' | '
 }
 
 function authChangedError() {
-  return new ApiError('登录状态已变更，请重新打开书籍', 401);
+  return new ApiError(t('登录状态已变更，请重新打开书籍'), 401);
 }
 
 export function assertCurrentAccess(generation: string | null) {
@@ -113,7 +114,7 @@ function changeAccess<T>(reason: 'login' | 'logout', request: () => Promise<T>):
 
 export async function parseApiError(res: Response, fallback: string): Promise<ApiError> {
   const body = await res.json().catch(() => null) as { error?: string; message?: string } | null;
-  return new ApiError(body?.error || body?.message || fallback, res.status, body);
+  return new ApiError(translateError(body?.error || body?.message || fallback), res.status, body);
 }
 
 export async function requestApi(
@@ -180,7 +181,7 @@ export async function fetchApi<T>(
   );
 
   if (!res.ok) {
-    const error = await parseApiError(res, config.errorFallback ?? '请求失败');
+    const error = await parseApiError(res, config.errorFallback ?? t('请求失败'));
     if (!changesAccess && res.status !== 401) assertCurrentAccess(generation);
     throw error;
   }

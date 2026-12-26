@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import type { TTSHighlightMode } from '@/lib/tts';
@@ -46,7 +47,7 @@ export function TTSHighlightModeGroup({ value, onChange }: TTSHighlightModeGroup
   return (
     <div
       role="group"
-      aria-label="高亮方式"
+      aria-label={t('高亮方式')}
       className="grid grid-cols-2 gap-2"
     >
       {HIGHLIGHT_MODE_OPTIONS.map(([mode, label]) => {
@@ -87,7 +88,7 @@ export function TTSSleepTimerGroup({
   return (
     <div
       role="group"
-      aria-label="睡眠定时"
+      aria-label={t('睡眠定时')}
       className="grid grid-cols-4 gap-2"
     >
       {SLEEP_TIMER_MINUTES.map((minutes) => {
@@ -104,7 +105,7 @@ export function TTSSleepTimerGroup({
             )}
             style={active ? undefined : { borderColor: 'var(--reader-panel-rule)' }}
           >
-            {minutes}分
+            {minutes}{t('分')}
           </button>
         );
       })}
@@ -118,7 +119,7 @@ export function TTSSleepTimerGroup({
           color: 'var(--reader-panel-muted)',
         }}
       >
-        取消
+        {t('取消')}
       </button>
     </div>
   );

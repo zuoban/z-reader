@@ -8,6 +8,7 @@ import {
   TTSGaplessSession,
   type GaplessChunkSegment,
 } from './mse-gapless';
+import { t } from '@/locales';
 import type {
   AdaptivePreloadConfig,
   CachedAudio,
@@ -628,7 +629,7 @@ export class TTSAudioPlayer {
     const source = this.audioSource;
     const audio = this.audio;
     if (!audio || !source || !this.hasCurrentAudio()) {
-      throw new Error('当前音频需要重新准备');
+      throw new Error(t('当前音频需要重新准备'));
     }
     // Actual element state is authoritative, including when a browser has
     // paused playback before the page received the corresponding event.
@@ -747,7 +748,7 @@ export class TTSAudioPlayer {
       throw new DOMException('Playback was cancelled', 'AbortError');
     }
     if (audio.error?.code === 3 || audio.error?.code === 4) this.handleDecodeError(source);
-    if (source.decodeFailed) throw new Error('音频解码失败');
+    if (source.decodeFailed) throw new Error(t('音频解码失败'));
     // `play` fires before decoding. Wait for play() to resolve before doing
     // reader layout, highlighting and session persistence on the main thread.
     this.replacingSource = false;

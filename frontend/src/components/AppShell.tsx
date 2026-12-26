@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -74,7 +75,7 @@ export function LoadingSpinner({
   );
 }
 
-export function LoadingState({ title = '加载中...' }: { title?: string }) {
+export function LoadingState({ title = t('加载中...') }: { title?: string }) {
   return (
     <div
       role="status"

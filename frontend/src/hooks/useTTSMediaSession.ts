@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { t } from '@/locales';
 import type { MutableRefObject, RefObject } from 'react';
 import type { TTSMark, TTSState } from '@/lib/tts';
 import type { ReaderViewHandle } from '@/lib/types';
@@ -24,7 +25,7 @@ export function useTTSMediaSession({
   useEffect(() => {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     const title = normalizeMetadataText(viewRef.current?.book?.metadata?.title) ||
-      currentMark?.text?.slice(0, 32) || 'Z Reader 朗读';
+      currentMark?.text?.slice(0, 32) || t('Z Reader 朗读');
     const artist = normalizeMetadataText(viewRef.current?.book?.metadata?.author) || 'Z Reader';
     const key = JSON.stringify([title, artist]);
     if (previousMetadata.current === key) return;

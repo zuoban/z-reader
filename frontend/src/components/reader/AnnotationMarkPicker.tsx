@@ -1,4 +1,5 @@
 import { Check, Underline } from 'lucide-react';
+import { t } from '@/locales';
 import type { BookmarkMark } from '@/lib/api';
 import { annotationStyles } from '@/lib/reader-annotations';
 
@@ -10,7 +11,7 @@ export function AnnotationMarkPicker({ value, onChange, disabled }: {
   disabled: boolean;
 }) {
   return (
-    <div role="group" aria-label="标注样式" className="flex shrink-0">
+    <div role="group" aria-label={t('标注样式')} className="flex shrink-0">
       {marks.map((mark) => {
         const { label, color } = annotationStyles[mark];
         const active = mark === value;

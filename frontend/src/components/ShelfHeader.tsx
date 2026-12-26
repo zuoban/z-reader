@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { WifiOff } from 'lucide-react';
 import { BrandLogo } from '@/components/AppShell';
@@ -39,8 +40,8 @@ export function ShelfHeader({
       <div className="app-container shelf-header-inner">
         <AppLink
           href="/"
-          aria-label="Z Reader，返回首页"
-          title="返回首页"
+          aria-label={t('Z Reader，返回首页')}
+          title={t('返回首页')}
           className="shelf-header-brand"
         >
           <BrandLogo compact className="whitespace-nowrap" />
@@ -52,7 +53,7 @@ export function ShelfHeader({
           {isOffline && (
             <Badge role="status" className="shelf-offline-badge">
               <WifiOff aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span>离线模式</span>
+              <span>{t('离线模式')}</span>
             </Badge>
           )}
           {action}

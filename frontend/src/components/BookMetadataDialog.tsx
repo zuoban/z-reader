@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, RefObject } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { TextInput } from '@mantine/core';
@@ -37,17 +38,17 @@ function countRunes(value: string): number {
 
 function validateCoverFile(file: File): string | null {
   if (file.size <= 0) {
-    return '所选封面文件为空';
+    return t('所选封面文件为空');
   }
   if (file.size > MAX_COVER_BYTES) {
-    return '封面图片不能超过 10 MB';
+    return t('封面图片不能超过 10 MB');
   }
   const normalizedType = file.type.trim().toLowerCase();
   const supported = !normalizedType || normalizedType === 'application/octet-stream'
     ? ACCEPTED_COVER_EXTENSIONS.test(file.name)
     : ACCEPTED_COVER_TYPES.has(normalizedType);
   if (!supported) {
-    return '仅支持 JPG、PNG 或 WebP 格式的封面图片';
+    return t('仅支持 JPG、PNG 或 WebP 格式的封面图片');
   }
   return null;
 }
@@ -196,20 +197,20 @@ export function BookMetadataDialog({
   const indexChanged = seriesIndex !== (currentSeriesIndex ?? null);
   const tagsChanged = tags.join('，') !== initialTags;
   const seriesError = countRunes(seriesName) > 100 || /\p{Cc}/u.test(seriesName)
-    ? '系列名最多 100 个字符，不能包含控制字符' : undefined;
+    ? t('系列名最多 100 个字符，不能包含控制字符') : undefined;
   const indexError = seriesIndex !== null &&
     (!/^\d+$/.test(indexText.trim()) || seriesIndex < 1 || seriesIndex > 999999)
-    ? '请输入 1 到 999999 的整数' : undefined;
-  const tagsError = tags.length > 20 ? '每本书最多可设置 20 个标签'
+    ? t('请输入 1 到 999999 的整数') : undefined;
+  const tagsError = tags.length > 20 ? t('每本书最多可设置 20 个标签')
     : tags.some((tag) => countRunes(tag) > 50 || /\p{Cc}/u.test(tag))
-      ? '每个标签最多 50 个字符，不能包含控制字符' : undefined;
+      ? t('每个标签最多 50 个字符，不能包含控制字符') : undefined;
   const hasCoverChange = pendingCoverFile !== null || pendingRemoveCover;
   const changedFields = [
-    titleChanged ? '书名' : null,
-    authorChanged ? '作者' : null,
-    seriesChanged || indexChanged ? '系列' : null,
-    tagsChanged ? '标签' : null,
-    hasCoverChange ? '封面' : null,
+    titleChanged ? t('书名') : null,
+    authorChanged ? t('作者') : null,
+    seriesChanged || indexChanged ? t('系列') : null,
+    tagsChanged ? t('标签') : null,
+    hasCoverChange ? t('封面') : null,
   ].filter((item): item is string => item !== null);
   const hasMetadataChange = titleChanged || authorChanged || seriesChanged || indexChanged || tagsChanged;
   const isUnchanged = !hasMetadataChange && !hasCoverChange;
@@ -218,7 +219,7 @@ export function BookMetadataDialog({
   const isAuthorTooLong = countRunes(trimmedAuthor) > MAX_METADATA_RUNES;
   const canSubmit = !saving && !decodingCover && !isUnchanged && !isTitleMissing &&
     !isTitleTooLong && !isAuthorTooLong && !seriesError && !indexError && !tagsError;
-  const previewLabel = trimmedTitle ? `${trimmedTitle} 封面预览` : '封面预览';
+  const previewLabel = trimmedTitle ? t('{0} 封面预览', trimmedTitle) : t('封面预览');
 
   useEffect(() => {
     const canvas = coverCanvasRef.current;
@@ -241,7 +242,7 @@ export function BookMetadataDialog({
       } catch {
         if (cancelled) return;
         setPendingCoverFile(null);
-        setCoverError('无法预览封面，请选择有效的 JPG、PNG 或 WebP 图片');
+        setCoverError(t('无法预览封面，请选择有效的 JPG、PNG 或 WebP 图片'));
       } finally {
         image?.close();
       }
@@ -371,17 +372,17 @@ export function BookMetadataDialog({
     if (saving || decodingCover || isUnchanged) return;
 
     if (isTitleMissing) {
-      toast.error('书名不能为空');
+      toast.error(t('书名不能为空'));
       titleInputRef.current?.focus();
       return;
     }
     if (isTitleTooLong) {
-      toast.error(`书名不能超过 ${MAX_METADATA_RUNES} 个字符`);
+      toast.error(t('书名不能超过 {0} 个字符', MAX_METADATA_RUNES));
       titleInputRef.current?.focus();
       return;
     }
     if (isAuthorTooLong) {
-      toast.error(`作者不能超过 ${MAX_METADATA_RUNES} 个字符`);
+      toast.error(t('作者不能超过 {0} 个字符', MAX_METADATA_RUNES));
       authorInputRef.current?.focus();
       return;
     }
@@ -413,13 +414,13 @@ export function BookMetadataDialog({
         await api.deleteBookCover(bookId);
       }
       if (hasMetadataChange && (coverToUpload || shouldRemoveCover)) {
-        toast.success('已更新书籍信息与封面');
+        toast.success(t('已更新书籍信息与封面'));
       } else if (coverToUpload) {
-        toast.success('已更新书籍封面');
+        toast.success(t('已更新书籍封面'));
       } else if (shouldRemoveCover) {
-        toast.success('封面已移除');
+        toast.success(t('封面已移除'));
       } else {
-        toast.success('已更新书籍信息');
+        toast.success(t('已更新书籍信息'));
       }
       onUpdate();
       onOpenChange(false);
@@ -432,9 +433,9 @@ export function BookMetadataDialog({
           ? err.message
           : metadataSaved || (!hasMetadataChange && (coverToUpload || shouldRemoveCover))
             ? shouldRemoveCover
-              ? '移除封面失败'
-              : '上传封面失败'
-            : '保存书籍信息失败'
+              ? t('移除封面失败')
+              : t('上传封面失败')
+            : t('保存书籍信息失败')
       );
     } finally {
       setSaving(false);
@@ -445,7 +446,7 @@ export function BookMetadataDialog({
     <AppModal
       open={open}
       onClose={handleClose}
-      title="编辑书籍信息"
+      title={t('编辑书籍信息')}
       closeDisabled={saving}
       contentClassName="max-h-[min(86svh,40rem)]"
     >
@@ -478,14 +479,14 @@ export function BookMetadataDialog({
               )}
             >
               <div className="mb-2.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">封面</span>
+                <span className="text-xs font-medium text-muted-foreground">{t('封面')}</span>
                 {pendingCoverFile ? (
                   <span className="text-xs font-medium text-muted-foreground">
-                    待保存
+                    {t('待保存')}
                   </span>
                 ) : pendingRemoveCover ? (
                   <span className="text-xs font-medium text-destructive">
-                    待移除
+                    {t('待移除')}
                   </span>
                 ) : null}
               </div>
@@ -525,17 +526,17 @@ export function BookMetadataDialog({
                     {pendingCoverFile
                       ? `${pendingCoverFile.name}（${formatByteSize(pendingCoverFile.size)}）`
                       : pendingRemoveCover
-                        ? '保存后将移除当前封面'
+                        ? t('保存后将移除当前封面')
                         : isDraggingCover
-                          ? '松开以替换封面图片'
-                          : '支持 JPG、PNG、WebP，可拖拽或粘贴图片，不超过 10 MB'}
+                          ? t('松开以替换封面图片')
+                          : t('支持 JPG、PNG、WebP，可拖拽或粘贴图片，不超过 10 MB')}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={coverInputRef}
                       type="file"
                       accept={COVER_ACCEPT}
-                      aria-label="选择封面图片"
+                      aria-label={t('选择封面图片')}
                       aria-describedby={coverError ? coverErrorId : undefined}
                       tabIndex={-1}
                       disabled={saving}
@@ -545,27 +546,27 @@ export function BookMetadataDialog({
                     <Button variant="secondary" size="sm" type="button" disabled={saving} onClick={() => coverInputRef.current?.click()} icon={
                         <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
                       }>
-                      {pendingCoverFile || (hasExistingCover && !pendingRemoveCover) ? '更换封面' : '选择封面'}
+                      {pendingCoverFile || (hasExistingCover && !pendingRemoveCover) ? t('更换封面') : t('选择封面')}
                     </Button>
                     {pendingCoverFile && (
                       <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleClearPendingCover} icon={
                           <RotateCcw className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
                         }>
-                        取消更换
+                        {t('取消更换')}
                       </Button>
                     )}
                     {hasExistingCover && !pendingCoverFile && !pendingRemoveCover && (
                       <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleRemoveCover} icon={
                           <Trash2 className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
                         }>
-                        移除封面
+                        {t('移除封面')}
                       </Button>
                     )}
                     {hasExistingCover && !pendingCoverFile && pendingRemoveCover && (
                       <Button variant="ghost" size="sm" type="button" disabled={saving} onClick={handleRestoreCover} icon={
                           <RotateCcw className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
                         }>
-                        恢复原封面
+                        {t('恢复原封面')}
                       </Button>
                     )}
                   </div>
@@ -581,15 +582,15 @@ export function BookMetadataDialog({
             <MetadataTextField
               id={`${titleErrorId}-input`}
               inputRef={titleInputRef}
-              label="书名"
+              label={t('书名')}
               value={title}
               runes={titleRunes}
-              placeholder="输入书名"
-              clearLabel="清空书名"
+              placeholder={t('输入书名')}
+              clearLabel={t('清空书名')}
               disabled={saving}
               invalid={isTitleMissing || isTitleTooLong}
               describedBy={isTitleMissing ? titleErrorId : undefined}
-              errorMessage={isTitleMissing ? '书名不能为空' : undefined}
+              errorMessage={isTitleMissing ? t('书名不能为空') : undefined}
               errorId={titleErrorId}
               onChange={setTitle}
             />
@@ -597,11 +598,11 @@ export function BookMetadataDialog({
             <MetadataTextField
               id={`${titleErrorId}-author`}
               inputRef={authorInputRef}
-              label="作者"
+              label={t('作者')}
               value={author}
               runes={authorRunes}
-              placeholder="输入作者（留空将显示未知作者）"
-              clearLabel="清空作者"
+              placeholder={t('输入作者（留空将显示未知作者）')}
+              clearLabel={t('清空作者')}
               disabled={saving}
               invalid={isAuthorTooLong}
               onChange={setAuthor}
@@ -609,18 +610,18 @@ export function BookMetadataDialog({
 
             <div className="ui-dialog-panel space-y-3 p-4">
               <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
-                <Field label="系列" error={seriesError} className="min-w-0">
-                  <Input value={series} disabled={saving} placeholder="系列名称"
+                <Field label={t('系列')} error={seriesError} className="min-w-0">
+                  <Input value={series} disabled={saving} placeholder={t('系列名称')}
                     onChange={(event) => setSeries(event.currentTarget.value)} />
                 </Field>
-                <Field label="系列序号" error={indexError} className="min-w-0">
+                <Field label={t('系列序号')} error={indexError} className="min-w-0">
                   <Input inputMode="numeric" value={seriesName ? indexText : ''}
-                    disabled={saving || !seriesName} placeholder="选填"
+                    disabled={saving || !seriesName} placeholder={t('选填')}
                     onChange={(event) => setIndexText(event.currentTarget.value)} />
                 </Field>
               </div>
-              <Field label="标签" error={tagsError} hint="用逗号或顿号分隔，重复标签会自动合并。">
-                <Input value={tagText} disabled={saving} placeholder="例如 科幻，获奖作品"
+              <Field label={t('标签')} error={tagsError} hint={t('用逗号或顿号分隔，重复标签会自动合并。')}>
+                <Input value={tagText} disabled={saving} placeholder={t('例如 科幻，获奖作品')}
                   onChange={(event) => setTagText(event.currentTarget.value)} />
               </Field>
             </div>
@@ -634,11 +635,11 @@ export function BookMetadataDialog({
                 changedFields.length > 0 ? 'font-medium text-primary' : 'text-muted-foreground'
               )}
             >
-              {changedFields.length > 0 ? `待保存：${changedFields.join('、')}` : '未修改内容'}
+              {changedFields.length > 0 ? t('待保存：{0}', changedFields.join('、')) : t('未修改内容')}
             </p>
             <div className="flex shrink-0 items-center gap-2">
               <Button variant="ghost" type="button" disabled={saving} onClick={handleClose}>
-                取消
+                {t('取消')}
               </Button>
               <Button variant="primary" type="submit" disabled={!canSubmit} aria-busy={saving || undefined} icon={
                   saving ? (
@@ -649,7 +650,7 @@ export function BookMetadataDialog({
                     />
                   ) : undefined
                 }>
-                {saving ? '保存中…' : '保存'}
+                {saving ? t('保存中…') : t('保存')}
               </Button>
             </div>
           </div>

@@ -5,6 +5,7 @@ import {
   subscribeThemeSettings,
   updateThemeSettings,
 } from "@/lib/theme-settings";
+import { t } from '@/locales';
 
 import {
   ensureReaderFontPack,
@@ -46,18 +47,18 @@ export const FONT_FAMILY_OPTIONS: Record<
   }
 > = {
   editorial: {
-    label: "杂志衬线",
-    description: "更有书页感，适合长篇阅读",
+    label: t('杂志衬线'),
+    description: t('更有书页感，适合长篇阅读'),
     stack: '"Crimson Text", "Noto Serif SC", "Iowan Old Style", Georgia, serif',
   },
   classic: {
-    label: "书卷楷体",
-    description: "霞鹜文楷，带有手写笔意的书卷气质",
+    label: t('书卷楷体'),
+    description: t('霞鹜文楷，带有手写笔意的书卷气质'),
     stack: '"LXGW WenKai TC", "Kaiti SC", KaiTi, serif',
   },
   humanist: {
-    label: "人文无衬线",
-    description: "更现代，适合屏幕阅读",
+    label: t('人文无衬线'),
+    description: t('更现代，适合屏幕阅读'),
     stack: '"Noto Sans SC", "Avenir Next", Avenir, "Helvetica Neue", Helvetica, sans-serif',
   },
 };

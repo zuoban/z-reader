@@ -1,11 +1,12 @@
+import { t } from '@/locales';
 export const DEFAULT_TIMEOUT = 30000;
 
 function createTimeoutReason(timeout: number): Error {
   if (typeof DOMException !== 'undefined') {
-    return new DOMException(`请求在 ${timeout}ms 后超时`, 'TimeoutError');
+    return new DOMException(t('请求在 {0}ms 后超时', timeout), 'TimeoutError');
   }
 
-  const error = new Error(`请求在 ${timeout}ms 后超时`);
+  const error = new Error(t('请求在 {0}ms 后超时', timeout));
   error.name = 'TimeoutError';
   return error;
 }
@@ -38,7 +39,7 @@ export function isAbortLikeError(error: unknown): boolean {
 
 export function normalizeRequestError(
   error: unknown,
-  timeoutMessage = '请求超时，请稍后重试'
+  timeoutMessage = t('请求超时，请稍后重试')
 ): Error {
   if (isAbortError(error)) {
     if (error instanceof Error) return error;
@@ -46,10 +47,10 @@ export function normalizeRequestError(
       typeof error === 'object' && error !== null && 'message' in error &&
       typeof error.message === 'string' && error.message
         ? error.message
-        : '请求已取消';
+        : t('请求已取消');
     return Object.assign(new Error(msg), { name: 'AbortError' });
   }
   if (isAbortLikeError(error)) return new Error(timeoutMessage);
   if (error instanceof Error) return error;
-  return new Error('未知错误');
+  return new Error(t('未知错误'));
 }

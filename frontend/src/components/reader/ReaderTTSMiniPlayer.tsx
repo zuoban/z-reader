@@ -1,4 +1,5 @@
 import { ChevronUp, Square } from "lucide-react";
+import { t } from '@/locales';
 
 import { ReaderTTSControlTrigger } from "@/components/reader/ReaderTTSControlTrigger";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -30,7 +31,7 @@ export function ReaderTTSMiniPlayer({
 }: ReaderTTSMiniPlayerProps) {
   if (state === "stopped") return null;
 
-  const label = state === "playing" ? "正在朗读" : "朗读已暂停";
+  const label = state === "playing" ? t('正在朗读') : t('朗读已暂停');
 
   return (
     <div
@@ -39,7 +40,7 @@ export function ReaderTTSMiniPlayer({
     >
       <div
         role="group"
-        aria-label="朗读迷你播放器"
+        aria-label={t('朗读迷你播放器')}
         data-reader-interactive="true"
         data-reader-tts-mini="true"
         data-state={state}
@@ -63,8 +64,8 @@ export function ReaderTTSMiniPlayer({
           type="button"
           data-reader-interactive="true"
           className="reader-status-action"
-          title="停止朗读"
-          aria-label="停止朗读"
+          title={t('停止朗读')}
+          aria-label={t('停止朗读')}
           onClick={onStop}
         >
           <Square className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
@@ -73,8 +74,8 @@ export function ReaderTTSMiniPlayer({
           type="button"
           data-reader-interactive="true"
           className="reader-status-action"
-          title="展开朗读控制"
-          aria-label="展开朗读控制"
+          title={t('展开朗读控制')}
+          aria-label={t('展开朗读控制')}
           aria-haspopup="dialog"
           onClick={onExpand}
         >

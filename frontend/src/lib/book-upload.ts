@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 const UPLOAD_IDLE_MS = 60_000;
 const RESPONSE_WAIT_MS = 120_000;
 
@@ -49,7 +50,7 @@ export async function postBookFile(
       }, ms);
     }
 
-    const watchUpload = () => arm(UPLOAD_IDLE_MS, '上传已停滞，请检查网络后重试');
+    const watchUpload = () => arm(UPLOAD_IDLE_MS, t('上传已停滞，请检查网络后重试'));
     xhr.upload.onprogress = ({ loaded, total }) => {
       if (loaded > sent) {
         sent = loaded;
@@ -60,7 +61,7 @@ export async function postBookFile(
     };
     xhr.upload.onload = () => {
       stopProgress();
-      arm(RESPONSE_WAIT_MS, '文件已发送，但服务器未及时确认，请先检查书架');
+      arm(RESPONSE_WAIT_MS, t('文件已发送，但服务器未及时确认，请先检查书架'));
       onProgress?.(file.size);
     };
     xhr.onload = () => {
@@ -72,12 +73,12 @@ export async function postBookFile(
         const headers = retryAfter ? { 'Retry-After': retryAfter } : undefined;
         resolve(new Response(text, { status, headers }));
       } catch {
-        reject(new Error('上传响应无效，请先检查书架'));
+        reject(new Error(t('上传响应无效，请先检查书架')));
       }
     };
-    xhr.onerror = () => fail(new Error('上传连接中断，请检查网络后重试'));
-    xhr.onabort = () => fail(new DOMException('已取消上传', 'AbortError'));
-    xhr.ontimeout = () => fail(new Error('上传请求超时，请先检查书架'));
+    xhr.onerror = () => fail(new Error(t('上传连接中断，请检查网络后重试')));
+    xhr.onabort = () => fail(new DOMException(t('已取消上传'), 'AbortError'));
+    xhr.ontimeout = () => fail(new Error(t('上传请求超时，请先检查书架')));
     signal?.addEventListener('abort', cancel, { once: true });
     watchUpload();
     try {

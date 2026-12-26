@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 export type CodeLang =
   | 'sql'
   | 'shell'
@@ -626,9 +627,9 @@ export function enhanceCodeBlocks(root: ParentNode): void {
     copyBtn.type = 'button';
     copyBtn.className = 'zr-code-copy';
     copyBtn.dataset.readerInteractive = 'true';
-    copyBtn.setAttribute('aria-label', '复制代码');
-    copyBtn.setAttribute('title', '复制代码');
-    copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">复制</span>`;
+    copyBtn.setAttribute('aria-label', t('复制代码'));
+    copyBtn.setAttribute('title', t('复制代码'));
+    copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">${t('复制')}</span>`;
 
     header.append(langBadge, copyBtn);
 
@@ -695,12 +696,12 @@ export function handleCodeCopyClick(event: MouseEvent): boolean {
 
     if (!ok) {
       copyBtn.dataset.copyError = 'true';
-      copyBtn.setAttribute('aria-label', '复制失败');
-      copyBtn.innerHTML = `<span class="zr-code-copy-label">复制失败</span>`;
+      copyBtn.setAttribute('aria-label', t('复制失败'));
+      copyBtn.innerHTML = `<span class="zr-code-copy-label">${t('复制失败')}</span>`;
       const timer = setTimeout(() => {
         delete copyBtn.dataset.copyError;
-        copyBtn.setAttribute('aria-label', '复制代码');
-        copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">复制</span>`;
+        copyBtn.setAttribute('aria-label', t('复制代码'));
+        copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">${t('复制')}</span>`;
         copyResetTimers.delete(copyBtn);
       }, 1800);
       copyResetTimers.set(copyBtn, timer);
@@ -709,13 +710,13 @@ export function handleCodeCopyClick(event: MouseEvent): boolean {
 
     delete copyBtn.dataset.copyError;
     copyBtn.dataset.copied = 'true';
-    copyBtn.setAttribute('aria-label', '已复制代码');
-    copyBtn.innerHTML = `${CHECK_ICON_SVG}<span class="zr-code-copy-label">已复制</span>`;
+    copyBtn.setAttribute('aria-label', t('已复制代码'));
+    copyBtn.innerHTML = `${CHECK_ICON_SVG}<span class="zr-code-copy-label">${t('已复制')}</span>`;
 
     const timer = setTimeout(() => {
       delete copyBtn.dataset.copied;
-      copyBtn.setAttribute('aria-label', '复制代码');
-      copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">复制</span>`;
+      copyBtn.setAttribute('aria-label', t('复制代码'));
+      copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">${t('复制')}</span>`;
       copyResetTimers.delete(copyBtn);
     }, 1800);
     copyResetTimers.set(copyBtn, timer);

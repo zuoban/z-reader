@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 export type TTSState = 'stopped' | 'playing' | 'paused';
 export type TTSHighlightMode = 'word' | 'sentence';
 
@@ -69,7 +70,7 @@ export const FALLBACK_ZH_VOICES: Voice[] = [
   {
     Name: 'zh-CN-XiaoxiaoMultilingualNeural',
     DisplayName: 'Xiaoxiao Multilingual',
-    LocalName: '晓晓 多语种',
+    LocalName: t('晓晓 多语种'),
     ShortName: 'zh-CN-XiaoxiaoMultilingualNeural',
     Gender: 'Female',
     Locale: 'zh-CN',
@@ -78,7 +79,7 @@ export const FALLBACK_ZH_VOICES: Voice[] = [
   {
     Name: 'zh-CN-XiaoyiNeural',
     DisplayName: 'Xiaoyi',
-    LocalName: '晓伊',
+    LocalName: t('晓伊'),
     ShortName: 'zh-CN-XiaoyiNeural',
     Gender: 'Female',
     Locale: 'zh-CN',
@@ -87,7 +88,7 @@ export const FALLBACK_ZH_VOICES: Voice[] = [
   {
     Name: 'zh-CN-YunxiNeural',
     DisplayName: 'Yunxi',
-    LocalName: '云希',
+    LocalName: t('云希'),
     ShortName: 'zh-CN-YunxiNeural',
     Gender: 'Male',
     Locale: 'zh-CN',

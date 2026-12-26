@@ -4,6 +4,7 @@ import { withMantine } from './MantineAppProvider';
 import '@/app/styles/mantine-modal.css';
 import '@/app/styles/dialog.css';
 import { Button } from '@/components/ui/Button';
+import { t } from '@/locales';
 
 const ModalRoot = withMantine(Modal.Root);
 
@@ -117,7 +118,7 @@ export function ConfirmDialog({
             onClick={handleClose}
             disabled={isBusy}
           >
-            取消
+            {t('取消')}
           </Button>
           <Button
             variant={isDestructive ? 'danger' : 'primary'}

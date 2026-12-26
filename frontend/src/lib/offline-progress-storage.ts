@@ -1,4 +1,5 @@
 import { accessStorageKey } from '@/lib/library-access';
+import { t } from '@/locales';
 
 const EXPIRED_PROGRESS_KEY = 'z-reader-expired-progress-generation';
 const LOGOUT_PROGRESS_PREFIXES = [
@@ -47,7 +48,7 @@ export function offlineProgressQueueKey(generation: string | null) {
 
 function loadQueue(key: string): string[] {
   const queue: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-  if (!Array.isArray(queue)) throw new TypeError('无效的离线进度队列');
+  if (!Array.isArray(queue)) throw new TypeError(t('无效的离线进度队列'));
   const ids = new Set<string>();
   for (const id of queue) {
     if (typeof id !== 'string' || !id || id.trim() !== id || id === '.' || id === '..' ||

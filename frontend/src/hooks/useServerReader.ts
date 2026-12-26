@@ -10,6 +10,7 @@ import {
   type ParsedPagedLocator,
 } from '@/lib/reader-locator';
 import { clamp } from '@/lib/reader-page';
+import { t } from '@/locales';
 import type { ReaderTheme } from '@/hooks/useReaderTheme';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
 import type {
@@ -178,7 +179,7 @@ function toAbortError(signal: AbortSignal): Error {
   if (signal.reason instanceof Error && isAbortLikeError(signal.reason)) {
     return signal.reason;
   }
-  return new DOMException('请求已取消', 'AbortError');
+  return new DOMException(t('请求已取消'), 'AbortError');
 }
 
 function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -231,8 +232,8 @@ export function useServerReader({
   const [loading, setLoading] = useState(true);
   const [readerReady, setReaderReady] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [loadingMsg, setLoadingMsg] = useState('准备阅读环境…');
-  const [loadingDetail, setLoadingDetail] = useState('正在按需加载目录与当前章节');
+  const [loadingMsg, setLoadingMsg] = useState(t('准备阅读环境…'));
+  const [loadingDetail, setLoadingDetail] = useState(t('正在按需加载目录与当前章节'));
 
   const controllerRef = useRef<AbortController | null>(null);
   const manifestRef = useRef<BookManifest | null>(null);
@@ -348,7 +349,7 @@ export function useServerReader({
       const epoch = mountEpochRef.current;
       const sharedSignal = controllerRef.current?.signal ?? signal;
       const copy = localCopy();
-      if (copy && !hasOfflineSection(copy, index)) throw new Error('此章节未保存到本机');
+      if (copy && !hasOfflineSection(copy, index)) throw new Error(t('此章节未保存到本机'));
       const pending = (copy
         ? readOfflinePart<RenderedSection>(copy, `sections/${index}`, sharedSignal)
         : api.getBookSection(bookId, index, sharedSignal, manifestRef.current?.content_hash))
@@ -419,7 +420,7 @@ export function useServerReader({
       const manifest = manifestRef.current;
       const stage = reflowStageRef.current;
       if (!manifest || !stage || manifest.sections.length === 0) {
-        if (signal) throw new Error('阅读器尚未就绪');
+        if (signal) throw new Error(t('阅读器尚未就绪'));
         return;
       }
       signal?.throwIfAborted();
@@ -429,13 +430,13 @@ export function useServerReader({
       // Pass caller signal while fetchSection isolates shared request cancellation.
       const section = await fetchSection(clamped, signal);
       if (navGen !== navGenerationRef.current || signal?.aborted || reflowStageRef.current !== stage) {
-        if (signal) throw new DOMException('跳转已取消', 'AbortError');
+        if (signal) throw new DOMException(t('跳转已取消'), 'AbortError');
         return;
       }
       if (signal && opts.locator && opts.highlight) {
         const detached = parseDetachedSectionHTML(section.html || '');
         if (!resolveDomRangeFromLocator(detached, opts.locator)) {
-          throw new Error('找不到匹配位置');
+          throw new Error(t('找不到匹配位置'));
         }
       }
       stage.setSection(section, opts);
@@ -449,7 +450,7 @@ export function useServerReader({
       const goTo = async (target: string | number, signal?: AbortSignal): Promise<void> => {
         signal?.throwIfAborted();
         if (viewRef.current !== handle) {
-          if (signal) throw new Error('阅读器尚未就绪');
+          if (signal) throw new Error(t('阅读器尚未就绪'));
           return;
         }
         if (signal !== restoringRef.current?.signal || !signal) beginNavigation();
@@ -464,7 +465,7 @@ export function useServerReader({
 
         const parsed = parseReaderLocator(target);
         if (!parsed || (manifest.mode === 'paged' ? parsed.kind === 'reflow' : parsed.kind === 'paged')) {
-          if (signal) throw new Error('无法识别目标位置');
+          if (signal) throw new Error(t('无法识别目标位置'));
           return;
         }
 
@@ -474,7 +475,7 @@ export function useServerReader({
           const highlight = parsed.kind === 'paged' && parsed.block !== undefined ? parsed : null;
           if (signal) {
             if (!stage || (parsed.kind === 'paged' && page >= stage.totalPages)) {
-              throw new Error('找不到目标页面');
+              throw new Error(t('找不到目标页面'));
             }
             await stage.goToReadyPage(page, highlight, signal, true);
           } else {
@@ -486,7 +487,7 @@ export function useServerReader({
         if (parsed.kind === 'reflow') {
           const isRange = parsed.endOffset !== undefined;
           if (signal && parsed.section >= manifest.sections.length) {
-            throw new Error('找不到目标章节');
+            throw new Error(t('找不到目标章节'));
           }
           const stage = reflowStageRef.current;
           if (stage && stage.sectionIndex === parsed.section) {
@@ -738,8 +739,8 @@ export function useServerReader({
       if (!containerRef.current || signal.aborted) return;
 
       try {
-        setLoadingMsg('获取书籍目录…');
-        setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
+        setLoadingMsg(t('获取书籍目录…'));
+        setLoadingDetail(t('服务端按需解析章节结构，无需下载整本书'));
 
         const startedAt = performance.now();
         const copy = localCopy();
@@ -763,7 +764,7 @@ export function useServerReader({
         // The progress GET starts alongside the manifest. Count both against the same wait.
         const remaining = 400 - (performance.now() - startedAt);
         if (progressLoadingRef.current && remaining > 0) {
-          setLoadingDetail('同步阅读进度（最多约 0.4 秒）');
+          setLoadingDetail(t('同步阅读进度（最多约 0.4 秒）'));
           const { promise, resolve } = Promise.withResolvers<void>();
           // Give fast progress responses a chance to select the actual chapter first.
           const fallback = !copy && !offlineRef.current && navigator.onLine !== false &&
@@ -806,8 +807,8 @@ export function useServerReader({
         };
 
         if (manifest.mode === 'paged') {
-          setLoadingMsg('渲染当前页面…');
-          setLoadingDetail(manifest.format === 'cbz' ? '加载漫画原图' : '服务端按页生成高清图像与文本层');
+          setLoadingMsg(t('渲染当前页面…'));
+          setLoadingDetail(manifest.format === 'cbz' ? t('加载漫画原图') : t('服务端按页生成高清图像与文本层'));
 
           const { PagedPDFStage: PagedStage } = (await stagePromise) as typeof import('./reader/pagedStage');
           if (signal.aborted || !containerRef.current) return;
@@ -866,8 +867,8 @@ export function useServerReader({
             Object.defineProperty(hostEl, '__zrHandle', { value: handle, configurable: true });
           }
         } else {
-          setLoadingMsg('加载当前章节…');
-          setLoadingDetail('服务端渲染单章 HTML 与排版样式');
+          setLoadingMsg(t('加载当前章节…'));
+          setLoadingDetail(t('服务端渲染单章 HTML 与排版样式'));
 
           const target = reflowStart(manifest, savedProgress?.cfi, savedPct);
           const { index: initialSection, opts: mountOpts } = copy && !hasOfflineSection(copy, target.index)
@@ -892,7 +893,7 @@ export function useServerReader({
                 }
               }).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
-                  toast.error('章节跳转失败，请重试');
+                  toast.error(t('章节跳转失败，请重试'));
                 }
               });
             },
@@ -900,7 +901,7 @@ export function useServerReader({
               beginNavigation();
               void navigateReflowSection(nextIndex, opts).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
-                  toast.error(localCopy() ? '此章节未保存到本机，请联网阅读' : '章节加载失败，请重试');
+                  toast.error(localCopy() ? t('此章节未保存到本机，请联网阅读') : t('章节加载失败，请重试'));
                 }
               });
             },
@@ -967,7 +968,7 @@ export function useServerReader({
           cleanupReader();
           setReaderReady(false);
           setFailure({
-            message: err instanceof Error ? err.message : '加载书籍失败',
+            message: err instanceof Error ? err.message : t('加载书籍失败'),
             canRetry: !(err instanceof ApiError && err.status === 404),
           });
           setLoading(false);
@@ -1034,7 +1035,7 @@ export function useServerReader({
       if (!signal.aborted && legacy) saveInitialPosition();
     };
     void restore().catch((error) => {
-      if (!isAbortLikeError(error)) toast.error('无法恢复阅读位置，请重新打开本书');
+      if (!isAbortLikeError(error)) toast.error(t('无法恢复阅读位置，请重新打开本书'));
     }).finally(() => {
       if (restoringRef.current === controller) restoringRef.current = null;
     });
@@ -1049,8 +1050,8 @@ export function useServerReader({
     setLoading(true);
     setReaderReady(false);
     setFailure(null);
-    setLoadingMsg('获取书籍目录…');
-    setLoadingDetail('服务端按需解析章节结构，无需下载整本书');
+    setLoadingMsg(t('获取书籍目录…'));
+    setLoadingDetail(t('服务端按需解析章节结构，无需下载整本书'));
 
     queueMicrotask(() => {
       if (!controller.signal.aborted) {

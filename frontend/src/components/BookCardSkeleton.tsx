@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { CSSProperties } from 'react';
 import { SHELF_GRID_GAP_PX, SHELF_GRID_MIN_COL_PX } from '@/lib/shelf-grid';
 
@@ -71,9 +72,9 @@ export function BookCardSkeletonGrid({
       role="status"
       aria-live="polite"
       aria-busy="true"
-      aria-label="正在加载书库"
+      aria-label={t('正在加载书库')}
     >
-      <span className="sr-only">正在加载书库…</span>
+      <span className="sr-only">{t('正在加载书库…')}</span>
       {viewMode === 'list' ? (
         <div className="shelf-book-ledger" data-skeleton-mode="list" aria-hidden="true">
           <div className="shelf-book-ledger-head hidden items-center gap-3 px-4 py-2 md:flex">

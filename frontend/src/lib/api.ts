@@ -15,6 +15,7 @@ import {
   parseApiError,
   requestApi,
 } from '@/lib/auth-api';
+import { t } from '@/locales';
 import type {
   BookManifest,
   RenderedPDFPageText,
@@ -313,7 +314,7 @@ export const api = {
     assertCurrentAccess(generation);
     handleAuthResponse(res, generation);
     if (!res.ok) {
-      const error = await parseApiError(res, '上传失败');
+      const error = await parseApiError(res, t('上传失败'));
       const retryAfter = res.headers.get('Retry-After')?.trim();
       if (retryAfter) {
         const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000
@@ -332,14 +333,14 @@ export const api = {
     const body = await res.text();
     assertCurrentAccess(generation);
     signal?.throwIfAborted();
-    if (!body.trim()) throw new ApiError('上传成功但响应为空，请先检查书架', res.status);
+    if (!body.trim()) throw new ApiError(t('上传成功但响应为空，请先检查书架'), res.status);
     let book: unknown;
     try {
       book = JSON.parse(body);
     } catch {
-      throw new ApiError('上传响应格式错误，请先检查书架', res.status);
+      throw new ApiError(t('上传响应格式错误，请先检查书架'), res.status);
     }
-    if (!isUploadedBook(book)) throw new ApiError('上传响应缺少书籍信息，请先检查书架', res.status);
+    if (!isUploadedBook(book)) throw new ApiError(t('上传响应缺少书籍信息，请先检查书架'), res.status);
     return { book, duplicate: false };
   },
 
@@ -371,7 +372,7 @@ export const api = {
     const path = `/api/books/${encodeURIComponent(id)}/reparse?mode=${mode}`;
     try {
       return await fetchApi<Book>(path, { method: 'POST' }, undefined, {
-        emptyError: '无法确认元数据解析结果，请刷新书架',
+        emptyError: t('无法确认元数据解析结果，请刷新书架'),
       });
     } finally {
       invalidateBook(id);
@@ -407,7 +408,7 @@ export const api = {
 
   getBookManifest: async (id: string, signal?: AbortSignal): Promise<BookManifest> => {
     if (signal?.aborted) {
-      throw new DOMException('已取消加载目录', 'AbortError');
+      throw new DOMException(t('已取消加载目录'), 'AbortError');
     }
     const generation = getAccessGeneration();
     const cached = manifestPrefetchCache.get(id);
@@ -426,7 +427,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/manifest`,
       { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
-      { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
+      { errorFallback: t('获取书籍结构失败'), emptyError: t('书籍目录响应为空') },
     );
   },
 
@@ -445,7 +446,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/manifest`,
       { cache: 'no-cache' },
       DEFAULT_TIMEOUT,
-      { errorFallback: '获取书籍结构失败', emptyError: '书籍目录响应为空' },
+      { errorFallback: t('获取书籍结构失败'), emptyError: t('书籍目录响应为空') },
     );
     if (manifestPrefetchCache.size >= MAX_MANIFEST_PREFETCH_CACHE) {
       const oldestKey = manifestPrefetchCache.keys().next().value as string;
@@ -503,7 +504,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/sections/${index}`,
       { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
-      { errorFallback: '加载章节失败', emptyError: '章节内容为空' },
+      { errorFallback: t('加载章节失败'), emptyError: t('章节内容为空') },
     );
     if (!hash) return promise;
     // Only the shelf's signal-free request can be shared before it settles.
@@ -539,7 +540,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/pages/${page}/text`,
       { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
-      { errorFallback: '加载页面文本失败', emptyError: '页面文本响应为空' },
+      { errorFallback: t('加载页面文本失败'), emptyError: t('页面文本响应为空') },
     );
   },
 
@@ -569,13 +570,13 @@ export const api = {
       signal ? null : DEFAULT_TIMEOUT,
     );
     if (!res.ok) {
-      const error = await parseApiError(res, '书内搜索失败');
+      const error = await parseApiError(res, t('书内搜索失败'));
       if (res.status !== 401) assertCurrentAccess(generation);
       throw error;
     }
 
     const emitLine = (line: string) => {
-      if (line.length > MAX_SEARCH_EVENT_CHARS) throw new Error('书内搜索响应过大');
+      if (line.length > MAX_SEARCH_EVENT_CHARS) throw new Error(t('书内搜索响应过大'));
       const trimmed = line.trim();
       if (!trimmed) return false;
       let event: ContentSearchStreamEvent;
@@ -603,7 +604,7 @@ export const api = {
         newline = chunk.indexOf('\n', start);
       }
       buffer += chunk.slice(start);
-      if (buffer.length > MAX_SEARCH_EVENT_CHARS) throw new Error('书内搜索响应过大');
+      if (buffer.length > MAX_SEARCH_EVENT_CHARS) throw new Error(t('书内搜索响应过大'));
       if (final) emitLine(buffer);
       return final;
     };
@@ -643,7 +644,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/cover`,
       { method: 'POST', body: formData },
       DEFAULT_TIMEOUT,
-      { errorFallback: '上传封面失败', emptyError: '上传封面成功但响应为空' },
+      { errorFallback: t('上传封面失败'), emptyError: t('上传封面成功但响应为空') },
     );
   },
 
@@ -652,7 +653,7 @@ export const api = {
       `/api/books/${encodeURIComponent(id)}/cover`,
       { method: 'DELETE' },
       DEFAULT_TIMEOUT,
-      { errorFallback: '移除封面失败', emptyError: '移除封面成功但响应为空' },
+      { errorFallback: t('移除封面失败'), emptyError: t('移除封面成功但响应为空') },
     ),
 
   fetchCover: async (

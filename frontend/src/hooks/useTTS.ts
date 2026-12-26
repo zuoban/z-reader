@@ -19,6 +19,7 @@ import { useTTSSession } from '@/hooks/useTTSSession';
 import { useTTSSleepTimer } from '@/hooks/useTTSSleepTimer';
 import { useTTSVoices } from '@/hooks/useTTSVoices';
 import { useWakeLock } from '@/hooks/useWakeLock';
+import { t } from '@/locales';
 import type { TTSMark, TTSSettings, TTSState } from '@/lib/tts';
 import type { TTSAudioChunk } from '@/lib/tts-batch';
 import type { TTSVisibleStatus } from '@/lib/tts-helpers';
@@ -68,9 +69,9 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     requiresExplicitResume?: boolean;
   } | null>(null);
   const resumePromptVisible = resumePrompt !== null;
-  const resumePromptMessage = resumePrompt?.message ?? '朗读被系统中断，点击继续朗读。';
+  const resumePromptMessage = resumePrompt?.message ?? t('朗读被系统中断，点击继续朗读。');
   const [ttsStatus, setTTSStatus] = useState<TTSVisibleStatus>({
-    headline: '准备朗读', detail: '选择开始后从当前位置朗读', tone: 'idle',
+    headline: t('准备朗读'), detail: t('选择开始后从当前位置朗读'), tone: 'idle',
   });
   const sourceRef = useRef<TTSSpeechBuffer | null>(null);
   const currentChunkRef = useRef<TTSAudioChunk | null>(null);
@@ -209,7 +210,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
     resetBuffer();
     clearSleepTimer();
     if (reason === 'sleep') {
-      setTTSStatus({ headline: '睡眠定时已结束', detail: '已自动停止朗读', tone: 'idle' });
+      setTTSStatus({ headline: t('睡眠定时已结束'), detail: t('已自动停止朗读'), tone: 'idle' });
     }
     dismissResumePrompt();
     currentMarkRef.current = null;
@@ -354,7 +355,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       let retried = false;
       for (;;) {
         if (!active() || sleepExpired()) return false;
-        setTTSStatus({ headline: '正在准备朗读', detail: '音频准备好后会自动播放', tone: 'active' });
+        setTTSStatus({ headline: t('正在准备朗读'), detail: t('音频准备好后会自动播放'), tone: 'active' });
         try {
           backendTTS.setPlaybackRate(effectivePlaybackRate(settingsRef.current.rate));
           await retryTTSRequest(
@@ -364,8 +365,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
               onRetry: (attempt, delayMs, kind) => {
                 retried = true;
                 logTTS('request-retry', { attempt, delayMs, kind });
-                setTTSStatus({ headline: '正在重试朗读',
-                  detail: `${Math.ceil(delayMs / 1000)} 秒后重试，可随时停止`, tone: 'warning' });
+                setTTSStatus({ headline: t('正在重试朗读'),
+                  detail: t('{0} 秒后重试，可随时停止', Math.ceil(delayMs / 1000)), tone: 'warning' });
               },
             },
           );
@@ -396,10 +397,10 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       backendTTS.pause();
       flushTTSSession();
       const message = kind === 'timeout'
-        ? '语音请求超时，点击继续可从当前片段恢复。'
-        : '朗读暂时中断，点击继续可从当前片段恢复。';
+        ? t('语音请求超时，点击继续可从当前片段恢复。')
+        : t('朗读暂时中断，点击继续可从当前片段恢复。');
       if (recovery?.pending) {
-        setTTSStatus({ headline: '无法重新获取音频', detail: message, tone: 'warning' });
+        setTTSStatus({ headline: t('无法重新获取音频'), detail: message, tone: 'warning' });
       }
       setResumePrompt({
         message,
@@ -445,7 +446,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       shouldResumeOnForegroundRef.current = false;
       backendTTS.pause();
       flushTTSSession();
-      setResumePrompt({ message: '暂时无法读取后续正文，点击继续可重新加载。', requiresExplicitResume: true });
+      setResumePrompt({ message: t('暂时无法读取后续正文，点击继续可重新加载。'), requiresExplicitResume: true });
     } finally {
       if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
     }
@@ -455,7 +456,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
   const begin = useCallback(async (fromCFI?: string) => {
     const view = viewRef.current;
     if (!view?.getTTSSentences) {
-      setTTSStatus({ headline: '当前文档暂不支持朗读', tone: 'warning' });
+      setTTSStatus({ headline: t('当前文档暂不支持朗读'), tone: 'warning' });
       return;
     }
     resetBuffer();
@@ -690,9 +691,9 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       stateRef.current = nextState;
       setState(nextState);
       setTTSStatus({
-        headline: nextState === 'playing' ? '正在朗读' : nextState === 'paused'
-          ? '朗读已暂停' : '朗读已停止',
-        detail: nextState === 'playing' ? '后续音频正在提前准备' : undefined,
+        headline: nextState === 'playing' ? t('正在朗读') : nextState === 'paused'
+          ? t('朗读已暂停') : t('朗读已停止'),
+        detail: nextState === 'playing' ? t('后续音频正在提前准备') : undefined,
         tone: nextState === 'playing' ? 'active' : 'idle',
       });
       if (nextState !== 'stopped') saveTTSSession();
@@ -712,11 +713,11 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       const repeated = decodeRecoveryRef.current !== null;
       decodeRecoveryRef.current = { ssml, pending: true };
       const message = repeated
-        ? '重新获取的音频仍无法播放。可点击继续重试当前片段，或跳过这一句。'
-        : '当前音频解码失败。点击继续可重新获取当前片段。';
+        ? t('重新获取的音频仍无法播放。可点击继续重试当前片段，或跳过这一句。')
+        : t('当前音频解码失败。点击继续可重新获取当前片段。');
       logTTS('decode-failed', { repeated });
       flushTTSSession();
-      setTTSStatus({ headline: '音频解码失败', detail: message, tone: 'warning' });
+      setTTSStatus({ headline: t('音频解码失败'), detail: message, tone: 'warning' });
       setResumePrompt({ message, requiresExplicitResume: true });
     });
     backendTTS.onPreloadTriggerCallback(() => { void preloadRef.current(); });
@@ -786,8 +787,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
         : chunk?.estimatedSeconds ?? 0;
       const speed = effectivePlaybackRate(settingsRef.current.rate);
       const detail = formatRemainingTime(Math.max(0, effectiveDuration - time) / speed);
-      setTTSStatus(previous => previous.headline === '正在朗读' && previous.detail === detail
-        ? previous : { headline: '正在朗读', detail, tone: 'active' });
+      setTTSStatus(previous => previous.headline === t('正在朗读') && previous.detail === detail
+        ? previous : { headline: t('正在朗读'), detail, tone: 'active' });
     });
     return () => {
       shouldResumeOnForegroundRef.current = false;

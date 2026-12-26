@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Search, X } from 'lucide-react';
 import { IconButton } from '@/components/ui';
+import { t } from '@/locales';
 
 export interface ShelfSearchProps {
   searchText: string;
@@ -53,7 +54,7 @@ export function ShelfSearch({
     <div className="shelf-search" data-open={expanded || undefined}>
       <IconButton
         ref={triggerRef}
-        label="搜索书架"
+        label={t('搜索书架')}
         icon={<Search className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />}
         disabled={disabled}
         aria-expanded={expanded}
@@ -71,8 +72,8 @@ export function ShelfSearch({
         <input
           ref={inputRef}
           type="search"
-          aria-label="搜索书名或作者"
-          placeholder="搜索书名或作者"
+          aria-label={t('搜索书名或作者')}
+          placeholder={t('搜索书名或作者')}
           maxLength={200}
           value={searchText}
           disabled={disabled}
@@ -91,14 +92,14 @@ export function ShelfSearch({
         />
         {onSearchContent && (
           <button type="button" className="min-h-11 shrink-0 cursor-pointer rounded-sm px-1 text-sm font-medium text-primary hover:underline focus-visible:outline-ring sm:min-h-9"
-            disabled={disabled} onClick={onSearchContent} aria-label="跨书全文搜索">
-            搜全文
+            disabled={disabled} onClick={onSearchContent} aria-label={t('跨书全文搜索')}>
+            {t('搜全文')}
           </button>
         )}
         {expanded ? (
           <button
             type="button"
-            aria-label={searchText ? '清除搜索' : '关闭搜索'}
+            aria-label={searchText ? t('清除搜索') : t('关闭搜索')}
             disabled={disabled}
             onClick={() => {
               if (!searchText) {

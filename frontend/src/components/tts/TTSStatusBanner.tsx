@@ -1,5 +1,6 @@
 import { AlertCircle, Loader2, Play } from 'lucide-react';
 import { withOpacity } from '@/lib/reader-ui';
+import { t } from '@/locales';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { getStatusColor, type TTSStatusInfo, type TTSStatusTone } from './types';
 
@@ -50,7 +51,7 @@ export interface TTSResumePromptProps {
 }
 
 export function TTSResumePrompt({
-  title = '继续朗读',
+  title = t('继续朗读'),
   message,
   isResuming,
   onResume,
@@ -99,7 +100,7 @@ export function TTSResumePrompt({
           ) : (
             <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
           )}
-          <span>{isResuming ? '恢复中…' : '继续'}</span>
+          <span>{isResuming ? t('恢复中…') : t('继续')}</span>
         </button>
       </div>
     </section>

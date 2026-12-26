@@ -1,5 +1,6 @@
 import { api } from '@/lib/api';
 import { parseReaderLocator } from '@/lib/reader-locator';
+import { t } from '@/locales';
 import type {
   BookSearchCallbacks,
   BookSearchExcerpt,
@@ -103,7 +104,7 @@ export async function searchBookContent(
     signal,
   );
 
-  if (!completed && !signal?.aborted) throw new Error('书内搜索中断');
+  if (!completed && !signal?.aborted) throw new Error(t('书内搜索中断'));
   return {
     total,
     supported: true,

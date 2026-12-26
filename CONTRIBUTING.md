@@ -22,7 +22,7 @@
 
 ## 本地开发
 
-安装 Go（版本见 [go.mod](backend/go.mod)）和 Node.js 22.12+，在仓库根目录执行以下命令。
+安装 Go（版本见 [go.mod](backend/go.mod)）和 Node.js 22.13+，在仓库根目录执行以下命令。
 
 ```sh
 make doctor
@@ -64,3 +64,12 @@ make dev
 ## 行为准则
 
 参与本项目即视为同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+
+## 界面翻译
+
+中文是默认语言。在首页或登录页点击 EN，也可在书架外观菜单选择 English。
+在组件和模块中使用 `t('当前章节')` 一类的中文源文案，在
+[英文资源](frontend/src/locales/en.json) 中添加对应翻译。用 `{0}`、`{1}` 保留插值，
+将书名、作者和用户内容作为参数传入。翻译时保留必要的空格，优先使用完整句子。
+语言包由 [locales/index.ts](frontend/src/locales/index.ts) 按需加载。
+在 frontend 中运行 `npm run build:demo` 和 `npm run test:demo` 验证切换和原文显示。

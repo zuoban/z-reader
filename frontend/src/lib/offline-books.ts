@@ -1,4 +1,5 @@
 import { accessStorageKey, getAccessGeneration } from '@/lib/library-access';
+import { t } from '@/locales';
 import type { Progress } from '@/lib/api';
 import type { BookManifest, RenderedPDFPageText, RenderedSection } from '@/lib/types';
 
@@ -86,10 +87,10 @@ export async function readOfflinePart<T extends BookManifest | RenderedSection |
 ): Promise<T> {
   signal?.throwIfAborted();
   const hit = await caches.match(copyPath(book.token, path), { cacheName: cacheName(book.token) });
-  if (!hit) throw new Error('离线内容已被浏览器清理，请联网后重新保存');
+  if (!hit) throw new Error(t('离线内容已被浏览器清理，请联网后重新保存'));
   const data = await hit.json() as T;
   signal?.throwIfAborted();
-  if (getOfflineBook(book.id)?.token !== book.token) throw new Error('离线副本已更改，请重新打开');
+  if (getOfflineBook(book.id)?.token !== book.token) throw new Error(t('离线副本已更改，请重新打开'));
   return data;
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Play, Volume2 } from "lucide-react";
+import { t } from '@/locales';
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getModernReaderSurface, getReaderPanelThemeVars } from "@/lib/reader-ui";
@@ -65,7 +66,7 @@ export function ReaderResumePrompt({
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium leading-5" style={{ color: surface.fg }}>
-            朗读已暂停
+            {t('朗读已暂停')}
           </p>
           <p
             className="mt-0.5 line-clamp-2 text-xs leading-5"
@@ -90,7 +91,7 @@ export function ReaderResumePrompt({
           ) : (
             <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
           )}
-          <span>{isResuming ? "恢复中…" : "继续"}</span>
+          <span>{isResuming ? t('恢复中…') : t('继续')}</span>
         </button>
       </div>
     </div>

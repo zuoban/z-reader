@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import {
   automaticReadingStatus, getFallbackCoverPalette, getFallbackCoverVariant, READING_STATUSES,
 } from '@/components/shelf/constants';
+import { t } from '@/locales';
 import type { ReadingStatus } from '@/lib/api';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 
@@ -56,13 +57,13 @@ function formatRelativeTime(dateString: string): string {
   const diffMonths = Math.floor(diffDays / 30);
   const diffYears = Math.floor(diffDays / 365);
 
-  if (diffSecs < 60) return '刚刚';
-  if (diffMins < 60) return `${diffMins}分钟前`;
-  if (diffHours < 24) return `${diffHours}小时前`;
-  if (diffDays < 7) return `${diffDays}天前`;
-  if (diffDays < 30) return `${Math.max(1, diffWeeks)}周前`;
-  if (diffDays < 365) return `${Math.max(1, Math.min(11, diffMonths))}个月前`;
-  return `${diffYears}年前`;
+  if (diffSecs < 60) return t('刚刚');
+  if (diffMins < 60) return t('{0}分钟前', diffMins);
+  if (diffHours < 24) return t('{0}小时前', diffHours);
+  if (diffDays < 7) return t('{0}天前', diffDays);
+  if (diffDays < 30) return t('{0}周前', Math.max(1, diffWeeks));
+  if (diffDays < 365) return t('{0}个月前', Math.max(1, Math.min(11, diffMonths)));
+  return t('{0}年前', diffYears);
 }
 
 /** Prefer eager decode for the first row or two above the fold. */
@@ -201,10 +202,10 @@ export const BookCard = memo(function BookCard({
     hasPotentialCover
   );
 
-  const formatLabel = book.format ? book.format.toUpperCase() : '电子书';
-  const authorLabel = book.author?.trim() || '未知作者';
+  const formatLabel = book.format ? book.format.toUpperCase() : t('电子书');
+  const authorLabel = book.author?.trim() || t('未知作者');
   const sizeLabel = book.size ? formatSize(book.size) : '';
-  const titleLabel = book.title?.trim() || '未命名';
+  const titleLabel = book.title?.trim() || t('未命名');
   const percentage = Math.max(0, Math.min(progressPercentage ?? 0, 100));
   const automatic = automaticReadingStatus(percentage);
   const pendingStatus = progressPercentage == null ? readingFilter : undefined;
@@ -218,7 +219,7 @@ export const BookCard = memo(function BookCard({
   const progressStatus = status === 'reading' && book.last_read_at && !book.reading_status
     ? formatRelativeTime(book.last_read_at) : statusLabel;
   const seriesLabel = book.series && (book.series_index
-    ? `${book.series} 第 ${book.series_index} 册` : book.series);
+    ? t('{0} 第 {1} 册', book.series, book.series_index) : book.series);
   const tagLabel = book.tags?.length ? `#${book.tags.join(' #')}` : '';
   const collections = [seriesLabel, tagLabel].filter(Boolean).join(' · ');
   const collectionDetails = collections && (
@@ -227,14 +228,14 @@ export const BookCard = memo(function BookCard({
     </p>
   );
   const progressMetaLabel = [
-    book.favorite && '已收藏', statusLabel, progressPercentage != null && `进度 ${progressDisplay}`,
+    book.favorite && t('已收藏'), statusLabel, progressPercentage != null && t('进度 {0}', progressDisplay),
     progressStatus !== statusLabel && progressStatus,
-    seriesLabel && `系列「${seriesLabel}」`, tagLabel && `标签 ${tagLabel}`,
+    seriesLabel && t('系列「{0}」', seriesLabel), tagLabel && t('标签 {0}', tagLabel),
   ].filter(Boolean).join(' · ');
   const favoriteIcon = book.favorite && (
     <Star className="inline-block size-3.5 shrink-0 fill-current text-primary" aria-hidden="true" />
   );
-  const categoryLabel = book.category?.trim() || '未分类';
+  const categoryLabel = book.category?.trim() || t('未分类');
   const safeDownloadStem = titleLabel.replace(/[\\/\0<>:"|?*]+/g, '_').trim() || book.id;
   const downloadFilename = `${safeDownloadStem}.${(book.format || 'epub').toLowerCase()}`;
   function activateCard() {
@@ -260,7 +261,7 @@ export const BookCard = memo(function BookCard({
       if (onStatusUpdate) onStatusUpdate(updated, 'reading_status' in change);
       else onUpdate();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '保存书籍状态失败，请重试');
+      toast.error(error instanceof Error ? error.message : t('保存书籍状态失败，请重试'));
     } finally {
       setSavingStatus(false);
     }
@@ -283,16 +284,16 @@ export const BookCard = memo(function BookCard({
     try {
       await api.reparseBook(book.id, mode);
       if (generation !== getAccessGeneration()) return;
-      toast.success('已重新解析元数据');
+      toast.success(t('已重新解析元数据'));
       onUpdate();
     } catch (err) {
       if (generation !== getAccessGeneration()) return;
       if (err instanceof ApiError && err.status === 409) {
-        toast.error('已有解析任务在运行，请稍后再试。');
+        toast.error(t('已有解析任务在运行，请稍后再试。'));
       } else if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408) {
         toast.error(err.message);
       } else {
-        toast.error('无法确认解析结果，请稍后刷新书架查看，避免重复提交。');
+        toast.error(t('无法确认解析结果，请稍后刷新书架查看，避免重复提交。'));
         onUpdate();
       }
     } finally {
@@ -303,8 +304,8 @@ export const BookCard = memo(function BookCard({
   const isListLayout = layout === 'list';
 
   const cardAriaLabel = selectionMode
-    ? `${selected ? '取消选择' : '选择'}《${titleLabel}》`
-    : `阅读《${titleLabel}》`;
+    ? `${selected ? t('取消选择') : t('选择')}《${titleLabel}》`
+    : t('阅读《{0}》', titleLabel);
 
   const dropdownMenu = import.meta.env.MODE !== 'demo' && !selectionMode && (
     <BookCardDropdown
@@ -411,7 +412,7 @@ export const BookCard = memo(function BookCard({
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                    <span>生成封面</span>
+                    <span>{t('生成封面')}</span>
                   </Badge>
                 )}
               </div>
@@ -484,7 +485,7 @@ export const BookCard = memo(function BookCard({
                   </span>
                 ) : (
                   <span className="min-w-9 shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
-                    {progressStatus || '未读'}
+                    {progressStatus || t('未读')}
                   </span>
                 )}
               </div>
@@ -555,7 +556,7 @@ export const BookCard = memo(function BookCard({
               {(isDeleting || book.processing_state === 'pending') && (
                 <span
                   role={isDeleting ? 'status' : undefined}
-                  aria-label={isDeleting ? `正在删除：${titleLabel}` : undefined}
+                  aria-label={isDeleting ? t('正在删除：{0}', titleLabel) : undefined}
                   className="ui-badge absolute left-2.5 top-2 z-10 max-w-[calc(100%-3rem)] border border-border bg-card text-foreground shadow-[var(--shadow-1)]"
                 >
                   <Loader2
@@ -563,7 +564,7 @@ export const BookCard = memo(function BookCard({
                     strokeWidth={1.5}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{isDeleting ? '删除中…' : '正在生成封面'}</span>
+                  <span className="truncate">{isDeleting ? t('删除中…') : t('正在生成封面')}</span>
                 </span>
               )}
             </div>
@@ -602,7 +603,7 @@ export const BookCard = memo(function BookCard({
                       progressValue > 0 && 'font-medium text-primary'
                     )}
                   >
-                    {progressValue > 0 ? progressDisplay : progressStatus || '未读'}
+                    {progressValue > 0 ? progressDisplay : progressStatus || t('未读')}
                   </span>
                   <div
                     className={cn(
@@ -657,9 +658,9 @@ export const BookCard = memo(function BookCard({
       {deleteConfirmOpen && <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title="删除图书"
-        description={`确定删除《${titleLabel}》吗？删除后将无法恢复。`}
-        confirmLabel={isDeleting ? '删除中…' : '确认删除'}
+        title={t('删除图书')}
+        description={t('确定删除《{0}》吗？删除后将无法恢复。', titleLabel)}
+        confirmLabel={isDeleting ? t('删除中…') : t('确认删除')}
         confirmDisabled={isDeleting}
         loading={isDeleting}
         onConfirm={() => {

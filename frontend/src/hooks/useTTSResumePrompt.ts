@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { MutableRefObject } from 'react';
 import { useEffect, useRef } from 'react';
 import { toast } from '@/lib/toast';
@@ -49,7 +50,7 @@ export function useTTSResumePrompt({
     if (lastToastMessageRef.current === resumePromptMessage) return;
 
     const title = isLikelyIOS && !requiresExplicitResume
-      ? '轻触页面后可继续朗读' : '朗读已暂停，可一键恢复';
+      ? t('轻触页面后可继续朗读') : t('朗读已暂停，可一键恢复');
     toast.message(title, {
       id: TTS_RESUME_TOAST_ID,
       description: resumePromptMessage,

@@ -18,14 +18,15 @@ import { useShelfActionMenu } from './useShelfActionMenu';
 import { Badge, Button, Segmented, SegmentedItem } from '@/components/ui';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
+import { locale, t } from '@/locales';
 import type { Book, BookSort, ReadingStatus, ResumeBook } from '@/lib/api';
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
-  { value: 'recent_read', label: '最近阅读' },
-  { value: 'recent_added', label: '最近添加' },
-  { value: 'title', label: '按书名' },
-  { value: 'author', label: '按作者' },
-  { value: 'series', label: '系列顺序' },
+  { value: 'recent_read', label: t('最近阅读') },
+  { value: 'recent_added', label: t('最近添加') },
+  { value: 'title', label: t('按书名') },
+  { value: 'author', label: t('按作者') },
+  { value: 'series', label: t('系列顺序') },
 ];
 
 export interface ShelfResumeButtonProps {
@@ -71,7 +72,7 @@ export function ShelfResumeButton({
       onClick={() => onRead(resumeBook.id)}
       onPointerEnter={() => onPrefetch(resumeBook.id)}
       onFocus={() => onPrefetch(resumeBook.id)}
-      aria-label={`继续阅读：${resumeBook.title}（${resumeLabel}）`}
+      aria-label={t('继续阅读：{0}（{1}）', resumeBook.title, resumeLabel)}
       title={resumeBook.title}
       className="shelf-resume"
     >
@@ -100,7 +101,7 @@ export function ShelfResumeButton({
 
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="shrink-0 text-xs font-medium text-primary">继续阅读</span>
+          <span className="shrink-0 text-xs font-medium text-primary">{t('继续阅读')}</span>
           <span className="truncate text-sm font-semibold text-foreground">
             {resumeBook.title}
           </span>
@@ -133,7 +134,7 @@ function CollectionFilter({ label, value, counts, disabled, onChange }: {
 }) {
   const options = useMemo(() => {
     if (!counts) return [];
-    return Object.keys(counts).sort((a, b) => a.localeCompare(b, 'zh-CN')).map((name) => (
+    return Object.keys(counts).sort((a, b) => a.localeCompare(b, locale)).map((name) => (
       <option key={name} value={name}>{name}（{counts[name]}）</option>
     ));
   }, [counts]);
@@ -141,15 +142,15 @@ function CollectionFilter({ label, value, counts, disabled, onChange }: {
 
   return (
     <select
-      aria-label={`${label}筛选`}
-      title={value ? `${label}「${value}」` : `全部${label}`}
+      aria-label={t('{0}筛选', label)}
+      title={value ? `${label}「${value}」` : t('全部{0}', label)}
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(event.currentTarget.value)}
       className={cn('ui-input min-w-0 flex-1 cursor-pointer truncate sm:max-w-44',
         value && 'border-primary text-primary')}
     >
-      <option value="">全部{label}</option>
+      <option value="">{t('全部{0}', label)}</option>
       {value && (!counts || !Object.hasOwn(counts, value)) && <option value={value}>{value}</option>}
       {options}
     </select>
@@ -189,24 +190,26 @@ function ShelfManageMenu({
         size="sm"
         variant={selectionMode ? 'soft' : 'secondary'}
         disabled={disabled}
-        aria-label="更多书库操作"
-        title="书库操作"
+        aria-label={t('更多书库操作')}
+        title={t('书库操作')}
         data-selection-mode={selectionMode}
         className="shelf-toolbar-btn"
       >
         <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span><span className="hidden sm:inline">书库</span>管理</span>
+        <span>
+          {locale === 'zh-CN' && <span className="hidden sm:inline">{t('书库')}</span>}{t('管理')}
+        </span>
       </Button>
       {open && (
-        <div {...menuProps} aria-label="书库操作" className="shelf-menu min-w-44">
+        <div {...menuProps} aria-label={t('书库操作')} className="shelf-menu min-w-44">
           <button type="button" role="menuitem" tabIndex={-1} disabled={disabled}
             className="shelf-menu-item" onClick={() => { close(true); onOpenCategoryManager(); }}>
-            <Settings2 className="size-4" strokeWidth={1.6} aria-hidden="true" />管理分类
+            <Settings2 className="size-4" strokeWidth={1.6} aria-hidden="true" />{t('管理分类')}
           </button>
           <button type="button" role="menuitem" tabIndex={-1} disabled={disabled}
             className="shelf-menu-item" onClick={() => { close(true); onToggleSelectionMode(); }}>
             <CheckSquare className="size-4" strokeWidth={1.6} aria-hidden="true" />
-            {selectionMode ? '取消选择' : '批量操作'}
+            {selectionMode ? t('取消选择') : t('批量操作')}
           </button>
         </div>
       )}
@@ -243,7 +246,7 @@ export function ShelfListControls({
     handleLazyKeyDown: handleSortKeyDown,
     preloadShelfMenu: preloadSortMenu,
   } = useLazyShelfMenu();
-  const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? '最近阅读';
+  const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? t('最近阅读');
 
   const sortContent = (
     <>
@@ -268,9 +271,9 @@ export function ShelfListControls({
         ref={sortTriggerRef}
         size="sm"
         disabled={disabled}
-        aria-label={`书库排序：${activeSortLabel}`}
-        title="书库排序与筛选"
-        aria-description="可按阅读状态和收藏筛选"
+        aria-label={t('书库排序：{0}', activeSortLabel)}
+        title={t('书库排序与筛选')}
+        aria-description={t('可按阅读状态和收藏筛选')}
         className="shelf-toolbar-btn"
         onKeyDown={(event) => {
           if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
@@ -284,11 +287,11 @@ export function ShelfListControls({
       ref={sortTriggerRef}
       size="sm"
       disabled={disabled}
-      aria-label={`书库排序：${activeSortLabel}`}
+      aria-label={t('书库排序：{0}', activeSortLabel)}
       aria-haspopup="menu"
       aria-expanded={false}
-      title="书库排序与筛选"
-      aria-description="可按阅读状态和收藏筛选"
+      title={t('书库排序与筛选')}
+      aria-description={t('可按阅读状态和收藏筛选')}
       className="shelf-toolbar-btn"
       onPointerEnter={preloadSortMenu}
       onFocus={preloadSortMenu}
@@ -316,14 +319,14 @@ export function ShelfListControls({
   return (
     <div className="shelf-list-controls flex-wrap">
       <div className="flex min-w-0 basis-full gap-2 empty:hidden sm:flex-1 sm:basis-60">
-        <CollectionFilter label="系列" value={series} counts={seriesCounts} disabled={disabled}
+        <CollectionFilter label={t('系列')} value={series} counts={seriesCounts} disabled={disabled}
           onChange={(value) => onCollectionChange('series', value)} />
-        <CollectionFilter label="标签" value={tag} counts={tagCounts} disabled={disabled}
+        <CollectionFilter label={t('标签')} value={tag} counts={tagCounts} disabled={disabled}
           onChange={(value) => onCollectionChange('tag', value)} />
       </div>
       {selectionMode && (
         <Badge tone="primary" className="max-sm:sr-only">
-          批量选择中
+          {t('批量选择中')}
         </Badge>
       )}
 
@@ -338,7 +341,7 @@ export function ShelfListControls({
           >
             {sortTrigger}
             <SortMenu.Dropdown className="paper-menu custom-scrollbar max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl p-1.5">
-              <SortMenu.Label>排序</SortMenu.Label>
+              <SortMenu.Label>{t('排序')}</SortMenu.Label>
               {SORT_OPTIONS.map(({ value, label }) => {
                 const isSelected = sort === value;
                 return (
@@ -358,8 +361,8 @@ export function ShelfListControls({
                 );
               })}
               <SortMenu.Divider />
-              <SortMenu.Label>阅读状态</SortMenu.Label>
-              {[{ value: null, label: '全部状态' }, ...READING_STATUSES].map(({ value, label }) => {
+              <SortMenu.Label>{t('阅读状态')}</SortMenu.Label>
+              {[{ value: null, label: t('全部状态') }, ...READING_STATUSES].map(({ value, label }) => {
                 const selected = (readingStatus ?? null) === value;
                 return (
                   <SortMenu.RadioItem
@@ -383,7 +386,7 @@ export function ShelfListControls({
                 checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
                 rightSection={<Star fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />}
               >
-                只看收藏
+                {t('只看收藏')}
               </SortMenu.CheckboxItem>
             </SortMenu.Dropdown>
           </SortMenu>
@@ -391,11 +394,11 @@ export function ShelfListControls({
           sortTrigger
         )}
 
-        <Segmented role="group" aria-label="视图切换" className="shelf-view-toggle">
+        <Segmented role="group" aria-label={t('视图切换')} className="shelf-view-toggle">
           <SegmentedItem
             disabled={disabled}
-            aria-label="网格视图"
-            title="网格视图"
+            aria-label={t('网格视图')}
+            title={t('网格视图')}
             selected={viewMode === 'grid'}
             onClick={() => onViewModeChange('grid')}
           >
@@ -403,8 +406,8 @@ export function ShelfListControls({
           </SegmentedItem>
           <SegmentedItem
             disabled={disabled}
-            aria-label="列表视图"
-            title="列表视图"
+            aria-label={t('列表视图')}
+            title={t('列表视图')}
             selected={viewMode === 'list'}
             onClick={() => onViewModeChange('list')}
           >
@@ -442,10 +445,10 @@ export function ShelfToolbar({
   return (
     <div className="shelf-page-head">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-        <h1 className="shelf-page-title">我的书库</h1>
+        <h1 className="shelf-page-title">{t('我的书库')}</h1>
         {!isOffline && !isLoadingBooks && !loadError && (
-          <Badge className="tabular-nums" aria-label={`藏书共 ${totalBookCount} 本`}>
-            {totalBookCount} 本
+          <Badge className="tabular-nums" aria-label={t('藏书共 {0} 本', totalBookCount)}>
+            {totalBookCount} {t('本')}
           </Badge>
         )}
       </div>

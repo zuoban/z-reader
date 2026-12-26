@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
+import { t } from '@/locales';
 
 const SCROLL_SHOW_THRESHOLD_PX = 480;
 const RING_RADIUS = 20;
@@ -59,8 +60,8 @@ export function ShelfScrollToTop() {
     <button
       type="button"
       onClick={handleScrollToTop}
-      aria-label="回到顶部"
-      title="回到顶部"
+      aria-label={t('回到顶部')}
+      title={t('回到顶部')}
       data-scroll-progress={progressPercent}
       className="paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+var(--shelf-batch-clearance,1.5rem))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-foreground shadow-[var(--shadow-3)] transition-colors duration-150 hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
     >

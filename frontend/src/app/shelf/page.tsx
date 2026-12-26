@@ -18,6 +18,7 @@ import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
 import { ShelfReparseFeedback } from '@/components/shelf/ShelfReparseFeedback';
 import { lazyComponent } from '@/lib/lazy-component';
+import { t } from '@/locales';
 import type { ReparseMode } from '@/lib/api';
 import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
 import { ShelfCategoryBar } from '@/components/shelf/ShelfCategoryBar';
@@ -246,16 +247,16 @@ export default function ShelfPage() {
   const isSearching = trimmedSearch !== searchQuery;
   const isLibraryEmpty = !isFiltered && !trimmedSearch && books.length === 0 && bookCounts.total === 0;
   const categoryLabel = selectedCategoryId === UNCATEGORIZED_FILTER_ID
-    ? '未分类书籍'
-    : selectedCategoryId ?? '全部书籍';
+    ? t('未分类书籍')
+    : selectedCategoryId ?? t('全部书籍');
   const resultsLabel = [
-    categoryLabel, series && `系列「${series}」`, tag && `标签「${tag}」`,
-    readingFilter?.label, favorite && '已收藏', searchQuery && `“${searchQuery}”`,
+    categoryLabel, series && t('系列「{0}」', series), tag && t('标签「{0}」', tag),
+    readingFilter?.label, favorite && t('已收藏'), searchQuery && `“${searchQuery}”`,
   ].filter(Boolean).join(' · ');
   const uploadStatusLabel = uploadProgress
-    ? `上传 ${uploadProgress.current}/${uploadProgress.total}`
+    ? t('上传 {0}/{1}', uploadProgress.current, uploadProgress.total)
     : isUploading
-      ? '上传中'
+      ? t('上传中')
       : undefined;
   const showEmptyLibrary = !isLoadingBooks && !loadError && isLibraryEmpty;
   const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
@@ -272,7 +273,7 @@ export default function ShelfPage() {
   } | null>(null);
   const isBatchBusy = isDeletingMany || isUpdatingManyCategories || reparse.pending === 'start';
   const resumePercentage = resumeBook?.percentage ?? 0;
-  const resumeLabel = resumePercentage < 1 ? '不足 1%' : `${Math.min(99, Math.round(resumePercentage))}%`;
+  const resumeLabel = resumePercentage < 1 ? t('不足 1%') : `${Math.min(99, Math.round(resumePercentage))}%`;
   const resumeMatchedBook = useMemo(
     () => (resumeBook ? books.find((book) => book.id === resumeBook.id) : undefined),
     [books, resumeBook]
@@ -490,7 +491,7 @@ export default function ShelfPage() {
   }
 
   function handleLogout() {
-    void logout().catch(() => toast.error('退出失败，请重试'));
+    void logout().catch(() => toast.error(t('退出失败，请重试')));
   }
 
   if (isLoading || (!isAuthenticated && !isOffline)) {
@@ -520,13 +521,13 @@ export default function ShelfPage() {
             onSearchContent={() => setTool('search')}
           />
         ) : undefined}
-        action={demo ? <span className="text-sm">Demo · 只读书库</span> : !isOffline && !showEmptyLibrary ? (
+        action={demo ? <span className="text-sm">{t('Demo · 只读书库')}</span> : !isOffline && !showEmptyLibrary ? (
           <FileUploadAction
             accept={SUPPORTED_FORMATS_ACCEPT}
             onChange={handleUpload}
             disabled={isUploading}
-            label="上传书籍"
-            text="上传"
+            label={t('上传书籍')}
+            text={t('上传')}
             statusLabel={uploadStatusLabel}
             density="compact"
             emphasis="primary"
@@ -540,7 +541,7 @@ export default function ShelfPage() {
       <main
         id="main-content"
         tabIndex={-1}
-        aria-label="书库"
+        aria-label={t('书库')}
         className="shelf-main app-container"
         data-batch-active={showBatchBar || undefined}
         data-empty={showEmptyLibrary || undefined}
@@ -587,10 +588,10 @@ export default function ShelfPage() {
         )}
         {queue.pending > 0 && (
           <div role="status" className="flex flex-wrap items-center gap-2 py-2 text-sm text-muted-foreground">
-            {queue.pending} 本书的阅读进度待同步
+            {queue.pending} {t('本书的阅读进度待同步')}
             {!isOffline && queue.conflictId && (
               <button type="button" className="min-h-11 cursor-pointer text-primary underline"
-                onClick={() => handleReadBook(queue.conflictId!)}>打开并解决冲突</button>
+                onClick={() => handleReadBook(queue.conflictId!)}>{t('打开并解决冲突')}</button>
             )}
           </div>
         )}

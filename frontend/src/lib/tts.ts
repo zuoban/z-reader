@@ -8,6 +8,7 @@ import { TTSAudioFetcher } from './tts/fetcher';
 import { TTSPreloadManager } from './tts/preloader';
 import { loadTTSSettings, saveTTSSettings } from './tts/settings';
 import { getTextFromSSML, isSSMLTooLarge } from './tts/ssml';
+import { t } from '@/locales';
 import type {
   CachedAudio,
   TTSMark,
@@ -390,7 +391,7 @@ export class BackendTTS {
     refreshAudio = false,
     estimatedDuration = 0,
   ): Promise<void> {
-    if (isSSMLTooLarge(ssml)) throw new Error('当前段落过长，无法直接朗读');
+    if (isSSMLTooLarge(ssml)) throw new Error(t('当前段落过长，无法直接朗读'));
     this.releaseAudioFocus = claimTTSAudioFocus(this, () => this.pause());
 
     const requestId = ++this.playbackRequestId;
@@ -602,7 +603,7 @@ export class BackendTTS {
   }
 
   async resume(): Promise<void> {
-    if (!this.player.hasCurrentAudio()) throw new Error('当前音频需要重新准备');
+    if (!this.player.hasCurrentAudio()) throw new Error(t('当前音频需要重新准备'));
     this.releaseAudioFocus = claimTTSAudioFocus(this, () => this.pause());
     const requestId = ++this.playbackRequestId;
     await this.player.resume(requestId);

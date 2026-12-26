@@ -4,6 +4,7 @@ import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { mergeVoicesWithFallback } from '@/lib/tts';
 import { parseTTSRetryAfter, retryTTSRequest, TTSRequestError } from '@/lib/tts-request';
+import { t } from '@/locales';
 import type { Voice } from '@/lib/tts';
 
 // The server can spend up to 30 seconds fetching voices before returning a fallback.
@@ -74,7 +75,7 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
       })
       .catch(() => {
         if (!isCurrent()) return;
-        setVoicesError('声音列表加载失败，已保留可用声线。');
+        setVoicesError(t('声音列表加载失败，已保留可用声线。'));
       })
       .finally(() => {
         if (loadRef.current?.controller === lifetime) {

@@ -63,6 +63,8 @@ describe('ShelfUserMenu', () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' });
     expect(screen.getByRole('menuitem', { name: '退出登录' })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' });
+    expect(screen.getByRole('menuitem', { name: 'English' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' });
     expect(screen.getByRole('menuitemradio', { name: '跟随系统' })).toHaveFocus();
 
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });

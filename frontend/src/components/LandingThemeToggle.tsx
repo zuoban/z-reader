@@ -1,6 +1,7 @@
 import { Moon, Sun } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { useAppearance } from '@/hooks/useAppearance';
+import { t } from '@/locales';
 
 /** Light/dark switch for the public pages; follows the shared appearance layer. */
 export function LandingThemeToggle() {
@@ -8,7 +9,7 @@ export function LandingThemeToggle() {
 
   return (
     <IconButton
-      label="切换明暗外观"
+      label={t('切换明暗外观')}
       onClick={toggleAppearance}
       icon={
         <>

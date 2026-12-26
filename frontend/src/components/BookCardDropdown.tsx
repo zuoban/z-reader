@@ -3,6 +3,7 @@ import { BookDown } from 'lucide-react';
 import { lazyComponent } from '@/lib/lazy-component';
 import { Check, Download, Loader2, MoreVertical, Pencil, RefreshCw, Star, Tag, Trash2 } from 'lucide-react';
 import { READING_STATUSES } from '@/components/shelf/constants';
+import { locale, t } from '@/locales';
 import type { ReadingStatus } from '@/lib/api';
 import { useLazyShelfMenu } from '@/components/shelf/loadShelfMenu';
 import { cn } from '@/lib/utils';
@@ -10,7 +11,7 @@ import { cn } from '@/lib/utils';
 const SaveOfflineDialog = lazyComponent(() => import('@/components/shelf/OfflineBooks')
   .then(module => module.SaveOfflineDialog));
 
-const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat(locale, {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -21,7 +22,7 @@ const BOOK_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
 
 function formatUploadedAt(dateString: string): string {
   const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '未知';
+  if (Number.isNaN(date.getTime())) return t('未知');
   return BOOK_DATE_TIME_FORMATTER.format(date);
 }
 
@@ -98,10 +99,10 @@ export function BookCardDropdown({
   } = useLazyShelfMenu();
   const [savingOffline, setSavingOffline] = useState(false);
   const isBusy = isDeleting || isReparsing || savingStatus;
-  const triggerLabel = bookTitle ? `更多操作：《${bookTitle}》` : '更多操作';
-  const currentCategoryText = categoryLabel || '未分类';
+  const triggerLabel = bookTitle ? t('更多操作：《{0}》', bookTitle) : t('更多操作');
+  const currentCategoryText = categoryLabel || t('未分类');
   const displayUploadedAt =
-    opened ? (uploadedAtLabel ?? (uploadedAt ? formatUploadedAt(uploadedAt) : '未知')) : '';
+    opened ? (uploadedAtLabel ?? (uploadedAt ? formatUploadedAt(uploadedAt) : t('未知'))) : '';
 
   useEffect(() => {
     if (!opened) return;
@@ -147,7 +148,7 @@ export function BookCardDropdown({
         aria-label={triggerLabel}
         aria-haspopup="menu"
         aria-expanded={false}
-        title="更多操作"
+        title={t('更多操作')}
         className={triggerClasses}
         onPointerEnter={preloadShelfMenu}
         onFocus={preloadShelfMenu}
@@ -193,7 +194,7 @@ export function BookCardDropdown({
           disabled={isBusy}
           aria-busy={isBusy || undefined}
           aria-label={triggerLabel}
-          title="更多操作"
+          title={t('更多操作')}
           className={triggerClasses}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(event) => {
@@ -218,9 +219,9 @@ export function BookCardDropdown({
           <div className="flex items-start justify-between gap-2">
             <p
               className="line-clamp-2 min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground"
-              title={bookTitle || '书籍信息'}
+              title={bookTitle || t('书籍信息')}
             >
-              {bookTitle || '书籍信息'}
+              {bookTitle || t('书籍信息')}
             </p>
             <span className="shrink-0 text-xs leading-5 text-muted-foreground">
               {formatLabel}
@@ -228,11 +229,11 @@ export function BookCardDropdown({
           </div>
 
           <dl
-            aria-label="书籍信息"
+            aria-label={t('书籍信息')}
             className="mt-2.5 space-y-1.5 text-xs leading-4"
           >
-            <DetailRow label="大小" value={sizeLabel || '未知'} />
-            <DetailRow label="上传日期" value={displayUploadedAt} />
+            <DetailRow label={t('大小')} value={sizeLabel || t('未知')} />
+            <DetailRow label={t('上传日期')} value={displayUploadedAt} />
           </dl>
         </div>
 
@@ -242,11 +243,11 @@ export function BookCardDropdown({
             onClick={onFavoriteChange}
             leftSection={<Star strokeWidth={1.5} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />}
           >
-            {favorite ? '取消收藏' : '加入收藏'}
+            {favorite ? t('取消收藏') : t('加入收藏')}
           </Menu.Item>
           <Menu.Divider />
-          <Menu.Label>阅读状态{progressLabel && ` · 进度 ${progressLabel}`}</Menu.Label>
-          {[{ value: null, label: '跟随阅读进度' }, ...READING_STATUSES].map(({ value, label }) => {
+          <Menu.Label>{t('阅读状态')}{progressLabel && t(' · 进度 {0}', progressLabel)}</Menu.Label>
+          {[{ value: null, label: t('跟随阅读进度') }, ...READING_STATUSES].map(({ value, label }) => {
             const selected = (readingStatus ?? null) === value;
             return (
               <Menu.RadioItem
@@ -261,7 +262,7 @@ export function BookCardDropdown({
                 checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
                 className={cn(selected && 'bg-accent text-accent-foreground')}
               >
-                {value ? `标为${label}` : label}
+                {value ? t('标为{0}', label) : label}
               </Menu.RadioItem>
             );
           })}
@@ -274,7 +275,7 @@ export function BookCardDropdown({
             disabled={isBusy}
             leftSection={<Pencil strokeWidth={1.5} aria-hidden="true" />}
           >
-            <span className="shrink-0">编辑信息</span>
+            <span className="shrink-0">{t('编辑信息')}</span>
           </Menu.Item>
 
           <Menu.Item
@@ -293,7 +294,7 @@ export function BookCardDropdown({
               </span>
             }
           >
-            <span className="shrink-0">设置分类</span>
+            <span className="shrink-0">{t('设置分类')}</span>
           </Menu.Item>
 
           <Menu.Item
@@ -315,12 +316,12 @@ export function BookCardDropdown({
               )
             }
           >
-            <span className="shrink-0">{isReparsing ? '解析中…' : '重新解析元数据'}</span>
+            <span className="shrink-0">{isReparsing ? t('解析中…') : t('重新解析元数据')}</span>
           </Menu.Item>
 
           {bookId && <Menu.Item disabled={isBusy} onClick={() => setSavingOffline(true)}
             leftSection={<BookDown strokeWidth={1.5} aria-hidden="true" />}>
-            保存到本机
+            {t('保存到本机')}
           </Menu.Item>}
           {downloadUrl && (
             <Menu.Item
@@ -334,7 +335,7 @@ export function BookCardDropdown({
               }}
               leftSection={<Download strokeWidth={1.5} aria-hidden="true" />}
             >
-              <span className="shrink-0">下载原书</span>
+              <span className="shrink-0">{t('下载原书')}</span>
             </Menu.Item>
           )}
 
@@ -360,7 +361,7 @@ export function BookCardDropdown({
             }
             className="shelf-settings-item-danger"
           >
-            {isDeleting ? '删除中…' : '删除图书'}
+            {isDeleting ? t('删除中…') : t('删除图书')}
           </Menu.Item>
         </div>
       </Menu.Dropdown>

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { reportClientError } from '@/lib/error-reporting';
 import { LazyLoadError, reloadAfterLazyLoadFailure } from '@/lib/lazy-module';
+import { t } from '@/locales';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -28,14 +29,14 @@ function subscribeToConnectivity(onChange: () => void) {
 function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: () => void }) {
   const online = useSyncExternalStore(subscribeToConnectivity, () => navigator.onLine);
   const offlineModule = lazyLoadFailed && !online;
-  let title = '页面出现了问题';
-  let description = '页面遇到意外错误，请重试或刷新。如果问题持续，请联系管理员。';
+  let title = t('页面出现了问题');
+  let description = t('页面遇到意外错误，请重试或刷新。如果问题持续，请联系管理员。');
   if (offlineModule) {
-    title = '此页面暂无法离线打开';
-    description = '此页面所需的文件尚未缓存到这台设备。请在恢复网络连接后刷新页面。';
+    title = t('此页面暂无法离线打开');
+    description = t('此页面所需的文件尚未缓存到这台设备。请在恢复网络连接后刷新页面。');
   } else if (lazyLoadFailed) {
-    title = '页面文件加载失败';
-    description = '请刷新页面以重新加载所需文件。如果问题持续，请检查网络连接。';
+    title = t('页面文件加载失败');
+    description = t('请刷新页面以重新加载所需文件。如果问题持续，请检查网络连接。');
   }
 
   return (
@@ -49,7 +50,7 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           {!lazyLoadFailed && (
             <Button variant="secondary" onClick={reset} className="min-w-[6.5rem]">
-              重试
+              {t('重试')}
             </Button>
           )}
           <Button
@@ -58,7 +59,7 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
             disabled={offlineModule}
             className="min-w-[6.5rem]"
           >
-            刷新页面
+            {t('刷新页面')}
           </Button>
         </div>
         <div className="mt-4">
@@ -67,7 +68,7 @@ function PageError({ lazyLoadFailed, reset }: { lazyLoadFailed: boolean; reset: 
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>{offlineModule ? '返回首页' : '返回书架'}</span>
+            <span>{offlineModule ? t('返回首页') : t('返回书架')}</span>
           </a>
         </div>
       </Card>

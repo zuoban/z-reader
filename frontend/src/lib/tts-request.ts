@@ -1,6 +1,7 @@
 import { handleAuthResponse } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { CLIENT_TTS_CACHE_PREFIX } from '@/lib/speech-privacy';
+import { t } from '@/locales';
 import type { TTSBoundaries } from '@/lib/tts/boundaries';
 
 const TTS_AUDIO_FORMAT = 'audio-16khz-32kbitrate-mono-mp3';
@@ -525,7 +526,7 @@ export class TTSRequestError extends Error {
     public readonly code?: string,
     public readonly retryAfterMs = 0,
   ) {
-    super(status === 429 ? '语音服务繁忙，请稍后重试' : `语音请求失败（${status}）`);
+    super(status === 429 ? t('语音服务繁忙，请稍后重试') : t('语音请求失败（{0}）', status));
     this.name = 'TTSRequestError';
   }
 }
@@ -563,7 +564,7 @@ export function parseTTSRetryAfter(value: string | null, now = Date.now()): numb
 }
 
 function cancelled(): Error {
-  return Object.assign(new Error('朗读操作已取消'), { name: 'AbortError' });
+  return Object.assign(new Error(t('朗读操作已取消')), { name: 'AbortError' });
 }
 
 export function waitForRetry(delayMs: number, signal: AbortSignal): Promise<void> {

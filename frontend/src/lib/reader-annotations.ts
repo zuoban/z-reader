@@ -1,11 +1,12 @@
+import { t } from '@/locales';
 import type { Bookmark, BookmarkMark } from '@/lib/api';
 
 export const annotationStyles = {
-  yellow: { label: '黄色高亮', color: '#f5c443' },
-  green: { label: '绿色高亮', color: '#52c896' },
-  blue: { label: '蓝色高亮', color: '#69adf5' },
-  pink: { label: '粉色高亮', color: '#f58ca7' },
-  underline: { label: '下划线', color: '#d17832' },
+  yellow: { label: t('黄色高亮'), color: '#f5c443' },
+  green: { label: t('绿色高亮'), color: '#52c896' },
+  blue: { label: t('蓝色高亮'), color: '#69adf5' },
+  pink: { label: t('粉色高亮'), color: '#f58ca7' },
+  underline: { label: t('下划线'), color: '#d17832' },
 } satisfies Record<BookmarkMark, { label: string; color: string }>;
 
 export function bookmarkJumpTarget(bookmark: Bookmark): string {

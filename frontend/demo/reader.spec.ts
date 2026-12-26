@@ -61,3 +61,22 @@ for (const title of ['Paper Cities', '归航']) {
     await expect(page.getByRole('toolbar', { name: '页面缩放' })).toContainText('125%');
   });
 }
+
+test('switches languages across the shelf and reader without translating book content', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  await page.getByRole('button', { name: '外观设置' }).click();
+  await page.getByRole('menuitem', { name: 'English' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.getByRole('heading', { name: 'My library' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Read “潮汐来信”' }).click();
+  await expect(page.locator('.zr-chapter-body').first()).toContainText('慢邮局');
+  await page.keyboard.press('t');
+  await expect(page.getByRole('dialog', { name: 'Contents' })).toBeVisible();
+  await page.goto('./#/shelf');
+  await page.getByRole('button', { name: 'Appearance settings' }).click();
+  await page.getByRole('menuitem', { name: '简体中文' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+  await expect(page.getByRole('heading', { name: '我的书库' })).toBeVisible();
+});

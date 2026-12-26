@@ -1,6 +1,7 @@
 import { createAbortController } from '@/lib/config';
 import { classifyTTSError } from '@/lib/tts-request';
 import { LRUCache } from './audio-cache';
+import { t } from '@/locales';
 import type { TTSAudioFetcher } from './fetcher';
 import { getUTF8ByteLength, isSSMLTooLarge } from './ssml';
 import {
@@ -86,7 +87,7 @@ export class TTSPreloadManager {
 
     await new Promise<void>((resolve, reject) => {
       const abort = () =>
-        reject(Object.assign(new Error('朗读操作已取消'), { name: 'AbortError' }));
+        reject(Object.assign(new Error(t('朗读操作已取消')), { name: 'AbortError' }));
       signal.addEventListener('abort', abort, { once: true });
       void prefetch.then(
         () => {

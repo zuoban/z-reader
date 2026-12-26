@@ -1,5 +1,6 @@
 import { fetchApi, onAccessRotate } from '@/lib/auth-api';
 import { accessStorageKey, getAccessGeneration } from '@/lib/library-access';
+import { t } from '@/locales';
 
 export interface ReadingStats {
   total_ms: number;
@@ -139,6 +140,6 @@ export function syncReadingStats(generation: Generation): Promise<boolean> {
 
 export function getReadingStats(signal: AbortSignal) {
   return fetchApi<ReadingStats>(endpoint, { signal }, undefined, {
-    emptyError: '未收到阅读统计',
+    emptyError: t('未收到阅读统计'),
   });
 }

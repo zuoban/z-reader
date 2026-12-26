@@ -1,18 +1,19 @@
+import { t } from '@/locales';
 export type TTSStatusTone = 'idle' | 'active' | 'warning' | 'error';
 
 export type { TTSVisibleStatus as TTSStatusInfo, TTSSleepTimer } from '@/lib/tts-helpers';
 
 export const RATE_OPTIONS = [
-  { label: '1倍', value: 0 },
-  { label: '1.25倍', value: 25 },
-  { label: '1.5倍', value: 50 },
-  { label: '1.75倍', value: 75 },
-  { label: '2倍', value: 100 },
+  { label: t('1倍'), value: 0 },
+  { label: t('1.25倍'), value: 25 },
+  { label: t('1.5倍'), value: 50 },
+  { label: t('1.75倍'), value: 75 },
+  { label: t('2倍'), value: 100 },
 ] as const;
 
 export const HIGHLIGHT_MODE_OPTIONS = [
-  ['word', '词语'],
-  ['sentence', '句子'],
+  ['word', t('词语')],
+  ['sentence', t('句子')],
 ] as const;
 
 export const SLEEP_TIMER_MINUTES = [15, 30, 60] as const;

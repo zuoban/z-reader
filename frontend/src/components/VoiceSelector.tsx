@@ -10,6 +10,7 @@ import { claimTTSAudioFocus } from '@/lib/tts-audio-focus';
 import { requestTTSAudio } from '@/lib/tts-request';
 import { speechSpeed } from '@/lib/tts-text';
 import { TTS_REQUEST_TIMEOUT_MS } from '@/lib/tts/types';
+import { t } from '@/locales';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { getReaderPanelThemeVars } from '@/lib/reader-ui';
 import { cn } from '@/lib/utils';
@@ -17,18 +18,18 @@ import type { TTSSettings, Voice } from '@/lib/tts';
 
 // 性别标签
 const GENDER_LABELS: Record<string, string> = {
-  Female: '女',
-  Male: '男',
+  Female: t('女'),
+  Male: t('男'),
 };
 
 type VoiceLanguageBucket = 'zh' | 'en' | 'ja' | 'other';
 const VOICE_LANGUAGE_ORDER: readonly VoiceLanguageBucket[] = ['zh', 'en', 'ja', 'other'];
 const VOICE_LANGUAGE_LABELS: Record<VoiceLanguageBucket | 'all', string> = {
-  all: '全部',
-  zh: '中文',
-  en: '英语',
-  ja: '日语',
-  other: '其他',
+  all: t('全部'),
+  zh: t('中文'),
+  en: t('英语'),
+  ja: t('日语'),
+  other: t('其他'),
 };
 
 function getVoiceLanguageBucket(locale: string): VoiceLanguageBucket {
@@ -404,7 +405,7 @@ export function VoiceSelector({
     const isActive = () => previewRef.current === session && !session.disposed;
     controller.signal.addEventListener('abort', () => {
       if (!isActive()) return;
-      setPreviewError('语音试听超时，请重试。');
+      setPreviewError(t('语音试听超时，请重试。'));
       finishPreview(session);
     }, { once: true });
 
@@ -436,7 +437,7 @@ export function VoiceSelector({
       session.audio = audio;
       audio.onended = () => finishPreview(session);
       audio.onerror = () => {
-        if (isActive()) setPreviewError('语音试听失败，请重试。');
+        if (isActive()) setPreviewError(t('语音试听失败，请重试。'));
         finishPreview(session);
       };
 
@@ -453,12 +454,12 @@ export function VoiceSelector({
       if (isActive()) {
         const message = (() => {
           if (error instanceof DOMException && error.name === 'NotAllowedError') {
-            return '浏览器阻止了自动播放，请再次点击试听。';
+            return t('浏览器阻止了自动播放，请再次点击试听。');
           }
           if (error && typeof error === 'object' && 'status' in error && (error as { status?: number }).status === 429) {
-            return '语音服务繁忙，请稍后再试。';
+            return t('语音服务繁忙，请稍后再试。');
           }
-          return '语音试听失败，请重试。';
+          return t('语音试听失败，请重试。');
         })();
         setPreviewError(message);
         finishPreview(session);
@@ -487,7 +488,7 @@ export function VoiceSelector({
 
   const styleOptions: ReaderSelectOption[] = useMemo(
     () => [
-      { value: '__clear__', label: '不指定', muted: true },
+      { value: '__clear__', label: t('不指定'), muted: true },
       ...availableStyles.map((style) => ({ value: style, label: style })),
     ],
     [availableStyles],
@@ -501,7 +502,7 @@ export function VoiceSelector({
             className="text-xs font-medium"
             style={{ color: 'var(--reader-panel-muted)' }}
           >
-            声音设置
+            {t('声音设置')}
           </h3>
           {!voicesLoading && filteredVoices.length > 0 && (
             <span
@@ -512,7 +513,7 @@ export function VoiceSelector({
                 color: 'var(--reader-panel-muted)',
               }}
             >
-              {filteredVoices.length} 个可用
+              {filteredVoices.length} {t('个可用')}
             </span>
           )}
         </div>
@@ -523,8 +524,8 @@ export function VoiceSelector({
               onClick={() => void onReloadVoices()}
               disabled={voicesLoading}
               aria-busy={voicesLoading || undefined}
-              aria-label="重新加载语音"
-              title={voicesLoading ? '正在加载语音列表…' : '重新加载语音列表'}
+              aria-label={t('重新加载语音')}
+              title={voicesLoading ? t('正在加载语音列表…') : t('重新加载语音列表')}
               className="reader-panel-secondary px-2.5 text-xs"
             >
               <RotateCw
@@ -534,22 +535,22 @@ export function VoiceSelector({
                   voicesLoading && 'animate-spin motion-reduce:animate-none',
                 )}
               />
-              <span>{voicesLoading ? '加载中' : '重载'}</span>
+              <span>{voicesLoading ? t('加载中') : t('重载')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={handlePreview}
-            aria-label={isPreviewing ? '停止语音试听' : '试听当前语音'}
+            aria-label={isPreviewing ? t('停止语音试听') : t('试听当前语音')}
             aria-pressed={isPreviewing}
             aria-busy={previewPhase === 'loading' || undefined}
             title={
               previewPhase === 'loading'
-                ? '取消语音试听'
+                ? t('取消语音试听')
                 : isPreviewing
-                  ? '停止语音试听'
-                  : '试听当前语音'
+                  ? t('停止语音试听')
+                  : t('试听当前语音')
             }
             className={cn(
               isPreviewing ? 'reader-panel-action' : 'reader-panel-secondary',
@@ -566,7 +567,7 @@ export function VoiceSelector({
             ) : (
               <Volume2 aria-hidden="true" className="h-3.5 w-3.5" />
             )}
-            <span>{isPreviewing ? '停止' : '试听'}</span>
+            <span>{isPreviewing ? t('停止') : t('试听')}</span>
           </button>
         </div>
       </div>
@@ -588,7 +589,7 @@ export function VoiceSelector({
             aria-hidden="true"
             className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
           />
-          <span>正在加载声音列表…</span>
+          <span>{t('正在加载声音列表…')}</span>
         </div>
       )}
 
@@ -601,7 +602,7 @@ export function VoiceSelector({
       {availableBuckets.length > 1 && (
         <div
           role="group"
-          aria-label="语音语言筛选"
+          aria-label={t('语音语言筛选')}
           className="flex flex-wrap gap-1.5"
         >
           {(['all', ...availableBuckets] as const).map((bucket) => {
@@ -628,9 +629,9 @@ export function VoiceSelector({
       {filteredVoices.length > 0 && (
         <div className="space-y-1.5">
           <ReaderSelect
-            ariaLabel="语音"
-            prefixLabel="语音"
-            placeholder="选择语音"
+            ariaLabel={t('语音')}
+            prefixLabel={t('语音')}
+            placeholder={t('选择语音')}
             value={selectedVoice?.ShortName || selectedVoice?.Name || settings.voiceName}
             options={voiceOptions}
             onValueChange={handleVoiceChange}
@@ -645,9 +646,9 @@ export function VoiceSelector({
       {availableStyles.length > 0 && (
         <div className="space-y-1.5">
           <ReaderSelect
-            ariaLabel="风格"
-            prefixLabel="风格"
-            placeholder="选择风格"
+            ariaLabel={t('风格')}
+            prefixLabel={t('风格')}
+            placeholder={t('选择风格')}
             value={settings.style ?? '__clear__'}
             options={styleOptions}
             onValueChange={handleStyleChange}
@@ -664,7 +665,7 @@ export function VoiceSelector({
           className="reader-tts-status px-3 py-2 text-xs leading-5"
           style={{ color: 'var(--reader-panel-muted)' }}
         >
-          {onReloadVoices ? '暂无可用语音，可点击「重载」获取列表。' : '暂无可用语音。'}
+          {onReloadVoices ? t('暂无可用语音，可点击「重载」获取列表。') : t('暂无可用语音。')}
         </p>
       )}
     </div>

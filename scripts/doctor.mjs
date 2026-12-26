@@ -19,12 +19,13 @@ const installed = go.match(/go(\d+\.\d+(?:\.\d+)?)/)?.[1];
 check('Go', installed && installed.localeCompare(required, 'en', { numeric: true }) >= 0,
   `${go || 'missing'} (>= ${required})`);
 const [major, minor] = process.versions.node.split('.').map(Number);
-check('Node', major > 22 || (major === 22 && minor >= 12), `${process.version} (CI uses Node 22)`);
+check('Node', major > 22 || (major === 22 && minor >= 13), `${process.version} (CI uses Node 22)`);
 const npm = version('npm', '--version');
 check('npm', Boolean(npm), npm || 'missing');
 const docker = version('docker', 'info', '--format', '{{.ServerVersion}}');
 check('Docker', Boolean(docker), docker || 'optional, engine unavailable', true);
-check('Frontend', existsSync('frontend/node_modules/.bin/vite'), 'install with make setup', true);
+const installedVite = existsSync('frontend/node_modules/.bin/vite');
+check('Frontend', installedVite, installedVite ? 'Vite installed' : 'run make setup', true);
 try {
   const { port, preferredPort } = await resolveBackendPort(process.cwd());
   check('Go port', port === preferredPort || !preferredPort, `${preferredPort} → ${port}`, true);

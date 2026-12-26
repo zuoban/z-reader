@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { Loader2, RefreshCw, Tag, Trash2, X } from 'lucide-react';
 import { MAX_BATCH_BOOKS } from './constants';
@@ -49,24 +50,24 @@ export function ShelfBatchBar({
 }: ShelfBatchBarProps) {
   const exceedsLimit = (totalVisibleCount ?? 0) > MAX_BATCH_BOOKS;
   const selectionAction = exceedsLimit
-    ? selectedCount === MAX_BATCH_BOOKS ? '清空选择' : `选满 ${MAX_BATCH_BOOKS} 本`
-    : allVisibleSelected ? '取消全选' : hasMoreBooks ? '选择已加载' : '全选';
+    ? selectedCount === MAX_BATCH_BOOKS ? t('清空选择') : t('选满 {0} 本', MAX_BATCH_BOOKS)
+    : allVisibleSelected ? t('取消全选') : hasMoreBooks ? t('选择已加载') : t('全选');
   return (
     <div className="shelf-batch-dock">
       <div
         role="region"
-        aria-label="书籍批量操作"
+        aria-label={t('书籍批量操作')}
         className="shelf-batch-bar paper-reveal-soft"
       >
         <div className="flex min-w-0 items-center gap-1">
           <div className="mr-auto flex min-w-0 items-baseline gap-1 whitespace-nowrap pl-1 text-xs tabular-nums">
-            <span className="shrink-0 text-muted-foreground">已选中</span>
+            <span className="shrink-0 text-muted-foreground">{t('已选中')}</span>
             <span className="shrink-0 font-semibold text-foreground" aria-live="polite">
-              {selectedCount} 本
+              {selectedCount} {t('本')}
             </span>
             {typeof totalVisibleCount === 'number' && totalVisibleCount > 0 && (
               <span className="truncate text-muted-foreground">
-                {exceedsLimit ? `/ 上限 ${MAX_BATCH_BOOKS} 本` : `/ 共 ${totalVisibleCount} 本`}
+                {exceedsLimit ? t('/ 上限 {0} 本', MAX_BATCH_BOOKS) : t('/ 共 {0} 本', totalVisibleCount)}
               </span>
             )}
           </div>
@@ -80,8 +81,8 @@ export function ShelfBatchBar({
             {selectionAction}
           </Button>
           <IconButton
-            label="退出选择"
-            title="退出选择（Esc）"
+            label={t('退出选择')}
+            title={t('退出选择（Esc）')}
             size="sm"
             disabled={isBatchBusy}
             icon={<X className="size-4" strokeWidth={1.75} aria-hidden="true" />}
@@ -93,7 +94,7 @@ export function ShelfBatchBar({
           <Button
             variant="soft"
             size="sm"
-            aria-label="批量分类"
+            aria-label={t('批量分类')}
             aria-busy={isUpdatingManyCategories || undefined}
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchCategory}
@@ -102,15 +103,15 @@ export function ShelfBatchBar({
               <Tag className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             </BusyIcon>
             <span className="hidden md:inline">
-              {isUpdatingManyCategories ? '更新中…' : '批量分类'}
+              {isUpdatingManyCategories ? t('更新中…') : t('批量分类')}
             </span>
-            <span className="md:hidden">{isUpdatingManyCategories ? '更新中' : '分类'}</span>
+            <span className="md:hidden">{isUpdatingManyCategories ? t('更新中') : t('分类')}</span>
           </Button>
 
           <Button
             variant="secondary"
             size="sm"
-            aria-label="重刷元数据"
+            aria-label={t('重刷元数据')}
             aria-busy={isReparsingMany || undefined}
             disabled={selectedCount === 0 || isBatchBusy || isReparsingMany}
             onClick={onBatchReparse}
@@ -118,13 +119,13 @@ export function ShelfBatchBar({
             <BusyIcon busy={isReparsingMany}>
               <RefreshCw className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             </BusyIcon>
-            <span>{isReparsingMany ? '解析中…' : '重刷元数据'}</span>
+            <span>{isReparsingMany ? t('解析中…') : t('重刷元数据')}</span>
           </Button>
 
           <Button
             variant="danger-soft"
             size="sm"
-            aria-label="批量删除"
+            aria-label={t('批量删除')}
             aria-busy={isDeletingMany || undefined}
             disabled={selectedCount === 0 || isBatchBusy}
             onClick={onOpenBatchDelete}
@@ -132,8 +133,8 @@ export function ShelfBatchBar({
             <BusyIcon busy={isDeletingMany}>
               <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             </BusyIcon>
-            <span className="hidden md:inline">{isDeletingMany ? '删除中…' : '批量删除'}</span>
-            <span className="md:hidden">{isDeletingMany ? '删除中' : '删除'}</span>
+            <span className="hidden md:inline">{isDeletingMany ? t('删除中…') : t('批量删除')}</span>
+            <span className="md:hidden">{isDeletingMany ? t('删除中') : t('删除')}</span>
           </Button>
         </div>
       </div>

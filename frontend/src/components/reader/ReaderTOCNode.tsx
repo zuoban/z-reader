@@ -1,4 +1,5 @@
 import React from "react";
+import { t } from '@/locales';
 
 import { HighlightedText } from "@/components/HighlightedText";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -66,7 +67,7 @@ function ReaderTOCNode({
               color: uiScheme.link,
             }}
           >
-            当前
+            {t('当前')}
           </span>
         )}
       </button>

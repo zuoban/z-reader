@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { useAppearance } from '@/hooks/useAppearance';
 import { PRESET_STYLES, type ReaderThemePreset } from '@/lib/reader-theme-presets';
+import { t } from '@/locales';
 
 interface PreviewBook {
   id: string;
@@ -19,7 +20,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     author: '吴承恩',
     chapter: '第十四回 · 心猿归正',
     progress: 54,
-    remaining: '约剩 12 分钟',
+    remaining: t('约剩 12 分钟'),
     paragraphs: [
       '三藏闻言，满心欢喜，道：「徒弟呀，你姓什么？」猴王道：「我姓孙。」三藏道：「我与你起个法名，却好呼唤。」',
       '猴王道：「不劳师父费心，我已有了法名，叫做孙悟空。」三藏欢喜道：「正合我们的宗派，再与你起个混名，称为行者，好么？」',
@@ -31,7 +32,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     author: '施耐庵',
     chapter: '第十回 · 风雪山神庙',
     progress: 28,
-    remaining: '约剩 18 分钟',
+    remaining: t('约剩 18 分钟'),
     paragraphs: [
       '正是严冬天气，彤云密布，朔风渐起，却早纷纷扬扬卷下一天大雪来。林冲和差拨两个在路上，又没买酒吃处，早来到草料场外。',
       '看时，一周遭有些黄土墙，两扇大门。推开看里面时，七八间草屋做着仓廒，四下里都是马草堆，中间两座草厅。',
@@ -43,7 +44,7 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
     author: '罗贯中',
     chapter: '第三十八回 · 隆中决策',
     progress: 76,
-    remaining: '约剩 8 分钟',
+    remaining: t('约剩 8 分钟'),
     paragraphs: [
       '玄德见孔明身长八尺，面如冠玉，头戴纶巾，身披鹤氅，飘飘然有神仙之概。玄德下拜曰：「汉室末胄，久闻先生大名，如雷贯耳。」',
       '孔明答礼曰：「南阳野人，疏懒性成，屡蒙将军枉临，不胜愧赧。」二人叙礼毕，分宾主而坐，童子献茶。',
@@ -52,10 +53,10 @@ const PREVIEW_BOOKS: readonly PreviewBook[] = [
 ];
 
 const PAPER_LABELS: Record<ReaderThemePreset, string> = {
-  light: '净白',
-  sepia: '旧书',
-  green: '苔纸',
-  dark: '夜读',
+  light: t('净白'),
+  sepia: t('旧书'),
+  green: t('苔纸'),
+  dark: t('夜读'),
 };
 
 const PAPER_PRESETS = Object.keys(PAPER_LABELS) as ReaderThemePreset[];
@@ -73,7 +74,7 @@ export function ReaderDeskPreview() {
   return (
     <figure
       id="preview"
-      aria-label="书页排版与书架续读示例"
+      aria-label={t('书页排版与书架续读示例')}
       className="reader-desk min-w-0 scroll-mt-24"
       data-paper={activePreset}
       style={{
@@ -84,7 +85,7 @@ export function ReaderDeskPreview() {
         '--paper-accent': paper.link,
       } as CSSProperties}
     >
-      <div role="group" aria-label="示例藏书切换" className="reader-desk-tabs">
+      <div role="group" aria-label={t('示例藏书切换')} className="reader-desk-tabs">
         {PREVIEW_BOOKS.map((book) => (
           <button
             key={book.id}
@@ -119,7 +120,7 @@ export function ReaderDeskPreview() {
 
         <div className="reader-desk-page-footer">
           <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
-            <span>已读 <span className="reader-desk-progress-num">{activeBook.progress}%</span></span>
+            <span>{t('已读')} <span className="reader-desk-progress-num">{activeBook.progress}%</span></span>
             <span>{activeBook.remaining}</span>
           </div>
           <div aria-hidden="true" className="reader-desk-progress-track">
@@ -132,10 +133,10 @@ export function ReaderDeskPreview() {
       </div>
 
       <div className="reader-desk-controls">
-        <span className="shrink-0 text-xs font-medium text-[var(--paper-muted)]">纸面</span>
+        <span className="shrink-0 text-xs font-medium text-[var(--paper-muted)]">{t('纸面')}</span>
         <div
           role="group"
-          aria-label="切换书页纸面"
+          aria-label={t('切换书页纸面')}
           className="flex min-w-0 flex-wrap items-center gap-1"
         >
           {PAPER_PRESETS.map((preset) => (

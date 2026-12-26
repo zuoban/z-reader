@@ -8,22 +8,23 @@ import { Badge, Card, buttonProps } from '@/components/ui';
 import { AppLink as Link } from '@/lib/navigation';
 import './styles/entry.css';
 import './styles/landing.css';
+import { t } from '@/locales';
 
 const FEATURES = [
   {
     icon: Library,
-    title: '藏书与同步',
-    description: `批量导入 ${SUPPORTED_FORMAT_LABELS.join('、')}，按分类整理。藏书留在自己的服务器，阅读进度在设备间同步。`,
+    title: t('藏书与同步'),
+    description: t('批量导入 {0}，按分类整理。藏书留在自己的服务器，阅读进度在设备间同步。', SUPPORTED_FORMAT_LABELS.join('、')),
   },
   {
     icon: BookMarked,
-    title: '纸面与阅读',
-    description: '切换纸面、字号和行距。按目录跳转，用书签标记想重读的段落，让每本书都有自己的阅读节奏。',
+    title: t('纸面与阅读'),
+    description: t('切换纸面、字号和行距。按目录跳转，用书签标记想重读的段落，让每本书都有自己的阅读节奏。'),
   },
   {
     icon: Headphones,
-    title: '听书与专注',
-    description: '在需要的时候听见文字。目录、搜索、朗读和进度都留在同一个阅读空间里。',
+    title: t('听书与专注'),
+    description: t('在需要的时候听见文字。目录、搜索、朗读和进度都留在同一个阅读空间里。'),
   },
 ] as const;
 
@@ -33,13 +34,13 @@ export default function LandingPage() {
       <EntryHeader
         nav={
           <a href="#features" className="ui-btn" {...buttonProps('ghost', 'sm')}>
-            功能
+            {t('功能')}
           </a>
         }
       >
         <LandingThemeToggle />
         <Link href="/shelf" className="ui-btn" {...buttonProps('primary', 'sm')}>
-          进入书架
+          {t('进入书架')}
         </Link>
       </EntryHeader>
 
@@ -49,37 +50,37 @@ export default function LandingPage() {
             <div className="landing-intro">
               <Badge tone="primary" className="landing-eyebrow">
                 <span className="landing-eyebrow-dot" aria-hidden="true" />
-                私有自托管电子书阅读器
+                {t('私有自托管电子书阅读器')}
               </Badge>
               <h1 className="landing-title">
                 <span className="sr-only">Z Reader </span>
-                把自己的书，
-                <span className="landing-title-accent">接着读下去</span>
+                {t('把自己的书，')}
+                <span className="landing-title-accent">{t('接着读下去')}</span>
               </h1>
               <p className="landing-lede">
-                把电子书放在自己的服务器，换到手机、平板或电脑，也能从上次停下的段落继续读。
+                {t('把电子书放在自己的服务器，换到手机、平板或电脑，也能从上次停下的段落继续读。')}
               </p>
               <div className="landing-actions">
                 <Link href="/shelf" className="ui-btn" {...buttonProps('primary', 'lg')}>
-                  进入书架
+                  {t('进入书架')}
                   <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 </Link>
                 <a href="#preview" className="ui-btn" {...buttonProps('secondary', 'lg')}>
-                  预览阅读体验
+                  {t('预览阅读体验')}
                 </a>
               </div>
-              <dl className="landing-proof" aria-label="Z Reader 的阅读特性">
+              <dl className="landing-proof" aria-label={t('Z Reader 的阅读特性')}>
                 <div className="landing-proof-item">
-                  <dt>阅读纸面</dt>
-                  <dd>4 种</dd>
+                  <dt>{t('阅读纸面')}</dt>
+                  <dd>{t('4 种')}</dd>
                 </div>
                 <div className="landing-proof-item">
-                  <dt>支持格式</dt>
-                  <dd>{SUPPORTED_FORMAT_LABELS.length} 种</dd>
+                  <dt>{t('支持格式')}</dt>
+                  <dd>{SUPPORTED_FORMAT_LABELS.length} {t('种')}</dd>
                 </div>
                 <div className="landing-proof-item">
-                  <dt>进度实时续读</dt>
-                  <dd>跨设备</dd>
+                  <dt>{t('进度实时续读')}</dt>
+                  <dd>{t('跨设备')}</dd>
                 </div>
               </dl>
             </div>
@@ -92,12 +93,12 @@ export default function LandingPage() {
         <section id="features" aria-labelledby="features-title" className="landing-features">
           <div className="app-container landing-features-layout">
             <div className="landing-features-heading">
-              <p className="landing-kicker">为专注阅读设计</p>
+              <p className="landing-kicker">{t('为专注阅读设计')}</p>
               <h2 id="features-title" className="landing-heading">
-                从书架到书页，每一步都清爽克制
+                {t('从书架到书页，每一步都清爽克制')}
               </h2>
               <p>
-                不追赶信息流，也不替你决定读什么。把界面退到书页之后，留下稳定、专注的阅读空间。
+                {t('不追赶信息流，也不替你决定读什么。把界面退到书页之后，留下稳定、专注的阅读空间。')}
               </p>
             </div>
             <ul className="landing-feature-grid">
@@ -114,7 +115,7 @@ export default function LandingPage() {
               ))}
             </ul>
             <Card tone="subtle" padding="md" className="landing-formats">
-              <span className="font-medium text-foreground">支持主流电子书格式</span>
+              <span className="font-medium text-foreground">{t('支持主流电子书格式')}</span>
               <div className="landing-format-badges">
                 {SUPPORTED_FORMAT_LABELS.map((format) => (
                   <Badge key={format} className="font-mono">
@@ -130,7 +131,7 @@ export default function LandingPage() {
       <footer className="entry-footer">
         <div className="app-container entry-footer-row">
           <span className="font-medium text-subtle-foreground">Z Reader</span>
-          <span>开源自托管书库</span>
+          <span>{t('开源自托管书库')}</span>
         </div>
       </footer>
     </AppScreen>

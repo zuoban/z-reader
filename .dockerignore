@@ -68,4 +68,3 @@ backend/render-cache/
 Thumbs.db
 
 frontend/dist-demo
-frontend/demo/samples/*/

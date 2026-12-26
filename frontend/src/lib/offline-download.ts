@@ -4,6 +4,7 @@ import { getAccessGeneration, subscribeAccessGeneration } from '@/lib/library-ac
 import {
   cacheName, copyPath, discardCopy, publishCopy, releaseStage, stageCopy,
 } from '@/lib/offline-books';
+import { t } from '@/locales';
 import type { OfflineBook } from '@/lib/offline-books';
 import type { BookManifest, RenderedSection } from '@/lib/types';
 
@@ -15,10 +16,10 @@ export function currentManifest(id: string, signal: AbortSignal) {
 
 async function prepareReader(signal: AbortSignal) {
   if (!navigator.serviceWorker || !window.caches) {
-    throw new Error('离线阅读需要支持本机存储的浏览器，请通过 HTTPS 或 localhost 打开');
+    throw new Error(t('离线阅读需要支持本机存储的浏览器，请通过 HTTPS 或 localhost 打开'));
   }
   const worker = navigator.serviceWorker.controller;
-  if (!worker) throw new Error('离线服务尚未启用，请在正式版刷新页面后重试');
+  if (!worker) throw new Error(t('离线服务尚未启用，请在正式版刷新页面后重试'));
   const channel = new MessageChannel();
   const preparation = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
   try {
@@ -27,7 +28,7 @@ async function prepareReader(signal: AbortSignal) {
       preparation.addEventListener('abort', () => reject(preparation.reason), { once: true });
       channel.port1.onmessage = ({ data }) => {
         if (data === true) resolve();
-        else reject(new Error('无法完整保存阅读器，请检查网络和可用空间'));
+        else reject(new Error(t('无法完整保存阅读器，请检查网络和可用空间')));
       };
       worker.postMessage('prepare-offline-reader', [channel.port2]);
     });
@@ -84,7 +85,7 @@ export async function downloadBook(options: DownloadOptions) {
   const id = options.manifest.book_id;
   if (!navigator.locks) return saveBook(options);
   return navigator.locks.request(`z-reader-download:${id}`, { ifAvailable: true }, lock => {
-    if (!lock) throw new Error('另一个标签页正在保存这本书');
+    if (!lock) throw new Error(t('另一个标签页正在保存这本书'));
     return saveBook(options);
   });
 }
@@ -93,7 +94,7 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
   const id = manifest.book_id;
   const count = manifest.sections.length;
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last < first || last >= count) {
-    throw new Error('请选择有效的保存范围');
+    throw new Error(t('请选择有效的保存范围'));
   }
   const generation = getAccessGeneration();
   const controller = new AbortController();
@@ -114,7 +115,7 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
     const check = () => {
       cancel.throwIfAborted();
       assertCurrentAccess(generation);
-      if (!active()) throw new Error('这次下载已取消');
+      if (!active()) throw new Error(t('这次下载已取消'));
     };
     async function put(path: string, blob: Blob) {
       check();
@@ -133,7 +134,7 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
         redirect: 'error', signal: AbortSignal.any([cancel, AbortSignal.timeout(60_000)]),
       }, null);
       if (response.status !== 200 || response.headers.get('Content-Type')?.startsWith('text/html')) {
-        throw new Error('部分图片或字体无法下载，请联网后重试');
+        throw new Error(t('部分图片或字体无法下载，请联网后重试'));
       }
       await put(path, await response.blob());
     }
@@ -170,7 +171,7 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
     ]);
     check();
     if (latest.content_hash !== manifest.content_hash || latest.sections.length !== count) {
-      throw new Error('下载期间原书已更新，请重新保存');
+      throw new Error(t('下载期间原书已更新，请重新保存'));
     }
     const book: OfflineBook = {
       id, token, first, last, count, bytes, paged, savedAt: Date.now(),

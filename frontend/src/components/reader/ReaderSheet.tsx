@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { t } from '@/locales';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Drawer } from '@mantine/core';
 import { withMantine } from '@/components/MantineAppProvider';
@@ -21,10 +22,10 @@ export function ReaderSheetJumpStatus({
   if (!pending && !retry) return null;
   return (
     <div role="status" className="mt-2.5 flex items-center justify-between gap-2 text-sm">
-      <span>{pending ? '正在加载目标位置…' : '无法跳转到目标位置，请重试'}</span>
+      <span>{pending ? t('正在加载目标位置…') : t('无法跳转到目标位置，请重试')}</span>
       {retry && (
         <button type="button" className="reader-panel-secondary" onClick={retry}>
-          重试跳转
+          {t('重试跳转')}
         </button>
       )}
     </div>
@@ -152,7 +153,7 @@ export function ReaderSheet({
                   onClick={onClose}
                   className="reader-panel-icon"
                   aria-label={closeLabel}
-                  title="关闭"
+                  title={t('关闭')}
                 >
                   <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
                 </button>

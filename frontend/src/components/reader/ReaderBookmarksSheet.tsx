@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
+import { locale, t } from '@/locales';
 
 import { HighlightedText } from "@/components/HighlightedText";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
@@ -58,9 +59,9 @@ function formatDate(value: string) {
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
 
-  if (diffMs < 60_000) return "刚刚";
-  if (diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)}分钟前`;
-  if (diffMs < 86_400_000) return `${Math.floor(diffMs / 3_600_000)}小时前`;
+  if (diffMs < 60_000) return t('刚刚');
+  if (diffMs < 3_600_000) return t('{0}分钟前', Math.floor(diffMs / 60_000));
+  if (diffMs < 86_400_000) return t('{0}小时前', Math.floor(diffMs / 3_600_000));
 
   const startOfToday = new Date(
     now.getFullYear(),
@@ -76,12 +77,12 @@ function formatDate(value: string) {
     (startOfToday.getTime() - startOfTargetDay.getTime()) / 86_400_000,
   );
 
-  if (dayDiff === 1) return "昨天";
-  if (dayDiff === 2) return "前天";
-  if (dayDiff < 7) return `${dayDiff}天前`;
+  if (dayDiff === 1) return t('昨天');
+  if (dayDiff === 2) return t('前天');
+  if (dayDiff < 7) return t('{0}天前', dayDiff);
 
   const sameYear = now.getFullYear() === date.getFullYear();
-  return date.toLocaleDateString("zh-CN", sameYear
+  return date.toLocaleDateString(locale, sameYear
     ? {
         month: "2-digit",
         day: "2-digit",
@@ -290,7 +291,7 @@ export function ReaderBookmarksSheet({
     );
     const filename = buildBookmarksMarkdownFilename(bookTitle);
     downloadMarkdownFile(filename, markdown);
-    toast.success("已导出 Markdown 书签");
+    toast.success(t('已导出 Markdown 书签'));
   }
 
   async function handleCopyMarkdown() {
@@ -303,12 +304,12 @@ export function ReaderBookmarksSheet({
       const { copyTextWithFallback } = await import("@/hooks/reader/codeBlocks");
       const copied = await copyTextWithFallback(markdown);
       if (!copied) {
-        toast.error("复制失败，请重试");
+        toast.error(t('复制失败，请重试'));
         return;
       }
-      toast.success("已复制 Markdown 书签");
+      toast.success(t('已复制 Markdown 书签'));
     } catch {
-      toast.error("复制失败，请重试");
+      toast.error(t('复制失败，请重试'));
     }
   }
 
@@ -322,12 +323,12 @@ export function ReaderBookmarksSheet({
       headerClassName="reader-panel-header [@media(max-height:30rem)]:py-1"
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
-      closeLabel="关闭书签"
-      title="书签"
+      closeLabel={t('关闭书签')}
+      title={t('书签')}
       titleAddon={
         editingBookmark ? (
           <span className="text-xs text-[var(--reader-panel-muted)]">
-            {editingBookmark.quote ? "编辑标注" : "编辑笔记"}
+            {editingBookmark.quote ? t('编辑标注') : t('编辑笔记')}
           </span>
         ) : bookmarks.length > 0 ? (
           <span
@@ -359,9 +360,9 @@ export function ReaderBookmarksSheet({
           <p
             className="truncate text-xs leading-5"
             style={{ color: surface.muted }}
-            title={bookTitle || "当前书籍"}
+            title={bookTitle || t('当前书籍')}
           >
-            {bookTitle || "当前书籍"}
+            {bookTitle || t('当前书籍')}
           </p>
         </div>
       }
@@ -383,8 +384,8 @@ export function ReaderBookmarksSheet({
                   type="button"
                   variant="subtle"
                   className="reader-panel-icon"
-                  aria-label="书签导出"
-                  title="导出或复制书签"
+                  aria-label={t('书签导出')}
+                  title={t('导出或复制书签')}
                 >
                   <Download className="size-4" strokeWidth={1.6} aria-hidden="true" />
                 </ActionIcon>
@@ -394,13 +395,13 @@ export function ReaderBookmarksSheet({
                   onClick={handleExportMarkdown}
                   leftSection={<Download className="size-4" strokeWidth={1.6} aria-hidden="true" />}
                 >
-                  导出 Markdown
+                  {t('导出 Markdown')}
                 </Menu.Item>
                 <Menu.Item
                   onClick={() => void handleCopyMarkdown()}
                   leftSection={<Copy className="size-4" strokeWidth={1.6} aria-hidden="true" />}
                 >
-                  复制 Markdown
+                  {t('复制 Markdown')}
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
@@ -410,8 +411,8 @@ export function ReaderBookmarksSheet({
             onClick={onCreate}
             disabled={!canCreate || isSaving}
             aria-busy={isSaving || undefined}
-            title={canCreate ? "添加当前位置为书签" : "当前位置尚未就绪"}
-            aria-label="添加当前书签"
+            title={canCreate ? t('添加当前位置为书签') : t('当前位置尚未就绪')}
+            aria-label={t('添加当前书签')}
             className="reader-panel-action"
           >
             {isSaving ? (
@@ -423,7 +424,7 @@ export function ReaderBookmarksSheet({
             ) : (
               <BookmarkPlus className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
             )}
-            <span>{isSaving ? "保存中…" : "添加"}</span>
+            <span>{isSaving ? t('保存中…') : t('添加')}</span>
           </button>
         </>
       )}
@@ -452,8 +453,8 @@ export function ReaderBookmarksSheet({
                     handleJump(sortedBookmarks[0]);
                   }
                 }}
-                placeholder="搜索章节、摘录或笔记"
-                aria-label="搜索书签"
+                placeholder={t('搜索章节、摘录或笔记')}
+                aria-label={t('搜索书签')}
               />
               {searchQuery ? (
                 <button
@@ -462,8 +463,8 @@ export function ReaderBookmarksSheet({
                     setSearchQuery("");
                     searchInputRef.current?.focus();
                   }}
-                  aria-label="清空书签搜索"
-                  title="清空"
+                  aria-label={t('清空书签搜索')}
+                  title={t('清空')}
                   className="reader-panel-icon"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
@@ -475,13 +476,13 @@ export function ReaderBookmarksSheet({
                 {bookmarks.length > 1 ? (
                   <div
                     role="group"
-                    aria-label="书签排序"
+                    aria-label={t('书签排序')}
                     className="inline-flex items-center gap-1"
                   >
                     {(
                       [
-                        { id: "recent", label: "按时间" },
-                        { id: "position", label: "按进度" },
+                        { id: "recent", label: t('按时间') },
+                        { id: "position", label: t('按进度') },
                       ] as const
                     ).map((option) => {
                       const isActive = sortBy === option.id;
@@ -508,7 +509,7 @@ export function ReaderBookmarksSheet({
                     aria-pressed={effectiveNotesOnly}
                     className="reader-settings-option inline-flex h-11 items-center gap-1 border px-3 text-xs font-medium lg:h-9"
                   >
-                    <span>有笔记</span>
+                    <span>{t('有笔记')}</span>
                     <span className="font-mono text-xs tabular-nums opacity-80">
                       {notedCount}
                     </span>
@@ -526,7 +527,7 @@ export function ReaderBookmarksSheet({
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
               <span className="min-w-0 wrap-anywhere text-sm font-medium leading-6">
-                {editingBookmark.chapter || "未识别章节"}
+                {editingBookmark.chapter || t('未识别章节')}
               </span>
               <span className="shrink-0 text-xs tabular-nums text-[var(--reader-panel-accent)]">
                 {formatPercent(editingBookmark.percentage)}
@@ -562,8 +563,8 @@ export function ReaderBookmarksSheet({
                 event.stopPropagation();
                 void handleSaveNote(editingBookmark.id);
               }}
-              aria-label={editingBookmark.quote ? "标注笔记" : "书签备注"}
-              placeholder={editingBookmark.quote ? "写下想法…" : "添加阅读笔记或摘录…"}
+              aria-label={editingBookmark.quote ? t('标注笔记') : t('书签备注')}
+              placeholder={editingBookmark.quote ? t('写下想法…') : t('添加阅读笔记或摘录…')}
               rows={4}
               maxLength={10240}
               readOnly={isUpdatingNote || discardTarget !== null}
@@ -575,8 +576,8 @@ export function ReaderBookmarksSheet({
             {sortedBookmarks.map((bookmark) => {
               const isCurrentLocation = Boolean(currentCFI && bookmark.cfi === currentCFI);
               const style = bookmark.mark && annotationStyles[bookmark.mark];
-              const label = bookmark.chapter || "未识别章节";
-              const itemName = style ? `标注：${label}，${bookmark.quote?.slice(0, 40)}` : `书签：${label}`;
+              const label = bookmark.chapter || t('未识别章节');
+              const itemName = style ? t('标注：{0}，{1}', label, bookmark.quote?.slice(0, 40)) : t('书签：{0}', label);
               return (
                 <div
                   key={bookmark.id}
@@ -585,7 +586,7 @@ export function ReaderBookmarksSheet({
                 >
                   <button
                     type="button"
-                    aria-label={`打开${itemName}，${formatPercent(bookmark.percentage)}`}
+                    aria-label={t('打开{0}，{1}', itemName, formatPercent(bookmark.percentage))}
                     aria-description={style && [style.label, bookmark.note].filter(Boolean).join("，")}
                     className="reader-panel-item min-w-0 flex-1 flex-col items-stretch px-2.5 py-2"
                     disabled={pending}
@@ -594,10 +595,10 @@ export function ReaderBookmarksSheet({
                     <div
                       className="truncate text-sm font-medium leading-6"
                       style={{ color: surface.fg }}
-                      title={bookmark.chapter || "未识别章节"}
+                      title={bookmark.chapter || t('未识别章节')}
                     >
                       <HighlightedText
-                        text={bookmark.chapter || "未识别章节"}
+                        text={bookmark.chapter || t('未识别章节')}
                         query={normalizedQuery}
                         markClassName="reader-search-mark"
                       />
@@ -617,7 +618,7 @@ export function ReaderBookmarksSheet({
                         style={{ color: surface.fg }}
                         title={bookmark.note}
                       >
-                        {style && <span className="text-[var(--reader-panel-muted)]">笔记 · </span>}
+                        {style && <span className="text-[var(--reader-panel-muted)]">{t('笔记 ·')} </span>}
                         <HighlightedText
                           text={bookmark.note}
                           query={normalizedQuery}
@@ -644,7 +645,7 @@ export function ReaderBookmarksSheet({
                           className="font-medium"
                           style={{ color: uiScheme.link }}
                         >
-                          当前位置
+                          {t('当前位置')}
                         </span>
                       )}
                       <span
@@ -663,8 +664,8 @@ export function ReaderBookmarksSheet({
                         radius="md"
                         type="button"
                         onClick={() => handleStartEdit(bookmark)}
-                        title={style ? "编辑标注" : bookmark.note ? "编辑备注" : "添加备注"}
-                        aria-label={style ? `编辑${itemName}` : `编辑书签备注：${label}`}
+                        title={style ? t('编辑标注') : bookmark.note ? t('编辑备注') : t('添加备注')}
+                        aria-label={style ? t('编辑{0}', itemName) : t('编辑书签备注：{0}', label)}
                         className="reader-panel-icon"
                       >
                         <Pencil className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
@@ -676,8 +677,8 @@ export function ReaderBookmarksSheet({
                       radius="md"
                       type="button"
                       onClick={() => onDelete(bookmark.id)}
-                      title={style ? "删除标注" : "删除书签"}
-                      aria-label={`删除${itemName}`}
+                      title={style ? t('删除标注') : t('删除书签')}
+                      aria-label={t('删除{0}', itemName)}
                       className="reader-panel-danger"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
@@ -691,8 +692,8 @@ export function ReaderBookmarksSheet({
           <ReaderEmptyState
             icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
             iconTone="muted"
-            title="未找到匹配书签"
-            description="试试其他关键词，或清空筛选查看全部书签"
+            title={t('未找到匹配书签')}
+            description={t('试试其他关键词，或清空筛选查看全部书签')}
             uiScheme={uiScheme}
             action={
               <button
@@ -704,15 +705,15 @@ export function ReaderBookmarksSheet({
                 }}
                 className="reader-panel-action mt-4 px-3.5 text-xs"
               >
-                清空筛选
+                {t('清空筛选')}
               </button>
             }
           />
         ) : (
           <ReaderEmptyState
             icon={<Bookmark className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
-            title="暂无书签"
-            description="添加书签记住当前位置，或选中正文来高亮、划线和写笔记。"
+            title={t('暂无书签')}
+            description={t('添加书签记住当前位置，或选中正文来高亮、划线和写笔记。')}
             uiScheme={uiScheme}
             action={
               <button
@@ -731,7 +732,7 @@ export function ReaderBookmarksSheet({
                 ) : (
                   <BookmarkPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 )}
-                <span>{isSaving ? "保存中…" : "添加当前位置"}</span>
+                <span>{isSaving ? t('保存中…') : t('添加当前位置')}</span>
               </button>
             }
           />
@@ -741,10 +742,10 @@ export function ReaderBookmarksSheet({
         <div className="reader-pad-x shrink-0 border-t border-[var(--reader-panel-rule)] py-2">
           {discardTarget ? (
             <>
-              <p role="alert" className="mb-1.5 text-sm">笔记有未保存的修改。</p>
+              <p role="alert" className="mb-1.5 text-sm">{t('笔记有未保存的修改。')}</p>
               <div className="flex flex-wrap justify-end gap-2">
                 <button ref={keepEditingRef} type="button" className="reader-panel-action" onClick={keepEditing}>
-                  继续编辑
+                  {t('继续编辑')}
                 </button>
                 <button
                   type="button"
@@ -757,15 +758,15 @@ export function ReaderBookmarksSheet({
                     }
                   }}
                 >
-                  放弃修改
+                  {t('放弃修改')}
                 </button>
               </div>
             </>
           ) : (
             <>
-              {saveError && <p role="alert" className="mb-1.5 text-sm">笔记未保存，请重试。</p>}
+              {saveError && <p role="alert" className="mb-1.5 text-sm">{t('笔记未保存，请重试。')}</p>}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs tabular-nums text-[var(--reader-panel-muted)]">{draftNote.trim().length} 字</span>
+                <span className="text-xs tabular-nums text-[var(--reader-panel-muted)]">{draftNote.trim().length} {t('字')}</span>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -773,18 +774,18 @@ export function ReaderBookmarksSheet({
                     disabled={isUpdatingNote}
                     className="reader-panel-secondary"
                   >
-                    取消
+                    {t('取消')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleSaveNote(editingBookmark.id)}
                     disabled={!isDirty || isUpdatingNote}
                     aria-busy={isUpdatingNote || undefined}
-                    title="Ctrl/⌘ + Enter 保存"
+                    title={t('Ctrl/⌘ + Enter 保存')}
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     className="reader-panel-action"
                   >
-                    {isUpdatingNote ? "保存中…" : "保存"}
+                    {isUpdatingNote ? t('保存中…') : t('保存')}
                   </button>
                 </div>
               </div>

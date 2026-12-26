@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { api, ApiError } from '@/lib/api';
 import { accessStorageKey, getAccessGeneration, subscribeAccessGeneration } from '@/lib/library-access';
+import { t } from '@/locales';
 import type { BatchReparseBooksResponse as Job, ReparseMode } from '@/lib/api';
 
 export interface ReparseState {
@@ -62,16 +63,16 @@ export function useReparseJob(isAuthenticated: boolean, refreshBooks: () => void
     return result.then((next) => {
       if (!current(signal)) return;
       accept(next, restoring);
-      if (!restoring && !next) setIssue('尚未找到解析任务，可稍后再次查询。');
+      if (!restoring && !next) setIssue(t('尚未找到解析任务，可稍后再次查询。'));
     }, (error: unknown) => {
       if (!current(signal)) return;
       if (error instanceof ApiError && error.status === 401) return;
       if (id && error instanceof ApiError && error.status === 404) {
         setJob(null);
-        setIssue('找不到这次解析记录，请查看最新任务。');
+        setIssue(t('找不到这次解析记录，请查看最新任务。'));
         refreshBooks();
       } else {
-        setIssue('无法获取解析进度，请稍后重新查询。');
+        setIssue(t('无法获取解析进度，请稍后重新查询。'));
       }
     }).finally(() => {
       if (current(signal)) setPending(null);
@@ -132,7 +133,7 @@ export function useReparseJob(isAuthenticated: boolean, refreshBooks: () => void
       } catch (error) {
         if (!current(signal)) return;
         if (error instanceof ApiError && error.status === 401) return;
-        setIssue('进度查询中断，任务仍可能在运行。');
+        setIssue(t('进度查询中断，任务仍可能在运行。'));
       } finally {
         reading = false;
       }
@@ -160,7 +161,7 @@ export function useReparseJob(isAuthenticated: boolean, refreshBooks: () => void
       if (!current(signal)) return false;
       accept(next);
       setPending(null);
-      if (isActive(next)) toast.success('已提交解析任务，可在书架顶部查看进度');
+      if (isActive(next)) toast.success(t('已提交解析任务，可在书架顶部查看进度'));
       return true;
     } catch (error) {
       if (!current(signal)) return false;
@@ -170,8 +171,8 @@ export function useReparseJob(isAuthenticated: boolean, refreshBooks: () => void
         if (error.status !== 401) toast.error(error.message);
       } else {
         toast.error(error instanceof ApiError && error.status === 409
-          ? '已有解析任务在运行，本次未提交。正在查询最新进度。'
-          : '无法确认任务是否提交，请先查看最新进度，避免重复提交。');
+          ? t('已有解析任务在运行，本次未提交。正在查询最新进度。')
+          : t('无法确认任务是否提交，请先查看最新进度，避免重复提交。'));
         void check();
       }
       return false;
@@ -187,7 +188,7 @@ export function useReparseJob(isAuthenticated: boolean, refreshBooks: () => void
       if (current(signal)) accept(next);
     } catch (error) {
       if (!current(signal) || (error instanceof ApiError && error.status === 401)) return;
-      setIssue('无法确认是否已取消，请重新查询进度。');
+      setIssue(t('无法确认是否已取消，请重新查询进度。'));
     } finally {
       if (current(signal)) setPending(null);
     }

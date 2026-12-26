@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 export const SUPPORTED_FORMATS_ACCEPT = [
   '.epub',
   '.mobi',
@@ -15,9 +16,9 @@ export const UNCATEGORIZED_FILTER_ID = '';
 export const MAX_BATCH_BOOKS = 500;
 
 export const READING_STATUSES = [
-  { value: 'unread', label: '未读' },
-  { value: 'reading', label: '在读' },
-  { value: 'finished', label: '已读完' },
+  { value: 'unread', label: t('未读') },
+  { value: 'reading', label: t('在读') },
+  { value: 'finished', label: t('已读完') },
 ] as const;
 
 export function automaticReadingStatus(percentage: number) {

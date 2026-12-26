@@ -5,6 +5,7 @@ import { BookCardSkeletonGrid, shelfGridStyle } from '@/components/BookCardSkele
 import { EmptyState } from '@/components/EmptyState';
 import { lazyModule } from '@/lib/lazy-module';
 import { Button } from '@/components/ui';
+import { t } from '@/locales';
 import type { Book } from '@/lib/api';
 import type { ShelfAnchor } from '@/lib/shelf-position';
 
@@ -126,7 +127,7 @@ export function ShelfBookGrid({
           </p>
           <div className="flex shrink-0 items-center gap-2">
             <p className="text-xs tabular-nums text-muted-foreground" role="status">
-              {`${hasMoreBooks ? '已显示 ' : '共 '}${filteredBooks.length} 本`}
+              {t('{0}{1} 本', hasMoreBooks ? '已显示 ' : '共 ', filteredBooks.length)}
             </p>
             {filteredBooks.length > 0 && (
               <Button
@@ -135,7 +136,7 @@ export function ShelfBookGrid({
                 icon={<X className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 onClick={onClearFilters}
               >
-                <span>清除筛选</span>
+                <span>{t('清除筛选')}</span>
               </Button>
             )}
           </div>
@@ -149,10 +150,10 @@ export function ShelfBookGrid({
       ) : filteredBooks.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title="未找到相关书籍"
-          description="当前筛选条件下没有书籍。"
+          title={t('未找到相关书籍')}
+          description={t('当前筛选条件下没有书籍。')}
           action={
-            <Button onClick={onClearFilters}>重置所有筛选</Button>
+            <Button onClick={onClearFilters}>{t('重置所有筛选')}</Button>
           }
         />
       ) : viewMode === 'list' ? (
@@ -162,13 +163,13 @@ export function ShelfBookGrid({
             className="shelf-book-ledger-head hidden select-none items-center gap-3 px-4 py-3 text-xs font-medium text-muted-foreground md:flex"
           >
             <div className="shelf-book-ledger-grid min-w-0 flex-1">
-              <span>书籍</span>
+              <span>{t('书籍')}</span>
               <span>
-                <span className="lg:hidden">分类 / 规格</span>
-                <span className="hidden lg:inline">分类</span>
+                <span className="lg:hidden">{t('分类 / 规格')}</span>
+                <span className="hidden lg:inline">{t('分类')}</span>
               </span>
-              <span className="hidden lg:block">格式 / 大小</span>
-              <span>阅读进度</span>
+              <span className="hidden lg:block">{t('格式 / 大小')}</span>
+              <span>{t('阅读进度')}</span>
             </div>
             <span className="w-8 shrink-0" />
           </div>
@@ -187,15 +188,15 @@ export function ShelfBookGrid({
               aria-live="polite"
             >
               <LoadingSpinner className="h-4 w-4" />
-              加载中…
+              {t('加载中…')}
             </div>
           ) : (
-            <Button onClick={() => void onLoadMore()}>加载更多图书</Button>
+            <Button onClick={() => void onLoadMore()}>{t('加载更多图书')}</Button>
           )}
           {!isFiltered && (
             <p className="text-xs tabular-nums text-muted-foreground">
-              已载入 {books.length}
-              {totalBookCount > 0 ? ` / ${totalBookCount}` : ''} 本
+              {t('已载入')} {books.length}
+              {totalBookCount > 0 ? ` / ${totalBookCount}` : ''} {t('本')}
             </p>
           )}
         </div>
@@ -210,7 +211,7 @@ export function ShelfBookGrid({
             data-shelf-colophon="true"
             className="py-6 text-center text-xs tabular-nums text-muted-foreground"
           >
-            已显示全部 {books.length} 本藏书
+            {t('已显示全部')} {books.length} {t('本藏书')}
           </div>
         )}
     </section>

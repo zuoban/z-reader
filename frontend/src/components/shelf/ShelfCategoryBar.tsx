@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { UNCATEGORIZED_FILTER_ID } from './constants';
 import { Chip } from '@/components/ui';
+import { t } from '@/locales';
 import type { BookLibrarySummary } from '@/lib/api';
 
 export interface ShelfCategoryBarProps {
@@ -64,8 +65,8 @@ export function ShelfCategoryBar({
 
   if (showCategoryFilters) {
     const shortcuts = [
-      { id: null, label: '全部', count: bookCounts.total },
-      { id: UNCATEGORIZED_FILTER_ID, label: '未分类', count: bookCounts.uncategorized },
+      { id: null, label: t('全部'), count: bookCounts.total },
+      { id: UNCATEGORIZED_FILTER_ID, label: t('未分类'), count: bookCounts.uncategorized },
       ...categories.map((category) => ({
         id: category, label: category, count: bookCounts.categories[category],
       })),
@@ -76,7 +77,7 @@ export function ShelfCategoryBar({
         <div
           ref={categoryStripRef}
           role="group"
-          aria-label="书籍分类筛选"
+          aria-label={t('书籍分类筛选')}
           className="shelf-category-chips scrollbar-none"
         >
           {shortcuts.map(({ id, label, count }) => (

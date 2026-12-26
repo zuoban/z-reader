@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { t } from '@/locales';
 import type { CSSProperties } from "react";
 import { ActionIcon, Slider, Tabs } from "@mantine/core";
 import "@/app/styles/mantine-buttons.css";
@@ -30,7 +31,7 @@ const FONT_ORDER: ReaderTheme["fontFamily"][] = [
 const TYPOGRAPHY_PRESETS = [
   {
     id: "compact",
-    label: "紧凑",
+    label: t('紧凑'),
     summary: "15px · 1.55",
     fontSize: 15,
     lineHeight: 1.55,
@@ -38,7 +39,7 @@ const TYPOGRAPHY_PRESETS = [
   },
   {
     id: "standard",
-    label: "标准",
+    label: t('标准'),
     summary: "17px · 1.70",
     fontSize: 17,
     lineHeight: 1.7,
@@ -46,7 +47,7 @@ const TYPOGRAPHY_PRESETS = [
   },
   {
     id: "relaxed",
-    label: "舒适",
+    label: t('舒适'),
     summary: "19px · 1.85",
     fontSize: 19,
     lineHeight: 1.85,
@@ -57,21 +58,21 @@ const TYPOGRAPHY_PRESETS = [
 const MEASURE_PRESETS = [
   {
     id: "focused",
-    label: "专注",
+    label: t('专注'),
     summary: "720px",
     pagePaddingX: 36,
     maxInlineSize: 720,
   },
   {
     id: "balanced",
-    label: "均衡",
+    label: t('均衡'),
     summary: "960px",
     pagePaddingX: 28,
     maxInlineSize: 960,
   },
   {
     id: "wide",
-    label: "宽幅",
+    label: t('宽幅'),
     summary: "1200px",
     pagePaddingX: 22,
     maxInlineSize: 1200,
@@ -81,25 +82,25 @@ const MEASURE_PRESETS = [
 const PRESETS = [
   {
     key: "light",
-    label: "净白",
+    label: t('净白'),
     bg: PRESET_STYLES.light.bg,
     fg: PRESET_STYLES.light.fg,
   },
   {
     key: "sepia",
-    label: "旧书",
+    label: t('旧书'),
     bg: PRESET_STYLES.sepia.bg,
     fg: PRESET_STYLES.sepia.fg,
   },
   {
     key: "green",
-    label: "苔纸",
+    label: t('苔纸'),
     bg: PRESET_STYLES.green.bg,
     fg: PRESET_STYLES.green.fg,
   },
   {
     key: "dark",
-    label: "夜读",
+    label: t('夜读'),
     bg: PRESET_STYLES.dark.bg,
     fg: PRESET_STYLES.dark.fg,
   },
@@ -111,8 +112,8 @@ const PRESETS = [
 }>;
 
 const SETTINGS_SECTIONS = [
-  { id: "basic", label: "基础" },
-  { id: "layout", label: "版面" },
+  { id: "basic", label: t('基础') },
+  { id: "layout", label: t('版面') },
 ] as const;
 
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
@@ -261,8 +262,8 @@ function SliderField({
           className="reader-panel-stepper"
           disabled={value <= min}
           onClick={() => onChange(stepNumericValue(value, -1, min, max, step))}
-          aria-label={`减小${label}`}
-          title={`减小${label}（最小 ${minLabel}）`}
+          aria-label={t('减小{0}', label)}
+          title={t('减小{0}（最小 {1}）', label, minLabel)}
         >
           <Minus className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
@@ -299,8 +300,8 @@ function SliderField({
           className="reader-panel-stepper"
           disabled={value >= max}
           onClick={() => onChange(stepNumericValue(value, 1, min, max, step))}
-          aria-label={`增大${label}`}
-          title={`增大${label}（最大 ${maxLabel}）`}
+          aria-label={t('增大{0}', label)}
+          title={t('增大{0}（最大 {1}）', label, maxLabel)}
         >
           <Plus className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
@@ -318,7 +319,7 @@ function ReaderPreview({ theme }: { theme: ReaderTheme }) {
   return (
     <section
       className="relative overflow-hidden rounded-xl border px-3.5 py-2.5 transition-colors duration-200 motion-reduce:transition-none"
-      aria-label="阅读效果预览"
+      aria-label={t('阅读效果预览')}
       style={{
         background: preset.bg,
         color: preset.fg,
@@ -330,7 +331,7 @@ function ReaderPreview({ theme }: { theme: ReaderTheme }) {
         data-preview-summary="true"
         className="mb-1 flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums opacity-70"
       >
-        <span>实时预览</span>
+        <span>{t('实时预览')}</span>
         <span>
           {presetLabel} · {fontOption.label} · {theme.fontSize}px / {theme.lineHeight.toFixed(2)}
         </span>
@@ -347,7 +348,7 @@ function ReaderPreview({ theme }: { theme: ReaderTheme }) {
           fontVariantEastAsian: theme.punctuationSqueeze ? "proportional-width" : undefined,
         }}
       >
-        文字应该安静地留在页面里。
+        {t('文字应该安静地留在页面里。')}
       </p>
     </section>
   );
@@ -410,7 +411,7 @@ export function ThemeSettings({
     <ReaderSheet
       open={isOpen}
       onClose={() => setIsOpen(false)}
-      title="阅读偏好"
+      title={t('阅读偏好')}
       titleAddon={
         isResetFeedbackVisible ? (
           <span
@@ -418,14 +419,14 @@ export function ThemeSettings({
             aria-live="polite"
             className="text-xs text-[var(--reader-panel-muted)]"
           >
-            已恢复默认
+            {t('已恢复默认')}
           </span>
         ) : !isDefaultTheme ? (
           <span
             data-theme-customized="true"
             className="text-xs text-[var(--reader-panel-muted)]"
           >
-            已自定义
+            {t('已自定义')}
           </span>
         ) : null
       }
@@ -438,8 +439,8 @@ export function ThemeSettings({
           radius="md"
           onClick={handleResetTheme}
           disabled={isDefaultTheme}
-          title="重置阅读偏好"
-          aria-label="重置阅读偏好"
+          title={t('重置阅读偏好')}
+          aria-label={t('重置阅读偏好')}
           className="reader-panel-icon"
         >
           <RotateCcw
@@ -449,7 +450,7 @@ export function ThemeSettings({
           />
         </ActionIcon>
       }
-      closeLabel="关闭阅读偏好"
+      closeLabel={t('关闭阅读偏好')}
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       size="md"
@@ -468,7 +469,7 @@ export function ThemeSettings({
       >
         <Tabs.List
           grow
-          aria-label="阅读设置分类"
+          aria-label={t('阅读设置分类')}
           className="mx-4 grid shrink-0 grid-cols-2 border-b border-[var(--reader-panel-rule)] sm:mx-6"
         >
           {SETTINGS_SECTIONS.map((section) => {
@@ -503,9 +504,9 @@ export function ThemeSettings({
             aria-labelledby={basicPanelLabelId}
             className="space-y-3.5"
           >
-            <span id={basicPanelLabelId} className="sr-only">基础设置</span>
+            <span id={basicPanelLabelId} className="sr-only">{t('基础设置')}</span>
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">纸面色调</h3>
+              <h3 className="text-sm font-medium">{t('纸面色调')}</h3>
               <div className="grid grid-cols-4 gap-2">
                 {PRESETS.map((preset) => {
                   const isActive = theme.preset === preset.key;
@@ -535,12 +536,12 @@ export function ThemeSettings({
             </section>
 
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">阅读方式</h3>
+              <h3 className="text-sm font-medium">{t('阅读方式')}</h3>
               <div className="flex gap-2">
                 {(["paginated", "scrolled"] as const).map((flow) => (
                   <SettingChoice
                     key={flow}
-                    label={flow === "paginated" ? "翻页模式" : "滚动模式"}
+                    label={flow === "paginated" ? t('翻页模式') : t('滚动模式')}
                     active={theme.flow === flow}
                     onClick={() => setTheme({ flow })}
                   />
@@ -549,7 +550,7 @@ export function ThemeSettings({
             </section>
 
             <SliderField
-              label="字号大小"
+              label={t('字号大小')}
               valueLabel={`${theme.fontSize}px`}
               minLabel="12"
               maxLabel="32"
@@ -562,7 +563,7 @@ export function ThemeSettings({
             />
 
             <SliderField
-              label="行间距"
+              label={t('行间距')}
               valueLabel={theme.lineHeight.toFixed(2)}
               minLabel="1.2"
               maxLabel="2.2"
@@ -575,7 +576,7 @@ export function ThemeSettings({
             />
 
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">字型选择</h3>
+              <h3 className="text-sm font-medium">{t('字型选择')}</h3>
               <div
                 className="divide-y overflow-hidden rounded-[var(--radius-control)] border"
                 style={{ borderColor: surface.hairline }}
@@ -619,9 +620,9 @@ export function ThemeSettings({
             aria-labelledby={layoutPanelLabelId}
             className="space-y-5"
           >
-            <span id={layoutPanelLabelId} className="sr-only">版面设置</span>
+            <span id={layoutPanelLabelId} className="sr-only">{t('版面设置')}</span>
             <PresetGridSection
-              title="快捷版式"
+              title={t('快捷版式')}
               items={TYPOGRAPHY_PRESETS.map((preset) => ({
                 id: preset.id,
                 label: preset.label,
@@ -640,7 +641,7 @@ export function ThemeSettings({
             />
 
             <PresetGridSection
-              title="版心宽度"
+              title={t('版心宽度')}
               items={MEASURE_PRESETS.map((preset) => ({
                 id: preset.id,
                 label: preset.label,
@@ -657,7 +658,7 @@ export function ThemeSettings({
             />
 
             <SliderField
-              label="左右页边距"
+              label={t('左右页边距')}
               valueLabel={`${theme.pagePaddingX}px`}
               minLabel="8"
               maxLabel="56"
@@ -670,7 +671,7 @@ export function ThemeSettings({
             />
 
             <SliderField
-              label="上下页边距"
+              label={t('上下页边距')}
               valueLabel={`${theme.pagePaddingY}px`}
               minLabel="8"
               maxLabel="48"
@@ -683,7 +684,7 @@ export function ThemeSettings({
             />
 
             <SliderField
-              label="段落间距"
+              label={t('段落间距')}
               valueLabel={`${theme.paragraphSpacing.toFixed(2)}em`}
               minLabel="0.6"
               maxLabel="2.2"
@@ -696,7 +697,7 @@ export function ThemeSettings({
             />
 
             <SliderField
-              label="最大行宽"
+              label={t('最大行宽')}
               valueLabel={`${theme.maxInlineSize}px`}
               minLabel="520"
               maxLabel="1400"
@@ -713,16 +714,16 @@ export function ThemeSettings({
               style={{ borderColor: surface.hairline }}
             >
               <span className="block pl-0.5 text-sm font-medium" style={{ color: surface.fg }}>
-                中文排版
+                {t('中文排版')}
               </span>
               <div className="grid grid-cols-2 gap-2.5">
                 <SettingChoice
-                  label="首行缩进"
+                  label={t('首行缩进')}
                   active={theme.chineseIndent}
                   onClick={() => setTheme({ chineseIndent: !theme.chineseIndent })}
                 />
                 <SettingChoice
-                  label="标点挤压"
+                  label={t('标点挤压')}
                   active={theme.punctuationSqueeze}
                   onClick={() => setTheme({ punctuationSqueeze: !theme.punctuationSqueeze })}
                 />

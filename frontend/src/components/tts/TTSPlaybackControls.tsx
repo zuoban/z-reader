@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { ReactNode } from 'react';
 import { Loader2, Pause, Play, SkipBack, SkipForward, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -51,20 +52,20 @@ export function TTSPlaybackButtons({
   onNext,
   onStopClick,
 }: TTSPlaybackButtonsProps) {
-  const primaryLabel = isPlaying ? '暂停' : isPaused ? '继续' : '开始';
-  const primaryText = `${primaryLabel}朗读`;
+  const primaryLabel = isPlaying ? t('暂停') : isPaused ? t('继续') : t('开始');
+  const primaryText = t('{0}朗读', primaryLabel);
   const iconSizeClass = 'h-4 w-4';
 
   return (
     <div
       role="group"
-      aria-label="播放控制"
+      aria-label={t('播放控制')}
       className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_3rem] items-center gap-1.5"
     >
       <TTSControlButton
         onClick={() => void onPrev()}
         disabled={!isActive || isBusy}
-        title="上一句"
+        title={t('上一句')}
       >
         <SkipBack className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
@@ -94,7 +95,7 @@ export function TTSPlaybackButtons({
       <TTSControlButton
         onClick={() => void onNext()}
         disabled={!isActive || isBusy}
-        title="下一句"
+        title={t('下一句')}
       >
         <SkipForward className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
@@ -102,7 +103,7 @@ export function TTSPlaybackButtons({
       <TTSControlButton
         onClick={onStopClick}
         disabled={!isActive && !isBusy}
-        title="停止"
+        title={t('停止')}
       >
         <Square className="size-4" strokeWidth={1.6} aria-hidden="true" />
       </TTSControlButton>
@@ -117,7 +118,7 @@ export interface TTSRateButtonsProps {
 
 export function TTSRateButtons({ value, onChange }: TTSRateButtonsProps) {
   return (
-    <div role="group" aria-label="朗读倍速" className="grid grid-cols-5 gap-1.5">
+    <div role="group" aria-label={t('朗读倍速')} className="grid grid-cols-5 gap-1.5">
       {RATE_OPTIONS.map((option) => {
         const active = value === option.value;
 

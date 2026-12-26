@@ -30,6 +30,7 @@ import { ReaderTTSMiniPlayer } from "@/components/reader/ReaderTTSMiniPlayer";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
 import "../../styles/app-surfaces.css";
 import "../../styles/reader.css";
+import { t } from '@/locales';
 import type { Bookmark } from "@/lib/api";
 import type { ReaderPosition } from "@/hooks/useReaderHistory";
 import { isAbortLikeError } from "@/lib/config";
@@ -39,10 +40,10 @@ import { getReaderPanelThemeVars } from "@/lib/reader-ui";
 import type { ReaderViewHandle } from "@/lib/types";
 
 const PRESET_CYCLE: ReadonlyArray<{ key: ReaderThemePreset; label: string }> = [
-  { key: "light", label: "净白纸面" },
-  { key: "sepia", label: "旧书纸面" },
-  { key: "green", label: "苔纸纸面" },
-  { key: "dark", label: "夜读纸面" },
+  { key: "light", label: t('净白纸面') },
+  { key: "sepia", label: t('旧书纸面') },
+  { key: "green", label: t('苔纸纸面') },
+  { key: "dark", label: t('夜读纸面') },
 ];
 
 const ReaderSelectionActions = lazyComponent(
@@ -243,7 +244,7 @@ function Reader({ bookId }: { bookId: string }) {
       if (nextSize !== theme.fontSize) {
         setTheme({ fontSize: nextSize });
       }
-      showReaderHud(`字号 ${nextSize}px`);
+      showReaderHud(t('字号 {0}px', nextSize));
     },
     [setTheme, showReaderHud, theme.fontSize],
   );
@@ -269,7 +270,7 @@ function Reader({ bookId }: { bookId: string }) {
     onToggleChrome: () => {
       markChromeHintSeen();
       chrome.toggleHeader();
-      showReaderHud(chrome.isHeaderVisible ? "沉浸模式 · 按 H 恢复" : "已显示操作栏");
+      showReaderHud(chrome.isHeaderVisible ? t('沉浸模式 · 按 H 恢复') : t('已显示操作栏'));
     },
   });
 
@@ -356,7 +357,7 @@ function Reader({ bookId }: { bookId: string }) {
 
   const handleSheetJump = useCallback(async (target: string, signal: AbortSignal) => {
     const goToTarget = viewRef.current?.goTo;
-    if (!goToTarget) throw new Error("阅读器尚未就绪");
+    if (!goToTarget) throw new Error(t('阅读器尚未就绪'));
     await goToTarget(target, signal);
     if (!signal.aborted && viewRef.current?.lastLocation?.cfi !== currentCFI) {
       captureJumpBackLocation();
@@ -365,7 +366,7 @@ function Reader({ bookId }: { bookId: string }) {
 
   const handleJumpToLocation = useCallback((target: string) => {
     void handleSheetJump(target, new AbortController().signal).catch((error) => {
-      if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
+      if (!isAbortLikeError(error)) toast.error(t('章节跳转失败，请重试'));
     });
   }, [handleSheetJump]);
 
@@ -379,7 +380,7 @@ function Reader({ bookId }: { bookId: string }) {
       void goToFraction(fraction)?.then(() => {
         if (viewRef.current?.lastLocation?.cfi !== currentCFI) captureJumpBackLocation();
       }).catch((error) => {
-        if (!isAbortLikeError(error)) toast.error("章节跳转失败，请重试");
+        if (!isAbortLikeError(error)) toast.error(t('章节跳转失败，请重试'));
       });
     },
     [captureJumpBackLocation, currentCFI, goToFraction],
@@ -390,7 +391,7 @@ function Reader({ bookId }: { bookId: string }) {
     void viewRef.current?.goTo?.(jumpBackLocation.cfi, new AbortController().signal)
       ?.then(() => popHistory(jumpBackLocation))
       .catch((error) => {
-        if (!isAbortLikeError(error)) toast.error("无法返回原位，请重试");
+        if (!isAbortLikeError(error)) toast.error(t('无法返回原位，请重试'));
       });
   }, [jumpBackLocation, popHistory]);
 
@@ -427,7 +428,7 @@ function Reader({ bookId }: { bookId: string }) {
         return;
       }
       markChromeHintSeen();
-      showReaderHud("点击页面中部可显示操作栏", 3200);
+      showReaderHud(t('点击页面中部可显示操作栏'), 3200);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [chromeHidden, readerReady, showReaderHud]);
@@ -458,7 +459,7 @@ function Reader({ bookId }: { bookId: string }) {
   if (isOffline && !hasCopy) {
     return (
       <ReaderErrorState
-        error="当前处于离线状态，无法连接服务器加载本书"
+        error={t('当前处于离线状态，无法连接服务器加载本书')}
         uiScheme={uiScheme}
         onBack={handleBack}
         onRetry={() => void handleRetryConnection()}
@@ -474,7 +475,7 @@ function Reader({ bookId }: { bookId: string }) {
         uiScheme={uiScheme}
         onBack={handleBack}
         onRetry={reader.retry}
-        retryLabel="重新加载"
+        retryLabel={t('重新加载')}
       />
     );
   }

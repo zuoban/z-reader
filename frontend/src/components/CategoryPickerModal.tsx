@@ -1,3 +1,4 @@
+import { t } from '@/locales';
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { TextInput } from '@mantine/core';
@@ -124,7 +125,7 @@ export function CategoryPickerModal({
         <div className="ui-dialog-inset custom-scrollbar min-h-0 flex-1 overflow-y-auto py-4">
           <div className="ui-dialog-panel p-4">
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">分类名称</p>
+              <p className="text-xs font-medium text-muted-foreground">{t('分类名称')}</p>
               <span
                 className={cn(
                   'font-mono text-xs tabular-nums transition-colors',
@@ -146,15 +147,15 @@ export function CategoryPickerModal({
                 }
               }}
               maxLength={50}
-              placeholder="输入或新建分类名称"
-              aria-label="分类名称"
+              placeholder={t('输入或新建分类名称')}
+              aria-label={t('分类名称')}
               disabled={isBusy}
               rightSection={
                 categoryName ? (
-                  <IconButton label="清空输入" disabled={isBusy} onClick={() => {
+                  <IconButton label={t('清空输入')} disabled={isBusy} onClick={() => {
                       setCategoryName('');
                       inputRef.current?.focus();
-                    }} title="清空输入" icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
+                    }} title={t('清空输入')} icon={<X className="h-3.5 w-3.5" aria-hidden="true" />} />
                 ) : null
               }
               rightSectionWidth={40}
@@ -165,7 +166,7 @@ export function CategoryPickerModal({
             {isNewCategory && (
               <div className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-primary/20 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">将新建分类「{trimmedCategoryName}」</span>
+                <span className="truncate">{t('将新建分类「')}{trimmedCategoryName}」</span>
               </div>
             )}
             {clearBanner && (
@@ -179,16 +180,16 @@ export function CategoryPickerModal({
           {normalizedCategories.length > 0 && (
             <div className="mt-4">
               <div className="mb-2.5 flex items-center justify-between px-0.5">
-                <p className="text-xs font-medium text-muted-foreground">已有分类</p>
+                <p className="text-xs font-medium text-muted-foreground">{t('已有分类')}</p>
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {isFilteringExisting
-                    ? `匹配 ${displayedCategories.length} / ${normalizedCategories.length} 个`
-                    : `${normalizedCategories.length} 个`}
+                    ? t('匹配 {0} / {1} 个', displayedCategories.length, normalizedCategories.length)
+                    : t('{0} 个', normalizedCategories.length)}
                 </span>
               </div>
               {displayedCategories.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-border bg-secondary/25 px-4 py-4 text-center text-xs text-muted-foreground">
-                  无匹配已有分类，按回车或点击保存即可新建
+                  {t('无匹配已有分类，按回车或点击保存即可新建')}
                 </p>
               ) : listVariant === 'chips' ? (
                 <div className="flex flex-wrap gap-2">
@@ -264,7 +265,7 @@ export function CategoryPickerModal({
                             />
                           </span>
                           <span className="shrink-0 font-mono text-xs leading-4 tabular-nums text-muted-foreground">
-                            {bookCounts[cat] || 0} 本
+                            {bookCounts[cat] || 0} {t('本')}
                           </span>
                         </button>
                       </li>
@@ -296,7 +297,7 @@ export function CategoryPickerModal({
           </div>
           <div className="ml-auto flex items-center gap-2">
             <Button variant="ghost" type="button" disabled={isBusy} onClick={handleClose}>
-              取消
+              {t('取消')}
             </Button>
             <Button variant="primary" type="submit" disabled={isBusy || isSaveDisabled(selectedCategory)} aria-busy={isSaving || undefined} icon={
                 isSaving ? (
@@ -307,7 +308,7 @@ export function CategoryPickerModal({
                   />
                 ) : undefined
               }>
-              {isSaving ? '保存中…' : '保存'}
+              {isSaving ? t('保存中…') : t('保存')}
             </Button>
           </div>
         </div>

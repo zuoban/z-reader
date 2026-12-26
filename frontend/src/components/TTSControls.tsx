@@ -5,6 +5,7 @@ import {
   useState,
 } from 'react';
 import { speechProviderName } from '@/lib/speech-privacy';
+import { t } from '@/locales';
 import type { SpeechProvider } from '@/lib/auth-api';
 import { ReaderSheet } from '@/components/reader/ReaderSheet';
 import { TTSPlaybackButtons, TTSRateButtons } from '@/components/tts/TTSPlaybackControls';
@@ -65,7 +66,7 @@ export function TTSControls({
   uiScheme,
   onExpandedChange,
   resumePromptVisible = false,
-  resumePromptMessage = '朗读被系统中断，轻触即可继续。',
+  resumePromptMessage = t('朗读被系统中断，轻触即可继续。'),
   onResume,
   overlayContainer,
   ttsStatus,
@@ -156,9 +157,9 @@ export function TTSControls({
   };
 
   const playbackStatus = isBusy && (!ttsStatus || ttsStatus.tone === 'idle')
-    ? { headline: '正在准备朗读', tone: 'active' as const }
+    ? { headline: t('正在准备朗读'), tone: 'active' as const }
     : ttsStatus ?? {
-        headline: isPlaying ? '正在朗读' : state === 'paused' ? '朗读已暂停' : '准备朗读',
+        headline: isPlaying ? t('正在朗读') : state === 'paused' ? t('朗读已暂停') : t('准备朗读'),
       };
   const formattedRate = `${Number((1 + settings.rate / 100).toFixed(2))}×`;
 
@@ -167,11 +168,11 @@ export function TTSControls({
       open={expanded}
       onClose={closePanel}
       closeOnEscape={!isVoiceDropdownOpen}
-      title="朗读控制"
+      title={t('朗读控制')}
       headerClassName="[@media(max-height:30rem)]:py-1"
       size="md"
-      srDescription="播放、调整倍速与设置睡眠定时"
-      closeLabel="关闭朗读控制"
+      srDescription={t('播放、调整倍速与设置睡眠定时')}
+      closeLabel={t('关闭朗读控制')}
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
       contentDataAttributes={{ 'data-reader-tts-popup': 'true' }}
@@ -179,8 +180,7 @@ export function TTSControls({
       <div className="reader-pad-x shrink-0 space-y-2 border-b border-[var(--reader-panel-rule)] pb-3">
         {!isActive && (
           <p className="text-xs leading-5">
-            开始朗读后，服务器会将所读正文和预读片段发送至{speechProviderName(provider)}合成语音。
-            音频会缓存在服务器和此浏览器，可在书架的「备份与隐私」中清理。
+            {t('开始朗读后，服务器会将所读正文和预读片段发送至')}{speechProviderName(provider)}{t('合成语音。 音频会缓存在服务器和此浏览器，可在书架的「备份与隐私」中清理。')}
           </p>
         )}
         <TTSPlaybackButtons
@@ -210,15 +210,15 @@ export function TTSControls({
 
       <div className="reader-panel-body reader-pad-x custom-scrollbar space-y-4 py-4">
         <TTSSection
-          title="朗读倍速"
+          title={t('朗读倍速')}
           badge={
             settings.rate !== 0 ? (
               <button
                 type="button"
                 data-tts-rate-badge="true"
                 onClick={() => onUpdateSettings({ rate: 0 })}
-                title="点击恢复 1× 常速"
-                aria-label={`当前语速 ${formattedRate}，点击恢复 1×`}
+                title={t('点击恢复 1× 常速')}
+                aria-label={t('当前语速 {0}，点击恢复 1×', formattedRate)}
                 className="reader-panel-secondary min-h-11 px-3 text-xs tabular-nums lg:min-h-9"
               >
                 {formattedRate}
@@ -239,7 +239,7 @@ export function TTSControls({
           />
         </TTSSection>
 
-        <TTSSection title="高亮方式" description="选择朗读时跟随词语或整句。">
+        <TTSSection title={t('高亮方式')} description={t('选择朗读时跟随词语或整句。')}>
           <TTSHighlightModeGroup
             value={settings.highlightMode}
             onChange={(highlightMode) => onUpdateSettings({ highlightMode })}
@@ -247,15 +247,15 @@ export function TTSControls({
         </TTSSection>
 
         <TTSSection
-          title="睡眠定时"
-          description={sleepTimerActive ? sleepTimer?.label : '到点自动停止，适合睡前阅读。'}
+          title={t('睡眠定时')}
+          description={sleepTimerActive ? sleepTimer?.label : t('到点自动停止，适合睡前阅读。')}
           badge={
             sleepTimerActive ? (
               <span
                 data-tts-timer-badge="true"
                 className="text-xs text-[var(--reader-panel-muted)]"
               >
-                已开启
+                {t('已开启')}
               </span>
             ) : undefined
           }
@@ -268,7 +268,7 @@ export function TTSControls({
           />
         </TTSSection>
 
-        <TTSSection title="语音偏好" description="选择发音人、情绪风格与输出声音。">
+        <TTSSection title={t('语音偏好')} description={t('选择发音人、情绪风格与输出声音。')}>
           <VoiceSelector
             settings={settings}
             voices={voices}

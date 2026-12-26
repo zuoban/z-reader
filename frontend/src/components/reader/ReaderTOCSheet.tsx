@@ -11,6 +11,7 @@ import {
 import { ActionIcon } from "@mantine/core";
 import "@/app/styles/mantine-buttons.css";
 import { ChevronLeft, ChevronRight, List, LocateFixed, Search, Undo2, X } from "lucide-react";
+import { t } from '@/locales';
 
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TOCItem } from "@/lib/types";
@@ -168,10 +169,10 @@ export function ReaderTOCSheet({
       : null;
   const hasCurrentChapter = Boolean(currentChapter || currentChapterHref);
   const locateLabel = currentChapter
-    ? `定位到当前章节：${currentChapter}`
+    ? t('定位到当前章节：{0}', currentChapter)
     : hasCurrentChapter
-      ? "定位到当前章节"
-      : "暂未识别当前章节";
+      ? t('定位到当前章节')
+      : t('暂未识别当前章节');
 
   const clampedPercentage = Number.isFinite(percentage)
     ? Math.min(100, Math.max(0, percentage))
@@ -275,8 +276,8 @@ export function ReaderTOCSheet({
       contentDataAttributes={{ "data-toc-navigation": hasNavigation ? "true" : undefined }}
       uiScheme={uiScheme}
       overlayContainer={overlayContainer}
-      closeLabel="关闭目录"
-      title="目录"
+      closeLabel={t('关闭目录')}
+      title={t('目录')}
       titleAddon={
         totalCount > 0 ? (
           <span
@@ -293,9 +294,9 @@ export function ReaderTOCSheet({
           <p
             className="truncate text-xs leading-5"
             style={{ color: surface.muted }}
-            title={bookTitle || "当前书籍"}
+            title={bookTitle || t('当前书籍')}
           >
-            {bookTitle || "当前书籍"}
+            {bookTitle || t('当前书籍')}
           </p>
           {bookAuthor ? (
             <p
@@ -356,15 +357,15 @@ export function ReaderTOCSheet({
                   }
                 }
               }}
-              placeholder="搜索章节"
-              aria-label="筛选目录章节"
+              placeholder={t('搜索章节')}
+              aria-label={t('筛选目录章节')}
             />
             {searchQuery ? (
               <button
                 type="button"
                 onClick={handleClearSearch}
-                aria-label="清空章节搜索"
-                title="清空"
+                aria-label={t('清空章节搜索')}
+                title={t('清空')}
                 className="reader-panel-icon"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
@@ -403,8 +404,8 @@ export function ReaderTOCSheet({
             <ReaderEmptyState
               icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
               iconTone="muted"
-              title="未找到匹配章节"
-              description="试试其他关键词，或清空筛选查看全部目录"
+              title={t('未找到匹配章节')}
+              description={t('试试其他关键词，或清空筛选查看全部目录')}
               uiScheme={uiScheme}
               action={
                 <button
@@ -412,7 +413,7 @@ export function ReaderTOCSheet({
                   onClick={handleClearSearch}
                   className="reader-panel-action mt-4 px-3.5 text-xs"
                 >
-                  清空筛选
+                  {t('清空筛选')}
                 </button>
               }
             />
@@ -420,8 +421,8 @@ export function ReaderTOCSheet({
             <ReaderEmptyState
               icon={<List className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
               paddingClassName="py-16"
-              title="未检测到目录结构"
-              description="该书籍可能没有定义标准目录，仍可通过翻页阅读"
+              title={t('未检测到目录结构')}
+              description={t('该书籍可能没有定义标准目录，仍可通过翻页阅读')}
               uiScheme={uiScheme}
             />
           )}
@@ -442,13 +443,13 @@ export function ReaderTOCSheet({
                   onGoTo(prevChapter.href);
                   handleClose();
                 }}
-                aria-label={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
-                title={prevChapter ? `上一章：${prevChapter.label}` : "已是第一章"}
+                aria-label={prevChapter ? t('上一章：{0}', prevChapter.label) : t('已是第一章')}
+                title={prevChapter ? t('上一章：{0}', prevChapter.label) : t('已是第一章')}
                 className="reader-panel-secondary min-w-0 justify-start px-2 text-xs"
               >
                 <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                 <span className="min-w-0 truncate">
-                  {prevChapter ? prevChapter.label : "已是第一章"}
+                  {prevChapter ? prevChapter.label : t('已是第一章')}
                 </span>
               </button>
               <button
@@ -459,12 +460,12 @@ export function ReaderTOCSheet({
                   onGoTo(nextChapter.href);
                   handleClose();
                 }}
-                aria-label={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
-                title={nextChapter ? `下一章：${nextChapter.label}` : "已是最后一章"}
+                aria-label={nextChapter ? t('下一章：{0}', nextChapter.label) : t('已是最后一章')}
+                title={nextChapter ? t('下一章：{0}', nextChapter.label) : t('已是最后一章')}
                 className="reader-panel-secondary min-w-0 justify-end px-2 text-xs"
               >
                 <span className="min-w-0 truncate">
-                  {nextChapter ? nextChapter.label : "已是最后一章"}
+                  {nextChapter ? nextChapter.label : t('已是最后一章')}
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
               </button>
@@ -479,7 +480,7 @@ export function ReaderTOCSheet({
                     className="text-xs font-medium"
                     style={{ color: surface.muted }}
                   >
-                    阅读进度
+                    {t('阅读进度')}
                   </span>
                   <span
                     className="font-mono text-xs font-medium tabular-nums"
@@ -493,7 +494,7 @@ export function ReaderTOCSheet({
                       className="font-mono text-xs tabular-nums"
                       style={{ color: surface.muted }}
                     >
-                      第 {currentChapterIndex + 1} / {flatTOC.length} 章
+                      {t('第')} {currentChapterIndex + 1} / {flatTOC.length} {t('章')}
                     </span>
                   ) : null}
                 </div>
@@ -504,13 +505,13 @@ export function ReaderTOCSheet({
                     onClick={handleReturnToPrevious}
                     title={
                       hasJumpBackPercentage
-                        ? `返回跳转前位置 (${jumpBackPercentage.toFixed(1)}%)`
-                        : "返回跳转前位置"
+                        ? t('返回跳转前位置 ({0}%)', jumpBackPercentage.toFixed(1))
+                        : t('返回跳转前位置')
                     }
                     aria-label={
                       hasJumpBackPercentage
-                        ? `返回原位（跳转前 ${jumpBackPercentage.toFixed(1)}%）`
-                        : "返回原位"
+                        ? t('返回原位（跳转前 {0}%）', jumpBackPercentage.toFixed(1))
+                        : t('返回原位')
                     }
                     className="reader-panel-action px-2 text-xs"
                   >
@@ -520,7 +521,7 @@ export function ReaderTOCSheet({
                       aria-hidden="true"
                     />
                     <span>
-                      返回原位
+                      {t('返回原位')}
                       {hasJumpBackPercentage ? (
                         <>
                           {" · "}
@@ -541,7 +542,7 @@ export function ReaderTOCSheet({
                   max={100}
                   step={0.5}
                   value={displayPercentage}
-                  aria-label="跳转阅读进度"
+                  aria-label={t('跳转阅读进度')}
                   aria-valuetext={`${displayPercentage.toFixed(1)}%`}
                   onPointerDown={handleScrubPointerDown}
                   onChange={(event) =>

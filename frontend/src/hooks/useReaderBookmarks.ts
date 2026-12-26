@@ -3,6 +3,7 @@ import { toast } from '@/lib/toast';
 import { api, type Bookmark, type BookmarkMark } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { getBookmarkExcerpt } from '@/lib/reader-page';
+import { t } from '@/locales';
 import type { ReaderViewHandle } from '@/lib/types';
 
 interface UseReaderBookmarksOptions {
@@ -100,7 +101,7 @@ export function useReaderBookmarks({
       !isCurrentBookmarkContext(context)) return false;
 
     if (bookmarks.some((item) => item.cfi === cfi && Boolean(item.mark) === Boolean(annotation))) {
-      toast.error(annotation ? '这段文字已标注，可在书签中编辑' : '该位置已添加书签');
+      toast.error(annotation ? t('这段文字已标注，可在书签中编辑') : t('该位置已添加书签'));
       return false;
     }
 
@@ -116,12 +117,12 @@ export function useReaderBookmarks({
       if (!isCurrentBookmarkContext(context)) return false;
       setBookmarks((items) => items.some((item) => item.id === bookmark.id)
         ? items : [...items, bookmark]);
-      toast.success(annotation ? '标注已保存到书签' : '书签已添加');
+      toast.success(annotation ? t('标注已保存到书签') : t('书签已添加'));
       return true;
     } catch (err) {
       if (!isCurrentBookmarkContext(context)) return false;
       console.error('Failed to create bookmark:', err);
-      toast.error(annotation ? '标注未保存，请重试' : '添加书签失败');
+      toast.error(annotation ? t('标注未保存，请重试') : t('添加书签失败'));
       return false;
     } finally {
       if (activeBookRef.current === context) {
@@ -151,7 +152,7 @@ export function useReaderBookmarks({
       } catch (err) {
         if (!isCurrentBookmarkContext(context)) return;
         console.error('Failed to delete bookmark:', err);
-        toast.error('删除书签失败');
+        toast.error(t('删除书签失败'));
         void loadBookmarks(context);
       }
     },
@@ -174,12 +175,12 @@ export function useReaderBookmarks({
         setBookmarks((items) =>
           items.map((item) => (item.id === bookmarkId ? updated : item))
         );
-        toast.success(mark ? '标注已更新' : '书签备注已更新');
+        toast.success(mark ? t('标注已更新') : t('书签备注已更新'));
         return true;
       } catch (err) {
         if (!isCurrentBookmarkContext(context)) return false;
         console.error('Failed to update bookmark note:', err);
-        toast.error(mark ? '更新标注失败' : '更新书签备注失败');
+        toast.error(mark ? t('更新标注失败') : t('更新书签备注失败'));
         return false;
       }
     },

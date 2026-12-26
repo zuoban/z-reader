@@ -3,6 +3,7 @@ import {
   type TTSSleepTimer,
   type TTSVisibleStatus,
 } from '@/lib/tts-helpers';
+import { t } from '@/locales';
 
 interface UseTTSSleepTimerOptions {
   /** Invoked when the timer fires; typically stop TTS. */
@@ -10,7 +11,7 @@ interface UseTTSSleepTimerOptions {
   updateVisibleStatus: (status: TTSVisibleStatus) => void;
 }
 
-const TIMER_OFF: TTSSleepTimer = { mode: 'off', label: '未设置' };
+const TIMER_OFF: TTSSleepTimer = { mode: 'off', label: t('未设置') };
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export function useTTSSleepTimer({
@@ -50,7 +51,7 @@ export function useTTSSleepTimer({
         mode: 'minutes',
         minutes,
         endsAt: Date.now() + delay,
-        label: `${minutes} 分钟后停止`,
+        label: t('{0} 分钟后停止', minutes),
       };
       sleepTimerRef.current = nextTimer;
       setSleepTimer(nextTimer);
@@ -60,8 +61,8 @@ export function useTTSSleepTimer({
         onExpireRef.current();
       }, delay);
       updateVisibleStatus({
-        headline: '已设置睡眠定时',
-        detail: `${minutes} 分钟后自动停止`,
+        headline: t('已设置睡眠定时'),
+        detail: t('{0} 分钟后自动停止', minutes),
         tone: 'active',
       });
     },

@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowLeft, RotateCw } from "lucide-react";
+import { t } from '@/locales';
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import {
   getModernReaderSurface,
@@ -61,11 +62,11 @@ export function ReaderAuthLoading({ uiScheme }: ReaderAuthLoadingProps) {
       role="status"
       aria-live="polite"
       aria-busy="true"
-      aria-label="正在验证登录"
+      aria-label={t('正在验证登录')}
     >
       <ReaderLoadingCard
-        title="验证登录…"
-        detail="登录通过后将立即并行加载书籍"
+        title={t('验证登录…')}
+        detail={t('登录通过后将立即并行加载书籍')}
         uiScheme={uiScheme}
       />
     </div>
@@ -87,7 +88,7 @@ export function ReaderErrorState({
   onBack,
   onRetry,
   isRetrying = false,
-  retryLabel = "重试连接",
+  retryLabel = t('重试连接'),
 }: ReaderErrorStateProps) {
   const surface = getModernReaderSurface(uiScheme);
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
@@ -109,7 +110,7 @@ export function ReaderErrorState({
           <p
             className="font-heading text-xl font-semibold leading-snug tracking-[-0.015em]"
           >
-            无法打开本书
+            {t('无法打开本书')}
           </p>
           <p
             className="mt-2 break-words text-sm leading-6"
@@ -136,7 +137,7 @@ export function ReaderErrorState({
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
-              <span>{isRetrying ? "正在重新连接..." : retryLabel}</span>
+              <span>{isRetrying ? t('正在重新连接...') : retryLabel}</span>
             </button>
             <button
               type="button"
@@ -144,7 +145,7 @@ export function ReaderErrorState({
               className="reader-panel-secondary px-4"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              <span>返回书库</span>
+              <span>{t('返回书库')}</span>
             </button>
           </div>
         ) : (
@@ -154,7 +155,7 @@ export function ReaderErrorState({
             className="reader-panel-secondary mt-6 px-4"
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            <span>返回书库</span>
+            <span>{t('返回书库')}</span>
           </button>
         )}
       </div>
@@ -172,7 +173,7 @@ interface ReaderLoadingOverlayProps {
 
 export function ReaderLoadingOverlay({
   loadingMsg,
-  loadingDetail = "引擎、书籍与进度并行准备中",
+  loadingDetail = t('引擎、书籍与进度并行准备中'),
   readerContentInsetTop,
   statusBarReservedSpace,
   uiScheme,

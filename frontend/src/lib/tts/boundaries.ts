@@ -64,24 +64,30 @@ export function alignMarksToBoundaries(
 
   if (matched === 0) return null;
 
-  // Fill unmatched punctuation/gap marks monotonically from nearest matched neighbors.
-  const result = new Array<number>(marks.length);
-  let lastSec = 0;
+  let firstMatchedIdx = -1;
+  let lastMatchedIdx = -1;
   for (let i = 0; i < marks.length; i += 1) {
+    if (times[i] !== null) {
+      if (firstMatchedIdx < 0) firstMatchedIdx = i;
+      lastMatchedIdx = i;
+    }
+  }
+
+  // Fill matched marks and interior unmatched punctuation/gap marks monotonically.
+  // Leave unmatched trailing marks at +Infinity so partial live boundaries never
+  // clamp unarrived tail words to lastSec and jump the highlight to the end.
+  const result = new Array<number>(marks.length).fill(Number.POSITIVE_INFINITY);
+  let lastSec = 0;
+  for (let i = firstMatchedIdx; i <= lastMatchedIdx; i += 1) {
     const t = times[i];
     if (t !== null) {
       lastSec = t >= lastSec ? t : lastSec;
-      result[i] = lastSec;
-    } else {
-      result[i] = lastSec;
     }
+    result[i] = lastSec;
   }
   // Backfill leading unmatched marks with the first matched start time.
-  const firstMatchedIdx = times.findIndex((t) => t !== null);
-  if (firstMatchedIdx > 0) {
-    for (let i = 0; i < firstMatchedIdx; i += 1) {
-      result[i] = result[firstMatchedIdx];
-    }
+  for (let i = 0; i < firstMatchedIdx; i += 1) {
+    result[i] = result[firstMatchedIdx];
   }
   return result;
 }
@@ -93,7 +99,7 @@ export function findMarkIndexAtTime(startTimesSec: readonly number[], timeSec: n
   let best = 0;
   while (low <= high) {
     const mid = (low + high) >>> 1;
-    if (startTimesSec[mid] <= timeSec) {
+    if (Number.isFinite(startTimesSec[mid]) && startTimesSec[mid] <= timeSec) {
       best = mid;
       low = mid + 1;
     } else {

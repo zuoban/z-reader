@@ -7,14 +7,15 @@ import type { TTSBoundaries } from '@/lib/tts/boundaries';
 const TTS_AUDIO_FORMAT = 'audio-16khz-32kbitrate-mono-mp3';
 const MAX_CLIENT_TTS_CACHE_ITEMS = 64;
 
+export interface TTSAudioBlobResult {
+  blob: Blob;
+  source: 'client-cache' | 'network';
+  boundaryKey?: string;
+  hasBoundaries?: boolean;
+}
+
 export type TTSAudioSource =
-  | {
-      kind: 'blob';
-      blob: Blob;
-      source: 'client-cache' | 'network';
-      boundaryKey?: string;
-      hasBoundaries?: boolean;
-    }
+  | ({ kind: 'blob' } & TTSAudioBlobResult)
   | {
       kind: 'stream';
       mediaSource: MediaSource;
@@ -72,10 +73,12 @@ async function writeClientCachedAudio(
   meta?: { boundaryKey?: string; hasBoundaries?: boolean },
 ): Promise<void> {
   if (!blob.size || blob.size > 8 * 1024 * 1024) return;
+  if (generation !== getAccessGeneration()) return;
   try {
     const keyUrl = await clientCacheKeyUrl(ssml);
-    if (!keyUrl) return;
+    if (!keyUrl || generation !== getAccessGeneration()) return;
     const cache = await caches.open(clientCacheName(generation));
+    if (generation !== getAccessGeneration()) return;
     const headers: Record<string, string> = { 'Content-Type': blob.type || 'audio/mpeg' };
     if (meta?.boundaryKey) headers['X-TTS-Key'] = meta.boundaryKey;
     if (meta?.hasBoundaries) headers['X-TTS-Boundaries'] = '1';
@@ -235,106 +238,134 @@ function createStreamingAudioSource(
   const collected: Uint8Array[] = [];
   let collectedBytes = 0;
   let aborted = false;
+  let settled = false;
+  let resolveComplete!: (blob: Blob | null) => void;
+  let onSourceOpen: (() => void) | null = null;
+  let cleanupWaitUpdateEnd: (() => void) | null = null;
 
-  const abort = () => {
+  const complete = new Promise<Blob | null>((resolve) => {
+    resolveComplete = resolve;
+  });
+
+  const cancelReader = () => {
     if (aborted) return;
     aborted = true;
     void reader.cancel().catch(() => {});
   };
-  signal.addEventListener('abort', abort, { once: true });
 
-  const complete = new Promise<Blob | null>((resolve) => {
-    let settled = false;
-    const finish = (blob: Blob | null) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', abort);
-      resolve(blob);
-    };
+  const finish = (blob: Blob | null) => {
+    if (settled) return;
+    settled = true;
+    signal.removeEventListener('abort', abort);
+    if (onSourceOpen) {
+      mediaSource.removeEventListener('sourceopen', onSourceOpen);
+      onSourceOpen = null;
+    }
+    cleanupWaitUpdateEnd?.();
+    cleanupWaitUpdateEnd = null;
+    resolveComplete(blob);
+  };
 
-    const runPump = async () => {
-      let sourceBuffer: SourceBuffer;
+  const abort = () => {
+    cancelReader();
+    finish(null);
+  };
+
+  const runPump = async () => {
+    if (aborted || signal.aborted || generation !== getAccessGeneration()) {
+      abort();
+      return;
+    }
+    let sourceBuffer: SourceBuffer;
+    try {
+      sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
+    } catch {
+      cancelReader();
       try {
-        sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
+        if (mediaSource.readyState === 'open') mediaSource.endOfStream('decode');
       } catch {
-        abort();
-        try {
-          if (mediaSource.readyState === 'open') mediaSource.endOfStream('decode');
-        } catch {
-          // Ignore close errors.
-        }
-        finish(null);
-        return;
+        // Ignore close errors.
       }
+      finish(null);
+      return;
+    }
 
-      const waitUpdateEnd = () =>
-        new Promise<void>((res) => {
-          if (!sourceBuffer.updating) {
-            res();
-            return;
-          }
-          sourceBuffer.addEventListener('updateend', () => res(), { once: true });
-        });
-
-      try {
-        for (;;) {
-          if (aborted || signal.aborted || generation !== getAccessGeneration()) {
-            abort();
-            finish(null);
-            return;
-          }
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || !value.byteLength) continue;
-          if (aborted || signal.aborted || generation !== getAccessGeneration()) {
-            abort();
-            finish(null);
-            return;
-          }
-          collected.push(value);
-          collectedBytes += value.byteLength;
-          await waitUpdateEnd();
-          if (aborted || mediaSource.readyState !== 'open') {
-            finish(null);
-            return;
-          }
-          sourceBuffer.appendBuffer(value);
-          await waitUpdateEnd();
-        }
-        ensureCurrent();
-        if (mediaSource.readyState === 'open') {
-          try {
-            mediaSource.endOfStream();
-          } catch {
-            // Ignore stream close errors after abort/error.
-          }
-        }
-        if (collectedBytes > 0) {
-          const blob = new Blob(collected as BlobPart[], { type: 'audio/mpeg' });
-          void writeClientCachedAudio(ssml, blob, generation, meta);
-          finish(blob);
+    const waitUpdateEnd = () =>
+      new Promise<void>((res) => {
+        if (aborted || !sourceBuffer.updating) {
+          res();
           return;
         }
-        finish(null);
-      } catch {
-        abort();
-        try {
-          if (mediaSource.readyState === 'open') mediaSource.endOfStream('network');
-        } catch {
-          // Ignore stream error close failures.
-        }
-        finish(null);
-      }
-    };
+        const onUpdateEnd = () => {
+          cleanupWaitUpdateEnd = null;
+          res();
+        };
+        cleanupWaitUpdateEnd = () => {
+          sourceBuffer.removeEventListener('updateend', onUpdateEnd);
+          res();
+        };
+        sourceBuffer.addEventListener('updateend', onUpdateEnd, { once: true });
+      });
 
-    if (mediaSource.readyState === 'open') {
-      void runPump();
-    } else {
-      mediaSource.addEventListener('sourceopen', () => {
-        void runPump();
-      }, { once: true });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || !value.byteLength) continue;
+        if (aborted || signal.aborted || generation !== getAccessGeneration()) {
+          abort();
+          return;
+        }
+        collected.push(value);
+        collectedBytes += value.byteLength;
+        await waitUpdateEnd();
+        if (aborted || mediaSource.readyState !== 'open') {
+          abort();
+          return;
+        }
+        sourceBuffer.appendBuffer(value);
+        await waitUpdateEnd();
+      }
+      if (aborted || signal.aborted || generation !== getAccessGeneration()) {
+        abort();
+        return;
+      }
+      ensureCurrent();
+      if (mediaSource.readyState === 'open') {
+        try {
+          mediaSource.endOfStream();
+        } catch {
+          // Ignore stream close errors after abort/error.
+        }
+      }
+      if (collectedBytes > 0) {
+        const blob = new Blob(collected as BlobPart[], { type: 'audio/mpeg' });
+        void writeClientCachedAudio(ssml, blob, generation, meta);
+        finish(blob);
+        return;
+      }
+      finish(null);
+    } catch {
+      cancelReader();
+      try {
+        if (mediaSource.readyState === 'open') mediaSource.endOfStream('network');
+      } catch {
+        // Ignore stream error close failures.
+      }
+      finish(null);
     }
-  });
+  };
+
+  signal.addEventListener('abort', abort, { once: true });
+  if (mediaSource.readyState === 'open') {
+    void runPump();
+  } else {
+    onSourceOpen = () => {
+      onSourceOpen = null;
+      void runPump();
+    };
+    mediaSource.addEventListener('sourceopen', onSourceOpen, { once: true });
+  }
 
   return {
     kind: 'stream',
@@ -389,8 +420,27 @@ async function fetchTTSResponse(
 async function readValidatedAudioBlob(
   response: Response,
   ensureCurrent: () => void,
+  signal: AbortSignal,
 ): Promise<Blob> {
-  const audio = await response.blob();
+  ensureCurrent();
+  const blobPromise = response.blob();
+  const audio = await new Promise<Blob>((resolve, reject) => {
+    const onAbort = () => {
+      void blobPromise.catch(() => {});
+      reject(signal.reason ?? cancelled());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    blobPromise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
   ensureCurrent();
   const mediaType = audio.type.split(';', 1)[0].trim();
   if (!audio.size || (mediaType && !mediaType.startsWith('audio/') &&
@@ -398,6 +448,43 @@ async function readValidatedAudioBlob(
     throw new TTSRequestError(502, 'invalid_audio');
   }
   return audio;
+}
+
+async function readCachedTTSBlob(
+  ssml: string,
+  signal: AbortSignal,
+  generation: string | null,
+): Promise<TTSAudioBlobResult | null> {
+  const cached = await readClientCachedAudio(ssml, generation);
+  signal.throwIfAborted();
+  if (generation !== getAccessGeneration()) throw cancelled();
+  if (!cached) return null;
+  return {
+    blob: cached.blob,
+    source: 'client-cache',
+    boundaryKey: cached.boundaryKey,
+    hasBoundaries: cached.hasBoundaries,
+  };
+}
+
+export async function fetchTTSAudioBlob(
+  ssml: string,
+  signal: AbortSignal,
+  refreshAudio = false,
+): Promise<TTSAudioBlobResult> {
+  signal.throwIfAborted();
+  const generation = getAccessGeneration();
+  if (!refreshAudio && canUseClientCache()) {
+    const cached = await readCachedTTSBlob(ssml, signal, generation);
+    if (cached) return cached;
+  }
+
+  const { response, ensureCurrent } = await fetchTTSResponse(ssml, signal, refreshAudio, generation);
+  const boundaryKey = response.headers?.get('X-TTS-Key') || undefined;
+  const hasBoundaries = response.headers?.get('X-TTS-Boundaries') === '1';
+  const blob = await readValidatedAudioBlob(response, ensureCurrent, signal);
+  void writeClientCachedAudio(ssml, blob, generation, { boundaryKey, hasBoundaries });
+  return { blob, source: 'network', boundaryKey, hasBoundaries };
 }
 
 export async function requestTTSAudioSource(
@@ -408,17 +495,8 @@ export async function requestTTSAudioSource(
   signal.throwIfAborted();
   const generation = getAccessGeneration();
   if (!refreshAudio && canUseClientCache()) {
-    const cached = await readClientCachedAudio(ssml, generation);
-    signal.throwIfAborted();
-    if (cached && generation === getAccessGeneration()) {
-      return {
-        kind: 'blob',
-        blob: cached.blob,
-        source: 'client-cache',
-        boundaryKey: cached.boundaryKey,
-        hasBoundaries: cached.hasBoundaries,
-      };
-    }
+    const cached = await readCachedTTSBlob(ssml, signal, generation);
+    if (cached) return { kind: 'blob', ...cached };
   }
 
   const { response, ensureCurrent } = await fetchTTSResponse(ssml, signal, refreshAudio, generation);
@@ -433,7 +511,7 @@ export async function requestTTSAudioSource(
     if (stream) return stream;
   }
 
-  const blob = await readValidatedAudioBlob(response, ensureCurrent);
+  const blob = await readValidatedAudioBlob(response, ensureCurrent, signal);
   void writeClientCachedAudio(ssml, blob, generation, meta);
   return { kind: 'blob', blob, source: 'network', boundaryKey, hasBoundaries };
 }
@@ -450,17 +528,8 @@ export async function requestTTSChunkSource(
   signal.throwIfAborted();
   const generation = getAccessGeneration();
   if (!refreshAudio && canUseClientCache()) {
-    const cached = await readClientCachedAudio(ssml, generation);
-    signal.throwIfAborted();
-    if (cached && generation === getAccessGeneration()) {
-      return {
-        kind: 'blob',
-        blob: cached.blob,
-        source: 'client-cache',
-        boundaryKey: cached.boundaryKey,
-        hasBoundaries: cached.hasBoundaries,
-      };
-    }
+    const cached = await readCachedTTSBlob(ssml, signal, generation);
+    if (cached) return { kind: 'blob', ...cached };
   }
 
   const { response, ensureCurrent } = await fetchTTSResponse(ssml, signal, refreshAudio, generation);
@@ -494,27 +563,14 @@ export async function requestTTSChunkSource(
     };
   }
 
-  const blob = await readValidatedAudioBlob(response, ensureCurrent);
+  const blob = await readValidatedAudioBlob(response, ensureCurrent, signal);
   void writeClientCachedAudio(ssml, blob, generation, meta);
   return { kind: 'blob', blob, source: 'network', boundaryKey, hasBoundaries };
 }
 
 export async function requestTTSAudio(ssml: string, signal: AbortSignal, refreshAudio = false) {
-  signal.throwIfAborted();
-  const generation = getAccessGeneration();
-  if (!refreshAudio && canUseClientCache()) {
-    const cached = await readClientCachedAudio(ssml, generation);
-    signal.throwIfAborted();
-    if (cached && generation === getAccessGeneration()) {
-      return cached.blob;
-    }
-  }
-  const { response, ensureCurrent } = await fetchTTSResponse(ssml, signal, refreshAudio, generation);
-  const boundaryKey = response.headers?.get('X-TTS-Key') || undefined;
-  const hasBoundaries = response.headers?.get('X-TTS-Boundaries') === '1';
-  const audio = await readValidatedAudioBlob(response, ensureCurrent);
-  void writeClientCachedAudio(ssml, audio, generation, { boundaryKey, hasBoundaries });
-  return audio;
+  const { blob } = await fetchTTSAudioBlob(ssml, signal, refreshAudio);
+  return blob;
 }
 
 export type TTSErrorKind = 'cancelled' | 'timeout' | 'network' | 'rate-limit' |

@@ -339,4 +339,102 @@ describe('BackendTTS continuous MSE playback', () => {
     expect(audio.loadCalls).toBe(0);
     expect(segmentChanges).toEqual(['<speak>chunk-1</speak>']);
   });
+
+  it('preloads without creating an unattached MediaSource and plays gaplessly when sourceopen only fires on audio attach', async () => {
+    const urlToMediaSource = new Map<string, AttachOnlyMediaSource>();
+    class AttachOnlyMediaSource extends EventTarget {
+      static instances: AttachOnlyMediaSource[] = [];
+      static isTypeSupported(mime: string): boolean {
+        return mime === 'audio/mpeg';
+      }
+      readyState: ReadyState = 'closed';
+      sourceBuffer: FakeSourceBuffer | null = null;
+      endedCount = 0;
+
+      constructor() {
+        super();
+        AttachOnlyMediaSource.instances.push(this);
+        // Realistic browser behavior: NEVER auto-open before being attached to an <audio> element.
+      }
+
+      openOnAttach(): void {
+        if (this.readyState !== 'closed') return;
+        this.readyState = 'open';
+        this.dispatchEvent(new Event('sourceopen'));
+      }
+
+      addSourceBuffer(): SourceBuffer {
+        const sb = new FakeSourceBuffer();
+        this.sourceBuffer = sb;
+        return sb as unknown as SourceBuffer;
+      }
+
+      endOfStream(): void {
+        this.readyState = 'ended';
+        this.endedCount += 1;
+      }
+    }
+
+    class AttachAwareAudio extends TestAudio {
+      override get src() { return super.src; }
+      override set src(value: string) {
+        super.src = value;
+        const ms = urlToMediaSource.get(value);
+        if (ms) queueMicrotask(() => ms.openOnAttach());
+      }
+    }
+
+    let urlSeq = 0;
+    const NativeURL = URL;
+    vi.stubGlobal('MediaSource', AttachOnlyMediaSource);
+    vi.stubGlobal('Audio', AttachAwareAudio);
+    vi.stubGlobal('URL', class extends NativeURL {
+      static createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+        const url = `blob:attach-only-${++urlSeq}`;
+        if (obj instanceof AttachOnlyMediaSource) urlToMediaSource.set(url, obj);
+        return url;
+      });
+      static revokeObjectURL = vi.fn((url: string) => {
+        urlToMediaSource.delete(url);
+      });
+    });
+
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+    const bKey1 = 'e'.repeat(64);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/api/tts/boundaries')) {
+        return new Response(JSON.stringify({ w: [{ o: 0, d: 300, t: 'one' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return makeMP3Response(mp3, { 'X-TTS-Key': bKey1, 'X-TTS-Boundaries': '1' });
+    }));
+
+    const attachedPlayer = new BackendTTS();
+    try {
+      // Background preload MUST complete without creating any unattached MediaSource.
+      await attachedPlayer.preloadMultiple(['<speak>chunk-preloaded</speak>']);
+      expect(AttachOnlyMediaSource.instances).toHaveLength(0);
+      expect(attachedPlayer.hasAudio('<speak>chunk-preloaded</speak>')).toBe(true);
+
+      // Live playback creates & attaches 1 MediaSource; sourceopen fires via audio.src assignment.
+      await attachedPlayer.speak('<speak>chunk-head</speak>', [
+        { name: '0', text: 'head', sentenceIndex: 0, weight: 1 },
+      ], true, false, 12);
+      expect(AttachOnlyMediaSource.instances).toHaveLength(1);
+      expect(AttachOnlyMediaSource.instances[0].readyState).toBe('open');
+      expect(attachedPlayer.canAppendGapless()).toBe(true);
+
+      // Appending the preloaded chunk consumes it cleanly without creating a second MediaSource.
+      const appended = await attachedPlayer.appendGaplessChunk('<speak>chunk-preloaded</speak>', [
+        { name: '0', text: 'one', sentenceIndex: 1, weight: 1 },
+      ], 12);
+      expect(appended).toBe(true);
+      expect(AttachOnlyMediaSource.instances).toHaveLength(1);
+    } finally {
+      attachedPlayer.stop();
+      attachedPlayer.clearPreload();
+    }
+  });
 });

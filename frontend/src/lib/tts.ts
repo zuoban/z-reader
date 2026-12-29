@@ -156,7 +156,7 @@ export class BackendTTS {
   private async hydrateBoundaries(
     boundaryKey: string,
     marks: TTSMark[],
-    entry: { startTimesSec?: number[] },
+    entry: { startTimesSec?: number[]; boundariesComplete?: boolean },
     requestId: number,
     liveCheck?: () => boolean,
     segmentId?: number,
@@ -173,7 +173,11 @@ export class BackendTTS {
       segmentId !== undefined
         ? this.player.isGaplessActive()
         : requestId === this.playbackRequestId;
-    if (!liveCheck && entry.startTimesSec?.length === marks.length) {
+    if (
+      !liveCheck &&
+      entry.boundariesComplete !== false &&
+      entry.startTimesSec?.length === marks.length
+    ) {
       if (isStillValid()) applyTimings(entry.startTimesSec);
       return;
     }
@@ -183,6 +187,7 @@ export class BackendTTS {
       const startTimes = alignMarksToBoundaries(marks, result.boundaries);
       if (startTimes) {
         entry.startTimesSec = startTimes;
+        entry.boundariesComplete = result.complete;
         applyTimings(startTimes);
       }
     }
@@ -344,12 +349,13 @@ export class BackendTTS {
           this.preloader.setActiveStreaming(false);
           if (segId !== null) this.clearStreamBoundsTimer(segId);
           if (fetched.kind === 'reader') fetched.finalize(completedBlob);
-          const finalized = {
+          const finalized: CachedAudio = {
             blob: completedBlob,
             marks: speechMarks,
             boundaryKey: fetched.boundaryKey,
             hasBoundaries: fetched.hasBoundaries,
             startTimesSec: placeholder.startTimesSec,
+            boundariesComplete: placeholder.boundariesComplete,
           };
           this.preloader.setCached(ssml, finalized);
           if (fetched.boundaryKey && fetched.hasBoundaries && segId !== null) {
@@ -507,12 +513,13 @@ export class BackendTTS {
             if (segId !== null) this.clearStreamBoundsTimer(segId);
             if (activeReader) {
               activeReader.finalize(completedBlob);
-              const finalized = {
+              const finalized: CachedAudio = {
                 blob: completedBlob,
                 marks: speechMarks,
                 boundaryKey,
                 hasBoundaries,
                 startTimesSec: entry.startTimesSec,
+                boundariesComplete: entry.boundariesComplete,
               };
               this.preloader.setCached(ssml, finalized);
               if (boundaryKey && hasBoundaries && segId !== null) {

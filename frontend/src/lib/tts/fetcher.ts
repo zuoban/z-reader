@@ -1,5 +1,6 @@
 import { createAbortController } from '@/lib/config';
 import {
+  fetchTTSAudioBlob,
   requestTTSAudio,
   requestTTSAudioSource,
   requestTTSChunkSource,
@@ -96,14 +97,7 @@ export class TTSAudioFetcher {
       return { source, cleanup };
     } catch (error) {
       cleanup();
-      if (error instanceof TTSRequestError && [429, 503].includes(error.status) &&
-          error.retryAfterMs > 0) {
-        const retryNotBefore = Date.now() + error.retryAfterMs;
-        if (retryNotBefore > this.providerRetryNotBefore) {
-          this.providerRetryNotBefore = retryNotBefore;
-          this.providerRetryError = error;
-        }
-      }
+      this.recordCooldown(error);
       throw error;
     }
   }
@@ -124,30 +118,14 @@ export class TTSAudioFetcher {
     }
 
     try {
-      const source = await requestTTSAudioSource(ssml, controller.signal, refreshAudio);
-      if (source.kind === 'blob') {
-        return {
-          blob: source.blob,
-          boundaryKey: source.boundaryKey,
-          hasBoundaries: source.hasBoundaries,
-        };
-      }
-      const blob = await source.complete;
-      if (!blob) throw new DOMException('Playback was cancelled', 'AbortError');
-      return {
-        blob,
-        boundaryKey: source.boundaryKey,
-        hasBoundaries: source.hasBoundaries,
-      };
+      const { blob, boundaryKey, hasBoundaries } = await fetchTTSAudioBlob(
+        ssml,
+        controller.signal,
+        refreshAudio,
+      );
+      return { blob, boundaryKey, hasBoundaries };
     } catch (error) {
-      if (error instanceof TTSRequestError && [429, 503].includes(error.status) &&
-          error.retryAfterMs > 0) {
-        const retryNotBefore = Date.now() + error.retryAfterMs;
-        if (retryNotBefore > this.providerRetryNotBefore) {
-          this.providerRetryNotBefore = retryNotBefore;
-          this.providerRetryError = error;
-        }
-      }
+      this.recordCooldown(error);
       throw error;
     }
   }
@@ -172,14 +150,7 @@ export class TTSAudioFetcher {
     } catch (error) {
       // A failed background prefetch must not discard a provider's cooldown.
       // It applies to every following chunk, including a different SSML key.
-      if (error instanceof TTSRequestError && [429, 503].includes(error.status) &&
-          error.retryAfterMs > 0) {
-        const retryNotBefore = Date.now() + error.retryAfterMs;
-        if (retryNotBefore > this.providerRetryNotBefore) {
-          this.providerRetryNotBefore = retryNotBefore;
-          this.providerRetryError = error;
-        }
-      }
+      this.recordCooldown(error);
       throw error;
     }
   }

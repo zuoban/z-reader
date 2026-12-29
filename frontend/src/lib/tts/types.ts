@@ -43,6 +43,7 @@ export interface CachedAudio {
   boundaryKey?: string;
   hasBoundaries?: boolean;
   startTimesSec?: number[];
+  boundariesComplete?: boolean;
 }
 
 export interface PlaybackSource {

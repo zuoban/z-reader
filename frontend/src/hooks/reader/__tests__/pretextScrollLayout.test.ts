@@ -222,4 +222,223 @@ describe('Pretext scroll layout', () => {
     expect(idleCallbacks.size).toBe(0);
     expect(chapter.querySelector('p')?.getAttribute('style')).toBeNull();
   });
+
+  it('processes every paragraph through the last one across multiple elapsed-time idle slices', async () => {
+    const count = 120;
+    chapter.innerHTML = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">段落 ${index}</p>`).join('');
+
+    let now = 0;
+    vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+    const baseStyle = vi.mocked(window.getComputedStyle).getMockImplementation()!;
+    vi.mocked(window.getComputedStyle).mockImplementation((element) => {
+      now += 1;
+      return baseStyle(element);
+    });
+    layout.mockImplementation(() => {
+      now += 1;
+      return { height: 48, lineCount: 2 };
+    });
+
+    const scrollLayout = createPretextScrollLayout(chapter)!;
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    let slices = 0;
+    while (idleCallbacks.size) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      const sliceStart = now;
+      slices += 1;
+      callback({ didTimeout: false, timeRemaining: () => Math.max(0, sliceStart + 10 - now) });
+      // No styles should be committed before the final animation frame.
+      expect(chapter.querySelectorAll('p[style*="contain-intrinsic-block-size"]')).toHaveLength(0);
+    }
+
+    expect(slices).toBeGreaterThan(10);
+    vi.advanceTimersToNextFrame();
+
+    const paragraphs = Array.from(chapter.querySelectorAll('p'));
+    expect(chapter.querySelectorAll('p[style*="contain-intrinsic-block-size"]')).toHaveLength(count);
+    expect(paragraphs[0].style.contentVisibility).toBe('auto');
+    expect(paragraphs[0].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(paragraphs[count - 1].style.contentVisibility).toBe('auto');
+    expect(paragraphs[count - 1].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(prepare).toHaveBeenCalledTimes(count);
+    expect(prepare).toHaveBeenLastCalledWith(`段落 ${count - 1}`, 'normal 400 17px serif', {
+      letterSpacing: 0, wordBreak: 'normal',
+    });
+    expect(layout).toHaveBeenCalledTimes(count);
+  });
+
+  it('continues measuring all paragraphs when deadline.timeRemaining() is exhausted across slices', async () => {
+    const count = 96;
+    chapter.innerHTML = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">段落 ${index}</p>`).join('');
+
+    const scrollLayout = createPretextScrollLayout(chapter)!;
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    let slices = 0;
+    while (idleCallbacks.size) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      slices += 1;
+      let checksRemaining = 3;
+      callback({
+        didTimeout: false,
+        timeRemaining: () => (checksRemaining-- > 0 ? 10 : 1),
+      });
+    }
+
+    expect(slices).toBeGreaterThan(10);
+    vi.advanceTimersToNextFrame();
+
+    const paragraphs = Array.from(chapter.querySelectorAll('p'));
+    expect(chapter.querySelectorAll('p[style*="contain-intrinsic-block-size"]')).toHaveLength(count);
+    expect(paragraphs[0].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(paragraphs[count - 1].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(paragraphs[count - 1].style.contentVisibility).toBe('auto');
+    expect(prepare).toHaveBeenCalledTimes(count);
+  });
+
+  it('stops cleanly with no further work or DOM mutations when cancelled mid-traversal', async () => {
+    const count = 100;
+    chapter.innerHTML = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">段落 ${index}</p>`).join('');
+
+    let now = 0;
+    vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+    const baseStyle = vi.mocked(window.getComputedStyle).getMockImplementation()!;
+    vi.mocked(window.getComputedStyle).mockImplementation((element) => {
+      now += 1;
+      return baseStyle(element);
+    });
+    layout.mockImplementation(() => {
+      now += 1;
+      return { height: 48, lineCount: 2 };
+    });
+
+    const scrollLayout = createPretextScrollLayout(chapter)!;
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    // Advance into the candidate-reading phase (100 stack elements + ~20 candidates at 4/slice).
+    for (let i = 0; i < 30 && idleCallbacks.size; i += 1) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      callback({ didTimeout: false, timeRemaining: () => 10 });
+    }
+    expect(idleCallbacks.size).toBe(1);
+
+    scrollLayout.reset();
+    expect(idleCallbacks.size).toBe(0);
+    const prepareCallsAtCancel = prepare.mock.calls.length;
+    const layoutCallsAtCancel = layout.mock.calls.length;
+
+    vi.advanceTimersByTime(500);
+    vi.advanceTimersToNextFrame();
+
+    expect(idleCallbacks.size).toBe(0);
+    expect(prepare).toHaveBeenCalledTimes(prepareCallsAtCancel);
+    expect(layout).toHaveBeenCalledTimes(layoutCallsAtCancel);
+    expect(chapter.querySelectorAll('p[style]')).toHaveLength(0);
+  });
+
+  it('does not mutate detached paragraphs or stale state when switching chapters mid-traversal', async () => {
+    const chapter1Count = 100;
+    const chapter2Count = 80;
+    chapter.innerHTML = Array.from({ length: chapter1Count }, (_, index) =>
+      `<p data-zr-block="${index}">第一章段落 ${index}</p>`).join('');
+    const oldParagraphs = Array.from(chapter.querySelectorAll('p'));
+
+    let now = 0;
+    vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+    const baseStyle = vi.mocked(window.getComputedStyle).getMockImplementation()!;
+    vi.mocked(window.getComputedStyle).mockImplementation((element) => {
+      now += 1;
+      return baseStyle(element);
+    });
+    layout.mockImplementation(() => {
+      now += 1;
+      return { height: 48, lineCount: 2 };
+    });
+
+    const scrollLayout = createPretextScrollLayout(chapter)!;
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    // Advance partway into Chapter 1's measurement phase (still mid-traversal).
+    for (let i = 0; i < 55 && idleCallbacks.size; i += 1) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      callback({ didTimeout: false, timeRemaining: () => 10 });
+    }
+    expect(prepare.mock.calls.length).toBeGreaterThan(0);
+    expect(prepare.mock.calls.length).toBeLessThan(chapter1Count);
+    expect(idleCallbacks.size).toBe(1);
+
+    // Switch chapter mid-traversal.
+    scrollLayout.reset();
+    prepare.mockClear();
+    layout.mockClear();
+    chapter.innerHTML = Array.from({ length: chapter2Count }, (_, index) =>
+      `<p data-zr-block="${index}">第二章段落 ${index}</p>`).join('');
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    let chapter2Slices = 0;
+    while (idleCallbacks.size) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      chapter2Slices += 1;
+      callback({ didTimeout: false, timeRemaining: () => 10 });
+    }
+    expect(chapter2Slices).toBeGreaterThan(5);
+    vi.advanceTimersToNextFrame();
+
+    expect(oldParagraphs.every((p) => p.getAttribute('style') === null)).toBe(true);
+    const newParagraphs = Array.from(chapter.querySelectorAll('p'));
+    expect(chapter.querySelectorAll('p[style*="contain-intrinsic-block-size"]')).toHaveLength(chapter2Count);
+    expect(newParagraphs[0].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(newParagraphs[chapter2Count - 1].style.containIntrinsicBlockSize).toBe('auto 48px');
+    expect(prepare).toHaveBeenCalledTimes(chapter2Count);
+    expect((prepare.mock.calls as unknown[][]).every(([text]) => String(text).startsWith('第二章段落'))).toBe(true);
+    expect(prepare).toHaveBeenLastCalledWith(`第二章段落 ${chapter2Count - 1}`, 'normal 400 17px serif', {
+      letterSpacing: 0, wordBreak: 'normal',
+    });
+  });
+
+  it('aborts cleanly if a floated element is encountered in a later idle slice', async () => {
+    const count = 80;
+    chapter.innerHTML = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">段落 ${index}</p>`).join('');
+    floatElement = chapter.lastElementChild;
+
+    let now = 0;
+    vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+    const baseStyle = vi.mocked(window.getComputedStyle).getMockImplementation()!;
+    vi.mocked(window.getComputedStyle).mockImplementation((element) => {
+      now += 1;
+      return baseStyle(element);
+    });
+
+    const scrollLayout = createPretextScrollLayout(chapter)!;
+    scrollLayout.attach();
+    await startIdleLayout();
+
+    let slices = 0;
+    while (idleCallbacks.size) {
+      const [id, callback] = idleCallbacks.entries().next().value!;
+      idleCallbacks.delete(id);
+      slices += 1;
+      callback({ didTimeout: false, timeRemaining: () => 10 });
+    }
+    vi.advanceTimersToNextFrame();
+
+    expect(slices).toBeGreaterThan(5);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(chapter.querySelectorAll('p[style]')).toHaveLength(0);
+  });
 });

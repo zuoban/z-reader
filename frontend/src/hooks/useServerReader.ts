@@ -220,7 +220,8 @@ export function useServerReader({
   const [toc, setToc] = useState<TOCItem[]>([]);
   const [bookTitle, setBookTitle] = useState('');
   const [bookAuthor, setBookAuthor] = useState('');
-  const [renderMode, setRenderMode] = useState<'reflow' | 'paged'>('reflow');
+  const [renderMode, setRenderMode] = useState<'reflow' | 'paged' | null>(null);
+  const [pdfTextMode, setPdfTextMode] = useState(false);
   const [isComic, setIsComic] = useState(false);
   const [dir, setDir] = useState<'ltr' | 'rtl' | undefined>(undefined);
   const [percentage, setPercentage] = useState(progress?.percentage || 0);
@@ -840,6 +841,16 @@ export function useServerReader({
             },
           });
           pagedStageRef.current = stage;
+          const textModeBtn = stage.host.querySelector<HTMLButtonElement>('.zr-pdf-text-mode');
+          if (textModeBtn) {
+            textModeBtn.addEventListener(
+              'click',
+              () => {
+                setPdfTextMode(textModeBtn.getAttribute('aria-pressed') === 'true');
+              },
+              { signal },
+            );
+          }
 
           let initialPage = 0;
           let initialHighlight: ParsedPagedLocator | null = null;
@@ -1049,6 +1060,8 @@ export function useServerReader({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset reader state for new book load.
     setLoading(true);
     setReaderReady(false);
+    setRenderMode(null);
+    setPdfTextMode(false);
     setFailure(null);
     setLoadingMsg(t('获取书籍目录…'));
     setLoadingDetail(t('服务端按需解析章节结构，无需下载整本书'));
@@ -1069,6 +1082,8 @@ export function useServerReader({
   const retry = useCallback(() => {
     if (!isAuthenticated || !failure?.canRetry) return;
     setFailure(null);
+    setRenderMode(null);
+    setPdfTextMode(false);
     setLoading(true);
     setLoadAttempt((attempt) => attempt + 1);
   }, [failure, isAuthenticated]);
@@ -1103,6 +1118,7 @@ export function useServerReader({
     bookTitle,
     bookAuthor,
     renderMode,
+    pdfTextMode,
     dir,
     isTtsSupported: renderMode === 'reflow',
     isComic,

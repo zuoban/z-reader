@@ -56,10 +56,13 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
     const job = generation;
 
     frame = window.requestAnimationFrame(() => {
+      if (job !== generation) return;
       frame = window.requestAnimationFrame(() => {
         frame = undefined;
+        if (job !== generation) return;
         timer = window.setTimeout(() => {
           timer = undefined;
+          if (job !== generation) return;
           scheduleIdle(() => void calculate().catch(fallback));
         }, REFRESH_DELAY_MS);
       });
@@ -103,37 +106,34 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
         fontsChanged = false;
       }
 
-      const elements: Element[] = [];
       const stack: Element[] = [];
       for (let i = chapter.children.length - 1; i >= 0; i -= 1) {
         stack.push(chapter.children[i]);
       }
-      while (stack.length) {
-        const el = stack.pop()!;
-        const tag = el.tagName;
-        if (tag === 'PRE' || tag === 'CODE') continue;
-        if (!el.classList.contains('zr-code-card') && !el.classList.contains('zr-code-header')) {
-          elements.push(el);
-        }
-        const children = el.children;
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          stack.push(children[i]);
-        }
-      }
-      let nextElement = 0;
       let next = 0;
       const measurements: Array<{ paragraph: HTMLElement; style: CSSStyleDeclaration; width: number }> = [];
       let estimates: number[] = [];
 
       function readSlice(deadline: IdleDeadline) {
+        if (job !== generation) return;
         const end = window.performance.now() + IDLE_SLICE_MS;
         const hasTime = () => window.performance.now() < end && deadline.timeRemaining() > 2;
         try {
-          while (nextElement < elements.length) {
-            if (window.getComputedStyle(elements[nextElement++]).cssFloat !== 'none') {
-              paragraphs = [];
-              for (const paragraph of enhanced) restoreParagraph(paragraph);
-              return;
+          while (stack.length) {
+            const el = stack.pop()!;
+            const tag = el.tagName;
+            if (tag !== 'PRE' && tag !== 'CODE') {
+              const children = el.children;
+              for (let i = children.length - 1; i >= 0; i -= 1) {
+                stack.push(children[i]);
+              }
+              if (!el.classList.contains('zr-code-card') &&
+                  !el.classList.contains('zr-code-header') &&
+                  window.getComputedStyle(el).cssFloat !== 'none') {
+                paragraphs = [];
+                for (const paragraph of enhanced) restoreParagraph(paragraph);
+                return;
+              }
             }
             if (!hasTime()) {
               scheduleIdle(readSlice);
@@ -141,7 +141,7 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
             }
           }
 
-          if (measurements.length === 0) {
+          if (next < candidates.length) {
             do {
               const paragraph = candidates[next++];
               const style = window.getComputedStyle(paragraph);
@@ -149,19 +149,20 @@ export function createPretextScrollLayout(chapter: HTMLElement, minimum = MIN_PA
                 parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
               measurements.push({ paragraph, style, width });
             } while (next < candidates.length && hasTime());
-            if (next < candidates.length) {
+            if (next < candidates.length || !hasTime()) {
               scheduleIdle(readSlice);
               return;
             }
           }
 
-          let measureIdx = estimates.length;
-          while (measureIdx < measurements.length && hasTime()) {
-            const item = measurements[measureIdx++];
-            estimates.push(metrics?.measure(item.paragraph, item.style, item.width) ?? 0);
+          if (estimates.length < measurements.length) {
+            do {
+              const item = measurements[estimates.length];
+              estimates.push(metrics?.measure(item.paragraph, item.style, item.width) ?? 0);
+            } while (estimates.length < measurements.length && hasTime());
           }
 
-          if (measureIdx === measurements.length) {
+          if (estimates.length === measurements.length) {
             frame = window.requestAnimationFrame(commit);
           } else {
             scheduleIdle(readSlice);

@@ -535,4 +535,112 @@ describe('useServerReader', () => {
     expect(manifestSpy).toHaveBeenNthCalledWith(2, 'epub-1', expect.any(AbortSignal));
     expect(reports.mock.calls).toEqual([[{ reader_open: false }], [{ reader_open: true }]]);
   });
+
+  it('keeps renderMode null until manifest resolves and tracks PDF text reflow toggles', async () => {
+    const manifestGate = deferred<BookManifest>();
+    const sectionGate = deferred<RenderedSection>();
+    vi.spyOn(api, 'getBookManifest').mockReturnValueOnce(manifestGate.promise);
+    vi.spyOn(api, 'getBookSection').mockReturnValueOnce(sectionGate.promise);
+
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const epub = renderHook(() =>
+      useServerReader({
+        bookId: 'epub-1',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        progressLoading: false,
+        progress: null,
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress: vi.fn(),
+        bindReaderDocument: vi.fn(),
+      }),
+    );
+
+    expect(epub.result.current.renderMode).toBeNull();
+    expect(epub.result.current.isTtsSupported).toBe(false);
+    expect(epub.result.current.pdfTextMode).toBe(false);
+
+    manifestGate.resolve(REFLOW_MANIFEST);
+    await waitFor(() => expect(epub.result.current.renderMode).toBe('reflow'));
+    expect(epub.result.current.isTtsSupported).toBe(true);
+    expect(epub.result.current.loading).toBe(true);
+
+    sectionGate.resolve(REFLOW_SECTIONS[0]);
+    await waitFor(() => expect(epub.result.current.loading).toBe(false));
+    epub.unmount();
+
+    const pdfManifestGate = deferred<BookManifest>();
+    vi.spyOn(api, 'getBookManifest').mockReturnValueOnce(pdfManifestGate.promise);
+    vi.spyOn(api, 'getBookPDFPageText').mockImplementation(async (_id, page) => PDF_TEXTS[page]);
+    vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLImageElement,
+    ) {
+      queueMicrotask(() => this.dispatchEvent(new Event('load')));
+    });
+
+    const pdf = renderHook(() =>
+      useServerReader({
+        bookId: 'pdf-1',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        progressLoading: false,
+        progress: null,
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress: vi.fn(),
+        bindReaderDocument: vi.fn(),
+      }),
+    );
+
+    expect(pdf.result.current.renderMode).toBeNull();
+    expect(pdf.result.current.pdfTextMode).toBe(false);
+
+    pdfManifestGate.resolve(PDF_MANIFEST);
+    await waitFor(() => expect(pdf.result.current.loading).toBe(false));
+    expect(pdf.result.current.renderMode).toBe('paged');
+    expect(pdf.result.current.isTtsSupported).toBe(false);
+    expect(pdf.result.current.pdfTextMode).toBe(false);
+
+    const textModeBtn = container.querySelector<HTMLButtonElement>('.zr-pdf-text-mode')!;
+    expect(textModeBtn).toBeTruthy();
+    act(() => textModeBtn.click());
+    expect(pdf.result.current.pdfTextMode).toBe(true);
+    act(() => textModeBtn.click());
+    expect(pdf.result.current.pdfTextMode).toBe(false);
+
+    pdf.unmount();
+
+    const cbzManifest: BookManifest = {
+      ...PDF_MANIFEST,
+      book_id: 'cbz-1',
+      format: 'cbz',
+      title: 'Server Comic',
+    };
+    vi.spyOn(api, 'getBookManifest').mockResolvedValueOnce(cbzManifest);
+    const cbz = renderHook(() =>
+      useServerReader({
+        bookId: 'cbz-1',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        progressLoading: false,
+        progress: null,
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress: vi.fn(),
+        bindReaderDocument: vi.fn(),
+      }),
+    );
+
+    await waitFor(() => expect(cbz.result.current.loading).toBe(false));
+    expect(cbz.result.current.renderMode).toBe('paged');
+    expect(cbz.result.current.isComic).toBe(true);
+    expect(cbz.result.current.isTtsSupported).toBe(false);
+    expect(cbz.result.current.pdfTextMode).toBe(false);
+    cbz.unmount();
+  });
 });

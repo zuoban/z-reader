@@ -301,7 +301,7 @@ function Reader({ bookId }: { bookId: string }) {
     isAuthenticated &&
     !isOffline &&
     !reader.error &&
-    (reader.renderMode !== "paged" || sheets.themeSettingsOpen);
+    (reader.renderMode === "reflow" || reader.pdfTextMode || sheets.themeSettingsOpen);
   useEffect(() => {
     if (shouldLoadFontPack) {
       void ensureReaderFontPack(theme.fontFamily);

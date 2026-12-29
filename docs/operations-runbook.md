@@ -218,7 +218,8 @@ curl --fail --show-error http://127.0.0.1:8080/readyz
 
 ## 升级与回滚
 
-从 v0.7.0 可直接升级到 v0.9.0。v0.8.0 仅有 Git 标签，未生成镜像。使用
+从 v0.9.0 可直接升级到 v0.10.0。[NAS 目录自动导入](nas.md) 默认关闭，现有书库无需配置导入目录。
+v0.7.0 可直接升级到 v0.9.0。v0.8.0 仅有 Git 标签，未生成镜像。使用
 `docker run --env-file` 时，先与新版 `.env.example` 比对，去掉旧的 `DB_PATH=./data.db`、
 `BACKUP_DIR=./backups`、`FRONTEND_DIR=` 等路径覆盖。镜像默认将备份写入
 `/app/data/backups`。旧部署如果没有已校验的备份，先停服并复制数据和上传卷。

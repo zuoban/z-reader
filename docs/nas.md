@@ -1,6 +1,6 @@
 # NAS 目录自动导入
 
-适用于源码构建和 `main` 镜像。v0.9.0 用户需升级到包含此功能的构建。默认关闭。
+v0.10.0 起支持自动导入，默认关闭。
 
 ## 用 Compose 接入只读目录
 
@@ -9,7 +9,7 @@
 ```yaml
 services:
   z-reader:
-    image: z-reader:nas
+    image: ghcr.io/zuoban/z-reader:v0.10.0
     volumes:
       - type: bind
         source: /volume1/books
@@ -23,7 +23,7 @@ services:
 ```
 
 ```sh
-docker compose -f docker-compose.yml -f compose.import.yaml up -d --build
+docker compose -f docker-compose.yml -f compose.import.yaml up -d --no-build
 docker compose -f docker-compose.yml -f compose.import.yaml logs -f z-reader
 ```
 

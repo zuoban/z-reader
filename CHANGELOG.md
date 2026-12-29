@@ -8,14 +8,39 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
 ### Added
 
-- Try six original EPUB, PDF and CBZ samples in the read-only browser demo. Progress and
-  annotations are local to the tab and reset daily.
+- Import books automatically from a read-only NAS directory. Set `IMPORT_DIR` to enable
+  scanning. Files must stay unchanged across two scans, five minutes apart by default.
+  The importer uses the same validation and duplicate detection as browser uploads.
+  See [NAS setup](https://github.com/zuoban/z-reader/blob/v0.10.0/docs/nas.md).
 - Switch between Simplified Chinese and English on the home page, at sign-in or in the library.
-- Set `IMPORT_DIR` to copy stable files from a read-only directory into the library.
-  See [NAS setup](docs/nas.md) for the scan interval and duplicate handling.
+  The reader uses the same language and loads English translations on demand.
+- Try six original EPUB, PDF and CBZ samples in the [browser demo](https://zuoban.github.io/z-reader/).
 - Use `make doctor`, `make setup`, `make test-e2e` and `make docker-smoke` for local checks.
+
+### Fixed
+
+- Wait for directory scans and pending renders to finish before closing library files
+  during shutdown, including renders whose readers have already disconnected.
+
+### Upgrade notes
+
+To upgrade from v0.9.0, stop the service and copy both `/app/data` and `/app/uploads`.
+Start `ghcr.io/zuoban/z-reader:v0.10.0` with the same volumes. Refresh open tabs, check
+`/readyz` and confirm that a book opens at its saved position. Automatic import stays
+off unless you set `IMPORT_DIR`. To roll back, stop the service, restore both copies and
+restart v0.9.0 with its previous configuration. See the
+[upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.10.0/docs/operations-runbook.md#升级与回滚).
+
+### Known limitations
+
+- Imports use additional space in `/app/uploads`. Removing a source file leaves the
+  library copy in place. Remove the source first to prevent reimport after a restart.
+- The demo disables uploads, book deletion and external narration. Progress and annotations
+  stay in the current tab and reset when the session ends or on the next visit after UTC midnight.
 
 ## [0.9.0] - 2026-12-26
 

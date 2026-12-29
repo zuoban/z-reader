@@ -66,7 +66,8 @@ docker run -d \
 启动后在 Docker 宿主机打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)，
 或运行 `curl -fsS http://127.0.0.1:8080/readyz`。
 
-容器将数据库、渲染及语音缓存和自动备份保存在 `/app/data`，原书保存在 `/app/uploads`。升级前请停服并复制这两个卷。v0.7.0 可以直接升级到 `ghcr.io/zuoban/z-reader:v0.9.0`。旧版 `.env` 若包含原生运行路径，请按新版 `.env.example` 注释路径变量，确保镜像使用上述目录。稳定版标签 `latest` 随正式版本更新，开发镜像使用 `main`。
+容器将数据库、渲染及语音缓存和自动备份保存在 `/app/data`，原书保存在 `/app/uploads`。升级前请停服并复制这两个卷。
+v0.9.0 可以直接升级到 `ghcr.io/zuoban/z-reader:v0.10.0`。旧版 `.env` 若包含原生运行路径，请按新版 `.env.example` 注释路径变量，确保镜像使用上述目录。稳定版标签 `latest` 随正式版本更新，开发镜像使用 `main`。
 
 默认直接进入书架。需要密码时，复制 `.env.example` 为 `.env` 并设置 `ACCESS_PASSWORD`。Docker 用户在创建容器时加上
 `--env-file .env`，Compose 用户重新执行 `docker compose up -d`。更换密码后，已有设备需要重新解锁。
@@ -123,7 +124,7 @@ Go 直接提供 `frontend/dist` 里的静态文件和 API，启动时只需要�
 
 ## 环境变量
 
-开发版新增 [NAS 目录自动导入](nas.md)。设置 `IMPORT_DIR` 后启用，`IMPORT_INTERVAL_SECONDS` 默认 300 秒。
+v0.10.0 起支持 [NAS 目录自动导入](nas.md)。设置 `IMPORT_DIR` 后启用，`IMPORT_INTERVAL_SECONDS` 默认 300 秒。
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |

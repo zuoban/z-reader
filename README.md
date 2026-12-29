@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/zuoban/z-reader)](https://github.com/zuoban/z-reader/releases/latest)
 [![CI](https://github.com/zuoban/z-reader/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zuoban/z-reader/actions/workflows/ci.yml)
-[![Docker](https://img.shields.io/badge/ghcr.io-v0.9.0-2468aa?logo=docker)](https://github.com/zuoban/z-reader/pkgs/container/z-reader)
+[![Docker](https://img.shields.io/badge/ghcr.io-v0.10.0-2468aa?logo=docker)](https://github.com/zuoban/z-reader/pkgs/container/z-reader)
 [![MIT](https://img.shields.io/github/license/zuoban/z-reader)](LICENSE)
 
 **轻量、私有、跨设备的自托管电子书阅读器**
@@ -36,12 +36,12 @@ docker run -d --name z-reader \
   -p 127.0.0.1:8080:8080 \
   -v z-reader-data:/app/data \
   -v z-reader-uploads:/app/uploads \
-  ghcr.io/zuoban/z-reader:v0.9.0
+  ghcr.io/zuoban/z-reader:v0.10.0
 ```
 
 打开 [本机书架](http://127.0.0.1:8080) 上传第一本书。此命令仅监听本机。家庭成员从其他设备访问时，先设置 `ACCESS_PASSWORD`，再通过 HTTPS 反向代理访问。所有人共用一个书库。升级前请备份两个数据卷。
 
-稳定版为 **v0.9.0**。开发版已支持[只读挂载 NAS 目录并自动导入](docs/nas.md)，首页的 EN 按钮和书架外观菜单可以切换中英文。体验这些功能可从当前源码构建，或使用 `ghcr.io/zuoban/z-reader:main`。
+**v0.10.0** 支持在首页、登录页或书架外观菜单中切换中英文。若已有 NAS 书库，可以[只读挂载目录并开启自动导入](docs/nas.md)。
 
 [Compose 与环境变量](docs/guide.md#docker-compose) · [代理、备份与恢复](docs/operations-runbook.md) · [连接 OPDS](docs/guide.md#连接-opds-阅读器)
 

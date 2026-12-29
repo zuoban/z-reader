@@ -132,6 +132,8 @@ func (db *DB) runMigrations() error {
 		{version: 10, name: "BuildCategoryHashBacklogAndSearchCounts", run: rebuildLibraryQueryIndexes},
 		{version: 11, name: "MergePersonalLibrary", run: mergePersonalLibrary},
 		{version: 12, name: "AddSeriesSortIndex", run: addSeriesSortIndex},
+		{version: 13, name: "BuildBookStatusSortIndex", run: rebuildBookStatusSortIndex},
+		{version: 14, name: "CreateImportDedupBucket", run: initImportDedupBucket},
 	}
 
 	latestVersion := migrations[len(migrations)-1].version

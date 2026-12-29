@@ -122,8 +122,12 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			return err
 		}
 
-		if book.LastReadAt == nil || !book.LastReadAt.Equal(progress.UpdatedAt) {
-			oldBook := book
+		oldBook := book
+		oldStatus := effectiveReadingStatusWithProgress(&oldBook, previous)
+		newStatus := effectiveReadingStatusWithProgress(&book, progress)
+
+		lastReadChanged := book.LastReadAt == nil || !book.LastReadAt.Equal(progress.UpdatedAt)
+		if lastReadChanged {
 			lastReadAt := progress.UpdatedAt
 			book.LastReadAt = &lastReadAt
 			updatedBook, err := book.MarshalDB()
@@ -137,6 +141,9 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 				return err
 			}
 		}
+		if err := updateBookStatusForProgressInTx(tx, &oldBook, &book, oldStatus, newStatus, lastReadChanged); err != nil {
+			return err
+		}
 		if previous != nil && !previous.UpdatedAt.Equal(progress.UpdatedAt) {
 			if err := removeProgressFromTimeIndex(tx, previous); err != nil {
 				return err
@@ -146,6 +153,36 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			return err
 		}
 		return addProgressToTimeIndex(tx, progress)
+	})
+}
+
+// DeleteProgress removes a book's saved reading progress and updates the
+// progress time and effective reading status indexes atomically.
+func (db *DB) DeleteProgress(bookID string, userID string) error {
+	return db.Update(func(tx *bbolt.Tx) error {
+		book, err := getOwnedBookInTx(tx, bookID, userID)
+		if err != nil {
+			return err
+		}
+		progressBucket := tx.Bucket(ProgressBucket)
+		key := progressKey(userID, bookID)
+		previousData := progressBucket.Get(key)
+		if previousData == nil {
+			return nil
+		}
+		var previous models.Progress
+		if err := json.Unmarshal(previousData, &previous); err != nil {
+			return err
+		}
+		oldStatus := effectiveReadingStatusWithProgress(book, &previous)
+		newStatus := effectiveReadingStatusWithProgress(book, nil)
+		if err := removeProgressFromTimeIndex(tx, &previous); err != nil {
+			return err
+		}
+		if err := progressBucket.Delete(key); err != nil {
+			return err
+		}
+		return updateBookStatusForProgressInTx(tx, book, book, oldStatus, newStatus, false)
 	})
 }
 

@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -50,23 +49,9 @@ func (filter BookFilter) matches(tx *bbolt.Tx, book *models.Book) (bool, error) 
 	if filter.ReadingStatus == "" {
 		return true, nil
 	}
-	if book.ReadingStatus != "" {
-		return book.ReadingStatus == filter.ReadingStatus, nil
-	}
-	// Read only the percentage, in the same snapshot as the sort index and book.
-	var progress struct {
-		Percentage float64 `json:"percentage"`
-	}
-	if data := tx.Bucket(ProgressBucket).Get(progressKey(book.UserID, book.ID)); data != nil {
-		if err := json.Unmarshal(data, &progress); err != nil {
-			return false, err
-		}
-	}
-	status := "unread"
-	if progress.Percentage >= 100 {
-		status = "finished"
-	} else if progress.Percentage > 0 {
-		status = "reading"
+	status, err := effectiveReadingStatusInTx(tx, book)
+	if err != nil {
+		return false, err
 	}
 	return status == filter.ReadingStatus, nil
 }
@@ -102,11 +87,148 @@ func (filter *BookFilter) indexGroup(sortKey string) (string, *string) {
 	return sortKey, filter.Category
 }
 
-func bookQueryIndex(tx *bbolt.Tx, userID, sortKey string, category *string) (*bbolt.Bucket, []byte) {
-	if category != nil {
-		return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, *category, sortKey)
+func bookCursorKeyPrefix(userID, sortKey string, filter BookFilter) []byte {
+	indexKey, group := filter.indexGroup(sortKey)
+	if group != nil {
+		return bookCategorySortPrefix(userID, *group, indexKey)
 	}
-	return tx.Bucket(BookSortIndex), []byte(sortKey + bookSortSeparator + userID + bookSortSeparator)
+	return []byte(sortKey + bookSortSeparator + userID + bookSortSeparator)
+}
+
+func selectBookStatusIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilter) (*bbolt.Bucket, []byte, []byte) {
+	if !filter.Favorite && filter.ReadingStatus == "" {
+		return nil, nil, nil
+	}
+	bucket := tx.Bucket(BookStatusSortIndex)
+	if bucket == nil {
+		return nil, nil, nil
+	}
+	if filter.Favorite && filter.ReadingStatus != "" {
+		return bucket, bookFavStatusSortPrefix(userID, filter.ReadingStatus, sortKey),
+			bookFavStatusCountKey(userID, filter.ReadingStatus)
+	}
+	if filter.Favorite {
+		return bucket, bookFavoriteSortPrefix(userID, sortKey), bookFavoriteCountKey(userID)
+	}
+	return bucket, bookStatusSortPrefix(userID, filter.ReadingStatus, sortKey),
+		bookStatusCountKey(userID, filter.ReadingStatus)
+}
+
+func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilter) (*bbolt.Bucket, []byte, int, error) {
+	hasSeries := filter.Series != ""
+	hasTag := filter.Tag != ""
+	hasCategory := filter.Category != nil
+	statusBucket, statusPrefix, statusCountKey := selectBookStatusIndex(tx, userID, sortKey, filter)
+	hasStatus := statusBucket != nil
+
+	activeGroups := 0
+	if hasSeries {
+		activeGroups++
+	}
+	if hasTag {
+		activeGroups++
+	}
+	if hasCategory {
+		activeGroups++
+	}
+	if hasStatus {
+		activeGroups++
+	}
+
+	if activeGroups == 0 {
+		return tx.Bucket(BookSortIndex), []byte(sortKey + bookSortSeparator + userID + bookSortSeparator), -1, nil
+	}
+	if activeGroups == 1 {
+		switch {
+		case hasSeries:
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Series, seriesSortPrefix+sortKey), -1, nil
+		case hasTag:
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Tag, tagSortPrefix+sortKey), -1, nil
+		case hasCategory:
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, *filter.Category, sortKey), -1, nil
+		default:
+			return statusBucket, statusPrefix, -1, nil
+		}
+	}
+
+	var summary BookLibrarySummary
+	if hasSeries || hasTag || hasCategory {
+		var err error
+		summary, err = loadLibrarySummary(tx, userID)
+		if err != nil {
+			return nil, nil, -1, err
+		}
+	}
+
+	var bestBucket *bbolt.Bucket
+	var bestPrefix []byte
+	bestCount := math.MaxInt
+	consider := func(bucket *bbolt.Bucket, prefix []byte, count int) {
+		if bucket == nil {
+			return
+		}
+		if bestBucket == nil || count < bestCount {
+			bestBucket, bestPrefix, bestCount = bucket, prefix, count
+		}
+	}
+
+	if hasSeries {
+		consider(
+			tx.Bucket(BookCategorySortIndex),
+			bookCategorySortPrefix(userID, filter.Series, seriesSortPrefix+sortKey),
+			summary.Series[filter.Series],
+		)
+	}
+	if hasTag {
+		consider(
+			tx.Bucket(BookCategorySortIndex),
+			bookCategorySortPrefix(userID, filter.Tag, tagSortPrefix+sortKey),
+			summary.Tags[filter.Tag],
+		)
+	}
+	if hasStatus {
+		consider(statusBucket, statusPrefix, getStatusCount(statusBucket, statusCountKey))
+	}
+	if hasCategory {
+		catCount := summary.Uncategorized
+		if *filter.Category != "" {
+			catCount = summary.Categories[*filter.Category]
+		}
+		consider(
+			tx.Bucket(BookCategorySortIndex),
+			bookCategorySortPrefix(userID, *filter.Category, sortKey),
+			catCount,
+		)
+	}
+	return bestBucket, bestPrefix, bestCount, nil
+}
+
+func filterPopulation(tx *bbolt.Tx, userID string, filter BookFilter, known int) (int, error) {
+	if known >= 0 {
+		return known, nil
+	}
+	if filter.Favorite || filter.ReadingStatus != "" {
+		if bucket, _, countKey := selectBookStatusIndex(tx, userID, "title", filter); bucket != nil {
+			return getStatusCount(bucket, countKey), nil
+		}
+	}
+	summary, err := loadLibrarySummary(tx, userID)
+	if err != nil {
+		return 0, err
+	}
+	if filter.Series != "" {
+		return summary.Series[filter.Series], nil
+	}
+	if filter.Tag != "" {
+		return summary.Tags[filter.Tag], nil
+	}
+	if category := filter.Category; category != nil {
+		if *category != "" {
+			return summary.Categories[*category], nil
+		}
+		return summary.Uncategorized, nil
+	}
+	return summary.Total, nil
 }
 
 var ErrInvalidBookCursor = errors.New("invalid book cursor")
@@ -115,12 +237,15 @@ var ErrInvalidBookCursor = errors.New("invalid book cursor")
 type bookPageRange struct {
 	index             *bbolt.Bucket
 	prefix, start, id []byte
+	population        int
 }
 
 func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, cursor string) (bookPageRange, error) {
-	indexKey, group := filter.indexGroup(sortKey)
-	index, prefix := bookQueryIndex(tx, userID, indexKey, group)
-	page := bookPageRange{index: index, prefix: prefix, start: prefix}
+	index, prefix, population, err := selectBookQueryIndex(tx, userID, sortKey, filter)
+	if err != nil {
+		return bookPageRange{}, err
+	}
+	page := bookPageRange{index: index, prefix: prefix, start: prefix, population: population}
 	if cursor == "" {
 		return page, nil
 	}
@@ -128,15 +253,20 @@ func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, c
 	if !ok {
 		return page, ErrInvalidBookCursor
 	}
+	canonicalPrefix := bookCursorKeyPrefix(userID, sortKey, filter)
 	key, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || !bytes.HasPrefix(key, prefix) {
+	if err != nil || !bytes.HasPrefix(key, canonicalPrefix) {
 		return page, ErrInvalidBookCursor
 	}
-	_, id, ok := bytes.Cut(key[len(prefix):], []byte(bookSortSeparator))
+	suffix := key[len(canonicalPrefix):]
+	_, id, ok := bytes.Cut(suffix, []byte(bookSortSeparator))
 	if !ok || len(id) == 0 || bytes.IndexByte(id, 0) >= 0 {
 		return page, ErrInvalidBookCursor
 	}
-	page.start, page.id = key, id
+	start := make([]byte, len(prefix)+len(suffix))
+	copy(start, prefix)
+	copy(start[len(prefix):], suffix)
+	page.start, page.id = start, id
 	return page, nil
 }
 
@@ -376,20 +506,9 @@ func (db *DB) SearchBooks(
 		// stop after the requested matches instead of sorting the entire library.
 		broad := len(grams) == 0
 		if len(grams) > 0 && count > max(64, limit*4) {
-			summary, err := loadLibrarySummary(tx, userID)
+			population, err := filterPopulation(tx, userID, filter, page.population)
 			if err != nil {
 				return err
-			}
-			population := summary.Total
-			if filter.Series != "" {
-				population = summary.Series[filter.Series]
-			} else if filter.Tag != "" {
-				population = summary.Tags[filter.Tag]
-			} else if category := filter.Category; category != nil {
-				population = summary.Uncategorized
-				if *category != "" {
-					population = summary.Categories[*category]
-				}
 			}
 			broad = count > population/4
 		}

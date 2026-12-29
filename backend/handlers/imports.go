@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,25 @@ type importSource struct {
 	io.Closer
 }
 
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (cr ctxReader) Read(p []byte) (int, error) {
+	if err := cr.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cr.r.Read(p)
+}
+
+func hashBookContext(ctx context.Context, src io.Reader) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return hashBook(ctxReader{ctx: ctx, r: src})
+}
+
 func (h *BooksHandler) importFile(ctx context.Context, root *os.Root, path string,
 	info fs.FileInfo, format, ext string,
 ) error {
@@ -153,7 +173,100 @@ func (h *BooksHandler) importFile(ctx context.Context, root *os.Root, path strin
 	if !unchanged() {
 		return errWriteBook
 	}
-	src := importSource{io.NewSectionReader(file, 0, info.Size()), file}
-	_, err = h.ingestBook(ctx, src, info.Name(), info.Size(), format, ext, unchanged)
-	return err
+
+	size := info.Size()
+	sourceHash, err := hashBookContext(ctx, io.NewSectionReader(file, 0, size))
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errWriteBook
+	}
+	if !unchanged() {
+		return errWriteBook
+	}
+
+	importRoot := filepath.Clean(h.cfg.ImportDir)
+	relPath := filepath.ToSlash(path)
+	modTimeNano := info.ModTime().UnixNano()
+
+	rec, err := h.db.GetImportDedupRecord(importRoot, relPath)
+	if err != nil {
+		return errCheckDuplicate
+	}
+
+	saveDedupRecord := func(contentHash string) {
+		if contentHash == "" {
+			return
+		}
+		next := storage.ImportDedupRecord{
+			Format:          format,
+			Size:            size,
+			ModTimeUnixNano: modTimeNano,
+			SourceHash:      sourceHash,
+			ContentHash:     contentHash,
+		}
+		if rec != nil && *rec == next {
+			return
+		}
+		if putErr := h.db.PutImportDedupRecord(importRoot, relPath, next); putErr != nil {
+			logger.Warn("Failed to persist import dedup record", slog.Any("error", putErr))
+		}
+	}
+
+	if rec != nil && rec.Format == format && rec.SourceHash == sourceHash && rec.ContentHash != "" {
+		existing, err := h.findDuplicateBook(ctx, rec.ContentHash)
+		if err != nil {
+			return errCheckDuplicate
+		}
+		if existing != nil && normalizeBookFormat(existing.Format, existing.Filename) == format {
+			saveDedupRecord(existing.ContentHash)
+			return storage.ErrDuplicateBookContent
+		}
+	} else {
+		existing, err := h.findDuplicateBook(ctx, sourceHash)
+		if err != nil {
+			return errCheckDuplicate
+		}
+		if existing != nil && normalizeBookFormat(existing.Format, existing.Filename) == format {
+			saveDedupRecord(existing.ContentHash)
+			return storage.ErrDuplicateBookContent
+		}
+		mappedHash, err := h.db.LookupImportContentHash(format, sourceHash)
+		if err != nil {
+			return errCheckDuplicate
+		}
+		if mappedHash != "" && mappedHash != sourceHash {
+			existing, err := h.findDuplicateBook(ctx, mappedHash)
+			if err != nil {
+				return errCheckDuplicate
+			}
+			if existing != nil && normalizeBookFormat(existing.Format, existing.Filename) == format {
+				saveDedupRecord(existing.ContentHash)
+				return storage.ErrDuplicateBookContent
+			}
+		}
+	}
+
+	src := importSource{io.NewSectionReader(file, 0, size), file}
+	book, err := h.ingestBook(ctx, src, info.Name(), size, format, ext, unchanged)
+	switch {
+	case err == nil:
+		if book != nil {
+			saveDedupRecord(book.ContentHash)
+		}
+		return nil
+	case errors.Is(err, storage.ErrDuplicateBookContent):
+		if book != nil && normalizeBookFormat(book.Format, book.Filename) == format {
+			saveDedupRecord(book.ContentHash)
+		}
+		return err
+	default:
+		if rec != nil && ctx.Err() == nil {
+			if delErr := h.db.DeleteImportDedupRecord(importRoot, relPath); delErr != nil {
+				logger.Warn("Failed to delete stale import dedup record", slog.Any("error", delErr))
+			}
+		}
+		return err
+	}
 }

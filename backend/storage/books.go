@@ -124,6 +124,9 @@ func saveBookInTx(tx *bbolt.Tx, book, oldBook *models.Book) error {
 	} else if err := addBookToSortIndex(tx, book); err != nil {
 		return err
 	}
+	if err := updateBookStatusSortIndexInTx(tx, book, oldBook); err != nil {
+		return err
+	}
 	if !searchUnchanged {
 		if err := addBookToSearchIndex(tx, book, searchText); err != nil {
 			return err
@@ -225,6 +228,15 @@ func deleteBookDataInTx(tx *bbolt.Tx, id string, book *models.Book) error {
 	}
 	if err := removeBookFromSortIndex(tx, book); err != nil {
 		return err
+	}
+	if tx.Bucket(BookStatusSortIndex) != nil {
+		status, err := effectiveReadingStatusInTx(tx, book)
+		if err != nil {
+			return err
+		}
+		if err := removeBookFromStatusSortIndex(tx, book, status); err != nil {
+			return err
+		}
 	}
 	if err := tx.Bucket(BooksBucket).Delete([]byte(id)); err != nil {
 		return err

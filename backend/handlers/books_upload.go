@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -274,6 +275,11 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+var (
+	uploadWriteFilesTotal atomic.Int64
+	uploadWriteBytesTotal atomic.Int64
+)
+
 func saveUploadedBookStream(
 	src multipart.File, archive *zip.Reader, packageRoot string, dst *os.File, expandedLimit int64,
 ) (string, int64, error) {
@@ -297,6 +303,8 @@ func saveUploadedBookStream(
 	if err == nil {
 		err = dst.Sync()
 	}
+	uploadWriteFilesTotal.Add(1)
+	uploadWriteBytesTotal.Add(written.n)
 	if err := errors.Join(err, dst.Close()); err != nil {
 		return "", 0, err
 	}

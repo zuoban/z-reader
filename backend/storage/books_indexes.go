@@ -192,17 +192,68 @@ func forEachBook(tx *bbolt.Tx, fn func(*models.Book) error) error {
 }
 
 func rebuildBookSortIndex(tx *bbolt.Tx) error {
+	var groupedBucket *bbolt.Bucket
 	if tx.Bucket(BookCategorySortIndex) != nil {
-		if _, err := recreateBucket(tx, BookCategorySortIndex); err != nil {
+		var err error
+		groupedBucket, err = recreateBucket(tx, BookCategorySortIndex)
+		if err != nil {
 			return err
 		}
 	}
-	if _, err := recreateBucket(tx, BookSortIndex); err != nil {
+	sortBucket, err := recreateBucket(tx, BookSortIndex)
+	if err != nil {
 		return err
 	}
-	return forEachBook(tx, func(book *models.Book) error {
-		return addBookToSortIndex(tx, book)
-	})
+	var sortEntries []indexKV
+	var groupedEntries []indexKV
+	if err := forEachBook(tx, func(book *models.Book) error {
+		if book.UserID == "" || book.ID == "" {
+			return nil
+		}
+		id := []byte(book.ID)
+		category := categoryForBook(book)
+		for _, sortKey := range supportedBookSorts {
+			value := bookSortValue(book, sortKey)
+			sortEntries = append(sortEntries, indexKV{
+				key: bookSortIndexKeyWithValue(book, sortKey, value),
+				val: id,
+			})
+			if groupedBucket == nil {
+				continue
+			}
+			groupedEntries = append(groupedEntries, indexKV{
+				key: bookCategorySortIndexKeyWithValue(book, sortKey, category, value),
+				val: id,
+			})
+			if book.Series != "" {
+				groupedEntries = append(groupedEntries, indexKV{
+					key: bookCategorySortIndexKeyWithValue(book, seriesSortPrefix+sortKey, book.Series, value),
+					val: id,
+				})
+			}
+			for _, tag := range book.Tags {
+				groupedEntries = append(groupedEntries, indexKV{
+					key: bookCategorySortIndexKeyWithValue(book, tagSortPrefix+sortKey, tag, value),
+					val: id,
+				})
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := putSortedIndexEntries(sortBucket, sortEntries); err != nil {
+		return err
+	}
+	if groupedBucket != nil {
+		if err := putSortedIndexEntries(groupedBucket, groupedEntries); err != nil {
+			return err
+		}
+	}
+	if tx.Bucket(BookStatusSortIndex) != nil {
+		return rebuildBookStatusSortIndex(tx)
+	}
+	return nil
 }
 
 func bookContentIndexKey(userID, contentHash string) []byte {

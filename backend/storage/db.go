@@ -23,6 +23,8 @@ var (
 	ProgressTimeIndex   = []byte("progress_time_index")    // user\x00updatedAt\x00bookId -> bookId
 	BookContentIndex    = []byte("book_content_index")     // user\x00contentHash -> bookId
 	LibrarySummaryIndex = []byte("library_summary_index")  // user -> BookLibrarySummary JSON
+	BookStatusSortIndex = []byte("book_status_sort_index") // kind\x00sort\x00user[\x00status]\x00sortValue\x00bookId -> bookId + counts
+	ImportDedupBucket   = []byte("import_dedup")           // persistent IMPORT_DIR dedup records & sourceHash->contentHash map
 	SystemMetaBucket    = []byte("system_meta")
 )
 

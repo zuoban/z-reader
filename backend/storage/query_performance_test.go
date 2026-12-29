@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -1031,4 +1032,371 @@ func TestRenameCategoryRollsBackAllBooksOnRecordError(t *testing.T) {
 	if err != nil || summary.Categories[source] != 2 || summary.Categories[destination] != 0 {
 		t.Fatalf("partial summary update escaped transaction: %+v, %v", summary, err)
 	}
+}
+
+var sparseBenchmarkFixture benchmarkFixture
+
+func openSparseBenchmarkLibrary10000(tb testing.TB) *DB {
+	tb.Helper()
+	sparseBenchmarkFixture.once.Do(func() {
+		path := filepath.Join(benchmarkFixtureRoot, "library-sparse-10000.db")
+		db, err := Open(path)
+		if err != nil {
+			sparseBenchmarkFixture.err = err
+			return
+		}
+		if err := seedSparseBenchmarkLibrary(db, benchmarkLibrarySize10000); err != nil {
+			_ = db.Close()
+			sparseBenchmarkFixture.err = err
+			return
+		}
+		if err := db.Close(); err != nil {
+			sparseBenchmarkFixture.err = err
+			return
+		}
+		sparseBenchmarkFixture.path = path
+	})
+	if sparseBenchmarkFixture.err != nil {
+		tb.Fatal(sparseBenchmarkFixture.err)
+	}
+	dbPath := filepath.Join(tb.TempDir(), "sparse-benchmark.db")
+	if err := copyBenchmarkFixture(sparseBenchmarkFixture.path, dbPath); err != nil {
+		tb.Fatal(err)
+	}
+	db, err := Open(dbPath)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// seedSparseBenchmarkLibrary builds a realistic 10,000-book library with sparse
+// favorite (50), reading (50: 40 progress-derived + 10 manual), finished (200:
+// 150 progress-derived + 50 manual), and favorite+reading (10) subsets.
+func seedSparseBenchmarkLibrary(db *DB, size int) error {
+	userID := PersonalLibrary
+	createdAt := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	return db.Update(func(tx *bbolt.Tx) error {
+		booksBucket := tx.Bucket(BooksBucket)
+		userBooksIndex := tx.Bucket(UserBooksIndex)
+		progressBucket := tx.Bucket(ProgressBucket)
+
+		readingProgressCount := 0
+		finishedProgressCount := 0
+		manualFinishedCount := 0
+
+		for index := 0; index < size; index++ {
+			category := fmt.Sprintf("分类-%02d", index%10)
+			id := fmt.Sprintf("sparse-%05d", index)
+			ts := createdAt.Add(time.Duration(index) * time.Second)
+			book := &models.Book{
+				ID:        id,
+				UserID:    userID,
+				Title:     fmt.Sprintf("书架测试书籍 %05d", index),
+				Author:    fmt.Sprintf("作者 %02d", index%50),
+				Filename:  id + ".epub",
+				Format:    "epub",
+				Category:  &category,
+				CreatedAt: ts,
+				Favorite:  index%200 == 0, // 50 favorites (0.5%)
+			}
+			var progress *models.Progress
+			switch {
+			case index%1000 == 0:
+				// 10 manual reading books that are also favorites (0.1%).
+				book.ReadingStatus = ReadingStatusReading
+			case index%241 == 10 && readingProgressCount < 40:
+				// 40 progress-derived reading books spread across all 10 categories (total reading = 50, 0.5%).
+				readingProgressCount++
+				readAt := ts.Add(24 * time.Hour)
+				book.LastReadAt = &readAt
+				progress = &models.Progress{
+					BookID: id, UserID: userID, CFI: "epubcfi(/6/2)",
+					Percentage: float64(15 + (readingProgressCount*7)%70),
+					UpdatedAt:  readAt,
+				}
+			case index%66 == 3 && finishedProgressCount < 150:
+				// 150 progress-derived finished books.
+				finishedProgressCount++
+				readAt := ts.Add(12 * time.Hour)
+				book.LastReadAt = &readAt
+				progress = &models.Progress{
+					BookID: id, UserID: userID, CFI: "epubcfi(/6/99)",
+					Percentage: 100,
+					UpdatedAt:  readAt,
+				}
+			case index%200 == 50 && manualFinishedCount < 50:
+				// 50 manual finished books (total finished = 200, 2%).
+				manualFinishedCount++
+				book.ReadingStatus = ReadingStatusFinished
+			}
+
+			data, err := book.MarshalDB()
+			if err != nil {
+				return err
+			}
+			if err := booksBucket.Put([]byte(book.ID), data); err != nil {
+				return err
+			}
+			if err := userBooksIndex.Put([]byte(userID+":"+book.ID), []byte{}); err != nil {
+				return err
+			}
+			if progress != nil {
+				pData, err := json.Marshal(progress)
+				if err != nil {
+					return err
+				}
+				if err := progressBucket.Put(progressKey(userID, id), pData); err != nil {
+					return err
+				}
+			}
+		}
+
+		for _, rebuild := range []func(*bbolt.Tx) error{
+			rebuildBookSortIndex,
+			rebuildBookSearchIndex,
+			rebuildBookContentIndex,
+			rebuildLibrarySummaryIndex,
+			rebuildBookSearchGramIndex,
+			rebuildProgressTimeIndex,
+		} {
+			if err := rebuild(tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// legacyScanSortedBooks reproduces the pre-v13 query path (scanning BookSortIndex
+// or BookCategorySortIndex and evaluating Favorite/ReadingStatus per row).
+func legacyScanSortedBooks(
+	db *DB, userID, sortKey string, limit int, filter BookFilter,
+) ([]models.Book, int, error) {
+	sortKey = NormalizeBookSort(sortKey)
+	filter = selectedBookFilter([]BookFilter{filter})
+	var books []models.Book
+	candidates := 0
+	err := db.View(func(tx *bbolt.Tx) error {
+		indexKey, group := filter.indexGroup(sortKey)
+		var bucket *bbolt.Bucket
+		var prefix []byte
+		if group != nil {
+			bucket = tx.Bucket(BookCategorySortIndex)
+			prefix = bookCategorySortPrefix(userID, *group, indexKey)
+		} else {
+			bucket = tx.Bucket(BookSortIndex)
+			prefix = []byte(sortKey + bookSortSeparator + userID + bookSortSeparator)
+		}
+		page := bookPageRange{index: bucket, prefix: prefix, start: prefix}
+		var err error
+		books, err = scanSortedBooks(tx, userID, "", limit, page, filter, &candidates)
+		return err
+	})
+	if err != nil {
+		return nil, candidates, err
+	}
+	if len(books) > limit {
+		books = books[:limit]
+	}
+	return books, candidates, nil
+}
+
+func TestSparseFilterIndexedMatchesFullScan(t *testing.T) {
+	db := openTestDB(t)
+	if err := seedSparseBenchmarkLibrary(db, benchmarkLibrarySize1000); err != nil {
+		t.Fatal(err)
+	}
+	cat0 := "分类-00"
+	scenarios := []struct {
+		name          string
+		sortKey       string
+		filter        BookFilter
+		maxCandidates int
+	}{
+		{"favorite", "recent_read", BookFilter{Favorite: true}, 10},
+		{"reading", "recent_read", BookFilter{ReadingStatus: ReadingStatusReading}, 10},
+		{"favorite+reading", "title", BookFilter{Favorite: true, ReadingStatus: ReadingStatusReading}, 5},
+		{"category+reading", "title", BookFilter{Category: &cat0, ReadingStatus: ReadingStatusReading}, 10},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			oldBooks, oldCandidates, err := legacyScanSortedBooks(db, PersonalLibrary, sc.sortKey, 50, sc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newBooks, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 50, sc.sortKey, sc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(newBooks) == 0 {
+				t.Fatalf("expected non-empty matches for %s", sc.name)
+			}
+			if !slices.EqualFunc(newBooks, oldBooks, func(a, b models.Book) bool { return a.ID == b.ID }) {
+				t.Fatalf("indexed results differ from full-scan oracle")
+			}
+
+			// Verify indexed candidate count stays bounded.
+			newCandidates := 0
+			if err := db.View(func(tx *bbolt.Tx) error {
+				page, err := newBookPageRange(tx, PersonalLibrary, sc.sortKey, selectedBookFilter([]BookFilter{sc.filter}), "")
+				if err != nil {
+					return err
+				}
+				_, err = scanSortedBooks(tx, PersonalLibrary, "", 50, page, selectedBookFilter([]BookFilter{sc.filter}), &newCandidates)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if newCandidates > sc.maxCandidates {
+				t.Fatalf("indexed scanned %d candidates (want <= %d; legacy scanned %d)", newCandidates, sc.maxCandidates, oldCandidates)
+			}
+		})
+	}
+}
+
+func BenchmarkSparseFilter10000(b *testing.B) {
+	db := openSparseBenchmarkLibrary10000(b)
+	cat0 := "分类-00"
+	scenarios := []struct {
+		name      string
+		sortKey   string
+		filter    BookFilter
+		wantCount int
+	}{
+		{"Favorite", "recent_read", BookFilter{Favorite: true}, 50},
+		{"ReadingStatus", "recent_read", BookFilter{ReadingStatus: ReadingStatusReading}, 50},
+		{"FavoriteAndReading", "title", BookFilter{Favorite: true, ReadingStatus: ReadingStatusReading}, 10},
+		{"CategoryAndReading", "title", BookFilter{Category: &cat0, ReadingStatus: ReadingStatusReading}, 14},
+	}
+
+	// Verify exact parity on the full 10,000-book dataset before timing.
+	for _, sc := range scenarios {
+		oldBooks, _, err := legacyScanSortedBooks(db, PersonalLibrary, sc.sortKey, 50, sc.filter)
+		if err != nil || len(oldBooks) != sc.wantCount {
+			b.Fatalf("%s legacy = %d, %v", sc.name, len(oldBooks), err)
+		}
+		newBooks, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 50, sc.sortKey, sc.filter)
+		if err != nil || len(newBooks) != sc.wantCount {
+			b.Fatalf("%s indexed = %d, %v", sc.name, len(newBooks), err)
+		}
+		if !slices.EqualFunc(newBooks, oldBooks, func(a, b models.Book) bool { return a.ID == b.ID }) {
+			b.Fatalf("%s indexed results differ from full scan", sc.name)
+		}
+	}
+
+	for _, sc := range scenarios {
+		b.Run(sc.name+"_OldFullScan", func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				books, _, err := legacyScanSortedBooks(db, PersonalLibrary, sc.sortKey, 50, sc.filter)
+				if err != nil || len(books) != sc.wantCount {
+					b.Fatalf("legacy = %d, %v", len(books), err)
+				}
+			}
+		})
+		b.Run(sc.name+"_NewIndexed", func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				books, _, err := db.ListBooksBySortedCursor(PersonalLibrary, "", 50, sc.sortKey, sc.filter)
+				if err != nil || len(books) != sc.wantCount {
+					b.Fatalf("indexed = %d, %v", len(books), err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkWriteCost10000(b *testing.B) {
+	b.Run("SaveProgressSteadyState", func(b *testing.B) {
+		db := openSparseBenchmarkLibrary10000(b)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			p := &models.Progress{
+				BookID:     "sparse-00010",
+				CFI:        "epubcfi(/6/2[chapter]!/4/1:123)",
+				Percentage: float64(10 + i%80),
+				DeviceID:   "bench-device",
+				UpdatedAt:  benchmarkProgressStartAt.Add(time.Duration(i+1) * time.Millisecond),
+			}
+			if err := db.SaveProgressIfCurrent(p, PersonalLibrary, nil); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("SaveProgressStatusTransition", func(b *testing.B) {
+		db := openSparseBenchmarkLibrary10000(b)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			pct := 100.0
+			if i%2 == 1 {
+				pct = 50.0
+			}
+			p := &models.Progress{
+				BookID:     "sparse-00010",
+				CFI:        "epubcfi(/6/2[chapter]!/4/1:123)",
+				Percentage: pct,
+				DeviceID:   "bench-device",
+				UpdatedAt:  benchmarkProgressStartAt.Add(time.Duration(i+1) * time.Millisecond),
+			}
+			if err := db.SaveProgressIfCurrent(p, PersonalLibrary, nil); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("UpdateBookToggleFavorite", func(b *testing.B) {
+		db := openSparseBenchmarkLibrary10000(b)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := db.UpdateBook("sparse-00001", PersonalLibrary, func(book *models.Book) bool {
+				book.Favorite = !book.Favorite
+				return true
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("UpdateBookTitle", func(b *testing.B) {
+		db := openSparseBenchmarkLibrary10000(b)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := db.UpdateBook("sparse-00001", PersonalLibrary, func(book *models.Book) bool {
+				book.Title = fmt.Sprintf("更新书名 %05d", i)
+				return true
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("CreateBook", func(b *testing.B) {
+		db := openSparseBenchmarkLibrary10000(b)
+		cat := "分类-00"
+		createdAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			id := fmt.Sprintf("bench-new-%06d", i)
+			if err := db.CreateBook(&models.Book{
+				ID:          id,
+				UserID:      PersonalLibrary,
+				Title:       "新入库图书 " + id,
+				Author:      "测试作者",
+				Filename:    id + ".epub",
+				Format:      "epub",
+				ContentHash: "hash-" + id,
+				Category:    &cat,
+				CreatedAt:   createdAt.Add(time.Duration(i) * time.Second),
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

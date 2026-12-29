@@ -3,15 +3,24 @@ package bookrender
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"image"
+	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"z-reader/backend/models"
 )
@@ -162,5 +171,781 @@ func TestCBZPages(t *testing.T) {
 	})
 	if err != nil || len(events) != 1 || events[0].Type != "done" || events[0].HasText || *events[0].Total != 0 {
 		t.Fatalf("unexpected search result %+v %v", events, err)
+	}
+}
+
+func testComicWithMethod(tb testing.TB, method uint16, entries ...comicEntry) []byte {
+	tb.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, entry := range entries {
+		header := zip.FileHeader{Name: entry.name, Method: method}
+		f, err := w.CreateHeader(&header)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if _, err := f.Write(entry.data); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		tb.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testComicNoDataDescriptor(tb testing.TB, entries ...comicEntry) []byte {
+	tb.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, entry := range entries {
+		header := zip.FileHeader{
+			Name:               entry.name,
+			Method:             zip.Store,
+			CRC32:              crc32.ChecksumIEEE(entry.data),
+			CompressedSize64:   uint64(len(entry.data)),
+			UncompressedSize64: uint64(len(entry.data)),
+		}
+		f, err := w.CreateRaw(&header)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if _, err := f.Write(entry.data); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		tb.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testPNGBytes(tb testing.TB, w, h int, shade uint8) []byte {
+	tb.Helper()
+	img := image.NewGray(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = shade
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		tb.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testJPEGBytes(tb testing.TB, w, h int, seed uint64) []byte {
+	tb.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8((x*7 + y*3 + int(rng.Uint32()&31)) & 0xff),
+				G: uint8((x*5 + y*11 + int(rng.Uint32()&31)) & 0xff),
+				B: uint8((x*13 + y*2 + int(rng.Uint32()&31)) & 0xff),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		tb.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func writeTempCBZ(tb testing.TB, dir, name string, raw []byte) string {
+	tb.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		tb.Fatal(err)
+	}
+	return p
+}
+
+func comicSourceForPath(path string) PDFPageSource {
+	return PDFPageSource{
+		Open: func() (*os.File, error) {
+			return os.Open(path)
+		},
+	}
+}
+
+func comicPageImageUncached(ctx context.Context, source PDFPageSource, index int) ([]byte, string, error) {
+	file, err := source.openVerified(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	comic, err := openStoredComic(file)
+	if err != nil {
+		return nil, "", err
+	}
+	return comic.page(index)
+}
+
+func TestCBZCacheReuseAndManifestWarming(t *testing.T) {
+	p0 := testJPEGBytes(t, 16, 16, 1)
+	p1 := testPNGBytes(t, 10, 12, 42)
+	var p2Buf bytes.Buffer
+	if err := gif.Encode(&p2Buf, image.NewGray(image.Rect(0, 0, 8, 9)), nil); err != nil {
+		t.Fatal(err)
+	}
+	p2 := p2Buf.Bytes()
+	p3, err := base64.StdEncoding.DecodeString("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries := []comicEntry{
+		{"ch10/page1.gif", p2},
+		{"ch2/page10.png", p1},
+		{"ch2/page2.JPG", p0},
+		{"ch99/page1.webp", p3},
+	}
+	want := []struct {
+		mime string
+		data []byte
+	}{
+		{"image/jpeg", p0},
+		{"image/png", p1},
+		{"image/gif", p2},
+		{"image/webp", p3},
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"Store", testComicWithMethod(t, zip.Store, entries...)},
+		{"Deflate", testComicWithMethod(t, zip.Deflate, entries...)},
+		{"StoreNoDescriptor", testComicNoDataDescriptor(t, entries...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTempCBZ(t, t.TempDir(), "comic.cbz", tc.raw)
+			cache := newComicIndexCache(4, 1<<20)
+			source := comicSourceForPath(path)
+
+			for i, w := range want {
+				got, mime, err := cache.pageImage(t.Context(), source, i)
+				if err != nil || mime != w.mime || !bytes.Equal(got, w.data) {
+					t.Fatalf("page %d: mime=%q err=%v match=%v", i, mime, err, bytes.Equal(got, w.data))
+				}
+			}
+			if _, _, err := cache.pageImage(t.Context(), source, -1); !errors.Is(err, ErrPageNotFound) {
+				t.Fatalf("negative page index: %v", err)
+			}
+			if _, _, err := cache.pageImage(t.Context(), source, len(want)); !errors.Is(err, ErrPageNotFound) {
+				t.Fatalf("out-of-bounds page index: %v", err)
+			}
+			if loads := cache.loads.Load(); loads != 1 {
+				t.Fatalf("expected exactly 1 directory load across all page turns, got %d", loads)
+			}
+		})
+	}
+
+	// Verify Engine.GetManifest warms defaultComicIndexCache and Engine.PurgeBook evicts it.
+	path := writeTempCBZ(t, t.TempDir(), "manifest.cbz", testComicWithMethod(t, zip.Deflate, entries...))
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewEngine(t.TempDir(), 4<<20)
+	defer engine.Close()
+	book := &models.Book{ID: "cbz-warm-test", Format: "cbz", Title: "Warm"}
+
+	manifest, err := engine.GetManifest(book, file)
+	if err != nil || len(manifest.Sections) != len(want) {
+		t.Fatalf("GetManifest: %+v err=%v", manifest, err)
+	}
+	if defaultComicIndexCache.get(info) == nil {
+		t.Fatal("expected GetManifest to warm defaultComicIndexCache")
+	}
+	loadsBefore := defaultComicIndexCache.loads.Load()
+	got, mime, err := ComicPageImage(t.Context(), comicSourceForPath(path), 1)
+	if err != nil || mime != want[1].mime || !bytes.Equal(got, want[1].data) {
+		t.Fatalf("ComicPageImage after manifest warm: mime=%q err=%v", mime, err)
+	}
+	if defaultComicIndexCache.loads.Load() != loadsBefore {
+		t.Fatal("expected ComicPageImage to hit cache warmed by GetManifest")
+	}
+	if err := engine.PurgeBook(book.ID); err != nil {
+		t.Fatal(err)
+	}
+	if defaultComicIndexCache.get(info) != nil {
+		t.Fatal("expected PurgeBook to evict cached CBZ directory")
+	}
+}
+
+func TestCBZCacheConcurrentReads(t *testing.T) {
+	const pageCount = 24
+	pages := make([][]byte, pageCount)
+	entries := make([]comicEntry, pageCount)
+	for i := range pageCount {
+		pages[i] = testPNGBytes(t, 8+i%5, 8+i%7, uint8(i*9+1))
+		entries[i] = comicEntry{fmt.Sprintf("page_%03d.png", i+1), pages[i]}
+	}
+
+	dir := t.TempDir()
+	storePath := writeTempCBZ(t, dir, "store.cbz", testComicWithMethod(t, zip.Store, entries...))
+	deflatePath := writeTempCBZ(t, dir, "deflate.cbz", testComicWithMethod(t, zip.Deflate, entries...))
+
+	// 1. Concurrent cold reads on the same CBZ should coalesce cleanly under -race.
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"Store", storePath},
+		{"Deflate", deflatePath},
+	} {
+		t.Run("Coalesce_"+tc.name, func(t *testing.T) {
+			cache := newComicIndexCache(4, 1<<20)
+			source := comicSourceForPath(tc.path)
+			const workers = 24
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			errCh := make(chan error, workers)
+			for w := range workers {
+				wg.Add(1)
+				go func(worker int) {
+					defer wg.Done()
+					<-start
+					for round := range 4 {
+						idx := (worker + round*7) % pageCount
+						got, mime, err := cache.pageImage(t.Context(), source, idx)
+						if err != nil {
+							errCh <- fmt.Errorf("worker %d page %d: %w", worker, idx, err)
+							return
+						}
+						if mime != "image/png" || !bytes.Equal(got, pages[idx]) {
+							errCh <- fmt.Errorf("worker %d page %d: content mismatch", worker, idx)
+							return
+						}
+					}
+				}(w)
+			}
+			close(start)
+			wg.Wait()
+			close(errCh)
+			for err := range errCh {
+				t.Fatal(err)
+			}
+			if loads := cache.loads.Load(); loads != 1 {
+				t.Fatalf("expected coalesced single directory load, got %d", loads)
+			}
+		})
+	}
+
+	// 2. Concurrent reads across more distinct CBZs than cache capacity trigger eviction under -race.
+	t.Run("ConcurrentEviction", func(t *testing.T) {
+		const archiveCount = 8
+		paths := make([]string, archiveCount)
+		expected := make([][]byte, archiveCount)
+		for i := range archiveCount {
+			img := testPNGBytes(t, 10+i, 12+i, uint8(i*23+5))
+			expected[i] = img
+			method := uint16(zip.Store)
+			if i%2 == 1 {
+				method = zip.Deflate
+			}
+			paths[i] = writeTempCBZ(t, dir, fmt.Sprintf("vol-%d.cbz", i),
+				testComicWithMethod(t, method, comicEntry{"1.png", img}))
+		}
+		cache := newComicIndexCache(3, 1<<20)
+		var wg sync.WaitGroup
+		errCh := make(chan error, 32)
+		for w := range 32 {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for step := range 16 {
+					vol := (worker + step) % archiveCount
+					got, mime, err := cache.pageImage(t.Context(), comicSourceForPath(paths[vol]), 0)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					if mime != "image/png" || !bytes.Equal(got, expected[vol]) {
+						errCh <- fmt.Errorf("volume %d mismatch", vol)
+						return
+					}
+				}
+			}(w)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+		n, totalBytes := cache.stats()
+		if n > 3 || totalBytes > 1<<20 {
+			t.Fatalf("cache exceeded bounds: entries=%d bytes=%d", n, totalBytes)
+		}
+	})
+}
+
+func TestCBZCacheEvictionAndBounds(t *testing.T) {
+	dir := t.TempDir()
+	makeVol := func(name string, pageCount int, shade uint8) (string, []byte) {
+		img := testPNGBytes(t, 8, 8, shade)
+		entries := make([]comicEntry, pageCount)
+		for i := range pageCount {
+			entries[i] = comicEntry{fmt.Sprintf("p%03d.png", i), img}
+		}
+		return writeTempCBZ(t, dir, name, testComicWithMethod(t, zip.Store, entries...)), img
+	}
+
+	// Entry-count LRU bound.
+	pathA, imgA := makeVol("a.cbz", 2, 10)
+	pathB, imgB := makeVol("b.cbz", 2, 20)
+	pathC, imgC := makeVol("c.cbz", 2, 30)
+
+	cache := newComicIndexCache(2, 1<<20)
+	checkRead := func(p string, want []byte) {
+		t.Helper()
+		got, mime, err := cache.pageImage(t.Context(), comicSourceForPath(p), 0)
+		if err != nil || mime != "image/png" || !bytes.Equal(got, want) {
+			t.Fatalf("read %s: mime=%q err=%v", p, mime, err)
+		}
+	}
+
+	checkRead(pathA, imgA) // loads=1, LRU: [A]
+	checkRead(pathB, imgB) // loads=2, LRU: [B, A]
+	checkRead(pathA, imgA) // hit (loads=2), LRU: [A, B]
+	checkRead(pathC, imgC) // loads=3, evicts B -> LRU: [C, A]
+	if n, _ := cache.stats(); n != 2 {
+		t.Fatalf("expected 2 entries, got %d", n)
+	}
+	checkRead(pathA, imgA) // A must still be cached (loads=3)
+	if loads := cache.loads.Load(); loads != 3 {
+		t.Fatalf("expected A to remain cached (loads=3), got %d", loads)
+	}
+	checkRead(pathB, imgB) // B was evicted -> must reload (loads=4)
+	if loads := cache.loads.Load(); loads != 4 {
+		t.Fatalf("expected B reload after eviction (loads=4), got %d", loads)
+	}
+
+	// Byte-budget LRU bound.
+	big1, imgBig1 := makeVol("big1.cbz", 40, 40)
+	big2, imgBig2 := makeVol("big2.cbz", 40, 50)
+	oneEntryBytes := estimateComicIndexBytes(make([]comicPageEntry, 40))
+	byteBoundCache := newComicIndexCache(16, oneEntryBytes+64)
+	if got, _, err := byteBoundCache.pageImage(t.Context(), comicSourceForPath(big1), 0); err != nil || !bytes.Equal(got, imgBig1) {
+		t.Fatalf("big1: %v", err)
+	}
+	if got, _, err := byteBoundCache.pageImage(t.Context(), comicSourceForPath(big2), 0); err != nil || !bytes.Equal(got, imgBig2) {
+		t.Fatalf("big2: %v", err)
+	}
+	if n, totalBytes := byteBoundCache.stats(); n != 1 || totalBytes > oneEntryBytes+64 {
+		t.Fatalf("byte budget violated: entries=%d bytes=%d max=%d", n, totalBytes, oneEntryBytes+64)
+	}
+
+	// Oversized single entry still serves the page without exceeding budget.
+	tinyCache := newComicIndexCache(16, oneEntryBytes-1)
+	if got, _, err := tinyCache.pageImage(t.Context(), comicSourceForPath(big1), 0); err != nil || !bytes.Equal(got, imgBig1) {
+		t.Fatalf("oversized single index read failed: %v", err)
+	}
+	if n, totalBytes := tinyCache.stats(); n != 0 || totalBytes != 0 {
+		t.Fatalf("expected oversized index not to be stored, got entries=%d bytes=%d", n, totalBytes)
+	}
+}
+
+func TestCBZCacheFileReplacementVersionIsolation(t *testing.T) {
+	t.Run("AtomicRenameSameSizeAndMtime", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "comic.cbz")
+		// Build two different CBZs with the exact same uncompressed/compressed byte length.
+		v1Img := testPNGBytes(t, 12, 12, 11)
+		v2Img := testPNGBytes(t, 12, 12, 22)
+		if len(v1Img) != len(v2Img) {
+			t.Fatalf("expected identical PNG sizes for solid images, got %d vs %d", len(v1Img), len(v2Img))
+		}
+		raw1 := testComicWithMethod(t, zip.Store, comicEntry{"1.png", v1Img})
+		raw2 := testComicWithMethod(t, zip.Store, comicEntry{"1.png", v2Img})
+		if len(raw1) != len(raw2) {
+			t.Fatalf("expected identical CBZ sizes, got %d vs %d", len(raw1), len(raw2))
+		}
+		if err := os.WriteFile(path, raw1, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(path, fixedTime, fixedTime); err != nil {
+			t.Fatal(err)
+		}
+
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+		got1, _, err := cache.pageImage(t.Context(), source, 0)
+		if err != nil || !bytes.Equal(got1, v1Img) {
+			t.Fatalf("v1 read failed: %v", err)
+		}
+
+		// Atomically replace with v2 having the exact same size and mtime (different inode).
+		tmpPath := filepath.Join(dir, "comic.cbz.tmp")
+		if err := os.WriteFile(tmpPath, raw2, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(tmpPath, fixedTime, fixedTime); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			t.Fatal(err)
+		}
+
+		got2, _, err := cache.pageImage(t.Context(), source, 0)
+		if err != nil || !bytes.Equal(got2, v2Img) {
+			t.Fatalf("v2 read after atomic rename failed or returned stale data: err=%v stale=%v", err, bytes.Equal(got2, v1Img))
+		}
+		if loads := cache.loads.Load(); loads != 2 {
+			t.Fatalf("expected reload after atomic replace (loads=2), got %d", loads)
+		}
+	})
+
+	t.Run("InPlaceOverwrite", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "comic.cbz")
+		v1Img := testPNGBytes(t, 8, 8, 33)
+		v2Page0 := testPNGBytes(t, 14, 10, 44)
+		v2Page1 := testPNGBytes(t, 16, 12, 55)
+
+		if err := os.WriteFile(path, testComicWithMethod(t, zip.Store, comicEntry{"1.png", v1Img}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+
+		got1, _, err := cache.pageImage(t.Context(), source, 0)
+		if err != nil || !bytes.Equal(got1, v1Img) {
+			t.Fatalf("v1 read failed: %v", err)
+		}
+
+		raw2 := testComicWithMethod(t, zip.Deflate, comicEntry{"1.png", v2Page0}, comicEntry{"2.png", v2Page1})
+		if err := os.WriteFile(path, raw2, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		got2, _, err := cache.pageImage(t.Context(), source, 1)
+		if err != nil || !bytes.Equal(got2, v2Page1) {
+			t.Fatalf("v2 page 1 after in-place overwrite failed: %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 2 {
+			t.Fatalf("expected reload after overwrite (loads=2), got %d", loads)
+		}
+		if n, _ := cache.stats(); n != 1 {
+			t.Fatalf("expected in-place overwrite to replace stale inode entry (entries=1), got %d", n)
+		}
+	})
+
+	t.Run("StaleSourceInfoRejected", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "comic.cbz")
+		v1Img := testPNGBytes(t, 8, 8, 66)
+		v2Img := testPNGBytes(t, 9, 9, 77)
+		if err := os.WriteFile(path, testComicWithMethod(t, zip.Store, comicEntry{"1.png", v1Img}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		staleSource := testPDFPageSource(t, path)
+		cache := newComicIndexCache(4, 1<<20)
+		if _, _, err := cache.pageImage(t.Context(), staleSource, 0); err != nil {
+			t.Fatalf("initial read: %v", err)
+		}
+
+		tmpPath := filepath.Join(dir, "comic.cbz.new")
+		if err := os.WriteFile(tmpPath, testComicWithMethod(t, zip.Store, comicEntry{"1.png", v2Img}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), staleSource, 0); err == nil {
+			t.Fatal("expected stale PDFPageSource.Info to be rejected after file replacement")
+		}
+	})
+}
+
+func TestCBZCacheCorruptedCRCOnFastPath(t *testing.T) {
+	p0 := testPNGBytes(t, 8, 8, 12)
+	p1 := testPNGBytes(t, 12, 10, 88)
+
+	t.Run("StoreCorruptedPayloadWhileCached", func(t *testing.T) {
+		raw := testComicWithMethod(t, zip.Store, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		path := writeTempCBZ(t, t.TempDir(), "corrupt-store.cbz", raw)
+		origInfo, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+
+		// Warm cache with valid page 0.
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("warm page 0: %v", err)
+		}
+
+		// Flip a payload byte inside page 1 on disk while preserving size and mtime
+		// so page 1 is guaranteed to hit the cached directory fast path.
+		mutated := bytes.Clone(raw)
+		pos := bytes.Index(mutated, p1)
+		if pos < 0 {
+			t.Fatal("page 1 bytes not found in store archive")
+		}
+		mutated[pos+len(p1)-1] ^= 0xff
+		if err := os.WriteFile(path, mutated, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, origInfo.ModTime(), origInfo.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+
+		_, _, err = cache.pageImage(t.Context(), source, 1)
+		if !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("expected zip.ErrChecksum on corrupted cached Store page, got %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 1 {
+			t.Fatalf("expected cached fast path (loads=1), got %d", loads)
+		}
+	})
+
+	t.Run("StoreNoDescriptorCorruptedCRC", func(t *testing.T) {
+		raw := testComicNoDataDescriptor(t, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		pos := bytes.Index(raw, p1)
+		if pos < 0 {
+			t.Fatal("page 1 bytes not found")
+		}
+		raw[pos+len(p1)-1] ^= 1
+		path := writeTempCBZ(t, t.TempDir(), "corrupt-nodesc.cbz", raw)
+
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source, 1); !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("expected zip.ErrChecksum, got %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 1 {
+			t.Fatalf("expected cached fast path (loads=1), got %d", loads)
+		}
+	})
+
+	t.Run("DeflateCorruptedCRCOnFastPath", func(t *testing.T) {
+		// Create a valid deflated CBZ, then tamper with page 1's stored CRC32 in both the
+		// central directory and data descriptor so decompression succeeds and ONLY IEEE CRC32
+		// verification on the decompressed page bytes can detect the corruption.
+		raw := testComicWithMethod(t, zip.Deflate, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		origCRC := crc32.ChecksumIEEE(p1)
+		badCRC := origCRC ^ 1
+
+		zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page1File := zr.File[1]
+		dataOff, err := page1File.DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		descOff := dataOff + int64(page1File.CompressedSize64)
+		if binary.LittleEndian.Uint32(raw[descOff:descOff+4]) == zipDataDescriptorSignature {
+			binary.LittleEndian.PutUint32(raw[descOff+4:descOff+8], badCRC)
+		} else {
+			binary.LittleEndian.PutUint32(raw[descOff:descOff+4], badCRC)
+		}
+		// Patch second central directory header's CRC32 (offset +16 inside PK\x01\x02 entry).
+		firstCD := bytes.Index(raw, []byte("PK\x01\x02"))
+		secondCD := firstCD + 4 + bytes.Index(raw[firstCD+4:], []byte("PK\x01\x02"))
+		if binary.LittleEndian.Uint32(raw[secondCD+16:secondCD+20]) != origCRC {
+			t.Fatalf("unexpected central directory CRC layout")
+		}
+		binary.LittleEndian.PutUint32(raw[secondCD+16:secondCD+20], badCRC)
+
+		path := writeTempCBZ(t, t.TempDir(), "corrupt-deflate.cbz", raw)
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source, 1); !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("expected zip.ErrChecksum on cached Deflate page, got %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 1 {
+			t.Fatalf("expected cached fast path (loads=1), got %d", loads)
+		}
+	})
+
+	t.Run("StoreCorruptedDataDescriptorOnFastPath", func(t *testing.T) {
+		raw := testComicWithMethod(t, zip.Store, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page1File := zr.File[1]
+		dataOff, err := page1File.DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		descOff := dataOff + int64(page1File.CompressedSize64)
+		if binary.LittleEndian.Uint32(raw[descOff:descOff+4]) == zipDataDescriptorSignature {
+			raw[descOff+4] ^= 1
+		} else {
+			raw[descOff] ^= 1
+		}
+		path := writeTempCBZ(t, t.TempDir(), "corrupt-desc.cbz", raw)
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source, 1); !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("expected zip.ErrChecksum for corrupted data descriptor, got %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 1 {
+			t.Fatalf("expected cached fast path (loads=1), got %d", loads)
+		}
+	})
+
+	t.Run("DeflateDeclaredSizeTooSmallOnFastPath", func(t *testing.T) {
+		raw := testComicWithMethod(t, zip.Deflate, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		firstCD := bytes.Index(raw, []byte("PK\x01\x02"))
+		secondCD := firstCD + 4 + bytes.Index(raw[firstCD+4:], []byte("PK\x01\x02"))
+		// Shrink declared uncompressed size by 1 byte so actual stream expands to want+1 bytes.
+		binary.LittleEndian.PutUint32(raw[secondCD+24:secondCD+28], uint32(len(p1)-1))
+		path := writeTempCBZ(t, t.TempDir(), "overlong-deflate.cbz", raw)
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source, 1); !errors.Is(err, zip.ErrFormat) {
+			t.Fatalf("expected zip.ErrFormat when deflate stream exceeds declared size, got %v", err)
+		}
+		if loads := cache.loads.Load(); loads != 1 {
+			t.Fatalf("expected cached fast path (loads=1), got %d", loads)
+		}
+	})
+
+	t.Run("InvalidDimensionsAndCorruptLocalHeaderOnFastPath", func(t *testing.T) {
+		bigGIF := []byte("GIF89a\x00\x00\x00\x00\x00\x00\x00")
+		binary.LittleEndian.PutUint16(bigGIF[6:], 65535)
+		binary.LittleEndian.PutUint16(bigGIF[8:], 1)
+		raw := testComicWithMethod(t, zip.Store, comicEntry{"1.png", p0}, comicEntry{"2.gif", bigGIF})
+		path := writeTempCBZ(t, t.TempDir(), "bigdim.cbz", raw)
+
+		cache := newComicIndexCache(4, 1<<20)
+		source := comicSourceForPath(path)
+		if got, _, err := cache.pageImage(t.Context(), source, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source, 1); err == nil {
+			t.Fatal("expected oversized dimensions on cached page 1 to fail")
+		}
+
+		// Corrupt page 1's local header signature while keeping page 0 valid.
+		raw2 := testComicWithMethod(t, zip.Store, comicEntry{"1.png", p0}, comicEntry{"2.png", p1})
+		secondLFH := 4 + bytes.Index(raw2[4:], []byte("PK\x03\x04"))
+		raw2[secondLFH] = 'X'
+		path2 := writeTempCBZ(t, t.TempDir(), "badlfh.cbz", raw2)
+		source2 := comicSourceForPath(path2)
+		if got, _, err := cache.pageImage(t.Context(), source2, 0); err != nil || !bytes.Equal(got, p0) {
+			t.Fatalf("page 0 should still succeed when page 1 local header is corrupt: %v", err)
+		}
+		if _, _, err := cache.pageImage(t.Context(), source2, 1); !errors.Is(err, zip.ErrFormat) {
+			t.Fatalf("expected zip.ErrFormat on corrupt local header, got %v", err)
+		}
+	})
+}
+
+func TestCBZCacheContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var opens atomic.Int32
+	source := PDFPageSource{
+		Open: func() (*os.File, error) {
+			opens.Add(1)
+			return nil, errors.New("should not open on canceled context")
+		},
+	}
+	cache := newComicIndexCache(4, 1<<20)
+	if _, _, err := cache.pageImage(ctx, source, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if opens.Load() != 0 {
+		t.Fatalf("expected 0 open calls on canceled context, got %d", opens.Load())
+	}
+}
+
+func BenchmarkComicPageTurn(b *testing.B) {
+	// Realistic JPEG page image (~15-20 KiB) so CRC32 + image.DecodeConfig + file I/O run realistically.
+	pageData := testJPEGBytes(b, 320, 480, 42)
+	for _, method := range []struct {
+		name string
+		code uint16
+	}{
+		{"Store", zip.Store},
+		{"Deflate", zip.Deflate},
+	} {
+		for _, pageCount := range []int{50, 300} {
+			b.Run(fmt.Sprintf("%s/%dPages", method.name, pageCount), func(b *testing.B) {
+				entries := make([]comicEntry, pageCount)
+				for i := range pageCount {
+					entries[i] = comicEntry{
+						name: fmt.Sprintf("vol%02d/page_%03d.jpg", i/20+1, i+1),
+						data: pageData,
+					}
+				}
+				raw := testComicWithMethod(b, method.code, entries...)
+				path := writeTempCBZ(b, b.TempDir(), "bench.cbz", raw)
+				source := comicSourceForPath(path)
+				ctx := context.Background()
+
+				b.Run("OldUncached", func(b *testing.B) {
+					b.ReportAllocs()
+					i := 0
+					for b.Loop() {
+						got, mime, err := comicPageImageUncached(ctx, source, i%pageCount)
+						if err != nil || mime != "image/jpeg" || len(got) != len(pageData) {
+							b.Fatalf("uncached page %d: mime=%q len=%d err=%v", i%pageCount, mime, len(got), err)
+						}
+						i++
+					}
+				})
+
+				b.Run("NewCached", func(b *testing.B) {
+					cache := newComicIndexCache(maxMemoizedComicArchives, maxMemoizedComicBytes)
+					// Warm the directory cache once (matching page 1..N after opening page 0 / manifest).
+					if _, _, err := cache.pageImage(ctx, source, 0); err != nil {
+						b.Fatal(err)
+					}
+					b.ResetTimer()
+					b.ReportAllocs()
+					i := 0
+					for b.Loop() {
+						got, mime, err := cache.pageImage(ctx, source, i%pageCount)
+						if err != nil || mime != "image/jpeg" || len(got) != len(pageData) {
+							b.Fatalf("cached page %d: mime=%q len=%d err=%v", i%pageCount, mime, len(got), err)
+						}
+						i++
+					}
+				})
+
+				b.Run("NewColdOpen", func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						cache := newComicIndexCache(maxMemoizedComicArchives, maxMemoizedComicBytes)
+						got, mime, err := cache.pageImage(ctx, source, 0)
+						if err != nil || mime != "image/jpeg" || len(got) != len(pageData) {
+							b.Fatalf("cold page 0: mime=%q len=%d err=%v", mime, len(got), err)
+						}
+					}
+				})
+			})
+		}
 	}
 }

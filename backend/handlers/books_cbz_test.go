@@ -3,10 +3,12 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -77,4 +79,65 @@ func TestCBZUploadAndPages(t *testing.T) {
 	}
 	get("pages/2/image", "", 404)
 	get("pages/2/text", "", 404)
+}
+
+func TestCBZMultiPageTurningAndConcurrentHandlerReads(t *testing.T) {
+	r, handler, _, _, _ := newRenderTestRouter(t)
+
+	const pageCount = 12
+	files := make(map[string][]byte, pageCount)
+	want := make([][]byte, pageCount)
+	for i := range pageCount {
+		var buf bytes.Buffer
+		img := image.NewGray(image.Rect(0, 0, 10+i, 12+i))
+		for p := range img.Pix {
+			img.Pix[p] = uint8(i*17 + 3)
+		}
+		if err := jpeg.Encode(&buf, img, nil); err != nil {
+			t.Fatal(err)
+		}
+		want[i] = buf.Bytes()
+		files[fmt.Sprintf("vol1/page_%d.jpg", i+1)] = want[i]
+	}
+
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = newMultipartUploadRequest(t, "MultiPage.cbz", zipBytes(t, files))
+	handler.Upload(ctx)
+	var uploaded models.Book
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &uploaded) != nil {
+		t.Fatalf("upload %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Sequential page turns across the full comic volume.
+	for i := range pageCount {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/books/%s/pages/%d/image", uploaded.ID, i), nil)
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(res.Body.Bytes(), want[i]) {
+			t.Fatalf("page %d: code=%d type=%q match=%v", i, res.Code, res.Header().Get("Content-Type"), bytes.Equal(res.Body.Bytes(), want[i]))
+		}
+	}
+
+	// Concurrent handler reads across pages under -race.
+	var wg sync.WaitGroup
+	errCh := make(chan error, pageCount*2)
+	for worker := range pageCount * 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			page := idx % pageCount
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/books/%s/pages/%d/image", uploaded.ID, page), nil)
+			res := httptest.NewRecorder()
+			r.ServeHTTP(res, req)
+			if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(res.Body.Bytes(), want[page]) {
+				errCh <- fmt.Errorf("concurrent page %d: code=%d type=%q", page, res.Code, res.Header().Get("Content-Type"))
+			}
+		}(worker)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
 }

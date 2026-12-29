@@ -120,6 +120,9 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.searchBlocks.purge(bookID)
 	e.searchIndexes.purge(bookID)
 	e.validatedCache.purge(bookID)
+	if bookID != "" {
+		defaultComicIndexCache.purgeBook(bookID)
+	}
 	if e.cache == nil {
 		return nil
 	}
@@ -138,6 +141,9 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.searchBlocks.purge(id)
 		e.searchIndexes.purge(id)
 		e.validatedCache.purge(id)
+		if id != "" {
+			defaultComicIndexCache.purgeBook(id)
+		}
 	}
 	if e.cache == nil {
 		return nil
@@ -424,7 +430,7 @@ func (e *Engine) buildAndCacheManifest(
 		}
 		manifest = mb.buildManifest(book.ID, book.ContentHash, format, book.Title, book.Author)
 	case "cbz":
-		manifest, err = buildComicManifest(workCtx, book, file, info.Size())
+		manifest, err = buildComicManifest(workCtx, book, file, info)
 		if err != nil {
 			return nil, err
 		}
@@ -868,6 +874,29 @@ func (s PDFPageSource) openVerified(ctx context.Context) (*os.File, error) {
 		}
 	}
 	return file, nil
+}
+
+func (s PDFPageSource) openVerifiedInfo(ctx context.Context) (*os.File, os.FileInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	file, err := s.Open()
+	if err != nil {
+		return nil, nil, err
+	}
+	info, statErr := file.Stat()
+	if statErr == nil && s.Info != nil && (!os.SameFile(s.Info, info) || s.Info.Size() != info.Size() ||
+		!s.Info.ModTime().Equal(info.ModTime())) {
+		statErr = fmt.Errorf("PDF source changed before rendering")
+	}
+	if statErr != nil {
+		_ = file.Close()
+		return nil, nil, statErr
+	}
+	return file, info, nil
 }
 
 func (e *Engine) GetPDFPageImage(

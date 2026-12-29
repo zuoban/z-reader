@@ -136,13 +136,17 @@ func openComic(r io.ReaderAt, size, limit int64) (comicArchive, error) {
 	return comic, nil
 }
 
-func (p comicPage) dimensions(r io.Reader) (image.Config, error) {
+func decodeComicDimensions(wantKind string, r io.Reader) (image.Config, error) {
 	cfg, kind, err := image.DecodeConfig(r)
-	if err != nil || kind != p.kind || cfg.Width <= 0 || cfg.Height <= 0 ||
+	if err != nil || kind != wantKind || cfg.Width <= 0 || cfg.Height <= 0 ||
 		cfg.Width > maxCBZSide || cfg.Height > maxCBZSide || cfg.Width*cfg.Height > maxCBZPixels {
 		return image.Config{}, fmt.Errorf("invalid comic image or dimensions")
 	}
 	return cfg, nil
+}
+
+func (p comicPage) dimensions(r io.Reader) (image.Config, error) {
+	return decodeComicDimensions(p.kind, r)
 }
 
 func (p comicPage) inspect(checkCRC bool) (image.Config, error) {
@@ -191,16 +195,7 @@ func (c comicArchive) page(index int) ([]byte, string, error) {
 
 // ComicPageImage returns the original image, independent of the display width.
 func ComicPageImage(ctx context.Context, source PDFPageSource, index int) ([]byte, string, error) {
-	file, err := source.openVerified(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	defer file.Close()
-	comic, err := openStoredComic(file)
-	if err != nil {
-		return nil, "", err
-	}
-	return comic.page(index)
+	return defaultComicIndexCache.pageImage(ctx, source, index)
 }
 
 func openStoredComic(file *os.File) (comicArchive, error) {
@@ -233,17 +228,18 @@ func CBZPreview(file *os.File) (title, author string, cover []byte, mime string,
 	return
 }
 
-func buildComicManifest(ctx context.Context, book *models.Book, file *os.File, size int64) (*BookManifest, error) {
-	comic, err := openComic(file, size, maxEPUBExpandedBytes)
+func buildComicManifest(ctx context.Context, book *models.Book, file *os.File, info os.FileInfo) (*BookManifest, error) {
+	idx, err := defaultComicIndexCache.getOrLoad(ctx, file, info, book.ID)
 	if err != nil {
 		return nil, err
 	}
-	sections := make([]ManifestSection, len(comic.pages))
-	for i, p := range comic.pages {
+	sections := make([]ManifestSection, len(idx.pages))
+	br := bufio.NewReaderSize(nil, 4096)
+	for i, p := range idx.pages {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		cfg, err := p.inspect(false)
+		cfg, err := inspectComicEntry(file, idx.fileSize, p, br)
 		if err != nil {
 			return nil, err
 		}

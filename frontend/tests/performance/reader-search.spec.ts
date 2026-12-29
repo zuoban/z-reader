@@ -6,21 +6,21 @@ const pageCount = 320;
 const missingQuery = 'z-reader benchmark phrase absent from all pages';
 const searchConcurrency = 4;
 
-function longPdf(variant: string, mixedPageHeights = false): Buffer {
+function longPdf(variant: string, mixedPageHeights = false, pages = pageCount): Buffer {
   const catalog = 1;
   const pageTree = 2;
   const font = 3;
   const firstPage = 4;
-  const pageReferences = Array.from({ length: pageCount }, (_, index) =>
+  const pageReferences = Array.from({ length: pages }, (_, index) =>
     `${firstPage + index * 2} 0 R`,
   );
   const objects = [
     `<< /Type /Catalog /Pages ${pageTree} 0 R >>`,
-    `<< /Type /Pages /Kids [${pageReferences.join(' ')}] /Count ${pageCount} >>`,
+    `<< /Type /Pages /Kids [${pageReferences.join(' ')}] /Count ${pages} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
 
-  for (let index = 0; index < pageCount; index += 1) {
+  for (let index = 0; index < pages; index += 1) {
     const streamID = firstPage + index * 2 + 1;
     const lines = Array.from({ length: 20 }, (_, line) =>
       `(Page ${index + 1}, line ${line + 1}: first edition reference text.) Tj T*`,
@@ -350,3 +350,85 @@ for (const scenario of ['idle', 'concurrent', 'cancel'] as const) {
     }
   });
 }
+
+test('reuses prefetched PDF pages without duplicate fetches and settles rapid turns and zoom cleanly', async ({
+  page, context,
+}, testInfo) => {
+  const bookID = await uploadBook(
+    context.request,
+    'pdf-rapid-turns.pdf',
+    'application/pdf',
+    longPdf('rapid-turns', false, 12),
+  );
+  const pageRequests = new Map<number, number>();
+  page.on('request', (request) => {
+    const match = new URL(request.url()).pathname.match(
+      new RegExp(`^/api/books/${bookID}/pages/(\\d+)/image$`),
+    );
+    if (!match) return;
+    const index = Number(match[1]);
+    pageRequests.set(index, (pageRequests.get(index) ?? 0) + 1);
+  });
+
+  const prefetchPage1 = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === `/api/books/${bookID}/pages/1/image` && res.ok(),
+  );
+  await page.goto(`/read/${bookID}`);
+  await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeVisible();
+  await (await prefetchPage1).finished();
+  await page.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  ));
+
+  const page1RequestsBeforeTurn = pageRequests.get(1) ?? 0;
+  expect(page1RequestsBeforeTurn).toBeGreaterThanOrEqual(1);
+
+  await page.locator('#main-content').focus();
+  await observeNextPage(page);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => performance.getEntriesByName('pdf-turn-end').length > 0);
+  await expect(page.locator('[data-page-index="1"] img[data-loaded="true"]')).toBeVisible();
+  expect(pageRequests.get(1)).toBe(page1RequestsBeforeTurn);
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+
+  const prefetchedTurnMs = await page.evaluate(() => {
+    const start = performance.getEntriesByName('pdf-turn-start', 'mark')[0].startTime;
+    const end = performance.getEntriesByName('pdf-turn-end', 'mark')[0].startTime;
+    return Math.round(end - start);
+  });
+
+  // Rapid continuous turns: 1 -> 2 -> 3 -> 4 -> 5.
+  for (let step = 0; step < 4; step += 1) {
+    await page.keyboard.press('ArrowRight');
+  }
+  await expect(page.locator('[data-page-index="5"] img[data-loaded="true"]')).toBeVisible();
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+  await expect.poll(async () => {
+    const response = await context.request.get(`/api/progress/${bookID}`);
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).cfi;
+  }, { timeout: 12_000 }).toMatch(/^zr:v1:page=5(?:&|$)/);
+
+  // Rapid zoom steps: 100% -> 125% -> 150% -> 200%, upgrading cleanly without ghosting.
+  const zoomIn = page.getByRole('button', { name: '放大页面' });
+  await zoomIn.click();
+  await zoomIn.click();
+  await zoomIn.click();
+  await expect(page.getByRole('toolbar', { name: '页面缩放' })).toContainText('200%');
+  await expect(page.locator('[data-page-index="5"] img[data-loaded="true"]')).toHaveAttribute(
+    'src',
+    /\/pages\/5\/image\?w=2000$/,
+  );
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+
+  await testInfo.attach('pdf-prefetch-rapid-turns', {
+    body: JSON.stringify({
+      prefetchedTurnMs,
+      page1Requests: pageRequests.get(1) ?? 0,
+    }),
+    contentType: 'application/json',
+  });
+});

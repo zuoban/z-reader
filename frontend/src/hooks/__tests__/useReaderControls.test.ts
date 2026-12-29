@@ -629,4 +629,91 @@ describe('reader controls', () => {
       localPage.remove();
     }
   });
+
+  it('uses cross-realm Element checks for iframe touches and ignores interactive iframe controls', () => {
+    const { result, onNext, onPrev } = renderControls();
+    const iframe = document.createElement('iframe');
+    page.append(iframe);
+    const frameDoc = iframe.contentDocument!;
+    frameDoc.body.innerHTML = '<button type="button">操作</button><p>正文内容</p>';
+    const unbind = result.current.bindReaderDocument(frameDoc);
+
+    try {
+      const button = frameDoc.querySelector('button')!;
+      expect(button).not.toBeInstanceOf(Element);
+      fireEvent.touchStart(button, { touches: [touch(1, 200)] });
+      fireEvent.touchEnd(button, { touches: [], changedTouches: [touch(1, 80)] });
+      expect(onNext).not.toHaveBeenCalled();
+      expect(onPrev).not.toHaveBeenCalled();
+
+      const paragraph = frameDoc.querySelector('p')!;
+      fireEvent.touchStart(paragraph, { touches: [touch(2, 200)] });
+      fireEvent.touchEnd(paragraph, { touches: [], changedTouches: [touch(2, 80)] });
+      expect(onNext).toHaveBeenCalledTimes(1);
+    } finally {
+      unbind?.();
+    }
+  });
+
+  it('respects zoomed zr-pdf-scroll panning, flips cleanly at edges, and cancels on multi-touch pinch', () => {
+    const { onNext, onPrev } = renderControls();
+    const scroll = document.createElement('div');
+    scroll.className = 'zr-pdf-scroll';
+    scroll.style.overflowX = 'auto';
+    const content = document.createElement('div');
+    scroll.append(content);
+    page.append(scroll);
+
+    Object.defineProperty(scroll, 'clientWidth', { value: 360, configurable: true });
+    let scrollWidth = 900;
+    Object.defineProperty(scroll, 'scrollWidth', {
+      get: () => scrollWidth,
+      configurable: true,
+    });
+    let scrollLeft = 0;
+    Object.defineProperty(scroll, 'scrollLeft', {
+      get: () => scrollLeft,
+      set: (value: number) => {
+        scrollLeft = value;
+      },
+      configurable: true,
+    });
+
+    // 1. Zoomed: pan left from middle (still has horizontal pan room) -> must NOT flip page.
+    scrollLeft = 100;
+    fireEvent.touchStart(content, { touches: [touch(1, 280)] });
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(1, 100)] });
+    expect(onNext).not.toHaveBeenCalled();
+
+    // 2. Zoomed: native scroll pans all the way to the right edge DURING the gesture -> must NOT flip.
+    scrollLeft = 400;
+    fireEvent.touchStart(content, { touches: [touch(2, 280)] });
+    scrollLeft = 540; // Browser panned to right edge before touchend.
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(2, 100)] });
+    expect(onNext).not.toHaveBeenCalled();
+
+    // 3. Zoomed: starting ALREADY at the right edge and swiping left -> flips to next page cleanly.
+    scrollLeft = 540;
+    fireEvent.touchStart(content, { touches: [touch(3, 280)] });
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(3, 100)] });
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    // 4. Zoomed: starting ALREADY at the left edge and swiping right -> flips to prev page cleanly.
+    scrollLeft = 0;
+    fireEvent.touchStart(content, { touches: [touch(4, 100)] });
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(4, 280)] });
+    expect(onPrev).toHaveBeenCalledTimes(1);
+
+    // 5. Multi-touch pinch during touchmove cancels swipe without accidental flip.
+    scrollWidth = 360; // 100% zoom
+    fireEvent.touchStart(content, { touches: [touch(5, 280)] });
+    fireEvent.touchMove(content, { touches: [touch(5, 240), touch(6, 120)] });
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(5, 80)] });
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    // 6. Clean single-finger swipe at 100% zoom flips normally.
+    fireEvent.touchStart(content, { touches: [touch(7, 280)] });
+    fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(7, 100)] });
+    expect(onNext).toHaveBeenCalledTimes(2);
+  });
 });

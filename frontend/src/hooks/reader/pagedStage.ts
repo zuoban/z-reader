@@ -30,6 +30,30 @@ export interface PagedStageCallbacks {
 
 const PDF_ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5];
 
+type PageDirection = 'next' | 'prev' | 'same';
+
+interface PrefetchEntry {
+  src: string;
+  img: HTMLImageElement;
+  ready: boolean;
+  failed: boolean;
+  onReady?: () => void;
+  onFail?: () => void;
+  cancel: () => void;
+}
+
+interface UpgradeLoad {
+  src: string;
+  img: HTMLImageElement;
+  cancel: () => void;
+}
+
+interface PaginatedSwapContext {
+  pendingSwap: boolean;
+  direction: PageDirection;
+  generation: number;
+}
+
 export class PagedPDFStage {
   readonly host: HTMLDivElement;
 
@@ -64,7 +88,12 @@ export class PagedPDFStage {
   private positionedTop: number | null = null;
   private readonly imageQueue = new Map<HTMLImageElement, string>();
   private readonly loading = new Set<HTMLImageElement>();
-  private prefetch: HTMLImageElement | null = null;
+  private readonly prefetches = new Map<number, PrefetchEntry>();
+  private readonly upgradeLoads = new Map<HTMLDivElement, UpgradeLoad>();
+  private readonly activeLoadCancels = new Map<HTMLImageElement, () => void>();
+  private outgoingSlot: HTMLDivElement | null = null;
+  private outgoingPageIndex: number | null = null;
+  private turnGeneration = 0;
   private loadedTexts = new Map<number, RenderedPDFPageText>();
   private pendingTextFetches = new Map<number, { promise: Promise<RenderedPDFPageText | null>; signal?: AbortSignal }>();
   private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
@@ -251,21 +280,205 @@ export class PagedPDFStage {
   private clearPages() {
     if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
     this.scrollFrame = null;
-    this.prefetch?.removeAttribute('src');
-    this.prefetch = null;
+    this.turnGeneration += 1;
+    this.clearPrefetches();
+    this.clearOutgoing(false);
     for (const [index, slot] of this.pageSlots) this.evict(index, slot);
   }
 
-  private evict(index: number, slot: HTMLDivElement) {
+  private clearPrefetches() {
+    for (const entry of this.prefetches.values()) entry.cancel();
+    this.prefetches.clear();
+  }
+
+  private prunePrefetches(keepInFlight = true) {
+    if (this.layout || this.textMode || !this.budget.neighbors) {
+      this.clearPrefetches();
+      return;
+    }
+    for (const [page, entry] of this.prefetches) {
+      const expectedSrc = this.imageUrl(page, rasterWidth(this.pageWidth(page), this.dpr));
+      if (entry.failed || entry.src !== expectedSrc || (!keepInFlight && !entry.ready)) {
+        entry.cancel();
+        this.prefetches.delete(page);
+      }
+    }
+  }
+
+  private enforcePrefetchBudget(activePages: number[]) {
+    if (this.prefetches.size === 0) return;
+    let used = 0;
+    for (const page of activePages) {
+      if (page < 0 || page >= this.totalPages) continue;
+      used += decodedBytes(this.manifest, page, rasterWidth(this.pageWidth(page), this.dpr));
+    }
+    for (const [page, entry] of this.prefetches) {
+      const cost = decodedBytes(this.manifest, page, rasterWidth(this.pageWidth(page), this.dpr));
+      if (used + cost > this.budget.bytes) {
+        entry.cancel();
+        this.prefetches.delete(page);
+      } else {
+        used += cost;
+      }
+    }
+  }
+
+  private createPrefetch(pageIdx: number, src: string): PrefetchEntry {
+    const img = document.createElement('img');
+    img.decoding = 'async';
+    img.fetchPriority = 'low';
+    let settled = false;
+    const entry: PrefetchEntry = {
+      src,
+      img,
+      ready: false,
+      failed: false,
+      cancel: () => {
+        if (settled) return;
+        settled = true;
+        entry.onReady = entry.onFail = undefined;
+        img.onload = img.onerror = null;
+        img.removeAttribute('src');
+      },
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      img.onload = img.onerror = null;
+      entry.ready = true;
+      img.dataset.loaded = 'true';
+      const cb = entry.onReady;
+      entry.onReady = entry.onFail = undefined;
+      cb?.();
+    };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      img.onload = img.onerror = null;
+      entry.failed = true;
+      img.removeAttribute('src');
+      if (this.prefetches.get(pageIdx) === entry) this.prefetches.delete(pageIdx);
+      const cb = entry.onFail;
+      entry.onReady = entry.onFail = undefined;
+      cb?.();
+    };
+    img.onload = () => {
+      if (settled) return;
+      if (img.decode) void img.decode().then(finish, fail);
+      else finish();
+    };
+    img.onerror = fail;
+    img.src = src;
+    return entry;
+  }
+
+  private storeReadyPrefetch(pageIdx: number, img: HTMLImageElement): boolean {
+    if (this.layout || this.textMode || !this.budget.neighbors || img.dataset.loaded !== 'true') {
+      return false;
+    }
+    const src = img.getAttribute('src');
+    if (!src || src !== this.imageUrl(pageIdx, rasterWidth(this.pageWidth(pageIdx), this.dpr))) {
+      return false;
+    }
+    if (this.prefetches.has(pageIdx)) return false;
+    img.onload = img.onerror = null;
+    img.remove();
+    this.prefetches.set(pageIdx, {
+      src,
+      img,
+      ready: true,
+      failed: false,
+      cancel: () => {
+        img.onload = img.onerror = null;
+        img.removeAttribute('src');
+      },
+    });
+    return true;
+  }
+
+  private takePrefetch(pageIdx: number, src: string): PrefetchEntry | null {
+    const entry = this.prefetches.get(pageIdx);
+    if (!entry) return null;
+    this.prefetches.delete(pageIdx);
+    if (entry.failed || entry.src !== src) {
+      entry.cancel();
+      return null;
+    }
+    return entry;
+  }
+
+  private clearOutgoing(preserveAsPrefetch: boolean) {
+    const slot = this.outgoingSlot;
+    if (!slot) return;
+    const pageIdx = this.outgoingPageIndex;
+    this.outgoingSlot = null;
+    this.outgoingPageIndex = null;
+    this.cancelUpgrade(slot);
+    const img = slot.querySelector<HTMLImageElement>('img');
+    if (img) {
+      const preserved = preserveAsPrefetch &&
+        pageIdx !== null &&
+        Math.abs(pageIdx - this.currentPageIndex) === 1 &&
+        this.storeReadyPrefetch(pageIdx, img);
+      if (!preserved) {
+        img.onload = img.onerror = null;
+        img.removeAttribute('src');
+      }
+    }
+    slot.remove();
+  }
+
+  private demoteToOutgoing(pageIdx: number, slot: HTMLDivElement) {
+    this.cancelUpgrade(slot);
+    this.textObserver?.unobserve(slot);
+    this.textLayouts.get(pageIdx)?.reset();
+    this.textLayouts.delete(pageIdx);
+    this.pageSlots.delete(pageIdx);
+    slot.querySelector('.zr-pdf-text-layer')?.remove();
+    slot.querySelector('.zr-annotation-layer')?.remove();
+    slot.querySelector('.zr-pdf-retry')?.remove();
+    delete slot.dataset.pageIndex;
+    delete slot.dataset.zrPageTransition;
+    delete slot.dataset.zrPageDirection;
+    slot.dataset.zrPageOutgoing = String(pageIdx);
+    slot.setAttribute('aria-hidden', 'true');
+    slot.style.position = 'absolute';
+    slot.style.top = '0';
+    slot.style.left = '50%';
+    slot.style.transform = 'translateX(-50%)';
+    slot.style.pointerEvents = 'none';
+    slot.style.zIndex = '0';
+    this.outgoingSlot = slot;
+    this.outgoingPageIndex = pageIdx;
+  }
+
+  private cancelUpgrade(slot: HTMLDivElement) {
+    const pending = this.upgradeLoads.get(slot);
+    if (!pending) return;
+    this.upgradeLoads.delete(slot);
+    pending.cancel();
+  }
+
+  private evict(index: number, slot: HTMLDivElement, keepLoadedImage = false) {
+    this.cancelUpgrade(slot);
     this.textObserver?.unobserve(slot);
     this.textLayouts.get(index)?.reset();
     this.textLayouts.delete(index);
-    const img = slot.querySelector('img');
+    const img = slot.querySelector<HTMLImageElement>('img');
     if (img) {
       this.imageQueue.delete(img);
       this.loading.delete(img);
-      img.onload = img.onerror = null;
-      img.removeAttribute('src');
+      const cancelAdopted = this.activeLoadCancels.get(img);
+      if (cancelAdopted) {
+        this.activeLoadCancels.delete(img);
+        cancelAdopted();
+      } else {
+        const preserved = keepLoadedImage && this.storeReadyPrefetch(index, img);
+        if (!preserved) {
+          img.onload = img.onerror = null;
+          img.removeAttribute('src');
+        }
+      }
     }
     this.pageSlots.delete(index);
     slot.remove();
@@ -306,8 +519,10 @@ export class PagedPDFStage {
       this.pagesWrapperEl.style.height = '';
     }
     if (!changed) return;
-    this.prefetch?.removeAttribute('src');
-    this.prefetch = null;
+    this.prunePrefetches();
+    if (this.outgoingSlot && this.outgoingPageIndex !== null) {
+      this.sizeSlot(this.outgoingPageIndex, this.outgoingSlot);
+    }
     for (const [index, slot] of this.pageSlots) {
       if (this.layout && slot.dataset.zrPdfText === 'ready') {
         // Request a fresh measurement even if this page kept its previous height.
@@ -315,17 +530,40 @@ export class PagedPDFStage {
         this.textObserver?.observe(slot);
       }
       this.sizeSlot(index, slot);
-      const img = slot.querySelector('img');
+      const img = slot.querySelector<HTMLImageElement>('img');
       if (!img || slot.querySelector('.zr-pdf-retry')) continue;
       const src = this.imageUrl(index, rasterWidth(this.pageWidth(index), dpr));
-      if ((this.imageQueue.get(img) ?? img.getAttribute('src')) !== src) {
-        this.loadPageImage(slot, img, index, src);
+      if (img.dataset.loaded === 'true') {
+        if (img.getAttribute('src') === src) {
+          this.cancelUpgrade(slot);
+        } else {
+          this.upgradePageImage(slot, img, index, src);
+        }
+      } else {
+        this.cancelUpgrade(slot);
+        if ((this.imageQueue.get(img) ?? img.getAttribute('src')) !== src) {
+          const cancelAdopted = this.activeLoadCancels.get(img);
+          if (cancelAdopted) {
+            this.activeLoadCancels.delete(img);
+            cancelAdopted();
+          }
+          const isPendingSwap = !this.layout && Boolean(this.outgoingSlot);
+          const dir: PageDirection =
+            this.outgoingPageIndex !== null && index < this.outgoingPageIndex ? 'prev' : 'next';
+          this.loadPageImage(slot, img, index, src, isPendingSwap
+            ? { pendingSwap: true, direction: dir, generation: this.turnGeneration }
+            : undefined);
+        }
       }
     }
     for (const [index, slot] of this.pageSlots) {
       const text = this.loadedTexts.get(index);
       const layer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
       if (text && layer) this.scaleTextLayerFonts(layer, text);
+    }
+    if (this.hasNavigated && !this.layout && !this.textMode &&
+        this.loading.size === 0 && this.upgradeLoads.size === 0) {
+      this.warmNeighbors(this.currentPageIndex);
     }
   }
 
@@ -383,21 +621,31 @@ export class PagedPDFStage {
     this.pumpImages();
   }
 
-  private mountPage(index: number, readyImage?: HTMLImageElement) {
+  private mountPage(
+    index: number,
+    readyImage?: HTMLImageElement,
+    adoptedPrefetch?: PrefetchEntry,
+    swap?: PaginatedSwapContext,
+  ) {
     if (this.pageSlots.has(index)) return;
     const slot = document.createElement('div');
     slot.dataset.pageIndex = String(index);
     slot.className =
       'zr-pdf-page relative mx-auto overflow-hidden rounded-sm bg-white shadow-md select-text';
+    if (swap?.pendingSwap) {
+      slot.style.zIndex = '1';
+      slot.style.opacity = '0';
+      slot.style.pointerEvents = 'none';
+    }
     this.sizeSlot(index, slot);
     this.pageSlots.set(index, slot);
     let next = this.pagesWrapperEl.firstElementChild as HTMLElement | null;
-    while (next && Number(next.dataset.pageIndex) < index) {
+    while (next && next.dataset.pageIndex !== undefined && Number(next.dataset.pageIndex) < index) {
       next = next.nextElementSibling as HTMLElement | null;
     }
     this.pagesWrapperEl.insertBefore(slot, next);
-    if (this.textMode && !readyImage) void this.mountReflowedPage(slot, index);
-    else this.mountOriginalPage(slot, index, undefined, readyImage);
+    if (this.textMode && !readyImage && !adoptedPrefetch) void this.mountReflowedPage(slot, index);
+    else this.mountOriginalPage(slot, index, undefined, readyImage, adoptedPrefetch, swap);
   }
 
   private async mountReflowedPage(slot: HTMLDivElement, pageIdx: number): Promise<void> {
@@ -476,37 +724,61 @@ export class PagedPDFStage {
     pageIdx: number,
     text?: RenderedPDFPageText | null,
     readyImage?: HTMLImageElement,
+    adoptedPrefetch?: PrefetchEntry,
+    swap?: PaginatedSwapContext,
   ): void {
     const imageW = rasterWidth(this.pageWidth(pageIdx), this.dpr);
-    const img = readyImage ?? document.createElement('img');
+    const img = readyImage ?? adoptedPrefetch?.img ?? document.createElement('img');
     img.alt = t('第 {0} 页', pageIdx + 1);
     img.decoding = 'async';
+    img.fetchPriority = 'auto';
     img.draggable = false;
     img.className = 'block h-full w-full object-contain pointer-events-none';
+    img.style.visibility = '';
 
     slot.replaceChildren(img);
     if (readyImage) {
       img.dataset.loaded = 'true';
+    } else if (adoptedPrefetch) {
+      this.adoptPrefetchImage(slot, adoptedPrefetch, pageIdx, swap);
     } else {
-      this.loadPageImage(slot, img, pageIdx, this.imageUrl(pageIdx, imageW));
+      this.loadPageImage(slot, img, pageIdx, this.imageUrl(pageIdx, imageW), swap);
     }
     if (this.manifest.format !== 'cbz') this.mountTextLayer(slot, pageIdx, text);
 
-    if (readyImage) this.warmNext(pageIdx);
+    if (readyImage) this.warmNeighbors(pageIdx);
   }
 
-  private warmNext(index: number) {
-    const next = index + 1;
-    if (this.layout || this.textMode || this.loading.size || !this.budget.neighbors ||
-        next >= this.totalPages) return;
-    const width = rasterWidth(this.pageWidth(next), this.dpr);
+  private warmNeighbors(index: number): void {
+    if (this.destroyed || this.layout || this.textMode || this.loading.size ||
+        this.upgradeLoads.size || !this.budget.neighbors || !this.totalPages) {
+      if (this.layout || this.textMode || !this.budget.neighbors) this.clearPrefetches();
+      return;
+    }
     const current = rasterWidth(this.pageWidth(index), this.dpr);
-    if (decodedBytes(this.manifest, index, current) + decodedBytes(this.manifest, next, width)
-      > this.budget.bytes) return;
-    this.prefetch = new Image();
-    this.prefetch.decoding = 'async';
-    this.prefetch.fetchPriority = 'low';
-    this.prefetch.src = this.imageUrl(next, width);
+    let remaining = this.budget.bytes - decodedBytes(this.manifest, index, current);
+    const targets = new Map<number, string>();
+    for (const candidate of [index + 1, index - 1]) {
+      if (targets.size >= this.budget.neighbors) break;
+      if (candidate < 0 || candidate >= this.totalPages || candidate === index) continue;
+      const width = rasterWidth(this.pageWidth(candidate), this.dpr);
+      const cost = decodedBytes(this.manifest, candidate, width);
+      if (cost > remaining) continue;
+      remaining -= cost;
+      targets.set(candidate, this.imageUrl(candidate, width));
+    }
+    for (const [page, entry] of this.prefetches) {
+      const wanted = targets.get(page);
+      if (!wanted || entry.failed || entry.src !== wanted) {
+        entry.cancel();
+        this.prefetches.delete(page);
+      }
+    }
+    for (const [page, src] of targets) {
+      if (!this.prefetches.has(page)) {
+        this.prefetches.set(page, this.createPrefetch(page, src));
+      }
+    }
   }
 
   private mountTextLayer(slot: HTMLDivElement, pageIdx: number, text?: RenderedPDFPageText | null) {
@@ -530,8 +802,157 @@ export class PagedPDFStage {
     }
   }
 
+  private finalizeLoadedImage(
+    slot: HTMLDivElement,
+    img: HTMLImageElement,
+    pageIdx: number,
+    swap?: PaginatedSwapContext,
+  ): void {
+    if (this.destroyed || this.pageSlots.get(pageIdx) !== slot) return;
+    if (!this.layout && swap && swap.generation !== this.turnGeneration) return;
+    img.dataset.loaded = 'true';
+    if (!this.layout && swap?.pendingSwap) {
+      this.scrollEl.scrollTop = 0;
+      this.scrollEl.scrollLeft = 0;
+      slot.style.opacity = '';
+      slot.style.pointerEvents = '';
+      slot.style.zIndex = '';
+      slot.dataset.zrPageTransition = 'enter';
+      slot.dataset.zrPageDirection = swap.direction;
+      this.clearOutgoing(true);
+    }
+    this.reportLoadedPage(pageIdx);
+    this.warmNeighbors(pageIdx);
+    this.pumpImages();
+  }
+
+  private finalizeFailedImage(
+    slot: HTMLDivElement,
+    img: HTMLImageElement,
+    pageIdx: number,
+    swap?: PaginatedSwapContext,
+  ): void {
+    if (this.destroyed || this.pageSlots.get(pageIdx) !== slot) return;
+    if (!this.layout && swap?.pendingSwap) {
+      slot.style.opacity = '';
+      slot.style.pointerEvents = '';
+      slot.style.zIndex = '';
+      this.clearOutgoing(false);
+    }
+    this.pumpImages();
+    img.style.visibility = 'hidden';
+    img.removeAttribute('src');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'zr-pdf-retry absolute inset-0 z-10 m-auto size-fit rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm';
+    retry.title = t('重新加载页面');
+    retry.dataset.readerInteractive = 'true';
+    retry.textContent = t('第 {0} 页加载失败，点击重试', pageIdx + 1);
+    retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx,
+      this.imageUrl(pageIdx, rasterWidth(this.pageWidth(pageIdx), this.dpr))));
+    slot.append(retry);
+  }
+
+  private adoptPrefetchImage(
+    slot: HTMLDivElement,
+    entry: PrefetchEntry,
+    pageIdx: number,
+    swap?: PaginatedSwapContext,
+  ): void {
+    const { img } = entry;
+    slot.querySelector('.zr-pdf-retry')?.remove();
+    delete img.dataset.loaded;
+    img.style.visibility = '';
+    this.loading.add(img);
+    this.activeLoadCancels.set(img, entry.cancel);
+    entry.onReady = () => {
+      this.loading.delete(img);
+      this.activeLoadCancels.delete(img);
+      this.finalizeLoadedImage(slot, img, pageIdx, swap);
+    };
+    entry.onFail = () => {
+      this.loading.delete(img);
+      this.activeLoadCancels.delete(img);
+      this.finalizeFailedImage(slot, img, pageIdx, swap);
+    };
+  }
+
+  private upgradePageImage(
+    slot: HTMLDivElement,
+    currentImg: HTMLImageElement,
+    pageIdx: number,
+    src: string,
+  ): void {
+    const existing = this.upgradeLoads.get(slot);
+    if (existing) {
+      if (existing.src === src) return;
+      this.cancelUpgrade(slot);
+    }
+    const nextImg = document.createElement('img');
+    nextImg.alt = currentImg.alt;
+    nextImg.decoding = 'async';
+    nextImg.draggable = false;
+    nextImg.className = currentImg.className;
+
+    let cancelled = false;
+    const upgrade: UpgradeLoad = {
+      src,
+      img: nextImg,
+      cancel: () => {
+        if (cancelled) return;
+        cancelled = true;
+        this.imageQueue.delete(nextImg);
+        this.loading.delete(nextImg);
+        nextImg.onload = nextImg.onerror = null;
+        nextImg.removeAttribute('src');
+      },
+    };
+    const done = () => {
+      if (cancelled || this.destroyed || this.upgradeLoads.get(slot) !== upgrade ||
+          this.pageSlots.get(pageIdx) !== slot) {
+        upgrade.cancel();
+        return;
+      }
+      this.loading.delete(nextImg);
+      this.upgradeLoads.delete(slot);
+      nextImg.onload = nextImg.onerror = null;
+      nextImg.dataset.loaded = 'true';
+      if (currentImg.parentElement === slot) {
+        currentImg.replaceWith(nextImg);
+        currentImg.onload = currentImg.onerror = null;
+        currentImg.removeAttribute('src');
+      } else {
+        nextImg.removeAttribute('src');
+      }
+      this.warmNeighbors(pageIdx);
+      this.pumpImages();
+    };
+    const fail = () => {
+      if (cancelled) return;
+      cancelled = true;
+      this.loading.delete(nextImg);
+      if (this.upgradeLoads.get(slot) === upgrade) this.upgradeLoads.delete(slot);
+      nextImg.onload = nextImg.onerror = null;
+      nextImg.removeAttribute('src');
+      this.pumpImages();
+    };
+    nextImg.onload = () => {
+      if (cancelled) return;
+      if (nextImg.decode) void nextImg.decode().then(done, fail);
+      else done();
+    };
+    nextImg.onerror = fail;
+    this.upgradeLoads.set(slot, upgrade);
+    this.imageQueue.set(nextImg, src);
+    this.pumpImages();
+  }
+
   private loadPageImage(
-    slot: HTMLDivElement, img: HTMLImageElement, pageIdx: number, src: string,
+    slot: HTMLDivElement,
+    img: HTMLImageElement,
+    pageIdx: number,
+    src: string,
+    swap?: PaginatedSwapContext,
   ): void {
     if (this.loading.delete(img)) img.removeAttribute('src');
     slot.querySelector('.zr-pdf-retry')?.remove();
@@ -541,10 +962,7 @@ export class PagedPDFStage {
       if (img.onload !== onLoad) return;
       this.loading.delete(img);
       img.onload = img.onerror = null;
-      img.dataset.loaded = 'true';
-      this.reportLoadedPage(pageIdx);
-      this.warmNext(pageIdx);
-      this.pumpImages();
+      this.finalizeLoadedImage(slot, img, pageIdx, swap);
     };
     const onLoad = () => {
       if (img.decode) void img.decode().then(loaded, failed);
@@ -554,18 +972,7 @@ export class PagedPDFStage {
       if (img.onload !== onLoad) return;
       this.loading.delete(img);
       img.onload = img.onerror = null;
-      this.pumpImages();
-      img.style.visibility = 'hidden';
-      img.removeAttribute('src');
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'zr-pdf-retry absolute inset-0 z-10 m-auto size-fit rounded border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm';
-      retry.title = t('重新加载页面');
-      retry.dataset.readerInteractive = 'true';
-      retry.textContent = t('第 {0} 页加载失败，点击重试', pageIdx + 1);
-      retry.addEventListener('click', () => this.loadPageImage(slot, img, pageIdx,
-        this.imageUrl(pageIdx, rasterWidth(this.pageWidth(pageIdx), this.dpr))));
-      slot.append(retry);
+      this.finalizeFailedImage(slot, img, pageIdx, swap);
     };
     img.onload = onLoad;
     img.onerror = failed;
@@ -694,17 +1101,35 @@ export class PagedPDFStage {
       let pageText: RenderedPDFPageText | null = null;
       if (this.textMode || highlightBlock !== undefined) {
         pageText = this.loadedTexts.get(clamped) ?? await this.startPageTextFetch(clamped, requestSignal);
-      } else if (this.manifest.format !== 'cbz' && !this.loadedTexts.has(clamped)) {
+      } else if (!this.hasNavigated && this.manifest.format !== 'cbz' && !this.loadedTexts.has(clamped)) {
+        // Parallelize first open. Later jumps let mountTextLayer fetch text after
+        // the image is ready, so superseded jumps never compete for PDF workers.
         void this.startPageTextFetch(clamped, requestSignal);
       }
       requestSignal.throwIfAborted();
       if (highlightBlock !== undefined && !pageText?.spans.some((span) => span.index === highlightBlock)) {
         throw new Error(t('无法加载 PDF 匹配位置'));
       }
+      if (pageText) this.cachePageText(clamped, pageText);
       const hasText = this.textMode && pageText?.spans.some((span) => span.text.trim());
+      const expectedSrc = this.imageUrl(clamped, rasterWidth(this.pageWidth(clamped), this.dpr));
+      const existingSlot = this.pageSlots.get(clamped);
+      const existingImg = existingSlot?.querySelector<HTMLImageElement>('img');
+      const canReuseMountedImage = Boolean(
+        !hasText &&
+        existingSlot &&
+        !existingSlot.querySelector('.zr-pdf-retry') &&
+        existingSlot.dataset.zrPdfText !== 'ready' &&
+        existingImg?.dataset.loaded === 'true' &&
+        existingImg.getAttribute('src') === expectedSrc &&
+        (this.layout || (clamped === this.currentPageIndex && !this.outgoingSlot)),
+      );
+      if (canReuseMountedImage && existingSlot) {
+        this.reuseMountedPage(clamped, existingSlot, highlight, pageText);
+        return;
+      }
       const readyImage = hasText ? undefined : await this.preparePageImage(clamped, requestSignal);
       requestSignal.throwIfAborted();
-      if (pageText) this.cachePageText(clamped, pageText);
       // A scrolled target may already contain a placeholder or an image that failed.
       const slot = this.pageSlots.get(clamped);
       if (slot) this.evict(clamped, slot);
@@ -716,57 +1141,137 @@ export class PagedPDFStage {
     }
   }
 
+  private reuseMountedPage(
+    clamped: number,
+    slot: HTMLDivElement,
+    highlight?: ParsedPagedLocator | null,
+    pageText?: RenderedPDFPageText | null,
+  ): void {
+    this.hasNavigated = true;
+    this.currentPageIndex = clamped;
+    this.highlightTarget = highlight ?? null;
+    this.removeHighlightClasses();
+    if (this.layout) {
+      this.position(this.layout.tops[clamped]);
+      this.renderWindow();
+    }
+    if (slot.dataset.zrPdfText === 'ready') {
+      this.updateReflowHighlight(slot, clamped, true);
+    } else {
+      const textLayer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
+      if (textLayer) {
+        const resolvedText = pageText ?? this.loadedTexts.get(clamped);
+        if (textLayer.children.length === 0 && resolvedText) {
+          this.renderTextLayer(textLayer, clamped, resolvedText);
+        } else {
+          this.updateTextLayerHighlight(textLayer, clamped);
+        }
+        if (highlight?.endBlock !== undefined) {
+          textLayer.querySelector(`[data-zr-block="${highlight.block}"]`)?.scrollIntoView?.({ block: 'center' });
+        }
+      }
+    }
+    this.reportLoadedPage(clamped);
+    this.warmNeighbors(clamped);
+  }
+
+  private pauseSpeculativeLoad(exceptImg: HTMLImageElement): void {
+    const candidates = Array.from(this.loading).filter((el) => el !== exceptImg);
+    const last = candidates.at(-1);
+    if (!last) return;
+    for (const [slot, upgrade] of this.upgradeLoads) {
+      if (upgrade.img === last) {
+        const previous = upgrade.src;
+        const currentImg = slot.querySelector<HTMLImageElement>('img');
+        const pageIdx = Number(slot.dataset.pageIndex);
+        this.cancelUpgrade(slot);
+        if (currentImg && Number.isFinite(pageIdx)) {
+          this.upgradePageImage(slot, currentImg, pageIdx, previous);
+        }
+        return;
+      }
+    }
+    const slot = last.parentElement as HTMLDivElement | null;
+    if (!slot || slot.dataset.pageIndex === undefined) return;
+    const pageIdx = Number(slot.dataset.pageIndex);
+    const previous = last.getAttribute('src');
+    if (!previous) return;
+    const replacement = last.cloneNode(false) as HTMLImageElement;
+    this.loading.delete(last);
+    const cancelAdopted = this.activeLoadCancels.get(last);
+    if (cancelAdopted) {
+      this.activeLoadCancels.delete(last);
+      cancelAdopted();
+    } else {
+      last.onload = last.onerror = null;
+    }
+    replacement.removeAttribute('src');
+    last.replaceWith(replacement);
+    last.removeAttribute('src');
+    this.loadPageImage(slot, replacement, pageIdx, previous);
+  }
+
   private preparePageImage(pageIndex: number, signal: AbortSignal): Promise<HTMLImageElement> {
     const width = rasterWidth(this.pageWidth(pageIndex), this.dpr);
     const src = this.imageUrl(pageIndex, width);
+    const prefetched = this.takePrefetch(pageIndex, src);
+    if (prefetched?.ready) {
+      prefetched.img.fetchPriority = 'auto';
+      return Promise.resolve(prefetched.img);
+    }
+    this.prunePrefetches(false);
     return new Promise((resolve, reject) => {
-      const img = document.createElement('img');
+      const img = prefetched ? prefetched.img : document.createElement('img');
       img.decoding = 'async';
+      img.fetchPriority = 'auto';
       const timeout = setTimeout(fail, 30_000);
       const cleanup = () => {
         this.loading.delete(img);
         clearTimeout(timeout);
-        img.onload = null;
-        img.onerror = null;
+        if (prefetched) {
+          prefetched.onReady = prefetched.onFail = undefined;
+        } else {
+          img.onload = null;
+          img.onerror = null;
+        }
         signal.removeEventListener('abort', abort);
       };
       function fail() {
         cleanup();
-        img.removeAttribute('src');
+        if (prefetched) prefetched.cancel();
+        else img.removeAttribute('src');
         reject(new Error(t('第 {0} 页加载失败', pageIndex + 1)));
       }
       function abort() {
         cleanup();
-        img.removeAttribute('src');
+        if (prefetched) prefetched.cancel();
+        else img.removeAttribute('src');
         reject(signal.reason);
       }
-      img.onload = () => {
-        const ready = () => {
+      signal.addEventListener('abort', abort, { once: true });
+      this.loading.add(img);
+      if (prefetched) {
+        prefetched.onReady = () => {
           cleanup();
           resolve(img);
         };
-        if (img.decode) void img.decode().then(ready, fail);
-        else ready();
-      };
-      img.onerror = fail;
-      signal.addEventListener('abort', abort, { once: true });
-      this.prefetch?.removeAttribute('src');
-      this.prefetch = null;
-      this.loading.add(img);
-      img.src = src;
+        prefetched.onFail = fail;
+      } else {
+        img.onload = () => {
+          const ready = () => {
+            cleanup();
+            resolve(img);
+          };
+          if (img.decode) void img.decode().then(ready, fail);
+          else ready();
+        };
+        img.onerror = fail;
+        img.src = src;
+      }
       // A slow speculative neighbor must not block an explicit jump. Resume on
       // cancellation, or discard the old slot once the new page is committed.
       if (this.loading.size > this.budget.concurrency) {
-        const last = Array.from(this.loading).at(-2)!;
-        const slot = last.parentElement as HTMLDivElement;
-        const replacement = last.cloneNode(false) as HTMLImageElement;
-        const previous = last.getAttribute('src')!;
-        this.loading.delete(last);
-        last.onload = last.onerror = null;
-        replacement.removeAttribute('src');
-        last.replaceWith(replacement);
-        last.removeAttribute('src');
-        this.loadPageImage(slot, replacement, Number(slot.dataset.pageIndex), previous);
+        this.pauseSpeculativeLoad(img);
       }
     });
   }
@@ -786,24 +1291,98 @@ export class PagedPDFStage {
     pageIndex: number, highlight?: ParsedPagedLocator | null, readyImage?: HTMLImageElement,
   ): void {
     if (this.destroyed || this.manifest.sections.length === 0) return;
+    const wasNavigated = this.hasNavigated;
     this.hasNavigated = true;
     const previousPage = this.currentPageIndex;
     const clamped = clamp(pageIndex, 0, this.manifest.sections.length - 1);
+    const originPage = this.outgoingPageIndex ?? previousPage;
+    const direction: PageDirection = clamped > originPage
+      ? 'next'
+      : clamped < originPage
+        ? 'prev'
+        : 'same';
     this.currentPageIndex = clamped;
     this.highlightTarget = highlight ?? null;
 
     if (this.theme.flow === 'paginated') {
-      this.clearPages();
-      this.scrollEl.scrollTop = 0;
-      this.scrollEl.scrollLeft = 0;
-      this.mountPage(clamped, readyImage);
-      const slot = this.pageSlots.get(clamped)!;
-      slot.dataset.zrPageTransition = 'enter';
-      slot.dataset.zrPageDirection = clamped > previousPage
-        ? 'next'
-        : clamped < previousPage
-          ? 'prev'
-          : 'same';
+      const expectedSrc = this.imageUrl(clamped, rasterWidth(this.pageWidth(clamped), this.dpr));
+      const existingSlot = this.pageSlots.get(clamped);
+      const existingImg = existingSlot?.querySelector<HTMLImageElement>('img');
+      if (wasNavigated && !readyImage && existingSlot && !existingSlot.querySelector('.zr-pdf-retry')) {
+        const matchingText = this.textMode && existingSlot.dataset.zrPdfText === 'ready';
+        const matchingImage = !this.textMode &&
+          existingSlot.dataset.zrPdfText !== 'ready' &&
+          existingImg?.dataset.loaded === 'true' &&
+          existingImg.getAttribute('src') === expectedSrc;
+        if ((matchingText || matchingImage) && !this.outgoingSlot) {
+          this.reuseMountedPage(clamped, existingSlot, highlight);
+          return;
+        }
+        if (!this.textMode && existingImg &&
+            (this.loading.has(existingImg) || this.imageQueue.has(existingImg)) &&
+            (this.imageQueue.get(existingImg) ?? existingImg.getAttribute('src')) === expectedSrc) {
+          return;
+        }
+      }
+
+      let resolvedImage = readyImage;
+      let adoptedPrefetch: PrefetchEntry | undefined;
+      if (!resolvedImage && !this.textMode) {
+        if (this.outgoingSlot && this.outgoingPageIndex === clamped) {
+          const outImg = this.outgoingSlot.querySelector<HTMLImageElement>('img');
+          if (outImg?.dataset.loaded === 'true' && outImg.getAttribute('src') === expectedSrc) {
+            outImg.remove();
+            resolvedImage = outImg;
+            this.clearOutgoing(false);
+          }
+        }
+        if (!resolvedImage) {
+          const entry = this.takePrefetch(clamped, expectedSrc);
+          if (entry?.ready) resolvedImage = entry.img;
+          else if (entry) adoptedPrefetch = entry;
+        }
+      }
+
+      const generation = ++this.turnGeneration;
+      if (resolvedImage || this.textMode) {
+        for (const [index, slot] of this.pageSlots) {
+          this.evict(index, slot, !this.textMode && Math.abs(index - clamped) === 1);
+        }
+        this.clearOutgoing(!this.textMode);
+        this.scrollEl.scrollTop = 0;
+        this.scrollEl.scrollLeft = 0;
+        this.mountPage(clamped, resolvedImage);
+        const slot = this.pageSlots.get(clamped)!;
+        slot.dataset.zrPageTransition = 'enter';
+        slot.dataset.zrPageDirection = direction;
+      } else {
+        this.prunePrefetches(false);
+        if (!this.outgoingSlot) {
+          for (const [index, slot] of this.pageSlots) {
+            const loadedImg = slot.querySelector<HTMLImageElement>('img');
+            if (slot.dataset.zrPdfText !== 'ready' && !slot.querySelector('.zr-pdf-retry') &&
+                loadedImg?.dataset.loaded === 'true') {
+              this.demoteToOutgoing(index, slot);
+              break;
+            }
+          }
+        }
+        for (const [index, slot] of this.pageSlots) this.evict(index, slot);
+        this.enforcePrefetchBudget(
+          this.outgoingPageIndex !== null ? [this.outgoingPageIndex, clamped] : [clamped],
+        );
+        const pendingSwap = Boolean(this.outgoingSlot);
+        if (!pendingSwap) {
+          this.scrollEl.scrollTop = 0;
+          this.scrollEl.scrollLeft = 0;
+        }
+        this.mountPage(clamped, undefined, adoptedPrefetch, { pendingSwap, direction, generation });
+        const slot = this.pageSlots.get(clamped)!;
+        if (!pendingSwap) {
+          slot.dataset.zrPageTransition = 'enter';
+          slot.dataset.zrPageDirection = direction;
+        }
+      }
     } else {
       this.removeHighlightClasses();
       const wasMounted = this.pageSlots.has(clamped);

@@ -436,4 +436,53 @@ describe('ReflowReaderStage layout', () => {
       }
     }
   });
+
+  it('clears stale section transition and scroll timers across rapid chapter switches', () => {
+    const frame = stage.shadow.querySelector<HTMLElement>('.zr-frame')!;
+    const scrollEl = stage.shadow.querySelector<HTMLElement>('.zr-stage')!;
+    const requestSection = stage['callbacks'].onRequestSection as ReturnType<typeof vi.fn>;
+
+    // Switch to chapter 0 at t=0, then rapidly switch to chapter 1 at t=200ms.
+    stage.setSection({ ...section, index: 0 });
+    expect(frame.dataset.zrSectionTransition).toBe('enter');
+    vi.advanceTimersByTime(200);
+    stage.setSection({ ...section, index: 1 });
+    expect(frame.dataset.zrSectionTransition).toBe('enter');
+
+    // Old chapter 0's 280ms timer (at t=280ms) must NOT strip chapter 1's transition attribute.
+    vi.advanceTimersByTime(100);
+    expect(frame.dataset.zrSectionTransition).toBe('enter');
+
+    // Chapter 1's own 280ms timer clears it at t=200+280=480ms.
+    vi.advanceTimersByTime(180);
+    expect(frame.dataset.zrSectionTransition).toBeUndefined();
+
+    // Rapid boundary turns at chapter edge must NOT double-trigger onRequestSection.
+    requestSection.mockClear();
+    stage.setSection({ ...section, index: 0 });
+    expect(stage.next()).toBe(true);
+    expect(stage.next()).toBe(false);
+    expect(requestSection).toHaveBeenCalledTimes(1);
+    expect(requestSection).toHaveBeenCalledWith(1);
+
+    // Once chapter 1 mounts, pending boundary guard resets and backward boundary works cleanly.
+    stage.setSection({ ...section, index: 1 });
+    expect(stage.prev()).toBe(true);
+    expect(stage.prev()).toBe(false);
+    expect(requestSection).toHaveBeenCalledTimes(2);
+    expect(requestSection).toHaveBeenLastCalledWith(0, { atEnd: true });
+
+    // Stale scroll relocate timer from old chapter is cancelled on chapter switch and programmatic scrollTop.
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'scrolled' }, stylesheet, false);
+    onRelocate.mockClear();
+    scrollEl.scrollTop = 120;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    // Switch chapter before 80ms scroll debounce fires.
+    stage.setSection({ ...section, index: 0 });
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+    // Programmatic scroll event echoing setSection's scrollTop=0 must not trigger a duplicate relocate.
+    scrollEl.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(100);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+  });
 });

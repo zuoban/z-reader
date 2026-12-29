@@ -90,3 +90,162 @@ test('CBZ acquisition, natural order, page sync and offline restore @reader-smok
   await expect(image(0)).toHaveJSProperty('naturalWidth', 600);
   expect(textRequests).toEqual([]);
 });
+
+async function multiPageComicFixture(count: number) {
+  const palette = ['#24568c', '#ad5632', '#2d6a4f', '#6d597a', '#b56576', '#355070'];
+  const entries: Array<[string, Buffer]> = [];
+  for (let i = 0; i < count; i += 1) {
+    const buffer = await sharp({
+      create: {
+        width: 600 + i * 20,
+        height: 900,
+        channels: 3,
+        background: palette[i % palette.length],
+      },
+    }).png().toBuffer();
+    entries.push([`issue/${i + 1}.png`, buffer]);
+  }
+  return zipFixture(entries);
+}
+
+test('reuses prefetched CBZ pages with zero extra requests and settles rapid turns, zoom, and mobile swipe', async ({
+  page, context,
+}, testInfo) => {
+  const archive = await multiPageComicFixture(6);
+  const id = await uploadBook(context.request, 'rapid-comic.cbz', mime, archive);
+
+  const pageRequests = new Map<number, number>();
+  page.on('request', (request) => {
+    const match = new URL(request.url()).pathname.match(
+      new RegExp(`^/api/books/${id}/pages/(\\d+)/image$`),
+    );
+    if (!match) return;
+    const index = Number(match[1]);
+    pageRequests.set(index, (pageRequests.get(index) ?? 0) + 1);
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const prefetchPage1 = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === `/api/books/${id}/pages/1/image` && res.ok(),
+  );
+  await page.goto(`/read/${id}`);
+  const loadedImage = (index: number) =>
+    page.locator(`[data-page-index="${index}"] img[data-loaded="true"]`);
+  await expect(loadedImage(0)).toHaveJSProperty('naturalWidth', 600);
+  await (await prefetchPage1).finished();
+  await page.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  ));
+
+  const page1RequestsBeforeTurn = pageRequests.get(1) ?? 0;
+  expect(page1RequestsBeforeTurn).toBeGreaterThanOrEqual(1);
+
+  await page.locator('#main-content').focus();
+  await page.evaluate(() => {
+    const reader = document.querySelector('#main-content')!;
+    const recordStart = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'ArrowRight') return;
+      performance.mark('cbz-turn-start');
+      reader.removeEventListener('keydown', recordStart, true);
+    };
+    reader.addEventListener('keydown', recordStart, true);
+    const observer = new MutationObserver(() => {
+      const loaded = reader.querySelector<HTMLImageElement>(
+        '[data-page-index="1"] img[data-loaded="true"]',
+      );
+      if (!loaded?.naturalWidth || !performance.getEntriesByName('cbz-turn-start').length) return;
+      performance.mark('cbz-turn-end');
+      observer.disconnect();
+    });
+    observer.observe(reader, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['data-loaded'],
+    });
+  });
+
+  await page.keyboard.press('ArrowRight');
+  await expect(loadedImage(1)).toHaveJSProperty('naturalWidth', 620);
+  await page.waitForFunction(() => performance.getEntriesByName('cbz-turn-end').length > 0);
+  const prefetchedTurnMs = await page.evaluate(() => {
+    const start = performance.getEntriesByName('cbz-turn-start', 'mark')[0].startTime;
+    const end = performance.getEntriesByName('cbz-turn-end', 'mark')[0].startTime;
+    return Math.round(end - start);
+  });
+  expect(pageRequests.get(1)).toBe(page1RequestsBeforeTurn);
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+
+  // Rapid continuous page turns: 1 -> 2 -> 3 -> 4 -> 5.
+  for (let step = 0; step < 4; step += 1) {
+    await page.keyboard.press('ArrowRight');
+  }
+  await expect(loadedImage(5)).toHaveJSProperty('naturalWidth', 700);
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+  await expect.poll(async () => {
+    const response = await context.request.get(`/api/progress/${id}`);
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).cfi;
+  }, { timeout: 12_000 }).toMatch(/^zr:v1:page=5(?:&|$)/);
+
+  // Zoom in and verify mobile touch pan vs edge swipe and pinch safety.
+  const zoomIn = page.getByRole('button', { name: '放大页面' });
+  await zoomIn.click();
+  await zoomIn.click();
+  await expect(page.getByRole('toolbar', { name: '页面缩放' })).toContainText('150%');
+  await expect(loadedImage(5)).toHaveJSProperty('naturalWidth', 700);
+
+  const dispatchSwipe = async (startX: number, endX: number, twoFingers = false) => {
+    await page.evaluate(({ sx, ex, pinch }) => {
+      const target = document.querySelector<HTMLElement>('[data-page-index="5"]') ??
+        document.querySelector<HTMLElement>('.zr-pdf-scroll')!;
+      const makeTouch = (id: number, x: number, y = 320) =>
+        new Touch({ identifier: id, target, clientX: x, clientY: y, pageX: x, pageY: y });
+      const t1Start = makeTouch(1, sx);
+      target.dispatchEvent(new TouchEvent('touchstart', {
+        bubbles: true, cancelable: true, composed: true,
+        touches: [t1Start], targetTouches: [t1Start], changedTouches: [t1Start],
+      }));
+      if (pinch) {
+        const t2 = makeTouch(2, sx + 40, 340);
+        target.dispatchEvent(new TouchEvent('touchmove', {
+          bubbles: true, cancelable: true, composed: true,
+          touches: [t1Start, t2], targetTouches: [t1Start, t2], changedTouches: [t2],
+        }));
+      }
+      const t1End = makeTouch(1, ex);
+      target.dispatchEvent(new TouchEvent('touchend', {
+        bubbles: true, cancelable: true, composed: true,
+        touches: [], targetTouches: [], changedTouches: [t1End],
+      }));
+    }, { sx: startX, ex: endX, pinch: twoFingers });
+  };
+
+  // Pan inside zoomed scroll viewport -> must stay on page 5.
+  await page.evaluate(() => {
+    const scroll = document.querySelector<HTMLElement>('.zr-pdf-scroll')!;
+    scroll.scrollLeft = Math.max(40, Math.floor((scroll.scrollWidth - scroll.clientWidth) / 2));
+  });
+  await dispatchSwipe(80, 260);
+  await expect(loadedImage(5)).toBeVisible();
+
+  // Multi-touch pinch at left edge -> must stay on page 5.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('.zr-pdf-scroll')!.scrollLeft = 0;
+  });
+  await dispatchSwipe(80, 260, true);
+  await expect(loadedImage(5)).toBeVisible();
+
+  // Single-finger swipe right from left edge -> turns cleanly to page 4.
+  await dispatchSwipe(80, 260);
+  await expect(loadedImage(4)).toHaveJSProperty('naturalWidth', 680);
+  await expect(page.locator('[data-page-index]')).toHaveCount(1);
+  await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
+
+  await testInfo.attach('cbz-prefetch-and-turns', {
+    body: JSON.stringify({
+      prefetchedTurnMs,
+      page1Requests: pageRequests.get(1) ?? 0,
+    }),
+    contentType: 'application/json',
+  });
+});

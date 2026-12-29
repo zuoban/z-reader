@@ -318,3 +318,310 @@ it('keeps PDF page and span locators across text mode and falls back on a scan',
     stage.destroy();
   }
 });
+
+function createMultiPageManifest(count: number, format: 'pdf' | 'cbz' = 'pdf'): BookManifest {
+  return {
+    ...manifest,
+    format,
+    total_weight: count,
+    sections: Array.from({ length: count }, (_, index) => ({
+      index,
+      id: `page-${index}`,
+      label: `Page ${index + 1}`,
+      width: 612,
+      height: 792,
+      weight: 1,
+      linear: true,
+      start_frac: index / count,
+      end_frac: (index + 1) / count,
+    })),
+  };
+}
+
+function trackCreatedImages() {
+  const images: HTMLImageElement[] = [];
+  const originalCreateElement = document.createElement.bind(document);
+  const spy = vi.spyOn(document, 'createElement').mockImplementation(((
+    tagName: string,
+    options?: ElementCreationOptions,
+  ) => {
+    const el = originalCreateElement(tagName, options);
+    if (tagName.toLowerCase() === 'img') images.push(el as HTMLImageElement);
+    return el;
+  }) as typeof document.createElement);
+  return { images, restore: () => spy.mockRestore() };
+}
+
+it('directly reuses prefetched and in-flight paginated images with zero duplicate loads', () => {
+  const tracker = trackCreatedImages();
+  const multi = createMultiPageManifest(5, 'cbz');
+  const onRelocate = vi.fn();
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate,
+  });
+
+  try {
+    stage.goToPage(0);
+    const page0Img = stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!;
+    expect(tracker.images).toHaveLength(1);
+    page0Img.dispatchEvent(new Event('load'));
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 0 }));
+
+    // Loading page 0 prefetches page 1 in the background.
+    const prefetchedPage1 = tracker.images.find(
+      (img) => img !== page0Img && img.getAttribute('src')?.includes('/pages/1/image'),
+    )!;
+    expect(prefetchedPage1).toBeDefined();
+    prefetchedPage1.dispatchEvent(new Event('load'));
+
+    // Next turn directly promotes the ready prefetched image with zero new image elements.
+    const countBeforeNext = tracker.images.length;
+    expect(stage.next()).toBe(true);
+    const mountedPage1 = stage.host.querySelector<HTMLImageElement>('[data-page-index="1"] img')!;
+    expect(mountedPage1).toBe(prefetchedPage1);
+    expect(mountedPage1.dataset.loaded).toBe('true');
+    expect(stage.host.querySelector('[data-zr-page-outgoing]')).toBeNull();
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 1 }));
+    // Only page 2 prefetch should have been created after promoting page 1 (page 0 was kept).
+    expect(tracker.images).toHaveLength(countBeforeNext + 1);
+    const prefetchedPage2 = tracker.images.at(-1)!;
+    expect(prefetchedPage2.getAttribute('src')).toContain('/pages/2/image');
+
+    // Stepping back to page 0 reuses the preserved loaded image with zero new loads.
+    const countBeforePrev = tracker.images.length;
+    expect(stage.prev()).toBe(true);
+    const remountedPage0 = stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!;
+    expect(remountedPage0).toBe(page0Img);
+    expect(remountedPage0.dataset.loaded).toBe('true');
+    expect(tracker.images).toHaveLength(countBeforePrev);
+    // Page 2 prefetch is outside [0 + 1] and was aborted to stay within budget.
+    expect(prefetchedPage2.hasAttribute('src')).toBe(false);
+
+    // Move back to page 1 (already cached), then turn to page 2 while page 2's prefetch is in flight.
+    expect(stage.next()).toBe(true);
+    const inFlightPage2 = tracker.images.at(-1)!;
+    expect(inFlightPage2.getAttribute('src')).toContain('/pages/2/image');
+    const countBeforeInFlightTurn = tracker.images.length;
+    expect(stage.next()).toBe(true);
+    expect(tracker.images).toHaveLength(countBeforeInFlightTurn);
+    const mountedPage2 = stage.host.querySelector<HTMLImageElement>('[data-page-index="2"] img')!;
+    expect(mountedPage2).toBe(inFlightPage2);
+    // Page 1 remains visible underneath as outgoing backdrop until page 2 finishes loading.
+    expect(stage.host.querySelector('[data-zr-page-outgoing="1"] img')).toBe(prefetchedPage1);
+    inFlightPage2.dispatchEvent(new Event('load'));
+    expect(mountedPage2.dataset.loaded).toBe('true');
+    expect(stage.host.querySelector('[data-zr-page-outgoing]')).toBeNull();
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 2 }));
+  } finally {
+    stage.destroy();
+    tracker.restore();
+  }
+});
+
+it('prioritizes the PDF image on a cold jump and fetches text only for the committed page', async () => {
+  const tracker = trackCreatedImages();
+  const multi = createMultiPageManifest(8, 'pdf');
+  const fetchPageText = vi.fn<(page: number) => Promise<null>>().mockResolvedValue(null);
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id, manifest: multi, fetchPageText,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined, onRelocate: vi.fn(),
+  });
+  const controller = new AbortController();
+  try {
+    stage.goToPage(0);
+    tracker.images[0].dispatchEvent(new Event('load'));
+    fetchPageText.mockClear();
+    const first = stage.goToReadyPage(3, null, controller.signal);
+    const last = stage.goToReadyPage(6, null, controller.signal);
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    const image = tracker.images.find(img => img.src.includes('/pages/6/image'))!;
+    const requestsBeforeImage = fetchPageText.mock.calls.length;
+    image.dispatchEvent(new Event('load'));
+    await last;
+    expect(requestsBeforeImage).toBe(0);
+    expect(stage.pageIndex).toBe(6);
+    expect(fetchPageText.mock.calls.map(([page]) => page)).toEqual([6]);
+  } finally {
+    controller.abort();
+    stage.destroy();
+    tracker.restore();
+  }
+});
+
+it('handles rapid paginated turns without blanking, ghosting, or intermediate progress writes', () => {
+  const multi = createMultiPageManifest(6, 'pdf');
+  const onRelocate = vi.fn();
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate,
+  });
+
+  try {
+    stage.goToPage(0);
+    const page0Img = stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!;
+    page0Img.dispatchEvent(new Event('load'));
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Rapidly turn 0 -> 1 -> 2 -> 3 -> 4 while no target image has finished loading.
+    expect(stage.next()).toBe(true);
+    const img1 = stage.host.querySelector<HTMLImageElement>('[data-page-index="1"] img')!;
+    expect(stage.next()).toBe(true);
+    const img2 = stage.host.querySelector<HTMLImageElement>('[data-page-index="2"] img')!;
+    expect(stage.next()).toBe(true);
+    const img3 = stage.host.querySelector<HTMLImageElement>('[data-page-index="3"] img')!;
+    expect(stage.next()).toBe(true);
+    const img4 = stage.host.querySelector<HTMLImageElement>('[data-page-index="4"] img')!;
+
+    expect(stage.pageIndex).toBe(4);
+    // Intermediate image loads were cancelled immediately.
+    expect(img1.hasAttribute('src')).toBe(false);
+    expect(img2.hasAttribute('src')).toBe(false);
+    expect(img3.hasAttribute('src')).toBe(false);
+    expect(img4.getAttribute('src')).toContain('/pages/4/image');
+
+    // Page 0 stays visible underneath with no blank flash while page 4 loads.
+    expect(stage.host.querySelector('[data-zr-page-outgoing="0"] img')).toBe(page0Img);
+    expect(stage.host.querySelectorAll('[data-page-index]')).toHaveLength(1);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Once final target page 4 finishes, outgoing backdrop is evicted and progress updates once.
+    img4.dispatchEvent(new Event('load'));
+    expect(stage.host.querySelector('[data-zr-page-outgoing]')).toBeNull();
+    expect(stage.host.querySelectorAll('[data-page-index]')).toHaveLength(1);
+    expect(img4.dataset.loaded).toBe('true');
+    expect(onRelocate).toHaveBeenCalledTimes(2);
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 4 }));
+
+    // Rapidly turn forward to 5 (cold) and immediately back to 4 before 5 loads -> reclaims 4.
+    expect(stage.next()).toBe(true);
+    expect(stage.host.querySelector('[data-zr-page-outgoing="4"] img')).toBe(img4);
+    expect(stage.prev()).toBe(true);
+    expect(stage.host.querySelector('[data-zr-page-outgoing]')).toBeNull();
+    expect(stage.host.querySelector('[data-page-index="4"] img')).toBe(img4);
+    expect(img4.dataset.loaded).toBe('true');
+  } finally {
+    stage.destroy();
+  }
+});
+
+it('reuses the mounted loaded image on same-page goToReadyPage without refetching', async () => {
+  const tracker = trackCreatedImages();
+  const pageText: RenderedPDFPageText = {
+    page: 0,
+    width: 612,
+    height: 792,
+    spans: [
+      { text: 'Alpha', index: 0, left: 0, top: 0.1, width: 0.4, height: 0.05 },
+      { text: 'Beta', index: 1, left: 0, top: 0.2, width: 0.4, height: 0.05 },
+    ],
+  };
+  const onRelocate = vi.fn();
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: manifest.book_id,
+    manifest,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => pageText,
+    onRelocate,
+  });
+
+  try {
+    stage.goToPage(0);
+    const mountedImg = stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!;
+    mountedImg.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(stage.host.querySelectorAll('.zr-pdf-text-span')).toHaveLength(2));
+
+    const imageCountBefore = tracker.images.length;
+    await stage.goToReadyPage(
+      0,
+      { kind: 'paged', page: 0, block: 1 },
+      new AbortController().signal,
+      true,
+    );
+
+    expect(tracker.images).toHaveLength(imageCountBefore);
+    expect(stage.host.querySelector('[data-page-index="0"] img')).toBe(mountedImg);
+    expect(mountedImg.dataset.loaded).toBe('true');
+    expect(stage.host.querySelector('.zr-pdf-image-highlight')?.textContent).toBe('Beta');
+  } finally {
+    stage.destroy();
+    tracker.restore();
+  }
+});
+
+it('keeps the loaded image visible while upgrading resolution across rapid zoom steps', () => {
+  vi.stubGlobal('innerWidth', 1000);
+  vi.stubGlobal('devicePixelRatio', 1);
+  const tracker = trackCreatedImages();
+  const multi = createMultiPageManifest(3, 'pdf');
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    stage.goToPage(0);
+    const slot = stage.host.querySelector<HTMLDivElement>('[data-page-index="0"]')!;
+    const initialImg = slot.querySelector<HTMLImageElement>('img')!;
+    expect(initialImg.getAttribute('src')).toContain('w=1200');
+    initialImg.dispatchEvent(new Event('load'));
+
+    // Page 1 prefetch at w=1200 exists before zoom.
+    const stalePrefetch = tracker.images.find(
+      (img) => img !== initialImg && img.getAttribute('src')?.includes('/pages/1/image?w=1200'),
+    )!;
+    expect(stalePrefetch).toBeDefined();
+
+    const zoomIn = stage.host.querySelector<HTMLButtonElement>('[aria-label="放大页面"]')!;
+    const zoomOut = stage.host.querySelector<HTMLButtonElement>('[aria-label="缩小页面"]')!;
+
+    // Rapidly zoom 100% -> 125% -> 150% -> 200% (crosses 1400px raster threshold at 200%).
+    zoomIn.click();
+    zoomIn.click();
+    zoomIn.click();
+    expect(stage.host.querySelector('[role="status"]')?.textContent).toBe('200%');
+    // Stale w=1200 prefetch was aborted on zoom resolution change.
+    expect(stalePrefetch.hasAttribute('src')).toBe(false);
+    // Visible loaded image stays mounted and loaded while w=2000 upgrades offscreen (zero blank flash).
+    expect(slot.querySelector('img')).toBe(initialImg);
+    expect(initialImg.dataset.loaded).toBe('true');
+
+    const upgradeImg = tracker.images.find(
+      (img) => img !== initialImg && img.getAttribute('src')?.includes('/pages/0/image?w=2000'),
+    )!;
+    expect(upgradeImg).toBeDefined();
+
+    // Stepping back to 150% before w=2000 finishes cancels the in-flight upgrade cleanly.
+    zoomOut.click();
+    expect(upgradeImg.hasAttribute('src')).toBe(false);
+    expect(slot.querySelector('img')).toBe(initialImg);
+    expect(initialImg.dataset.loaded).toBe('true');
+
+    // Zooming back up to 200% starts one fresh w=2000 upgrade and swaps atomically on load.
+    zoomIn.click();
+    const finalUpgrade = tracker.images.at(-1)!;
+    expect(finalUpgrade.getAttribute('src')).toContain('/pages/0/image?w=2000');
+    finalUpgrade.dispatchEvent(new Event('load'));
+    expect(slot.querySelector('img')).toBe(finalUpgrade);
+    expect(finalUpgrade.dataset.loaded).toBe('true');
+    expect(initialImg.hasAttribute('src')).toBe(false);
+  } finally {
+    stage.destroy();
+    tracker.restore();
+    vi.unstubAllGlobals();
+  }
+});

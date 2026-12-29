@@ -158,6 +158,13 @@ export class ReflowReaderStage {
   private unbindImages: (() => void) | undefined;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
   private sectionTransitionTimer: number | null = null;
+  private pendingSectionRequest: {
+    from: number;
+    to: number;
+    atEnd: boolean;
+    timer: number;
+  } | null = null;
+  private programmaticScrollTop: number | null = null;
   private activeHighlightRange: Range | null = null;
   private activeHighlightKind: ReflowHighlightKind = 'search';
   private reducedMotionQuery: MediaQueryList | null = null;
@@ -230,7 +237,7 @@ export class ReflowReaderStage {
     this.prevChapterBtn.textContent = t('上一章');
     this.prevChapterBtn.addEventListener('click', () => {
       if (this.currentSection && this.currentSection.index > 0) {
-        this.callbacks.onRequestSection(this.currentSection.index - 1, { atEnd: false });
+        this.requestSection(this.currentSection.index - 1, { atEnd: false });
       }
     });
 
@@ -243,7 +250,7 @@ export class ReflowReaderStage {
         this.currentSection &&
         this.currentSection.index + 1 < this.manifest.sections.length
       ) {
-        this.callbacks.onRequestSection(this.currentSection.index + 1);
+        this.requestSection(this.currentSection.index + 1);
       }
     });
 
@@ -268,7 +275,7 @@ export class ReflowReaderStage {
     this.unbindControls = this.callbacks.bindReaderDocument(this.shadow);
     this.chapterBody.addEventListener('click', this.handleLinkClick);
     this.chapterBody.addEventListener('load', this.handleMediaLoad, true);
-    this.stageEl.addEventListener('scroll', this.scheduleScrollRelocate, { passive: true });
+    this.stageEl.addEventListener('scroll', this.handleStageScroll, { passive: true });
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -325,12 +332,35 @@ export class ReflowReaderStage {
     }
   };
 
+  private handleStageScroll = (): void => {
+    if (this.destroyed || this.theme.flow !== 'scrolled' || !this.currentSection) return;
+    if (
+      this.programmaticScrollTop !== null &&
+      Math.abs(this.stageEl.scrollTop - this.programmaticScrollTop) < 1
+    ) {
+      this.programmaticScrollTop = null;
+      return;
+    }
+    this.programmaticScrollTop = null;
+    this.scheduleScrollRelocate();
+  };
+
+  private setStageScrollTop(top: number): void {
+    this.stageEl.scrollTop = top;
+    this.programmaticScrollTop = this.stageEl.scrollTop;
+  }
+
   private scheduleScrollRelocate = (): void => {
     if (this.destroyed || this.theme.flow !== 'scrolled' || !this.currentSection) return;
     this.cancelScrollRelocate();
+    const targetSection = this.currentSection;
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = null;
-      if (!this.destroyed && this.theme.flow === 'scrolled' && this.currentSection) {
+      if (
+        !this.destroyed &&
+        this.theme.flow === 'scrolled' &&
+        this.currentSection === targetSection
+      ) {
         this.emitRelocate();
       }
     }, 80);
@@ -340,6 +370,41 @@ export class ReflowReaderStage {
     if (this.scrollTimer === null) return;
     clearTimeout(this.scrollTimer);
     this.scrollTimer = null;
+  }
+
+  private clearSectionTransition(): void {
+    if (this.sectionTransitionTimer !== null) {
+      window.clearTimeout(this.sectionTransitionTimer);
+      this.sectionTransitionTimer = null;
+    }
+    delete this.frameEl.dataset.zrSectionTransition;
+  }
+
+  private clearPendingSectionRequest(): void {
+    if (!this.pendingSectionRequest) return;
+    window.clearTimeout(this.pendingSectionRequest.timer);
+    this.pendingSectionRequest = null;
+  }
+
+  private requestSection(targetIndex: number, opts?: ReflowSectionMountOptions): boolean {
+    if (this.destroyed || !this.currentSection) return false;
+    const from = this.currentSection.index;
+    const atEnd = Boolean(opts?.atEnd);
+    const pending = this.pendingSectionRequest;
+    if (pending && pending.from === from && pending.to === targetIndex && pending.atEnd === atEnd) {
+      return false;
+    }
+    this.clearPendingSectionRequest();
+    this.cancelScrollRelocate();
+    const timer = window.setTimeout(() => {
+      if (this.pendingSectionRequest?.timer === timer) {
+        this.pendingSectionRequest = null;
+      }
+    }, 1500);
+    this.pendingSectionRequest = { from, to: targetIndex, atEnd, timer };
+    if (opts) this.callbacks.onRequestSection(targetIndex, opts);
+    else this.callbacks.onRequestSection(targetIndex);
+    return true;
   }
 
   get sectionIndex(): number {
@@ -386,10 +451,11 @@ export class ReflowReaderStage {
     this.theme = theme;
     if (flowChanged) {
       this.cancelScrollRelocate();
+      this.clearPendingSectionRequest();
       this.pretextScrollLayout?.reset();
       this.pretextPagination?.reset();
       this.nativeScrollTables.disable();
-      this.stageEl.scrollTop = 0;
+      this.setStageScrollTop(0);
     }
     const layoutChanged = !scrollFontChange && this.updateLayoutCSS();
     if (stylesheetChanged) this.themeStyleEl.textContent = stylesheet;
@@ -705,6 +771,7 @@ export class ReflowReaderStage {
     if (this.relayoutFrame !== null) return;
     this.relayoutFrame = window.requestAnimationFrame(() => {
       this.relayoutFrame = null;
+      if (this.destroyed || !this.currentSection) return;
       const needsContentMeasurement = this.needsContentMeasurement;
       this.needsContentMeasurement = false;
       if (this.updateLayoutCSS() || needsContentMeasurement) {
@@ -737,6 +804,9 @@ export class ReflowReaderStage {
     if (this.destroyed) return;
     this.cancelScheduledRelayout();
     this.cancelScrollRelocate();
+    this.clearPendingSectionRequest();
+    this.clearSectionTransition();
+    this.programmaticScrollTop = null;
     this.pretextScrollLayout?.reset();
     this.pretextPagination?.reset();
     this.currentAnchor = undefined;
@@ -753,13 +823,12 @@ export class ReflowReaderStage {
     this.chapterBlocks = undefined;
     this.blocksByID = undefined;
     this.frameEl.dataset.zrSectionTransition = 'enter';
-    if (this.sectionTransitionTimer !== null) {
-      window.clearTimeout(this.sectionTransitionTimer);
-    }
-    this.sectionTransitionTimer = window.setTimeout(() => {
-      delete this.frameEl.dataset.zrSectionTransition;
+    const transitionTimer = window.setTimeout(() => {
+      if (this.sectionTransitionTimer !== transitionTimer) return;
       this.sectionTransitionTimer = null;
+      if (!this.destroyed) delete this.frameEl.dataset.zrSectionTransition;
     }, 280);
+    this.sectionTransitionTimer = transitionTimer;
     this.chapterBody.dataset.zrSection = String(section.index);
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
@@ -816,16 +885,16 @@ export class ReflowReaderStage {
         }) ?? undefined;
       }
       if (anchor) this.scrollToAnchor(anchor, Boolean(options.highlight), false, false);
-      else this.stageEl.scrollTop = 0;
+      else this.setStageScrollTop(0);
     } else if (options.atEnd) {
       if (this.theme.flow === 'paginated') {
         this.pageIndex = Math.max(0, this.totalPages - 1);
         this.applyPageTransform(false);
       } else {
-        this.stageEl.scrollTop = Math.max(
+        this.setStageScrollTop(Math.max(
           0,
           this.stageEl.scrollHeight - this.stageEl.clientHeight,
-        );
+        ));
       }
     } else if (typeof options.intraFraction === 'number' && Number.isFinite(options.intraFraction)) {
       const frac = clamp(options.intraFraction, 0, 1);
@@ -834,10 +903,10 @@ export class ReflowReaderStage {
         this.applyPageTransform(false);
       } else {
         const maxScroll = Math.max(0, this.stageEl.scrollHeight - this.stageEl.clientHeight);
-        this.stageEl.scrollTop = Math.round(frac * maxScroll);
+        this.setStageScrollTop(Math.round(frac * maxScroll));
       }
     } else {
-      this.stageEl.scrollTop = 0;
+      this.setStageScrollTop(0);
     }
 
     this.emitRelocate(anchor);
@@ -854,26 +923,27 @@ export class ReflowReaderStage {
     if (!this.currentSection) return false;
     if (this.theme.flow === 'paginated') {
       if (this.pageIndex + 1 < this.totalPages) {
+        this.clearPendingSectionRequest();
         this.pageIndex += 1;
         this.applyPageTransform(true);
         this.emitRelocate();
         return true;
       }
       if (this.currentSection.index + 1 < this.manifest.sections.length) {
-        this.callbacks.onRequestSection(this.currentSection.index + 1);
-        return true;
+        return this.requestSection(this.currentSection.index + 1);
       }
       return false;
     }
 
     if (this.stageEl.clientHeight === 0) return false;
     if (scrollReaderViewport(this.stageEl, 1, this.theme.fontSize * this.theme.lineHeight)) {
+      this.clearPendingSectionRequest();
+      this.programmaticScrollTop = this.stageEl.scrollTop;
       this.emitRelocate();
       return true;
     }
     if (this.currentSection.index + 1 < this.manifest.sections.length) {
-      this.callbacks.onRequestSection(this.currentSection.index + 1);
-      return true;
+      return this.requestSection(this.currentSection.index + 1);
     }
     return false;
   }
@@ -882,26 +952,27 @@ export class ReflowReaderStage {
     if (!this.currentSection) return false;
     if (this.theme.flow === 'paginated') {
       if (this.pageIndex > 0) {
+        this.clearPendingSectionRequest();
         this.pageIndex -= 1;
         this.applyPageTransform(true);
         this.emitRelocate();
         return true;
       }
       if (this.currentSection.index > 0) {
-        this.callbacks.onRequestSection(this.currentSection.index - 1, { atEnd: true });
-        return true;
+        return this.requestSection(this.currentSection.index - 1, { atEnd: true });
       }
       return false;
     }
 
     if (this.stageEl.clientHeight === 0) return false;
     if (scrollReaderViewport(this.stageEl, -1, this.theme.fontSize * this.theme.lineHeight)) {
+      this.clearPendingSectionRequest();
+      this.programmaticScrollTop = this.stageEl.scrollTop;
       this.emitRelocate();
       return true;
     }
     if (this.currentSection.index > 0) {
-      this.callbacks.onRequestSection(this.currentSection.index - 1, { atEnd: true });
-      return true;
+      return this.requestSection(this.currentSection.index - 1, { atEnd: true });
     }
     return false;
   }
@@ -913,6 +984,7 @@ export class ReflowReaderStage {
     report = true,
   ): void {
     if (!this.currentSection) return;
+    this.clearPendingSectionRequest();
     if (this.theme.flow === 'paginated') {
       const targetPage = this.findPageForRange(range);
       if (targetPage !== this.pageIndex) {
@@ -936,7 +1008,7 @@ export class ReflowReaderStage {
         if (rect && rect.height > 0) {
           const stageRect = this.stageEl.getBoundingClientRect();
           const delta = rect.top - stageRect.top - Math.min(120, stageRect.height * 0.25);
-          this.stageEl.scrollTop = Math.max(0, this.stageEl.scrollTop + delta);
+          this.setStageScrollTop(Math.max(0, this.stageEl.scrollTop + delta));
         }
       } finally {
         if (wrapper) wrapper.style.contentVisibility = 'auto';
@@ -1254,10 +1326,8 @@ export class ReflowReaderStage {
     this.nativeScrollTables.disable();
     this.cancelScheduledRelayout();
     this.cancelScrollRelocate();
-    if (this.sectionTransitionTimer !== null) {
-      window.clearTimeout(this.sectionTransitionTimer);
-      this.sectionTransitionTimer = null;
-    }
+    this.clearPendingSectionRequest();
+    this.clearSectionTransition();
     this.reducedMotionQuery?.removeEventListener?.('change', this.handleReducedMotionChange);
     this.reducedMotionQuery = null;
     this.resizeObserver?.disconnect();
@@ -1271,7 +1341,7 @@ export class ReflowReaderStage {
     this.unbindControls = undefined;
     this.chapterBody.removeEventListener('click', this.handleLinkClick);
     this.chapterBody.removeEventListener('load', this.handleMediaLoad, true);
-    this.stageEl.removeEventListener('scroll', this.scheduleScrollRelocate);
+    this.stageEl.removeEventListener('scroll', this.handleStageScroll);
     this.host.remove();
   }
 }

@@ -37,6 +37,42 @@ function hasActiveOverlay(doc: Document | null | undefined): boolean {
   return false;
 }
 
+function resolveEventElement(event: Event): Element | null {
+  const rawTarget =
+    (typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target) ??
+    event.target;
+  const node =
+    rawTarget && typeof rawTarget === 'object' && 'ownerDocument' in rawTarget
+      ? (rawTarget as Node)
+      : null;
+  const targetWindow = node?.ownerDocument?.defaultView;
+  if (node && targetWindow) {
+    if (node instanceof targetWindow.Element) return node;
+    return node.parentElement;
+  }
+  return rawTarget instanceof Element ? rawTarget : null;
+}
+
+function findHorizontalScrollContainer(target: Element | null): Element | null {
+  const doc = target?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const shadowCtor = win?.ShadowRoot ?? (typeof ShadowRoot !== 'undefined' ? ShadowRoot : null);
+  let cur: Element | null = target;
+  while (cur && cur !== doc?.documentElement) {
+    const overflowX = win ? win.getComputedStyle(cur).overflowX : '';
+    const canScrollX =
+      (overflowX === 'auto' ||
+        overflowX === 'scroll' ||
+        cur.tagName === 'PRE' ||
+        cur.classList.contains('zr-pdf-scroll')) &&
+      cur.scrollWidth > cur.clientWidth + 2;
+    if (canScrollX) return cur;
+    const root = cur.getRootNode();
+    cur = cur.parentElement ?? (shadowCtor && root instanceof shadowCtor ? root.host : null);
+  }
+  return null;
+}
+
 export type ReaderBindTarget = Document | ShadowRoot | HTMLElement;
 
 interface UseReaderControlsOptions {
@@ -390,6 +426,8 @@ export function useReaderControls({
     identifier: number;
     x: number;
     y: number;
+    scrollContainer: Element | null;
+    scrollLeft: number;
   } | null>(null);
   const swipeThreshold = 50; // pixels
 
@@ -399,9 +437,22 @@ export function useReaderControls({
       return;
     }
     const touch = e.touches[0];
+    const startTarget = resolveEventElement(e);
+    const scrollContainer = findHorizontalScrollContainer(startTarget);
     swipeStartRef.current = {
-      source: e.currentTarget, identifier: touch.identifier, x: touch.clientX, y: touch.clientY,
+      source: e.currentTarget,
+      identifier: touch.identifier,
+      x: touch.clientX,
+      y: touch.clientY,
+      scrollContainer,
+      scrollLeft: scrollContainer?.scrollLeft ?? 0,
     };
+  }, []);
+
+  const handleTouchMove = useCallback((e: TouchEvent) => {
+    if (e.touches.length > 1) {
+      swipeStartRef.current = null;
+    }
   }, []);
 
   const clearSwipe = useCallback((source: EventTarget | null) => {
@@ -429,10 +480,8 @@ export function useReaderControls({
     const touch = e.changedTouches[0];
     if (touch.identifier !== start.identifier) return;
 
-    // Inspect composedPath()[0] so taps on interactive elements inside Shadow DOM aren't swallowed.
-    const rawTarget =
-      (typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target) ?? e.target;
-    const target = rawTarget instanceof Element ? rawTarget : null;
+    // Inspect composedPath()[0] so taps on interactive elements inside Shadow DOM/iframes aren't swallowed.
+    const target = resolveEventElement(e);
     if (target) {
       const interactive = target.closest(
         'a, button, input, select, textarea, [role="button"], [data-reader-interactive="true"]'
@@ -440,13 +489,15 @@ export function useReaderControls({
       if (interactive) return;
     }
 
+    const targetDoc = target?.ownerDocument ?? parentDoc;
+    const targetWin = targetDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    const shadowCtor =
+      targetWin?.ShadowRoot ?? (typeof ShadowRoot !== 'undefined' ? ShadowRoot : null);
     const rootNode = target?.getRootNode();
     const activeSelection =
-      rootNode instanceof ShadowRoot && 'getSelection' in rootNode
+      shadowCtor && rootNode instanceof shadowCtor && 'getSelection' in rootNode
         ? (rootNode as unknown as { getSelection(): Selection | null }).getSelection()
-        : typeof window !== 'undefined'
-          ? window.getSelection()
-          : null;
+        : targetWin?.getSelection?.() ?? null;
     if ((activeSelection?.toString().length ?? 0) > 0) return;
 
     const deltaX = touch.clientX - start.x;
@@ -454,9 +505,16 @@ export function useReaderControls({
 
     // Check if horizontal and exceeds threshold
     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > swipeThreshold) {
+      if (
+        start.scrollContainer &&
+        Math.abs(start.scrollContainer.scrollLeft - start.scrollLeft) > 2
+      ) {
+        return;
+      }
+
       let cur: Element | null = target;
-      while (cur && cur !== document.documentElement) {
-        const overflowX = window.getComputedStyle(cur).overflowX;
+      while (cur && cur !== targetDoc?.documentElement) {
+        const overflowX = targetWin ? targetWin.getComputedStyle(cur).overflowX : '';
         const canScrollX =
           (overflowX === 'auto' ||
             overflowX === 'scroll' ||
@@ -471,7 +529,7 @@ export function useReaderControls({
           }
         }
         const root = cur.getRootNode();
-        cur = cur.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+        cur = cur.parentElement ?? (shadowCtor && root instanceof shadowCtor ? root.host : null);
       }
 
       const isRtlDirection =
@@ -492,10 +550,12 @@ export function useReaderControls({
 
     const onKeyDown = (event: Event) => keyboardHandler(event as KeyboardEvent);
     const onTouchStart = (event: Event) => handleTouchStart(event as TouchEvent);
+    const onTouchMove = (event: Event) => handleTouchMove(event as TouchEvent);
     const onTouchEnd = (event: Event) => handleTouchEnd(event as TouchEvent);
     const onTouchCancel = (event: Event) => handleTouchCancel(event as TouchEvent);
     target.addEventListener('keydown', onKeyDown);
     target.addEventListener('touchstart', onTouchStart, { passive: true });
+    target.addEventListener('touchmove', onTouchMove, { passive: true });
     target.addEventListener('touchend', onTouchEnd, { passive: true });
     target.addEventListener('touchcancel', onTouchCancel, { passive: true });
     const boundDocs = boundDocsRef.current;
@@ -503,27 +563,30 @@ export function useReaderControls({
     return () => {
       target.removeEventListener('keydown', onKeyDown);
       target.removeEventListener('touchstart', onTouchStart);
+      target.removeEventListener('touchmove', onTouchMove);
       target.removeEventListener('touchend', onTouchEnd);
       target.removeEventListener('touchcancel', onTouchCancel);
       clearSwipe(target);
       boundDocs.delete(target);
     };
-  }, [keyboardHandler, handleTouchStart, handleTouchEnd, handleTouchCancel, clearSwipe]);
+  }, [keyboardHandler, handleTouchStart, handleTouchMove, handleTouchEnd, handleTouchCancel, clearSwipe]);
 
   useEffect(() => {
     window.addEventListener('keydown', keyboardHandler);
     window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
     window.addEventListener('touchend', handleTouchEnd, { passive: true });
     window.addEventListener('touchcancel', handleTouchCancel, { passive: true });
 
     return () => {
       window.removeEventListener('keydown', keyboardHandler);
       window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('touchcancel', handleTouchCancel);
       clearSwipe(window);
     };
-  }, [keyboardHandler, handleTouchStart, handleTouchEnd, handleTouchCancel, clearSwipe]);
+  }, [keyboardHandler, handleTouchStart, handleTouchMove, handleTouchEnd, handleTouchCancel, clearSwipe]);
 
   return {
     isTouchReader,

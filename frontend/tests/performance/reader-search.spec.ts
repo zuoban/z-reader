@@ -97,9 +97,9 @@ async function startContentSearch(page: Page, bookID: string) {
 
 test('restores a distant page after scrolling and zooming a mixed-height PDF', async ({
   page, context,
-}) => {
+}, testInfo) => {
   const bookID = await uploadBook(context.request, 'mixed-height.pdf', 'application/pdf',
-    longPdf('mixed-height', true));
+    longPdf(`mixed-height-${testInfo.repeatEachIndex}`, true));
   await page.addInitScript(() => {
     localStorage.setItem('z-reader-theme', JSON.stringify({ flow: 'scrolled' }));
   });
@@ -144,7 +144,7 @@ test('measures first PDF page and next-page latency during full-book search', as
 }, testInfo) => {
   const measurements = [];
   for (const scenario of ['idle', 'search']) {
-    const pdf = longPdf(scenario);
+    const pdf = longPdf(`${scenario}-${testInfo.repeatEachIndex}`);
     const bookID = await uploadBook(context.request, `benchmark-${scenario}.pdf`,
       'application/pdf', pdf);
     const started = performance.now();
@@ -358,16 +358,19 @@ test('reuses prefetched PDF pages without duplicate fetches and settles rapid tu
     context.request,
     'pdf-rapid-turns.pdf',
     'application/pdf',
-    longPdf('rapid-turns', false, 12),
+    longPdf(`rapid-turns-${testInfo.repeatEachIndex}`, false, 12),
   );
   const pageRequests = new Map<number, number>();
+  const textRequests = new Map<number, number>();
   page.on('request', (request) => {
-    const match = new URL(request.url()).pathname.match(
-      new RegExp(`^/api/books/${bookID}/pages/(\\d+)/image$`),
+    const pathname = new URL(request.url()).pathname;
+    const match = pathname.match(
+      new RegExp(`^/api/books/${bookID}/pages/(\\d+)/(image|text)$`),
     );
     if (!match) return;
     const index = Number(match[1]);
-    pageRequests.set(index, (pageRequests.get(index) ?? 0) + 1);
+    const map = match[2] === 'image' ? pageRequests : textRequests;
+    map.set(index, (map.get(index) ?? 0) + 1);
   });
 
   const prefetchPage1 = page.waitForResponse(
@@ -403,6 +406,10 @@ test('reuses prefetched PDF pages without duplicate fetches and settles rapid tu
     await page.keyboard.press('ArrowRight');
   }
   await expect(page.locator('[data-page-index="5"] img[data-loaded="true"]')).toBeVisible();
+  await expect(page.locator('[data-page-index="5"] .zr-pdf-text-span').first()).toBeVisible();
+  expect(textRequests.get(3) ?? 0).toBe(0);
+  expect(textRequests.get(4) ?? 0).toBe(0);
+  expect(textRequests.get(5) ?? 0).toBeGreaterThanOrEqual(1);
   await expect(page.locator('[data-page-index]')).toHaveCount(1);
   await expect(page.locator('[data-zr-page-outgoing]')).toHaveCount(0);
   await expect.poll(async () => {

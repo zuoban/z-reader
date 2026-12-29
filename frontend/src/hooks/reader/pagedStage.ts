@@ -731,7 +731,7 @@ export class PagedPDFStage {
     const img = readyImage ?? adoptedPrefetch?.img ?? document.createElement('img');
     img.alt = t('第 {0} 页', pageIdx + 1);
     img.decoding = 'async';
-    img.fetchPriority = 'auto';
+    img.fetchPriority = !this.layout || pageIdx === this.currentPageIndex ? 'high' : 'auto';
     img.draggable = false;
     img.className = 'block h-full w-full object-contain pointer-events-none';
     img.style.visibility = '';
@@ -744,7 +744,15 @@ export class PagedPDFStage {
     } else {
       this.loadPageImage(slot, img, pageIdx, this.imageUrl(pageIdx, imageW), swap);
     }
-    if (this.manifest.format !== 'cbz') this.mountTextLayer(slot, pageIdx, text);
+    const deferTextLayer = Boolean(
+      swap?.pendingSwap &&
+      text === undefined &&
+      !this.loadedTexts.has(pageIdx) &&
+      !this.pendingTextFetches.has(pageIdx),
+    );
+    if (this.manifest.format !== 'cbz' && !deferTextLayer) {
+      this.mountTextLayer(slot, pageIdx, text);
+    }
 
     if (readyImage) this.warmNeighbors(pageIdx);
   }
@@ -820,6 +828,9 @@ export class PagedPDFStage {
       slot.dataset.zrPageTransition = 'enter';
       slot.dataset.zrPageDirection = swap.direction;
       this.clearOutgoing(true);
+    }
+    if (this.manifest.format !== 'cbz' && !slot.querySelector('.zr-pdf-text-layer')) {
+      this.mountTextLayer(slot, pageIdx);
     }
     this.reportLoadedPage(pageIdx);
     this.warmNeighbors(pageIdx);
@@ -1216,14 +1227,14 @@ export class PagedPDFStage {
     const src = this.imageUrl(pageIndex, width);
     const prefetched = this.takePrefetch(pageIndex, src);
     if (prefetched?.ready) {
-      prefetched.img.fetchPriority = 'auto';
+      prefetched.img.fetchPriority = 'high';
       return Promise.resolve(prefetched.img);
     }
     this.prunePrefetches(false);
     return new Promise((resolve, reject) => {
       const img = prefetched ? prefetched.img : document.createElement('img');
       img.decoding = 'async';
-      img.fetchPriority = 'auto';
+      img.fetchPriority = 'high';
       const timeout = setTimeout(fail, 30_000);
       const cleanup = () => {
         this.loading.delete(img);

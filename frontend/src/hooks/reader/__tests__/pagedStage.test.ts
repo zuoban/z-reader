@@ -625,3 +625,53 @@ it('keeps the loaded image visible while upgrading resolution across rapid zoom 
     vi.unstubAllGlobals();
   }
 });
+
+it('defers cold paginated PDF text-layer fetches across rapid turns until the landing image loads', async () => {
+  const multi = createMultiPageManifest(6, 'pdf');
+  const fetchPageText = vi.fn(async (page: number): Promise<RenderedPDFPageText> => ({
+    page,
+    width: 612,
+    height: 792,
+    spans: [{ text: `Page ${page + 1} text`, index: 0, left: 0.1, top: 0.1, width: 0.5, height: 0.05 }],
+  }));
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    // Initial page 0 opens and fetches text immediately.
+    stage.goToPage(0);
+    const page0Img = stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!;
+    expect(page0Img.fetchPriority).toBe('high');
+    page0Img.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(fetchPageText).toHaveBeenCalledWith(0, undefined));
+    fetchPageText.mockClear();
+
+    // Rapidly turn 0 -> 1 -> 2 -> 3 -> 4 before any intermediate image finishes loading.
+    stage.goToPage(1);
+    stage.goToPage(2);
+    stage.goToPage(3);
+    stage.goToPage(4);
+
+    // None of the superseded pages (1, 2, 3) nor the still-loading page 4 fetched text yet.
+    expect(fetchPageText).not.toHaveBeenCalled();
+
+    // Once the final page 4 image finishes loading, only page 4 fetches and mounts its text layer.
+    const page4Img = stage.host.querySelector<HTMLImageElement>('[data-page-index="4"] img')!;
+    expect(page4Img.fetchPriority).toBe('high');
+    page4Img.dispatchEvent(new Event('load'));
+    await vi.waitFor(() =>
+      expect(stage.host.querySelector('[data-page-index="4"] .zr-pdf-text-span')?.textContent)
+        .toBe('Page 5 text'),
+    );
+    expect(fetchPageText).toHaveBeenCalledTimes(1);
+    expect(fetchPageText).toHaveBeenCalledWith(4, undefined);
+  } finally {
+    stage.destroy();
+  }
+});

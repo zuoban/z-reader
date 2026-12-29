@@ -6,6 +6,8 @@ import { toast } from '@/lib/toast';
 import type { AuthStatus } from '@/hooks/useAuth';
 import type { ReparseState } from '@/hooks/useReparseJob';
 import type { Book } from '@/lib/api';
+import * as apiModule from '@/lib/api';
+import * as offlineBooks from '@/lib/offline-books';
 import Shelf from '@/app/shelf/page';
 
 function ShelfPage({ path = '/shelf' }: { path?: string }) {
@@ -107,6 +109,7 @@ vi.mock('@/hooks/useShelfTheme', () => ({
 const bookCardRenderProps: Array<{
   bookId: string;
   onRead: (bookId: string) => void;
+  onPrefetch: (bookId: string) => void;
   onDelete: (bookId: string) => void | Promise<void>;
   onSelectionToggle?: (bookId: string) => void;
 }> = [];
@@ -115,6 +118,7 @@ vi.mock('@/components/BookCard', () => ({
   BookCard: ({
     book,
     onRead,
+    onPrefetch,
     onDelete,
     selectionMode,
     selected,
@@ -123,6 +127,7 @@ vi.mock('@/components/BookCard', () => ({
   }: {
     book: Book;
     onRead: (bookId: string) => void;
+    onPrefetch: (bookId: string) => void;
     onDelete: (bookId: string) => void | Promise<void>;
     selectionMode?: boolean;
     selected?: boolean;
@@ -133,12 +138,16 @@ vi.mock('@/components/BookCard', () => ({
     bookCardRenderProps.push({
       bookId: book.id,
       onRead,
+      onPrefetch,
       onDelete,
       onSelectionToggle,
     });
     return (
       <div data-testid={`mock-book-card-${book.id}`} data-layout={layout}>
         <span>{book.title}</span>
+        <button type="button" onClick={() => onRead(book.id)} onMouseEnter={() => onPrefetch(book.id)}>
+          {`阅读 ${book.id}`}
+        </button>
         <button type="button" onClick={() => setDialogOpen(true)}>
           {`打开弹窗 ${book.id}`}
         </button>
@@ -650,5 +659,85 @@ describe('ShelfPage', () => {
     expect(within(header).queryByRole('searchbox')).not.toBeInTheDocument();
     expect(within(header).queryByRole('button', { name: '上传书籍' })).not.toBeInTheDocument();
     expect(within(header).getByRole('status')).toHaveTextContent('离线模式');
+  });
+
+  it('preloads route chunk and reader data in parallel on direct click and debounced hover', () => {
+    vi.useFakeTimers();
+    const prefetchReaderSpy = vi.spyOn(apiModule.api, 'prefetchReader').mockImplementation(() => {});
+    const prefetchManifestSpy = vi.spyOn(apiModule.api, 'prefetchBookManifest').mockImplementation(() => {});
+    const prefetchStageSpy = vi.spyOn(apiModule, 'prefetchReaderStage').mockImplementation(() => {});
+    try {
+      const pdfBook: Book = {
+        ...sampleBook,
+        id: 'pdf-1',
+        title: 'PDF 手册',
+        format: 'pdf',
+        filename: 'manual.pdf',
+      };
+      mockShelfData = {
+        ...mockShelfData,
+        books: [sampleBook, pdfBook],
+        filteredBooks: [sampleBook, pdfBook],
+        bookCounts: { total: 2, uncategorized: 0, categories: { 文学: 2 } },
+      };
+      render(<ShelfPage />);
+
+      // Direct click without hover preloads route + reader data immediately
+      fireEvent.click(screen.getByRole('button', { name: '阅读 book-1' }));
+      expect(mockPrefetch).toHaveBeenCalledWith('/read/book-1');
+      expect(prefetchReaderSpy).toHaveBeenCalledWith('book-1', sampleBook);
+      expect(mockPush).toHaveBeenCalledWith('/read/book-1', { fromShelf: true });
+
+      // Hover preloads route immediately, then manifest + stage chunk after 120ms debounce
+      fireEvent.mouseEnter(screen.getByRole('button', { name: '阅读 pdf-1' }));
+      expect(mockPrefetch).toHaveBeenCalledWith('/read/pdf-1');
+      expect(prefetchManifestSpy).not.toHaveBeenCalled();
+      expect(prefetchStageSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(120);
+      expect(prefetchManifestSpy).toHaveBeenCalledWith('pdf-1');
+      expect(prefetchStageSpy).toHaveBeenCalledWith('pdf');
+    } finally {
+      prefetchReaderSpy.mockRestore();
+      prefetchManifestSpy.mockRestore();
+      prefetchStageSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('preloads offline reader stage when opening a downloaded book while offline', async () => {
+    mockAuthState.isAuthenticated = false;
+    mockAuthState.isOffline = true;
+    const prefetchReaderSpy = vi.spyOn(apiModule.api, 'prefetchReader').mockImplementation(() => {});
+    const prefetchStageSpy = vi.spyOn(apiModule, 'prefetchReaderStage').mockImplementation(() => {});
+    const offlineCopy = {
+      id: 'offline-pdf',
+      token: '00000000-0000-0000-0000-000000000001',
+      title: 'Offline PDF',
+      author: 'Author',
+      format: 'pdf',
+      paged: true,
+      first: 0,
+      last: 2,
+      count: 3,
+      bytes: 1024,
+      savedAt: Date.now(),
+    };
+    const listSpy = vi.spyOn(offlineBooks, 'listOfflineBooks').mockReturnValue([offlineCopy]);
+    const getSpy = vi.spyOn(offlineBooks, 'getOfflineBook').mockReturnValue(offlineCopy);
+    try {
+      render(<ShelfPage />);
+      const openBtn = await screen.findByRole('button', { name: /^Offline PDF/ });
+      fireEvent.click(openBtn);
+      expect(mockPrefetch).toHaveBeenCalledWith('/read/offline-pdf');
+      expect(prefetchReaderSpy).not.toHaveBeenCalled();
+      expect(prefetchStageSpy).toHaveBeenCalledWith('pdf');
+      expect(mockPush).toHaveBeenCalledWith('/read/offline-pdf', { fromShelf: true });
+    } finally {
+      listSpy.mockRestore();
+      getSpy.mockRestore();
+      prefetchReaderSpy.mockRestore();
+      prefetchStageSpy.mockRestore();
+    }
   });
 });

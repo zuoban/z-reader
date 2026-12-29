@@ -8,7 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAuthRetry } from '@/hooks/useAuthRetry';
 import { useShelfProgressSync } from '@/hooks/useProgress';
 import { useReadingStatsSync } from '@/hooks/useReadingStats';
-import { listOfflineBooks } from '@/lib/offline-books';
+import { getOfflineBook, listOfflineBooks } from '@/lib/offline-books';
 import { useShelfData } from '@/hooks/useShelfData';
 import { useAppearance } from '@/hooks/useAppearance';
 import { AppScreen } from '@/components/AppShell';
@@ -43,7 +43,7 @@ import {
 } from '@/components/shelf/constants';
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
-import { api } from '@/lib/api';
+import { api, prefetchReaderStage } from '@/lib/api';
 import { readShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
@@ -381,8 +381,18 @@ export default function ShelfPage() {
         clearTimeout(prefetchTimerRef.current);
         prefetchTimerRef.current = null;
       }
+      if (!prefetchedBookIdsRef.current.has(bookId)) {
+        prefetchedBookIdsRef.current.add(bookId);
+        router.prefetch(`/read/${bookId}`);
+      }
+      const book = books.find((item) => item.id === bookId);
       if (isAuthenticated && !isOffline) {
-        api.prefetchReader(bookId, books.find((book) => book.id === bookId));
+        api.prefetchReader(bookId, book);
+      } else {
+        const offlineCopy = getOfflineBook(bookId);
+        prefetchReaderStage(
+          book?.format ?? (offlineCopy ? (offlineCopy.paged ? 'pdf' : 'epub') : undefined)
+        );
       }
       rememberPosition(bookId);
       router.push(`/read/${bookId}`, { fromShelf: true });
@@ -392,6 +402,7 @@ export default function ShelfPage() {
 
   const handlePrefetchBook = useCallback(
     (bookId: string) => {
+      const book = books.find((item) => item.id === bookId);
       if (prefetchTimerRef.current !== null) {
         clearTimeout(prefetchTimerRef.current);
       }
@@ -399,13 +410,14 @@ export default function ShelfPage() {
         prefetchTimerRef.current = null;
         if (isAuthenticated && !isOffline && navigator.onLine !== false) {
           api.prefetchBookManifest(bookId);
+          prefetchReaderStage(book?.format);
         }
       }, 120);
       if (prefetchedBookIdsRef.current.has(bookId)) return;
       prefetchedBookIdsRef.current.add(bookId);
       router.prefetch(`/read/${bookId}`);
     },
-    [isAuthenticated, isOffline, router]
+    [books, isAuthenticated, isOffline, router]
   );
 
   const renderBookCard = useCallback(
@@ -576,8 +588,20 @@ export default function ShelfPage() {
         {!isOffline && tool === 'search' && (
           <LibrarySearchDialog initialQuery={trimmedSearch} onClose={closeTool}
             onOpenResult={(id, cfi) => {
+              if (prefetchTimerRef.current !== null) {
+                clearTimeout(prefetchTimerRef.current);
+                prefetchTimerRef.current = null;
+              }
+              const path = `/read/${encodeURIComponent(id)}`;
+              if (!prefetchedBookIdsRef.current.has(id)) {
+                prefetchedBookIdsRef.current.add(id);
+                router.prefetch(path);
+              }
+              if (isAuthenticated && !isOffline) {
+                api.prefetchReader(id, books.find((book) => book.id === id), { cfi });
+              }
               rememberPosition(id);
-              router.push(`/read/${encodeURIComponent(id)}`, { fromShelf: true, searchLocator: cfi });
+              router.push(path, { fromShelf: true, searchLocator: cfi });
             }} />
         )}
         {!isOffline && tool === 'downloads' && (

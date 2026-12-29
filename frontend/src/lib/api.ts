@@ -16,6 +16,7 @@ import {
   requestApi,
 } from '@/lib/auth-api';
 import { t } from '@/locales';
+import { parseReaderLocator } from '@/lib/reader-locator';
 import type {
   BookManifest,
   RenderedPDFPageText,
@@ -47,9 +48,55 @@ interface RecentSection extends Prefetch<RenderedSection> {
 const recentSections = new Map<string, RecentSection>();
 const MAX_RECENT_SECTIONS = 4;
 const MAX_SECTION_CHARS = 512 * 1024;
+const MAX_KNOWN_PROGRESS_LOCATORS = 256;
+const REFLOW_FORMAT_RE = /^(epub|mobi|azw3)$/i;
+const PAGED_FORMAT_RE = /^(pdf|cbz)$/i;
+const ignore = () => {};
+
+const knownProgressLocators = new Map<string, { generation: string | null; cfi: string }>();
+
+function rememberProgressLocator(id: string, cfi: string | undefined, generation: string | null) {
+  knownProgressLocators.delete(id);
+  if (!cfi) return;
+  if (knownProgressLocators.size >= MAX_KNOWN_PROGRESS_LOCATORS) {
+    knownProgressLocators.delete(knownProgressLocators.keys().next().value!);
+  }
+  knownProgressLocators.set(id, { generation, cfi });
+}
+
+function stageFormatFromLocator(locator: string | undefined): string | undefined {
+  const parsed = parseReaderLocator(locator);
+  if (!parsed) return undefined;
+  return parsed.kind === 'paged' ? 'pdf' : 'epub';
+}
+
+function predictReflowSection(
+  id: string,
+  book: Book | undefined,
+  locator: string | undefined,
+): number | undefined {
+  if (book?.id !== id || !book.content_hash || !REFLOW_FORMAT_RE.test(book.format)) {
+    return undefined;
+  }
+  const parsed = parseReaderLocator(locator);
+  if (parsed && (parsed.kind === 'reflow' || parsed.kind === 'legacy-cfi')) {
+    return parsed.section;
+  }
+  return !book.last_read_at ? 0 : undefined;
+}
+
+export function prefetchReaderStage(format?: string | null): void {
+  if (!format) return;
+  if (PAGED_FORMAT_RE.test(format)) {
+    void import('@/hooks/reader/pagedStage').catch(ignore);
+  } else if (REFLOW_FORMAT_RE.test(format)) {
+    void import('@/hooks/reader/reflowStage').catch(ignore);
+  }
+}
 
 function invalidateBook(id: string) {
   manifestPrefetchCache.delete(id);
+  knownProgressLocators.delete(id);
   if (openingProgress?.id === id) openingProgress = undefined;
   for (const [key, section] of recentSections) {
     if (section.id === id) recentSections.delete(key);
@@ -58,6 +105,7 @@ function invalidateBook(id: string) {
 
 onAccessRotate(() => {
   manifestPrefetchCache.clear();
+  knownProgressLocators.clear();
   openingProgress = undefined;
   recentSections.clear();
 });
@@ -465,10 +513,19 @@ export const api = {
     });
   },
 
-  prefetchReader: (id: string, book?: Book): void => {
+  prefetchReader: (
+    id: string,
+    book?: Book,
+    progress?: Pick<Progress, 'cfi'> | null,
+  ): void => {
     if (!id || navigator.onLine === false) return;
-    api.prefetchBookManifest(id);
     const generation = getAccessGeneration();
+    const known = knownProgressLocators.get(id);
+    const locator = progress !== undefined
+      ? progress?.cfi
+      : (known?.generation === generation ? known.cfi : undefined);
+    prefetchReaderStage(book?.format ?? stageFormatFromLocator(locator));
+    api.prefetchBookManifest(id);
     if (openingProgress?.id !== id || openingProgress.generation !== generation ||
         openingProgress.expiresAt <= Date.now()) {
       const promise = api.getProgress(id);
@@ -477,10 +534,10 @@ export const api = {
         if (openingProgress?.promise === promise) openingProgress = undefined;
       });
     }
-    // Only predict chapter zero for an unopened, versioned reflow book.
-    if (book?.id === id && book.content_hash && !book.last_read_at &&
-        /^(epub|mobi|azw3)$/i.test(book.format)) {
-      void api.getBookSection(id, 0, undefined, book.content_hash).catch(() => {});
+    // Predict only a single target chapter for a versioned reflow book.
+    const section = predictReflowSection(id, book, locator);
+    if (section !== undefined) {
+      void api.getBookSection(id, section, undefined, book!.content_hash).catch(ignore);
     }
   },
 
@@ -699,24 +756,34 @@ export const api = {
   getProgress: async (
     bookId: string, signal?: AbortSignal, purpose?: 'open',
   ): Promise<Progress> => {
+    const generation = getAccessGeneration();
+    let progress: Progress;
     // Conflict resolution and offline downloads always require a fresh read.
     if (purpose === 'open' && openingProgress?.id === bookId &&
-        openingProgress.generation === getAccessGeneration() && openingProgress.expiresAt > Date.now()) {
+        openingProgress.generation === generation && openingProgress.expiresAt > Date.now()) {
       const entry = openingProgress;
       openingProgress = undefined;
-      return waitForPrefetch(entry, signal);
+      progress = await waitForPrefetch(entry, signal);
+    } else {
+      progress = await fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, { signal });
     }
-    return fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, { signal });
+    rememberProgressLocator(bookId, progress.cfi, generation);
+    return progress;
   },
 
   listProgress: async (
     options: { bookIds?: string[]; updatedSince?: string; signal?: AbortSignal } = {}
   ): Promise<Progress[]> => {
+    const generation = getAccessGeneration();
     const params = new URLSearchParams();
     if (options.bookIds?.length) params.set('book_ids', options.bookIds.join(','));
     if (options.updatedSince) params.set('updated_since', options.updatedSince);
     const query = params.toString();
-    return fetchApi<Progress[]>(`/api/progress${query ? `?${query}` : ''}`, { signal: options.signal });
+    const items = await fetchApi<Progress[]>(`/api/progress${query ? `?${query}` : ''}`, { signal: options.signal });
+    for (const item of items) {
+      rememberProgressLocator(item.book_id, item.cfi, generation);
+    }
+    return items;
   },
 
   saveProgress: async (
@@ -725,14 +792,17 @@ export const api = {
     percentage: number,
     options: { expectedUpdatedAt?: string; createOnly?: boolean; deviceId?: string } = {},
   ): Promise<Progress> => {
+    const generation = getAccessGeneration();
     const body = buildProgressPayload(cfi, percentage, options);
     if (openingProgress?.id === bookId) openingProgress = undefined;
     try {
-      return await fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, {
+      const saved = await fetchApi<Progress>(`/api/progress/${encodeURIComponent(bookId)}`, {
         method: 'POST',
         body,
         keepalive: new TextEncoder().encode(body).byteLength <= 64 * 1024,
       });
+      rememberProgressLocator(bookId, saved.cfi || cfi, generation);
+      return saved;
     } finally {
       if (openingProgress?.id === bookId) openingProgress = undefined;
     }

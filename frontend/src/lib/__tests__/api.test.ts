@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { deferred } from '@/test/deferred';
-import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse } from '@/lib/api';
+import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse, prefetchReaderStage } from '@/lib/api';
 import {
   ACCESS_GENERATION_KEY, getAccessGeneration, getOfflineLibrary, recentSearchesKey, setAccessGeneration,
 } from '@/lib/library-access';
@@ -399,6 +399,137 @@ describe('server-render reader APIs', () => {
     await expect(api.getProgress(id)).resolves.toEqual({ cfi: 'remote' });
     await api.saveProgress(id, 'saved', 50);
     await expect(api.getProgress(id, undefined, 'open')).resolves.toEqual({ cfi: 'latest' });
+  });
+
+  it('predicts saved chapter from explicit or remembered progress for already-read reflow books', async () => {
+    const readBook: Book = {
+      id: 'resume-book',
+      user_id: 'u',
+      format: 'epub',
+      content_hash: 'h-resume',
+      title: 'Resume Book',
+      author: '',
+      filename: 'resume.epub',
+      created_at: '',
+      last_read_at: '2026-06-01T00:00:00Z',
+      size: 100,
+    };
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/progress?')) {
+        return Response.json([
+          { book_id: 'resume-book', user_id: 'u', cfi: 'zr:v1:sec=4&blk=2&off=0', percentage: 40, updated_at: '2026-06-01T00:00:00Z' },
+        ]);
+      }
+      if (url.endsWith('/manifest')) return Response.json(sampleManifest);
+      if (url.includes('/sections/')) return Response.json({ index: 4, html: '<p>ch4</p>', css: '' });
+      return Response.json({ book_id: 'resume-book', cfi: 'zr:v1:sec=4&blk=2&off=0', percentage: 40, updated_at: '2026-06-01T00:00:00Z' });
+    });
+    globalThis.fetch = fetch;
+
+    // 1. Shelf listProgress remembers the locator and prefetchReader fetches ONLY section 4 (never section 0)
+    await api.listProgress({ bookIds: ['resume-book'] });
+    api.prefetchReader('resume-book', readBook);
+    const urlsAfterList = fetch.mock.calls.map(([url]) => url as string);
+    expect(urlsAfterList).toContain('/api/books/resume-book/manifest');
+    expect(urlsAfterList).toContain('/api/progress/resume-book');
+    expect(urlsAfterList).toContain('/api/books/resume-book/sections/4');
+    expect(urlsAfterList).not.toContain('/api/books/resume-book/sections/0');
+    expect(urlsAfterList.filter((u) => u.includes('/sections/'))).toHaveLength(1);
+
+    // 2. Explicit progress argument overrides remembered locator (e.g. searchLocator or legacy CFI)
+    fetch.mockClear();
+    api.prefetchReader('resume-book', readBook, { cfi: 'epubcfi(/6/6!/4/2)' });
+    expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/books/resume-book/sections/2');
+
+    // 3. Explicit null progress on an already-read book avoids guessing section 0
+    fetch.mockClear();
+    api.prefetchReader('resume-book', readBook, null);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+
+    // 4. Missing content_hash, paged format, or unknown format never prefetch sections
+    fetch.mockClear();
+    api.prefetchReader('no-hash', { ...readBook, id: 'no-hash', content_hash: undefined }, { cfi: 'zr:v1:sec=3' });
+    api.prefetchReader('pdf-book', { ...readBook, id: 'pdf-book', format: 'pdf' }, { cfi: 'zr:v1:page=2' });
+    api.prefetchReader('cbz-book', { ...readBook, id: 'cbz-book', format: 'cbz' }, { cfi: 'zr:v1:page=1' });
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+
+    // 5. Prefetching without a book still infers stage format safely from locator and tolerates unknown formats
+    prefetchReaderStage(undefined);
+    prefetchReaderStage('txt');
+    prefetchReaderStage('pdf');
+    prefetchReaderStage('epub');
+    api.prefetchReader('locator-only-paged', undefined, { cfi: 'zr:v1:page=3' });
+    api.prefetchReader('locator-only-reflow', undefined, { cfi: 'zr:v1:sec=2' });
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+  });
+
+  it('isolates remembered progress locators across access generation changes and evicts bounded cache', async () => {
+    const readBook: Book = {
+      id: 'gen-book',
+      user_id: 'u',
+      format: 'mobi',
+      content_hash: 'h-gen',
+      title: 'Gen Book',
+      author: '',
+      filename: 'gen.mobi',
+      created_at: '',
+      last_read_at: '2026-06-01T00:00:00Z',
+      size: 100,
+    };
+    const pendingList = deferred<Response>();
+    const fetch = vi.fn()
+      .mockReturnValueOnce(pendingList.promise)
+      .mockImplementation(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/progress?')) {
+          return Response.json(
+            Array.from({ length: 260 }, (_, idx) => ({
+              book_id: `cap-${idx}`,
+              user_id: 'u',
+              cfi: `zr:v1:sec=${idx % 5}`,
+              percentage: 10,
+              updated_at: '2026-06-01T00:00:00Z',
+            })),
+          );
+        }
+        return Response.json(sampleManifest);
+      });
+    globalThis.fetch = fetch;
+
+    const previous = getAccessGeneration();
+    try {
+      // In-flight listProgress must reject and not populate locators after access generation changes
+      const staleList = api.listProgress({ bookIds: ['gen-book'] });
+      setAccessGeneration('session-b');
+      pendingList.resolve(Response.json([
+        { book_id: 'gen-book', user_id: 'u', cfi: 'zr:v1:sec=7', percentage: 70, updated_at: '2026-06-01T00:00:00Z' },
+      ]));
+      await expect(staleList).rejects.toMatchObject({ status: 401 });
+
+      fetch.mockClear();
+      api.prefetchReader('gen-book', readBook);
+      expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+
+      // Populate >256 entries so oldest cap-0 is evicted while newest cap-259 stays remembered
+      await api.listProgress({ bookIds: ['cap-0'] });
+      fetch.mockClear();
+      api.prefetchReader('cap-0', { ...readBook, id: 'cap-0' });
+      expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+
+      fetch.mockClear();
+      api.prefetchReader('cap-259', { ...readBook, id: 'cap-259' });
+      expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/books/cap-259/sections/4');
+
+      // Rotating access clears remembered locators completely
+      setAccessGeneration('session-c');
+      fetch.mockClear();
+      api.prefetchReader('cap-259', { ...readBook, id: 'cap-259' });
+      expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+    } finally {
+      if (previous === null) localStorage.removeItem(ACCESS_GENERATION_KEY);
+      else setAccessGeneration(previous);
+    }
   });
 
   it('refetches a prefetched manifest after editing book metadata', async () => {

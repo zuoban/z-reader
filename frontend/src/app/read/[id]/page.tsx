@@ -120,6 +120,9 @@ function Reader({ bookId }: { bookId: string }) {
   const location = useLocation();
   const fromShelf = location.state?.fromShelf === true;
   const searchLocator = location.state?.searchLocator;
+  const [initialSearchLocator] = useState(() =>
+    typeof searchLocator === "string" ? searchLocator : undefined,
+  );
   const {
     isLoading: authLoading,
     isAuthenticated,
@@ -284,6 +287,7 @@ function Reader({ bookId }: { bookId: string }) {
     viewRef,
     isAuthenticated: isAuthenticated || hasCopy,
     offline: isOffline,
+    initialLocator: initialSearchLocator,
     progressLoading,
     emptyProgressConfirmed,
     progress,
@@ -414,11 +418,27 @@ function Reader({ bookId }: { bookId: string }) {
   useReadingStats(bookId, readerReady && (isAuthenticated || hasCopy), isAuthenticated);
   const openedResult = useRef(false);
   useEffect(() => {
-    if (!readerReady || progressLoading || openedResult.current || typeof searchLocator !== 'string') return;
+    if (!readerReady || typeof searchLocator !== 'string') return;
+    if (searchLocator === initialSearchLocator) {
+      if (openedResult.current) return;
+      openedResult.current = true;
+      router.replace(location.pathname, { fromShelf });
+      return;
+    }
+    if (progressLoading || openedResult.current) return;
     openedResult.current = true;
     handleJumpToLocation(searchLocator);
     router.replace(location.pathname, { fromShelf });
-  }, [readerReady, progressLoading, searchLocator, handleJumpToLocation, router, location.pathname, fromShelf]);
+  }, [
+    readerReady,
+    progressLoading,
+    searchLocator,
+    initialSearchLocator,
+    handleJumpToLocation,
+    router,
+    location.pathname,
+    fromShelf,
+  ]);
   useEffect(() => {
     if (!chromeHidden || !readerReady) return;
     const timer = window.setTimeout(() => {

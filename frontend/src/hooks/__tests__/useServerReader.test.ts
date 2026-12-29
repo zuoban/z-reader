@@ -643,4 +643,258 @@ describe('useServerReader', () => {
     expect(cbz.result.current.pdfTextMode).toBe(false);
     cbz.unmount();
   });
+
+  it('overrides stale shelf section prediction when authoritative server progress moved to another chapter', async () => {
+    const remoteProgress: Progress = {
+      book_id: 'epub-stale',
+      user_id: 'reader',
+      cfi: 'zr:v1:sec=1&blk=0&off=0',
+      percentage: 60,
+      updated_at: '2026-06-02T00:00:00Z',
+    };
+    const manifest: BookManifest = { ...REFLOW_MANIFEST, book_id: 'epub-stale' };
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/progress?')) {
+        return Response.json([
+          { ...remoteProgress, cfi: 'zr:v1:sec=0&blk=0&off=0', percentage: 10 },
+        ]);
+      }
+      if (url === '/api/books/epub-stale/manifest') return Response.json(manifest);
+      if (url === '/api/progress/epub-stale') return Response.json(remoteProgress);
+      if (url === '/api/books/epub-stale/sections/0') return Response.json(REFLOW_SECTIONS[0]);
+      if (url === '/api/books/epub-stale/sections/1') return Response.json(REFLOW_SECTIONS[1]);
+      return Response.json({});
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock;
+    try {
+      // Shelf loaded stale progress at section 0 and prefetched section 0 on click.
+      await api.listProgress({ bookIds: ['epub-stale'] });
+      api.prefetchReader('epub-stale', {
+        id: 'epub-stale',
+        user_id: 'reader',
+        title: 'Server EPUB',
+        author: 'Test Author',
+        filename: 'stale.epub',
+        format: 'epub',
+        size: 100,
+        content_hash: 'epub-hash',
+        created_at: '2026-06-01T00:00:00Z',
+        last_read_at: '2026-06-01T00:00:00Z',
+      });
+
+      const containerRef = { current: container };
+      const viewRef: { current: ReaderViewHandle | null } = { current: null };
+      const { result, unmount } = renderHook(() => {
+        const sync = useProgress({ bookId: 'epub-stale' });
+        return useServerReader({
+          bookId: 'epub-stale',
+          containerRef,
+          viewRef,
+          isAuthenticated: true,
+          progressLoading: sync.isLoading,
+          emptyProgressConfirmed: sync.emptyProgressConfirmed,
+          progress: sync.progress,
+          theme: DEFAULT_READER_THEME,
+          getStylesheet: () => '',
+          updateProgress: sync.updateProgress,
+          bindReaderDocument: () => () => {},
+        });
+      });
+
+      await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+      const host = container.querySelector('[data-zr-reader="reflow"]');
+      expect(host?.shadowRoot?.textContent).toContain('第二章 续篇');
+      expect(result.current.currentCFI).toMatch(/^zr:v1:sec=1/);
+      unmount();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('opens directly to initialLocator without fetching chapter 0 and captures jump-back origin', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(REFLOW_MANIFEST);
+    const sectionSpy = vi.spyOn(api, 'getBookSection').mockImplementation(
+      async (_id, idx) => REFLOW_SECTIONS[idx],
+    );
+    const updateProgress = vi.fn();
+    const onInternalJump = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+
+    const { result, unmount } = renderHook(() =>
+      useServerReader({
+        bookId: 'epub-1',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        initialLocator: 'zr:v1:sec=1&blk=1&off=0&eblk=1&eoff=5',
+        progressLoading: false,
+        progress: {
+          cfi: 'zr:v1:sec=0&blk=1&off=0',
+          percentage: 10,
+          updated_at: '2026-06-01T00:00:00Z',
+          remote: true,
+        },
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress,
+        bindReaderDocument: () => () => {},
+        onInternalJump,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+    expect(sectionSpy).toHaveBeenCalledWith('epub-1', 1, expect.any(AbortSignal), 'epub-hash');
+    expect(sectionSpy.mock.calls[0]?.[1]).toBe(1);
+    const host = container.querySelector('[data-zr-reader="reflow"]');
+    expect(host?.shadowRoot?.textContent).toContain('第二章 续篇');
+    expect(onInternalJump).toHaveBeenCalledWith({
+      cfi: 'zr:v1:sec=0&blk=1&off=0',
+      percentage: 10,
+      chapter: '第一章',
+    });
+    expect(updateProgress).toHaveBeenCalledWith(expect.stringMatching(/^zr:v1:sec=1/), expect.any(Number));
+    unmount();
+  });
+
+  it('restores the saved chapter when the search target cannot be read', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(REFLOW_MANIFEST);
+    vi.spyOn(api, 'getBookSection').mockImplementation(async (_id, index) => {
+      if (index === 1) throw new Error('section unavailable');
+      return REFLOW_SECTIONS[index];
+    });
+    const updateProgress = vi.fn();
+    const onInternalJump = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const { result, unmount } = renderHook(() => useServerReader({
+      bookId: 'epub-1', containerRef, viewRef, isAuthenticated: true,
+      initialLocator: 'zr:v1:sec=1&blk=1&off=0&eblk=1&eoff=5',
+      progressLoading: false,
+      progress: {
+        cfi: 'zr:v1:sec=0&blk=1&off=0', percentage: 10,
+        updated_at: '2026-06-01T00:00:00Z', remote: true,
+      },
+      theme: DEFAULT_READER_THEME, getStylesheet: () => '', updateProgress,
+      bindReaderDocument: () => () => {}, onInternalJump,
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.currentCFI).toMatch(/^zr:v1:sec=0/);
+    const host = container.querySelector('[data-zr-reader="reflow"]');
+    expect(host?.shadowRoot?.textContent).toContain('第一章 开篇');
+    expect(onInternalJump).not.toHaveBeenCalled();
+    expect(updateProgress).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('keeps initialLocator open without jumping back when remote progress resolves after timeout', async () => {
+    const manifest: BookManifest = { ...REFLOW_MANIFEST, book_id: 'epub-search-slow' };
+    const remote: Progress = {
+      book_id: 'epub-search-slow',
+      user_id: 'reader',
+      cfi: 'zr:v1:sec=0&blk=1&off=0',
+      percentage: 10,
+      updated_at: '2026-06-01T10:00:00Z',
+    };
+    const progressGate = deferred<Progress>();
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(manifest);
+    const sectionSpy = vi.spyOn(api, 'getBookSection').mockImplementation(
+      async (_id, idx) => REFLOW_SECTIONS[idx],
+    );
+    vi.spyOn(api, 'getProgress').mockReturnValueOnce(progressGate.promise);
+    vi.spyOn(api, 'saveProgress').mockResolvedValue(remote);
+    const onInternalJump = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const getStylesheet = () => '';
+    const bindReaderDocument = () => undefined;
+
+    await import('@/hooks/reader/reflowStage');
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => {
+      const sync = useProgress({ bookId: 'epub-search-slow' });
+      const view = useServerReader({
+        bookId: 'epub-search-slow',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        initialLocator: 'zr:v1:sec=1&blk=1&off=0&eblk=1&eoff=5',
+        progressLoading: sync.isLoading,
+        emptyProgressConfirmed: sync.emptyProgressConfirmed,
+        progress: sync.progress,
+        theme: DEFAULT_READER_THEME,
+        getStylesheet,
+        updateProgress: sync.updateProgress,
+        bindReaderDocument,
+        onInternalJump,
+      });
+      return { view, sync };
+    });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      // Must fetch target section 1 immediately without falling back to chapter 0.
+      expect(sectionSpy).toHaveBeenCalledWith('epub-search-slow', 1, expect.any(AbortSignal), 'epub-hash');
+      expect(sectionSpy.mock.calls.some(([, idx]) => idx === 0)).toBe(false);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+      expect(result.current.view.loading).toBe(false);
+      expect(result.current.view.currentCFI).toMatch(/^zr:v1:sec=1/);
+
+      // Slow remote progress resolves later: must NOT yank user back to section 0 or raise conflict.
+      await act(async () => {
+        progressGate.resolve(remote);
+        await Promise.resolve();
+      });
+      expect(result.current.view.currentCFI).toMatch(/^zr:v1:sec=1/);
+      expect(result.current.sync.conflict).toBeNull();
+      expect(onInternalJump).toHaveBeenCalledWith({
+        cfi: remote.cfi,
+        percentage: remote.percentage,
+        chapter: '第一章',
+      });
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('deduplicates PDF page text preload and opens paged initialLocator directly', async () => {
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(PDF_MANIFEST);
+    const textSpy = vi.spyOn(api, 'getBookPDFPageText').mockImplementation(
+      async (_id, page) => PDF_TEXTS[page],
+    );
+    vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLImageElement,
+    ) {
+      queueMicrotask(() => this.dispatchEvent(new Event('load')));
+    });
+
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const { result, unmount } = renderHook(() =>
+      useServerReader({
+        bookId: 'pdf-1',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        initialLocator: 'zr:v1:page=1&blk=0',
+        progressLoading: false,
+        progress: null,
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress: vi.fn(),
+        bindReaderDocument: () => () => {},
+      }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+    const host = container.querySelector('[data-zr-reader="paged"]');
+    expect(host?.textContent).toContain('Hello PDF Page 2');
+    // Page 1 text was prefetched cleanly once without fetching page 0.
+    expect(textSpy).toHaveBeenCalledTimes(1);
+    expect(textSpy).toHaveBeenCalledWith('pdf-1', 1, expect.any(AbortSignal));
+    unmount();
+  });
 });

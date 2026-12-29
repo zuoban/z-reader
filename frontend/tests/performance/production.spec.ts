@@ -93,6 +93,26 @@ function largeEpub(paddingBytes = 4 * 1024 * 1024, body =
   ];
   return zipFixture(files);
 }
+function multiChapterEpub(title: string, chapters: readonly string[], repeat = 0) {
+  const padding = Buffer.alloc(64 * 1024, 98);
+  padding.writeUInt32LE(repeat + 1);
+  const manifestItems = chapters
+    .map((_, idx) => `<item id="ch${idx}" href="ch${idx}.xhtml" media-type="application/xhtml+xml"/>`)
+    .join('');
+  const spineItems = chapters.map((_, idx) => `<itemref idref="ch${idx}"/>`).join('');
+  const files: Array<[string, string | Buffer, boolean?]> = [
+    ['mimetype', 'application/epub+zip'],
+    ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
+    ['book.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">perf-resume-${repeat}</dc:identifier><dc:title>${title}</dc:title><dc:language>zh-CN</dc:language></metadata><manifest>${manifestItems}</manifest><spine>${spineItems}</spine></package>`, true],
+    ...chapters.map<[string, string, boolean]>((body, idx) => [
+      `ch${idx}.xhtml`,
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第 ${idx + 1} 章</title></head><body>${body}</body></html>`,
+      true,
+    ]),
+    ['padding.bin', padding],
+  ];
+  return zipFixture(files);
+}
 function wave() {
   const data = Buffer.alloc(44 + 48000);
   data.write('RIFF'); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8);
@@ -306,6 +326,59 @@ libraryTest('shelf click and warm reopen reuse the current chapter', async ({ pa
   await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 2);
   console.log('[shelf to reader]', { firstMs, reopenMs, requests });
   expect(requests).toEqual({ manifest: 2, chapter: 1, progress: 2 });
+});
+
+libraryTest('shelf resume prefetches saved chapter directly without chapter zero', async ({ page, context }) => {
+  const repeat = libraryTest.info().repeatEachIndex;
+  const title = `Shelf Resume ${repeat}`;
+  const id = await uploadPerformanceBook(context, multiChapterEpub(title, [
+    '<h1>第一章</h1><p>第一章开篇正文。</p>',
+    '<h1>第二章</h1><p>第二章过渡正文。</p>',
+    '<h1>第三章正文已就绪</h1><p>已读进度恢复应当直接预取并渲染本章正文。</p>',
+  ], repeat));
+  const seeded = await context.request.post(`/api/progress/${id}`, {
+    data: { cfi: 'zr:v1:sec=2&blk=0&off=0', percentage: 68, create_only: true },
+  });
+  expect(seeded.ok()).toBeTruthy();
+
+  const before = await samples(context, 'reader_ready');
+  const requests = { manifest: 0, chapter0: 0, chapter2: 0, progress: 0 };
+  page.on('request', request => {
+    if (request.method() !== 'GET') return;
+    const path = new URL(request.url()).pathname;
+    if (path === `/api/books/${id}/manifest`) requests.manifest++;
+    if (path === `/api/books/${id}/sections/0`) requests.chapter0++;
+    if (path === `/api/books/${id}/sections/2`) requests.chapter2++;
+    if (path === `/api/progress/${id}`) requests.progress++;
+  });
+
+  const progressHydrated = page.waitForResponse(response =>
+    response.request().method() === 'GET' &&
+    new URL(response.url()).pathname === '/api/progress' &&
+    response.ok(),
+  );
+  await page.goto('/shelf');
+  await progressHydrated;
+  const card = page.getByRole('button', { name: `阅读《${title}》`, exact: true });
+  const open = async () => {
+    await expect(card).toBeVisible();
+    const start = Date.now();
+    await card.click();
+    await page.waitForFunction(() => document.querySelector('[data-zr-reader="reflow"]')
+      ?.shadowRoot?.textContent?.includes('第三章正文已就绪'));
+    return Date.now() - start;
+  };
+  const firstMs = await open();
+  await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 1);
+  expect(requests).toEqual({ manifest: 1, chapter0: 0, chapter2: 1, progress: 1 });
+
+  const expand = page.getByRole('button', { name: '展开操作栏' });
+  if (await expand.isVisible()) await expand.click();
+  await page.getByTitle('返回书库').click();
+  const reopenMs = await open();
+  await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 2);
+  console.log('[shelf resume reader]', { firstMs, reopenMs, requests });
+  expect(requests).toEqual({ manifest: 2, chapter0: 0, chapter2: 1, progress: 2 });
 });
 
 libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {

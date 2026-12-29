@@ -87,6 +87,8 @@ describe('speech request recovery policy', () => {
     expect(classifyTTSError(new TTSRequestError(400, 'invalid_ssml'))).toBe('invalid-ssml');
     expect(classifyTTSError(new TTSRequestError(400))).toBe('permanent');
     expect(classifyTTSError(new TTSRequestError(401))).toBe('unauthorized');
+    expect(classifyTTSError(new TypeError('Failed to fetch'))).toBe('network');
+    expect(classifyTTSError(new Error('unexpected'))).toBe('permanent');
   });
 
   it('parses Retry-After seconds and dates without accepting invalid values', () => {
@@ -587,7 +589,9 @@ describe('unattached MediaSource preload deadlock and pre-sourceopen abort regre
     expect(sourceD.kind).toBe('stream');
     if (sourceD.kind !== 'stream') return;
     AttachGatedMediaSource.instances[0].attach();
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => expect(AttachGatedMediaSource.instances[0].addSourceBufferCalls).toBe(1));
+    await Promise.resolve();
+    await Promise.resolve();
     sourceD.abort();
     await expect(sourceD.complete).resolves.toBeNull();
 

@@ -956,11 +956,11 @@ describe('BackendTTS MSE boundaries, WAV fallback, and non-MSE stream paths', ()
     const slowP = nonMse.preloadMultiple([waitSsml]);
     await vi.waitFor(() => expect(resolveSlowPreload).toBeDefined());
     const waitSpeak = nonMse.speak(waitSsml, [{ name: '0', text: 'w', sentenceIndex: 0 }]);
+    const stopped = expect(waitSpeak).rejects.toMatchObject({ name: 'AbortError' });
     await new Promise((r) => setTimeout(r, 5));
     nonMse.stop();
     resolveSlowPreload?.(new Response(makeBlob(['ok'], { type: 'audio/mpeg' }), { status: 200 }));
-    await slowP;
-    await expect(waitSpeak).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.all([slowP, stopped]);
 
     // appendGaplessChunk null segId path + cached blob null segId path.
     vi.stubGlobal('MediaSource', MockMediaSource);

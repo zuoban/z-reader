@@ -614,11 +614,12 @@ describe('useCoverUrl hook', () => {
     expect(getCoverCacheSizeForTests()).toBe(0);
   });
 
-  it('tracks multiple active consumers and skips caching if already populated mid-flight', async () => {
-    const resolvers: Array<(blob: Blob | null) => void> = [];
+  it('deduplicates concurrent consumers for the same cover key and keeps the shared fetch alive until all consumers leave', async () => {
+    const requests: Array<{ signal?: AbortSignal; resolve: (blob: Blob | null) => void }> = [];
     vi.mocked(api.fetchCover).mockImplementation(
-      () => new Promise<Blob | null>((resolve) => {
-        resolvers.push(resolve);
+      (_id, _size, signal) => new Promise<Blob | null>((resolve) => {
+        signal?.addEventListener('abort', () => resolve(null), { once: true });
+        requests.push({ signal, resolve });
       }),
     );
 
@@ -631,38 +632,309 @@ describe('useCoverUrl hook', () => {
         observer as unknown as IntersectionObserver,
       );
     });
-    expect(resolvers).toHaveLength(2);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].signal?.aborted).toBe(false);
+
+    // Unmounting one consumer must not abort the shared request for the remaining consumer.
+    first.unmount();
+    expect(requests[0].signal?.aborted).toBe(false);
+
     await act(async () => {
-      resolvers[0](new Blob(['a']));
+      requests[0].resolve(new Blob(['a']));
       await Promise.resolve();
       await Promise.resolve();
     });
-    await act(async () => {
-      resolvers[1](new Blob(['b']));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(first.getAllByTestId('cover-probe')).toHaveLength(2);
-    expect(first.getAllByTestId('cover-probe')[0]).toHaveTextContent('blob:cover-1');
-    expect(first.getAllByTestId('cover-probe')[1]).toHaveTextContent('blob:cover-1');
-    // Second concurrent coverVersion for same book/size keeps sibling indexed until replaced
+    expect(second.getByTestId('cover-probe')).toHaveTextContent('blob:cover-1');
+
+    // Second concurrent coverVersion for same book/size replaces the old entry once resolved.
     const v2 = render(React.createElement(CoverProbe, { bookId: 'shared', coverVersion: 'v2', size: 'thumb' }));
     act(() => {
-      const observer = observers[0];
+      const observer = observers[observers.length - 1];
       const latest = observer.elements[observer.elements.length - 1];
       observer.callback(
         [{ isIntersecting: true, target: latest } as IntersectionObserverEntry],
         observer as unknown as IntersectionObserver,
       );
     });
+    expect(requests).toHaveLength(2);
     await act(async () => {
-      resolvers[2]?.(new Blob(['c']));
+      requests[1].resolve(new Blob(['c']));
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(v2.container.querySelector('[data-testid="cover-probe"]')).toHaveTextContent('blob:cover-2');
+
+    // When every consumer of a deduplicated fetch unmounts mid-flight, the shared request aborts.
+    const third = render(React.createElement(CoverProbe, { bookId: 'shared-abort', coverVersion: 'v1', size: 'thumb' }));
+    const fourth = render(React.createElement(CoverProbe, { bookId: 'shared-abort', coverVersion: 'v1', size: 'thumb' }));
+    act(() => {
+      const observer = observers[observers.length - 1];
+      const lastTwo = observer.elements.slice(-2);
+      observer.callback(
+        lastTwo.map((target) => ({ isIntersecting: true, target } as IntersectionObserverEntry)),
+        observer as unknown as IntersectionObserver,
+      );
+    });
+    expect(requests).toHaveLength(3);
+    third.unmount();
+    expect(requests[2].signal?.aborted).toBe(false);
+    fourth.unmount();
+    expect(requests[2].signal?.aborted).toBe(true);
+
     v2.unmount();
-    first.unmount();
     second.unmount();
+  });
+
+  it('prioritizes in-viewport covers in visual order ahead of offscreen prefetch cards and adapts concurrency on slow links', async () => {
+    const originalConnection = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { downlink: 0.75, saveData: false },
+    });
+    const originalInnerWidth = window.innerWidth;
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+    const started: string[] = [];
+    const resolvers = new Map<string, (blob: Blob | null) => void>();
+    vi.mocked(api.fetchCover).mockImplementation(
+      (id, _size, signal) => new Promise<Blob | null>((resolve) => {
+        signal?.addEventListener('abort', () => resolve(null), { once: true });
+        started.push(id);
+        resolvers.set(id, resolve);
+      }),
+    );
+
+    try {
+      render(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(CoverProbe, { bookId: 'offscreen-card', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'visible-row2', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'visible-row1-right', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'visible-row1-left', size: 'thumb' }),
+        ),
+      );
+
+      const observer = observers[0];
+      const [offscreenEl, row2El, row1RightEl, row1LeftEl] = observer.elements;
+      const makeRect = (top: number, left: number): DOMRectReadOnly =>
+        ({ top, left, bottom: top + 200, right: left + 160, width: 160, height: 200, x: left, y: top, toJSON: () => ({}) });
+
+      act(() => {
+        observer.callback(
+          [
+            { isIntersecting: true, target: offscreenEl, boundingClientRect: makeRect(900, 16) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: row2El, boundingClientRect: makeRect(500, 16) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: row1RightEl, boundingClientRect: makeRect(200, 200) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: row1LeftEl, boundingClientRect: makeRect(200, 16) } as IntersectionObserverEntry,
+          ],
+          observer as unknown as IntersectionObserver,
+        );
+      });
+
+      // On a 0.75 Mbps link (concurrency = 2), only top-row visible cards start first, left-to-right.
+      expect(started).toEqual(['visible-row1-left', 'visible-row1-right']);
+
+      await act(async () => {
+        resolvers.get('visible-row1-left')?.(new Blob(['img-1']));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Next visible card starts; offscreen card still waits while visible cards remain active.
+      expect(started).toEqual(['visible-row1-left', 'visible-row1-right', 'visible-row2']);
+
+      await act(async () => {
+        resolvers.get('visible-row1-right')?.(new Blob(['img-2']));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      // visible-row2 is still active, so offscreen prefetch does not steal its bandwidth.
+      expect(started).toEqual(['visible-row1-left', 'visible-row1-right', 'visible-row2']);
+
+      await act(async () => {
+        resolvers.get('visible-row2')?.(new Blob(['img-3']));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      // Once all visible covers complete, offscreen prefetch starts immediately.
+      expect(started).toEqual(['visible-row1-left', 'visible-row1-right', 'visible-row2', 'offscreen-card']);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+      if (originalConnection) {
+        Object.defineProperty(navigator, 'connection', originalConnection);
+      } else {
+        delete (navigator as Navigator & { connection?: unknown }).connection;
+      }
+    }
+  });
+
+  it('aborts in-flight deduplicated fetches when clearCoverUrlCache runs', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    vi.mocked(api.fetchCover).mockImplementation(
+      (_id, _size, signal) => {
+        capturedSignal = signal;
+        return new Promise<Blob | null>((resolve) => {
+          signal?.addEventListener('abort', () => resolve(null), { once: true });
+        });
+      },
+    );
+
+    render(React.createElement(CoverProbe, { bookId: 'book-clear-inflight', size: 'thumb' }));
+    act(() => {
+      observers[0].trigger(true);
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    act(() => {
+      clearCoverUrlCache();
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('promotes queued offscreen covers when scrolled into viewport or joined by a visible consumer, and adapts from measured throughput', async () => {
+    const originalConnection = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { downlink: 2.5, saveData: false },
+    });
+    const originalInnerWidth = window.innerWidth;
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    let nowMs = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+    const started: string[] = [];
+    const resolvers = new Map<string, (blob: Blob | null) => void>();
+    vi.mocked(api.fetchCover).mockImplementation(
+      (id, _size, signal) => new Promise<Blob | null>((resolve) => {
+        signal?.addEventListener('abort', () => resolve(null), { once: true });
+        started.push(id);
+        resolvers.set(id, resolve);
+      }),
+    );
+
+    try {
+      render(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(CoverProbe, { bookId: 'vis-1', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'vis-2', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'vis-3', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'scroll-in', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'joined-later', size: 'thumb' }),
+        ),
+      );
+
+      const observer = observers[0];
+      const [v1, v2, v3, scrollInEl, joinedEl] = observer.elements;
+      const makeRect = (top: number, left = 16): DOMRectReadOnly =>
+        ({ top, left, bottom: top + 200, right: left + 160, width: 160, height: 200, x: left, y: top, toJSON: () => ({}) });
+
+      let scrollInTop = 920;
+      vi.spyOn(scrollInEl, 'getBoundingClientRect').mockImplementation(() => makeRect(scrollInTop));
+      vi.spyOn(joinedEl, 'getBoundingClientRect').mockImplementation(() => makeRect(960));
+
+      act(() => {
+        observer.callback(
+          [
+            { isIntersecting: true, target: v1, boundingClientRect: makeRect(100, 16) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: v2, boundingClientRect: makeRect(100, 200) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: v3, boundingClientRect: makeRect(100, 400) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: scrollInEl, boundingClientRect: makeRect(920, 16) } as IntersectionObserverEntry,
+            { isIntersecting: true, target: joinedEl, boundingClientRect: makeRect(960, 200) } as IntersectionObserverEntry,
+          ],
+          observer as unknown as IntersectionObserver,
+        );
+      });
+
+      // Medium downlink (2.5 Mbps) runs 3 visible covers concurrently; offscreen covers stay queued.
+      expect(started).toEqual(['vis-1', 'vis-2', 'vis-3']);
+
+      // Scroll scrollInEl into the viewport and finish vis-1 slowly (10 KiB in 500ms -> ~0.48 Mbps total -> slows to 2 concurrent).
+      scrollInTop = 300;
+      nowMs = 1_500;
+      await act(async () => {
+        resolvers.get('vis-1')?.(new Blob([new Uint8Array(10 * 1024)]));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      // Because measured throughput dropped concurrency to 2 and vis-2 + vis-3 are still active (2/2), nothing new starts yet.
+      expect(started).toEqual(['vis-1', 'vis-2', 'vis-3']);
+
+      // Finish vis-2 -> scroll-in is now promoted from prefetch to visible and starts immediately!
+      nowMs = 1_650;
+      await act(async () => {
+        resolvers.get('vis-2')?.(new Blob([new Uint8Array(10 * 1024)]));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(started).toEqual(['vis-1', 'vis-2', 'vis-3', 'scroll-in']);
+
+      // A second visible consumer for 'joined-later' promotes the existing queued flight without duplicating it.
+      render(React.createElement(CoverProbe, { bookId: 'joined-later', size: 'thumb' }));
+      const joinedVisibleEl = observer.elements[observer.elements.length - 1];
+      act(() => {
+        observer.callback(
+          [{ isIntersecting: true, target: joinedVisibleEl, boundingClientRect: makeRect(250, 16) } as IntersectionObserverEntry],
+          observer as unknown as IntersectionObserver,
+        );
+      });
+      await act(async () => {
+        resolvers.get('vis-3')?.(new Blob(['ok']));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(started).toEqual(['vis-1', 'vis-2', 'vis-3', 'scroll-in', 'joined-later']);
+
+      // saveData forces slow concurrency = 2 immediately.
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { downlink: 10, saveData: true },
+      });
+      await act(async () => {
+        clearCoverUrlCache();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      started.length = 0;
+      render(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(CoverProbe, { bookId: 'sd-1', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'sd-2', size: 'thumb' }),
+          React.createElement(CoverProbe, { bookId: 'sd-3', size: 'thumb' }),
+        ),
+      );
+      const sdObs = observers[observers.length - 1];
+      act(() => {
+        sdObs.callback(
+          sdObs.elements.slice(-3).map((target, idx) => ({
+            isIntersecting: true,
+            target,
+            boundingClientRect: makeRect(100, idx * 180),
+          } as IntersectionObserverEntry)),
+          sdObs as unknown as IntersectionObserver,
+        );
+      });
+      expect(started).toEqual(['sd-1', 'sd-2']);
+    } finally {
+      perfSpy.mockRestore();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+      if (originalConnection) {
+        Object.defineProperty(navigator, 'connection', originalConnection);
+      } else {
+        delete (navigator as Navigator & { connection?: unknown }).connection;
+      }
+    }
   });
 
   it('skips observing when IntersectionObserver is unavailable and evicts missing covers past cap', async () => {

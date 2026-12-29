@@ -256,9 +256,20 @@ func (h *BooksHandler) UploadCover(c *gin.Context) {
 		return
 	}
 	defer source.Close()
-	cover, err := h.prepareCover(id, ext, source)
+	reqCtx := context.Background()
+	if c.Request != nil {
+		reqCtx = c.Request.Context()
+	}
+	cover, err := h.prepareCoverContext(reqCtx, id, ext, source)
 	if err != nil {
+		if reqCtx.Err() != nil {
+			return
+		}
 		response.InternalError(c, "保存封面失败")
+		return
+	}
+	if reqCtx.Err() != nil {
+		h.removeUploadFiles(cover.path, cover.thumb)
 		return
 	}
 
@@ -355,12 +366,22 @@ func (h *BooksHandler) markCoverMissing(snapshot *models.Book) {
 	}
 }
 
+func (h *BooksHandler) ensureCoverCacheLocked() (chan struct{}, chan struct{}) {
+	if h.coverCacheSem == nil {
+		h.coverCacheSem = make(chan struct{}, coverCacheMaxConcurrency)
+	}
+	if h.coverCacheStop == nil {
+		h.coverCacheStop = make(chan struct{})
+	}
+	return h.coverCacheSem, h.coverCacheStop
+}
+
 func (h *BooksHandler) enqueueCoverCache(book *models.Book, coverData []byte, contentType string) bool {
 	if book == nil || len(coverData) == 0 {
 		return false
 	}
 	return h.enqueueCoverCacheTask(func() {
-		h.cacheExtractedCover(book, coverData, contentType)
+		h.cacheExtractedCoverWithSlot(book, coverData, contentType, true)
 	})
 }
 
@@ -373,11 +394,9 @@ func (h *BooksHandler) enqueueCoverCacheTask(task func()) bool {
 		h.coverCacheMu.Unlock()
 		return false
 	}
-	if h.coverCacheSem == nil {
-		h.coverCacheSem = make(chan struct{}, coverCacheMaxConcurrency)
-	}
+	sem, _ := h.ensureCoverCacheLocked()
 	select {
-	case h.coverCacheSem <- struct{}{}:
+	case sem <- struct{}{}:
 	default:
 		h.coverCacheMu.Unlock()
 		return false
@@ -387,7 +406,7 @@ func (h *BooksHandler) enqueueCoverCacheTask(task func()) bool {
 
 	go func() {
 		defer func() {
-			<-h.coverCacheSem
+			<-sem
 			h.coverCacheWG.Done()
 		}()
 		task()
@@ -415,14 +434,7 @@ func (h *BooksHandler) acquireCoverCacheSlot(ctx context.Context) (func(), bool)
 		h.coverCacheMu.Unlock()
 		return nil, false
 	}
-	if h.coverCacheSem == nil {
-		h.coverCacheSem = make(chan struct{}, coverCacheMaxConcurrency)
-	}
-	if h.coverCacheStop == nil {
-		h.coverCacheStop = make(chan struct{})
-	}
-	sem := h.coverCacheSem
-	stop := h.coverCacheStop
+	sem, stop := h.ensureCoverCacheLocked()
 	h.coverCacheMu.Unlock()
 
 	select {
@@ -469,6 +481,7 @@ func (h *BooksHandler) stopCoverCache() <-chan struct{} {
 		h.coverCacheDone = done
 		go func() {
 			h.coverCacheWG.Wait()
+			h.coverThumbFlights.Close()
 			close(done)
 		}()
 	}
@@ -478,7 +491,19 @@ func (h *BooksHandler) stopCoverCache() <-chan struct{} {
 }
 
 func (h *BooksHandler) cacheExtractedCover(book *models.Book, coverData []byte, contentType string) {
-	cover, err := h.prepareExtractedCover(book.ID, coverData, contentType)
+	h.cacheExtractedCoverWithSlot(book, coverData, contentType, false)
+}
+
+func (h *BooksHandler) cacheExtractedCoverWithSlot(book *models.Book, coverData []byte, contentType string, slotHeld bool) {
+	var (
+		cover bookCover
+		err   error
+	)
+	if slotHeld {
+		cover, err = h.prepareExtractedCoverWithSlot(book.ID, coverData, contentType)
+	} else {
+		cover, err = h.prepareExtractedCover(book.ID, coverData, contentType)
+	}
 	if err == nil {
 		_, err = h.commitCover(book, cover, false)
 	}
@@ -575,20 +600,42 @@ func (h *BooksHandler) commitCoverThumbnail(snapshot *models.Book, thumb string)
 	return book, err
 }
 
-func (h *BooksHandler) prepareExtractedCover(bookID string, data []byte, contentType string) (bookCover, error) {
-	ext := ".jpg"
+func coverExtForContentType(contentType string) string {
 	switch contentType {
 	case "image/png":
-		ext = ".png"
+		return ".png"
 	case "image/webp":
-		ext = ".webp"
+		return ".webp"
 	case "image/gif":
-		ext = ".gif"
+		return ".gif"
+	default:
+		return ".jpg"
 	}
-	return h.prepareCover(bookID, ext, bytes.NewReader(data))
+}
+
+func (h *BooksHandler) prepareExtractedCover(bookID string, data []byte, contentType string) (bookCover, error) {
+	return h.prepareExtractedCoverContext(context.Background(), bookID, data, contentType)
+}
+
+func (h *BooksHandler) prepareExtractedCoverContext(ctx context.Context, bookID string, data []byte, contentType string) (bookCover, error) {
+	return h.prepareCoverContext(ctx, bookID, coverExtForContentType(contentType), bytes.NewReader(data))
+}
+
+func (h *BooksHandler) prepareExtractedCoverWithSlot(bookID string, data []byte, contentType string) (bookCover, error) {
+	return h.prepareCoverWithSlot(bookID, coverExtForContentType(contentType), bytes.NewReader(data))
 }
 
 func (h *BooksHandler) prepareCover(bookID, ext string, source io.Reader) (bookCover, error) {
+	return h.prepareCoverContext(context.Background(), bookID, ext, source)
+}
+
+func (h *BooksHandler) prepareCoverContext(ctx context.Context, bookID, ext string, source io.Reader) (bookCover, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return bookCover{}, err
+	}
 	filename, err := h.writeCoverFile(bookID, ext, func(target io.Writer) error {
 		_, err := io.Copy(target, source)
 		return err
@@ -596,15 +643,28 @@ func (h *BooksHandler) prepareCover(bookID, ext string, source io.Reader) (bookC
 	if err != nil {
 		return bookCover{}, err
 	}
-	var thumb string
-	var thumbChecked bool
-	if h.coverCacheSem != nil {
-		h.coverCacheSem <- struct{}{}
-		thumb, thumbChecked = h.prepareCoverThumbnailChecked(bookID, filename)
-		<-h.coverCacheSem
-	} else {
-		thumb, thumbChecked = h.prepareCoverThumbnailChecked(bookID, filename)
+	release, ok := h.acquireCoverCacheSlot(ctx)
+	if !ok {
+		if err := ctx.Err(); err != nil {
+			h.removeUploadFiles(filename)
+			return bookCover{}, err
+		}
+		return bookCover{path: filename}, nil
 	}
+	defer release()
+	thumb, thumbChecked := h.prepareCoverThumbnailChecked(bookID, filename)
+	return bookCover{path: filename, thumb: thumb, thumbChecked: thumbChecked}, nil
+}
+
+func (h *BooksHandler) prepareCoverWithSlot(bookID, ext string, source io.Reader) (bookCover, error) {
+	filename, err := h.writeCoverFile(bookID, ext, func(target io.Writer) error {
+		_, err := io.Copy(target, source)
+		return err
+	})
+	if err != nil {
+		return bookCover{}, err
+	}
+	thumb, thumbChecked := h.prepareCoverThumbnailChecked(bookID, filename)
 	return bookCover{path: filename, thumb: thumb, thumbChecked: thumbChecked}, nil
 }
 

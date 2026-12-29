@@ -149,8 +149,11 @@ func (h *BooksHandler) reparseBook(
 	var cover bookCover
 	if refreshCover && len(coverData) > 0 {
 		var coverErr error
-		cover, coverErr = h.prepareExtractedCover(book.ID, coverData, contentType)
+		cover, coverErr = h.prepareExtractedCoverContext(ctx, book.ID, coverData, contentType)
 		if coverErr != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, &reparseBookError{status: http.StatusRequestTimeout, message: "请求已取消", err: err}
+			}
 			return nil, &reparseBookError{status: http.StatusInternalServerError, message: "保存封面失败"}
 		}
 		if err := ctx.Err(); err != nil {

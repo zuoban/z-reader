@@ -381,14 +381,18 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		h.markBookProcessingFailed(job, err)
 		return
 	}
-	if (h.processor != nil && h.processor.isClosed()) || h.processorContext().Err() != nil {
+	procCtx := h.processorContext()
+	if (h.processor != nil && h.processor.isClosed()) || procCtx.Err() != nil {
 		return
 	}
 
 	var cover bookCover
 	if len(coverData) > 0 && book.CoverPath == "" && !book.CoverMissing {
-		cover, err = h.prepareExtractedCover(book.ID, coverData, contentType)
+		cover, err = h.prepareExtractedCoverContext(procCtx, book.ID, coverData, contentType)
 		if err != nil {
+			if (h.processor != nil && h.processor.isClosed()) || procCtx.Err() != nil {
+				return
+			}
 			logger.Warn("Failed to cache book cover during background processing",
 				slog.String("book_id", book.ID),
 				slog.Any("error", err),
@@ -396,6 +400,12 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		}
 	} else if len(coverData) == 0 && book.CoverPath == "" && supportsExtractedCoverFormat(format) {
 		cover.missing = true
+	}
+	if (h.processor != nil && h.processor.isClosed()) || procCtx.Err() != nil {
+		if cover.path != "" || cover.thumb != "" {
+			h.removeUploadFiles(cover.path, cover.thumb)
+		}
+		return
 	}
 	h.completeBookPreview(job, book.Filename, *metadata, cover)
 }

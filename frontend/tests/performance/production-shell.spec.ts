@@ -10,6 +10,17 @@ async function openControlledHome(page: Page) {
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 }
 
+async function cachedPathnames(page: Page) {
+  return page.evaluate(async () => {
+    const paths: string[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) paths.push(new URL(req.url).pathname);
+    }
+    return paths;
+  });
+}
+
 test('Go serves the SPA and the PWA provides useful public screens offline', smoke, async ({
   page, context, request,
 }) => {
@@ -50,8 +61,13 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
 
   const shelf = await page.goto('/shelf');
   expect(shelf?.fromServiceWorker()).toBe(true);
-  await expect(page.getByRole('heading', { name: '此页面暂无法离线打开' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '刷新页面' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: '我的书库' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '当前处于离线状态' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '此页面暂无法离线打开' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '重试连接' })).toBeEnabled();
+  const cached = await cachedPathnames(page);
+  expect(cached).not.toContain('/shelf');
+  expect(cached.some(pathname => pathname.startsWith('/api'))).toBe(false);
 
   await page.addInitScript(() => {
     if (location.pathname === '/read/production-smoke') {
@@ -71,6 +87,53 @@ test('Go serves the SPA and the PWA provides useful public screens offline', smo
   await context.setOffline(false);
   await expect(page.getByRole('button', { name: '刷新页面' })).toBeEnabled();
   expect(await readerDocumentCount()).toBe('1');
+});
+
+test('PWA cold-start launch to start_url (/shelf) works offline without caching private routes', smoke, async ({
+  page, context, request,
+}) => {
+  const webManifest = await (await request.get('/manifest.json')).json();
+  expect(webManifest.start_url).toBe('/shelf');
+
+  await openControlledHome(page);
+  const origin = new URL(page.url()).origin;
+  const sameOrigin = (url: URL) => url.origin === origin;
+  // Chromium can still perform network requests from the worker while the page is offline.
+  const disconnectWorker = async (route: Route) => {
+    if (route.request().serviceWorker()) {
+      await route.abort('internetdisconnected');
+    } else {
+      await route.fallback();
+    }
+  };
+  await context.route(sameOrigin, disconnectWorker);
+  await context.setOffline(true);
+
+  // Simulate launching the installed PWA cold directly to start_url with no existing app tab.
+  const coldPage = await context.newPage();
+  await page.close();
+
+  const launch = await coldPage.goto(webManifest.start_url);
+  expect(launch?.fromServiceWorker()).toBe(true);
+  await expect(coldPage.getByRole('heading', { name: '我的书库' })).toBeVisible();
+  await expect(coldPage.getByRole('heading', { name: '当前处于离线状态' })).toBeVisible();
+  await expect(coldPage.getByRole('heading', { name: '此页面暂无法离线打开' })).toHaveCount(0);
+
+  // Clicking retry while offline reports the failure cleanly without crashing on lazy toast assets.
+  await coldPage.getByRole('button', { name: '重试连接' }).click();
+  await expect(coldPage.getByText('仍无法连接服务器，请检查网络后再试')).toBeVisible();
+  await expect(coldPage.getByRole('heading', { name: '当前处于离线状态' })).toBeVisible();
+  await expect(coldPage.getByRole('heading', { name: '此页面暂无法离线打开' })).toHaveCount(0);
+
+  const cached = await cachedPathnames(coldPage);
+  expect(cached).toContain('/');
+  expect(cached).not.toContain('/shelf');
+  expect(cached.some(pathname => pathname.startsWith('/api'))).toBe(false);
+
+  await context.unroute(sameOrigin, disconnectWorker);
+  await context.setOffline(false);
+  await expect(coldPage.getByRole('heading', { name: '解锁书库' })).toBeVisible();
+  await expect(coldPage).toHaveURL(/\/login$/);
 });
 
 libraryTest('a controlled page gets authenticated API responses without caching them', smoke, async ({
@@ -105,18 +168,18 @@ for (const replacementWorks of [true, false]) {
     page, context,
   }) => {
     const manifest = JSON.parse(await readFile('dist/.vite/manifest.json', 'utf8'));
-    const shelfChunk = `/${manifest['src/app/shelf/route.tsx'].file}`;
-    const destination = '/shelf?layout=native#library';
+    const readerChunk = `/${manifest['src/app/read/[id]/route.tsx'].file}`;
+    const destination = '/read/production-smoke?layout=native#chapter';
     let deployed = false;
     const missingChunkPhases = new Set<string>();
     const documentRequests: string[] = [];
     page.on('request', request => {
       const url = new URL(request.url());
-      if (request.isNavigationRequest() && url.pathname === '/shelf') {
+      if (request.isNavigationRequest() && url.pathname === '/read/production-smoke') {
         documentRequests.push(url.pathname + url.search);
       }
     });
-    await context.route(`**${shelfChunk}`, async route => {
+    await context.route(`**${readerChunk}`, async route => {
       const reloaded = documentRequests.length > 0;
       if (deployed && (!replacementWorks || !reloaded)) {
         missingChunkPhases.add(reloaded ? 'after reload' : 'before reload');
@@ -135,7 +198,9 @@ for (const replacementWorks of [true, false]) {
     }, destination);
 
     if (replacementWorks) {
-      await expect(page.getByRole('heading', { name: '我的书库' })).toBeVisible();
+      await expect(page.getByRole('alert')).toContainText('无法打开本书');
+      await expect(page.getByRole('button', { name: '返回书库' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '页面文件加载失败' })).toHaveCount(0);
     } else {
       await expect(page.getByRole('heading', { name: '页面文件加载失败' })).toBeVisible();
       await expect(page.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
@@ -143,6 +208,6 @@ for (const replacementWorks of [true, false]) {
     }
     await expect(page).toHaveURL(destination);
     expect([...missingChunkPhases]).toEqual(replacementWorks ? ['before reload'] : ['before reload', 'after reload']);
-    expect(documentRequests).toEqual(['/shelf?layout=native']);
+    expect(documentRequests).toEqual(['/read/production-smoke?layout=native']);
   });
 }

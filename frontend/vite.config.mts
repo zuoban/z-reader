@@ -20,64 +20,77 @@ function stripFontsourceWoff(): Plugin {
   };
 }
 
+export const OFFLINE_SHELL_ENTRIES = [
+  'index.html',
+  'src/app/page.tsx',
+  'src/app/login/route.tsx',
+  'src/app/shelf/route.tsx',
+  'src/components/AppToaster.tsx',
+] as const;
+
+export async function injectOfflineShell(outputDir: string) {
+  const output = resolve(outputDir);
+  const manifest: Manifest = JSON.parse(await readFile(resolve(output, '.vite/manifest.json'), 'utf8'));
+  const assets = new Set<string>();
+  const visited = new Set<string>();
+
+  function addBundle(file: string) {
+    if (!/^assets\/[\w.-]+-[\w-]{8}\.(?:js|css)$/.test(file)) {
+      throw new Error(`Invalid offline bundle: ${file}`);
+    }
+    assets.add('/' + file);
+  }
+
+  function collect(key: string) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const chunk = manifest[key];
+    if (!chunk) throw new Error(`Missing offline shell bundle: ${key}`);
+    addBundle(chunk.file);
+    for (const css of chunk.css ?? []) addBundle(css);
+    for (const dependency of chunk.imports ?? []) collect(dependency);
+  }
+
+  for (const entry of OFFLINE_SHELL_ENTRIES) collect(entry);
+  const workerPath = resolve(output, 'sw.js');
+  const source = await readFile(workerPath, 'utf8');
+  const marker = 'const BUILD_ASSETS = [];';
+  const readerMarker = 'const READER_ASSETS = [];';
+  if (!source.includes(marker) || !source.includes(readerMarker) || !source.includes('z-reader-spa-dev')) {
+    throw new Error('Missing service worker build markers');
+  }
+  const html = await readFile(resolve(output, 'index.html'));
+  const themeInit = await readFile(resolve(output, 'theme-init.js'));
+  const webManifest = await readFile(resolve(output, 'manifest.json'), 'utf8');
+  const hash = createHash('sha256').update(source).update(html).update(themeInit).update(webManifest);
+  for (const { src } of JSON.parse(webManifest).icons) {
+    if (!/^\/icons\/[\w-]+\.(?:png|svg)$/.test(src)) {
+      throw new Error(`Invalid offline icon: ${src}`);
+    }
+    if (assets.has(src)) continue;
+    assets.add(src);
+    hash.update(await readFile(resolve(output, src.slice(1))));
+  }
+  const precache = JSON.stringify([...assets].sort());
+  // A downloaded book must also reopen on a cold start, including lazy sheets and stages.
+  const shell = new Set(assets);
+  for (const [key, chunk] of Object.entries(manifest)) {
+    if (/\.(js|css)$/.test(chunk.file)) collect(key);
+  }
+  const reader = JSON.stringify([...assets].filter(path => !shell.has(path)).sort());
+  const version = hash.update(precache).update(reader).digest('hex').slice(0, 16);
+  await writeFile(workerPath, source
+    .replace('z-reader-spa-dev', `z-reader-spa-${version}`)
+    .replace(readerMarker, `const READER_ASSETS = ${reader};`)
+    .replace(marker, `const BUILD_ASSETS = ${precache};`));
+}
+
 function offlineShell(): Plugin {
   return {
     name: 'z-reader-offline-shell',
     apply: 'build',
     async writeBundle({ dir }) {
-      const output = resolve(dir ?? 'dist');
-      const manifest: Manifest = JSON.parse(await readFile(resolve(output, '.vite/manifest.json'), 'utf8'));
-      const assets = new Set<string>();
-      const visited = new Set<string>();
-
-      function addBundle(file: string) {
-        if (!/^assets\/[\w.-]+-[\w-]{8}\.(?:js|css)$/.test(file)) {
-          throw new Error(`Invalid offline bundle: ${file}`);
-        }
-        assets.add('/' + file);
-      }
-
-      function collect(key: string) {
-        if (visited.has(key)) return;
-        visited.add(key);
-        const chunk = manifest[key];
-        if (!chunk) throw new Error(`Missing offline shell bundle: ${key}`);
-        addBundle(chunk.file);
-        for (const css of chunk.css ?? []) addBundle(css);
-        for (const dependency of chunk.imports ?? []) collect(dependency);
-      }
-
-      for (const entry of ['index.html', 'src/app/page.tsx', 'src/app/login/route.tsx']) collect(entry);
-      const workerPath = resolve(output, 'sw.js');
-      const source = await readFile(workerPath, 'utf8');
-      const marker = 'const BUILD_ASSETS = [];';
-      if (!source.includes(marker) || !source.includes('z-reader-spa-dev')) {
-        throw new Error('Missing service worker build markers');
-      }
-      const html = await readFile(resolve(output, 'index.html'));
-      const themeInit = await readFile(resolve(output, 'theme-init.js'));
-      const webManifest = await readFile(resolve(output, 'manifest.json'), 'utf8');
-      const hash = createHash('sha256').update(source).update(html).update(themeInit).update(webManifest);
-      for (const { src } of JSON.parse(webManifest).icons) {
-        if (!/^\/icons\/[\w-]+\.(?:png|svg)$/.test(src)) {
-          throw new Error(`Invalid offline icon: ${src}`);
-        }
-        if (assets.has(src)) continue;
-        assets.add(src);
-        hash.update(await readFile(resolve(output, src.slice(1))));
-      }
-      const precache = JSON.stringify([...assets].sort());
-      // A downloaded book must also reopen on a cold start, including lazy sheets and stages.
-      const shell = new Set(assets);
-      for (const [key, chunk] of Object.entries(manifest)) {
-        if (/\.(js|css)$/.test(chunk.file)) collect(key);
-      }
-      const reader = JSON.stringify([...assets].filter(path => !shell.has(path)).sort());
-      const version = hash.update(precache).update(reader).digest('hex').slice(0, 16);
-      await writeFile(workerPath, source
-        .replace('z-reader-spa-dev', `z-reader-spa-${version}`)
-        .replace('const READER_ASSETS = [];', `const READER_ASSETS = ${reader};`)
-        .replace(marker, `const BUILD_ASSETS = ${precache};`));
+      await injectOfflineShell(dir ?? 'dist');
     },
   };
 }

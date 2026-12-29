@@ -1,11 +1,16 @@
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import budget from '../../../performance-budget.json';
+import { injectOfflineShell, OFFLINE_SHELL_ENTRIES } from '../../../vite.config.mjs';
 
 const origin = 'https://reader.test';
 const chunk = '/assets/app-abc_1-23.js';
-const source = readFileSync('public/sw.js', 'utf8').replace(
+const rawSource = readFileSync('public/sw.js', 'utf8');
+const source = rawSource.replace(
   'const BUILD_ASSETS = [];', `const BUILD_ASSETS = ["${chunk}", "/icons/icon.svg"];`,
 );
 
@@ -16,7 +21,7 @@ function publicResponse(type = 'text/javascript', init: ResponseInit = {}) {
   return response;
 }
 
-function worker() {
+function worker(workerSource = source) {
   const handlers = new Map<string, (event: unknown) => void>();
   const cache = {
     match: vi.fn<Cache['match']>().mockResolvedValue(undefined),
@@ -24,13 +29,14 @@ function worker() {
   };
   const caches = {
     open: vi.fn().mockResolvedValue(cache),
+    match: vi.fn<CacheStorage['match']>().mockResolvedValue(undefined),
     keys: vi.fn().mockResolvedValue([]),
     delete: vi.fn().mockResolvedValue(true),
   };
   const claim = vi.fn();
   const skipWaiting = vi.fn();
   const network = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
-  runInNewContext(source, {
+  runInNewContext(workerSource, {
     URL, Response, caches, fetch: network,
     self: {
       location: { origin }, addEventListener: handlers.set.bind(handlers),
@@ -43,7 +49,7 @@ function worker() {
     handlers.get(name)!({ waitUntil });
     return Promise.all(tasks);
   };
-  function request(path: string, init: RequestInit = {}) {
+  function request(path: string, init: RequestInit & { destination?: RequestDestination } = {}) {
     const respondWith = vi.fn<(response: Promise<Response>) => void>();
     handlers.get('fetch')!({
       request: {
@@ -187,5 +193,162 @@ describe('worker lifecycle', () => {
     caches.keys.mockRejectedValueOnce(new Error('disabled'));
     await dispatch('activate');
     expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it('serves downloaded media from its copy cache and falls back cleanly on Cache Storage errors', async () => {
+    const { request, caches, network } = worker();
+    const token = '12345678-1234-1234-1234-1234567890ab';
+    const mediaPath = `/_zr_read/${token}/media/pages/0`;
+    const image = new Response('png');
+
+    caches.match.mockResolvedValueOnce(image);
+    await expect(request(mediaPath, { destination: 'image' })).resolves.toBe(image);
+    expect(caches.match).toHaveBeenCalledWith(
+      expect.objectContaining({ url: new URL(mediaPath, origin).href }),
+      { cacheName: `z-reader-copy-v1-${token}` },
+    );
+
+    caches.match.mockResolvedValueOnce(undefined);
+    await expect(request(mediaPath, { destination: 'font' })).resolves.toMatchObject({ status: 404 });
+
+    caches.match.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(request(mediaPath, { destination: 'image' })).resolves.toMatchObject({ status: 503 });
+
+    // Non-media destinations and private manifests must never be served by the media handler.
+    expect(request(mediaPath, { destination: 'script' })).toBeUndefined();
+    expect(request(`/_zr_read/${token}/manifest`, { destination: 'image' })).toBeUndefined();
+    expect(network).not.toHaveBeenCalled();
+  });
+});
+
+describe('offlineShell build injection', () => {
+  it('precaches public /shelf JS/CSS assets for cold start without caching /shelf HTML or reader chunks', async () => {
+    expect(OFFLINE_SHELL_ENTRIES).toContain('src/app/shelf/route.tsx');
+    expect(OFFLINE_SHELL_ENTRIES).toContain('src/components/AppToaster.tsx');
+
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'z-reader-sw-test-'));
+    try {
+      await mkdir(path.join(tmpDir, '.vite'), { recursive: true });
+      await mkdir(path.join(tmpDir, 'icons'), { recursive: true });
+      const manifest = {
+        'index.html': {
+          file: 'assets/index-12345678.js',
+          css: ['assets/index-12345678.css'],
+          imports: ['_shared-12345678.js'],
+          isEntry: true,
+        },
+        '_shared-12345678.js': {
+          file: 'assets/shared-12345678.js',
+        },
+        'src/app/page.tsx': {
+          file: 'assets/home-12345678.js',
+          imports: ['_shared-12345678.js'],
+        },
+        'src/app/login/route.tsx': {
+          file: 'assets/login-12345678.js',
+          imports: ['_shared-12345678.js'],
+        },
+        'src/app/shelf/route.tsx': {
+          file: 'assets/shelf-12345678.js',
+          css: ['assets/shelf-12345678.css'],
+          imports: ['_shared-12345678.js', '_shelf-dep-12345678.js'],
+        },
+        '_shelf-dep-12345678.js': {
+          file: 'assets/shelf-dep-12345678.js',
+        },
+        'src/components/AppToaster.tsx': {
+          file: 'assets/toaster-12345678.js',
+          css: ['assets/toaster-12345678.css'],
+        },
+        'src/app/read/[id]/route.tsx': {
+          file: 'assets/reader-12345678.js',
+          css: ['assets/reader-12345678.css'],
+          imports: ['_shared-12345678.js'],
+        },
+        'src/components/shelf/OfflineBooks.tsx': {
+          file: 'assets/offline-books-12345678.js',
+          imports: ['_shared-12345678.js'],
+        },
+      };
+      await writeFile(path.join(tmpDir, '.vite/manifest.json'), JSON.stringify(manifest));
+      await writeFile(path.join(tmpDir, 'index.html'), '<!doctype html><html></html>');
+      await writeFile(path.join(tmpDir, 'theme-init.js'), '/* theme */');
+      await writeFile(path.join(tmpDir, 'manifest.json'), JSON.stringify({
+        start_url: '/shelf',
+        icons: [{ src: '/icons/icon.svg' }],
+      }));
+      await writeFile(path.join(tmpDir, 'icons/icon.svg'), '<svg></svg>');
+      await writeFile(path.join(tmpDir, 'sw.js'), rawSource);
+
+      await injectOfflineShell(tmpDir);
+      const generated = await readFile(path.join(tmpDir, 'sw.js'), 'utf8');
+      const buildAssetsMatch = /const BUILD_ASSETS = (\[[^\n]*\]);/.exec(generated);
+      const readerAssetsMatch = /const READER_ASSETS = (\[[^\n]*\]);/.exec(generated);
+      expect(buildAssetsMatch).not.toBeNull();
+      expect(readerAssetsMatch).not.toBeNull();
+      const buildAssets = JSON.parse(buildAssetsMatch![1]) as string[];
+      const readerAssets = JSON.parse(readerAssetsMatch![1]) as string[];
+
+      expect(buildAssets).toEqual(expect.arrayContaining([
+        '/assets/index-12345678.js',
+        '/assets/index-12345678.css',
+        '/assets/shared-12345678.js',
+        '/assets/home-12345678.js',
+        '/assets/login-12345678.js',
+        '/assets/shelf-12345678.js',
+        '/assets/shelf-12345678.css',
+        '/assets/shelf-dep-12345678.js',
+        '/assets/toaster-12345678.js',
+        '/assets/toaster-12345678.css',
+        '/icons/icon.svg',
+      ]));
+      expect(buildAssets).not.toContain('/shelf');
+      expect(buildAssets).not.toContain('/assets/reader-12345678.js');
+      expect(buildAssets).not.toContain('/assets/reader-12345678.css');
+      expect(buildAssets).not.toContain('/assets/offline-books-12345678.js');
+      expect(readerAssets).toEqual([
+        '/assets/offline-books-12345678.js',
+        '/assets/reader-12345678.css',
+        '/assets/reader-12345678.js',
+      ]);
+
+      // Execute the generated worker to verify offline /shelf cold start behavior.
+      const stored = new Map<string, Response>();
+      const instance = worker(generated);
+      const toKeyPath = (key: RequestInfo | URL) =>
+        typeof key === 'string' ? key : key instanceof URL ? key.pathname : new URL(key.url).pathname;
+      instance.cache.put.mockImplementation(async (key, response) => {
+        stored.set(toKeyPath(key), response);
+      });
+      instance.cache.match.mockImplementation(async (key) => {
+        return stored.get(toKeyPath(key));
+      });
+      instance.network.mockImplementation(async (assetPath) => {
+        const p = String(assetPath);
+        if (p === '/' || p === '/login') return publicResponse('text/html');
+        if (p === '/manifest.json') return publicResponse('application/manifest+json');
+        if (p.endsWith('.css')) return publicResponse('text/css');
+        if (p.endsWith('.svg')) return publicResponse('image/svg+xml');
+        return publicResponse('text/javascript');
+      });
+
+      await instance.dispatch('install');
+      expect([...stored.keys()]).not.toContain('/shelf');
+      expect([...stored.keys()].some(key => key.startsWith('/api'))).toBe(false);
+      expect(stored.has('/assets/shelf-12345678.js')).toBe(true);
+      expect(stored.has('/assets/shelf-12345678.css')).toBe(true);
+      expect(stored.has('/assets/toaster-12345678.js')).toBe(true);
+
+      // Go offline: /shelf navigation gets '/' shell, shelf + toaster assets hit cache, reader chunk fails.
+      instance.network.mockReset().mockRejectedValue(new Error('offline'));
+      await expect(instance.request('/shelf', { mode: 'navigate' })).resolves.toBe(stored.get('/'));
+      await expect(instance.request('/assets/shelf-12345678.js')).resolves.toBe(stored.get('/assets/shelf-12345678.js'));
+      await expect(instance.request('/assets/shelf-12345678.css')).resolves.toBe(stored.get('/assets/shelf-12345678.css'));
+      await expect(instance.request('/assets/toaster-12345678.js')).resolves.toBe(stored.get('/assets/toaster-12345678.js'));
+      expect(instance.network).toHaveBeenCalledTimes(1); // Only the online-first navigate attempt for /shelf.
+      await expect(instance.request('/assets/reader-12345678.js')).resolves.toMatchObject({ status: 503 });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

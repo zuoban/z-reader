@@ -13,6 +13,7 @@ import { useShelfData } from '@/hooks/useShelfData';
 import { useAppearance } from '@/hooks/useAppearance';
 import { AppScreen } from '@/components/AppShell';
 import { BookCard } from '@/components/BookCard';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FileUploadAction } from '@/components/FileUploadAction';
 import { ShelfHeader } from '@/components/ShelfHeader';
 import { ShelfBatchBar } from '@/components/shelf/ShelfBatchBar';
@@ -623,7 +624,16 @@ export default function ShelfPage() {
         )}
 
         {isOffline && listOfflineBooks().length ? (
-          <OfflineLibrary onRead={handleReadBook} onRetry={handleRetryConnection} retrying={isRetryingAuth} />
+          <ErrorBoundary
+            fallback={
+              <ShelfOfflineState
+                isRetryingAuth={isRetryingAuth}
+                onRetryConnection={handleRetryConnection}
+              />
+            }
+          >
+            <OfflineLibrary onRead={handleReadBook} onRetry={handleRetryConnection} retrying={isRetryingAuth} />
+          </ErrorBoundary>
         ) : isOffline ? (
           <ShelfOfflineState
             isRetryingAuth={isRetryingAuth}

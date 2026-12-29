@@ -145,7 +145,8 @@ self.addEventListener('fetch', event => {
     const media = /^\/_zr_read\/([a-f0-9-]{36})\/media\//.exec(path);
     if (media) {
       event.respondWith(caches.match(request, { cacheName: COPY_PREFIX + media[1] })
-        .then(hit => hit ?? new Response('', { status: 404 })));
+        .then(hit => hit ?? new Response('', { status: 404 }))
+        .catch(() => new Response('', { status: 503 })));
       return;
     }
   }

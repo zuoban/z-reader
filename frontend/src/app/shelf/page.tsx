@@ -21,7 +21,7 @@ import { ShelfReparseFeedback } from '@/components/shelf/ShelfReparseFeedback';
 import { lazyComponent } from '@/lib/lazy-component';
 import { t } from '@/locales';
 import type { ReparseMode } from '@/lib/api';
-import { ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
+import { preloadVirtualBookGrid, ShelfBookGrid } from '@/components/shelf/ShelfBookGrid';
 import { ShelfCategoryBar } from '@/components/shelf/ShelfCategoryBar';
 import { ShelfSearch } from '@/components/shelf/ShelfSearch';
 import { ShelfDialogs } from '@/components/shelf/ShelfDialogs';
@@ -113,6 +113,9 @@ export default function ShelfPage() {
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openSearchRef = useRef<(() => void) | null>(null);
   useEffect(() => {
+    if (navigator.onLine !== false) {
+      void preloadVirtualBookGrid().catch(() => {});
+    }
     return () => {
       if (prefetchTimerRef.current !== null) {
         clearTimeout(prefetchTimerRef.current);

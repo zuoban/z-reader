@@ -560,4 +560,29 @@ describe('VirtualBookGrid', () => {
     });
     expect(onEndReached).toHaveBeenCalledTimes(2);
   });
+
+  it('mounts the restored neighbourhood instead of row 0 during deep anchor restoration', async () => {
+    installLayoutMocks(800, 89);
+    const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    const onRestored = vi.fn();
+    const items = Array.from({ length: 1_000 }, (_, index) => ({
+      id: `book-${index}`,
+      title: `List book ${index}`,
+    }));
+
+    const { container } = renderGrid({
+      items,
+      layout: 'list',
+      anchor: { id: 'book-500', index: 500, top: 240, end: 510 },
+      onRestored,
+    });
+
+    expect(container.querySelector('[data-shelf-item="book-500"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-shelf-item="book-0"]')).not.toBeInTheDocument();
+    expect(scrollBySpy).toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(onRestored).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -165,11 +165,34 @@ test.describe('shelf to reader', () => {
     await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible();
     const before = shelf.listCursors.length;
     shelf.books[499].title = '修订版 500';
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __sawTopRowDuringReturn?: boolean;
+        __returnTopRowObserver?: MutationObserver;
+      };
+      win.__sawTopRowDuringReturn = false;
+      win.__returnTopRowObserver?.disconnect();
+      win.__returnTopRowObserver = new MutationObserver(() => {
+        if (document.querySelector('[data-shelf-item="book-1"]')) {
+          win.__sawTopRowDuringReturn = true;
+        }
+      });
+      win.__returnTopRowObserver.observe(document.body, { childList: true, subtree: true });
+    });
     await page.goBack();
     await expect(card.getByRole('button', { name: '阅读《修订版 500》' })).toBeInViewport();
     await expect.poll(async () => Math.abs(
       await card.evaluate(el => el.getBoundingClientRect().top) - top,
     )).toBeLessThan(5);
+    const sawTopRowDuringReturn = await page.evaluate(() => {
+      const win = window as unknown as {
+        __sawTopRowDuringReturn?: boolean;
+        __returnTopRowObserver?: MutationObserver;
+      };
+      win.__returnTopRowObserver?.disconnect();
+      return Boolean(win.__sawTopRowDuringReturn);
+    });
+    expect(sawTopRowDuringReturn).toBe(false);
     expect(shelf.listCursors.length - before).toBeLessThanOrEqual(3);
   });
 

@@ -1,8 +1,9 @@
-import { Suspense, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { LoadingSpinner } from '@/components/AppShell';
 import { BookCardSkeletonGrid, shelfGridStyle } from '@/components/BookCardSkeleton';
 import { EmptyState } from '@/components/EmptyState';
+import type { VirtualBookGridProps } from '@/components/VirtualBookGrid';
 import { lazyModule } from '@/lib/lazy-module';
 import { Button } from '@/components/ui';
 import { t } from '@/locales';
@@ -30,10 +31,36 @@ export interface ShelfBookGridProps {
   renderBookCard: (book: Book, index: number) => ReactNode;
 }
 
-const VirtualBookGrid = lazyModule(async () => {
-  const module = await import('@/components/VirtualBookGrid');
-  return { default: module.VirtualBookGrid<Book> };
-});
+type BookVirtualGridComponent = ComponentType<VirtualBookGridProps<Book>>;
+
+let virtualBookGridPromise: Promise<{ default: BookVirtualGridComponent }> | null = null;
+let loadedVirtualBookGrid: BookVirtualGridComponent | null = null;
+
+export function preloadVirtualBookGrid(): Promise<{ default: BookVirtualGridComponent }> {
+  if (!virtualBookGridPromise) {
+    virtualBookGridPromise = import('@/components/VirtualBookGrid')
+      .then((module) => {
+        const component = module.VirtualBookGrid<Book>;
+        loadedVirtualBookGrid = component;
+        return { default: component };
+      })
+      .catch((error) => {
+        virtualBookGridPromise = null;
+        throw error;
+      });
+  }
+  return virtualBookGridPromise;
+}
+
+const VirtualBookGrid = lazyModule(preloadVirtualBookGrid);
+
+function PreloadedVirtualBookGrid(props: VirtualBookGridProps<Book>) {
+  if (loadedVirtualBookGrid) {
+    const Loaded = loadedVirtualBookGrid;
+    return <Loaded {...props} />;
+  }
+  return <VirtualBookGrid {...props} />;
+}
 
 // A complete shelf of at most four phone rows needs neither observers nor a virtualizer.
 const INLINE_BOOKS = 8;
@@ -97,12 +124,18 @@ export function ShelfBookGrid({
   renderBookCard,
 }: ShelfBookGridProps) {
   const inline = !hasMoreBooks && Math.max(totalBookCount, filteredBooks.length) <= INLINE_BOOKS;
+  useEffect(() => {
+    if (isLoadingBooks || !inline) {
+      void preloadVirtualBookGrid().catch(() => {});
+    }
+  }, [inline, isLoadingBooks]);
+
   const bookGrid = inline ? (
     <SmallShelf filteredBooks={filteredBooks} getBookItemKey={getBookItemKey}
       renderBookCard={renderBookCard} viewMode={viewMode} anchor={anchor} onRestored={onRestored} />
   ) : (
     <Suspense fallback={<BookCardSkeletonGrid viewMode={viewMode} />}>
-      <VirtualBookGrid
+      <PreloadedVirtualBookGrid
         items={filteredBooks}
         layout={viewMode}
         resetKey={resetKey}

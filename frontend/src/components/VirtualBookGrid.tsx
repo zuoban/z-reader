@@ -197,11 +197,26 @@ export function VirtualBookGrid<T>({
   }, [needsPage, isLoadingMore, onEndReached]);
 
   const rangeExtractor = useCallback((range: Range) => {
+    if (restoreRow >= 0 && rowCount > 0) {
+      // Mount the restored neighbourhood instead of row 0 while deep-return alignment
+      // is pending, avoiding a top-of-shelf flash and wasted cover fetches.
+      const viewportRows = typeof window !== 'undefined' && estimatedRowHeight > 0
+        ? Math.ceil(window.innerHeight / estimatedRowHeight)
+        : 4;
+      const startRow = Math.max(0, restoreRow - viewportRows - overscan);
+      const endRow = Math.min(rowCount - 1, restoreRow + viewportRows + overscan);
+      const indexes: number[] = [];
+      for (let i = startRow; i <= endRow; i += 1) indexes.push(i);
+      if (focusedRow >= 0 && !indexes.includes(focusedRow)) {
+        indexes.push(focusedRow);
+        indexes.sort((a, b) => a - b);
+      }
+      return indexes;
+    }
     const visible = defaultRangeExtractor(range);
     if (focusedRow >= 0 && !visible.includes(focusedRow)) visible.push(focusedRow);
-    if (restoreRow >= 0 && !visible.includes(restoreRow)) visible.push(restoreRow);
-    return focusedRow >= 0 || restoreRow >= 0 ? visible.sort((a, b) => a - b) : visible;
-  }, [focusedRow, restoreRow]);
+    return focusedRow >= 0 ? visible.sort((a, b) => a - b) : visible;
+  }, [estimatedRowHeight, focusedRow, overscan, restoreRow, rowCount]);
 
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
@@ -373,6 +388,7 @@ export function VirtualBookGrid<T>({
       const top = Math.max(1 - rect.height, Math.min(anchor.top, window.innerHeight - 1));
       window.scrollBy({ top: rect.top - top, behavior: 'instant' });
     };
+    align();
     let frame = requestAnimationFrame(() => {
       align();
       // Scrolling mounts and measures the neighbouring rows. Correct their estimate once.

@@ -100,7 +100,9 @@ func openEPUBBook(r io.ReaderAt, size int64) (*epubBook, error) {
 }
 
 func openEPUBBookWithCache(file *os.File, size int64, cacheKey, bookID string, info os.FileInfo) (*epubBook, *epubPackageCache, error) {
-	archive, zr, err := openEPUBArchiveWithZip(file, size)
+	bound := &epubBoundReaderAt{r: file}
+	defer func() { bound.r = nil }()
+	archive, zr, err := openEPUBArchiveWithZip(bound, size)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,20 +110,20 @@ func openEPUBBookWithCache(file *os.File, size int64, cacheKey, bookID string, i
 	if err != nil {
 		return nil, nil, err
 	}
-	resIndex := buildEPUBResourceIndex(cacheKey, bookID, info, zr)
+	resIndex := buildEPUBResourceIndexWithBound(cacheKey, bookID, info, zr, bound, epubEagerDataOffsetLimit)
 	pkgCache := &epubPackageCache{
-		key:            cacheKey,
-		bookID:         bookID,
-		info:           info,
-		opfDir:         book.opfDir,
-		pkg:            book.pkg,
-		itemsByID:      book.itemsByID,
-		spinePaths:     book.spinePaths,
-		spineLinear:    book.spineLinear,
-		spineByPath:    book.spineByPath,
-		spineByPathLow: book.spineByPathLow,
-		index:          resIndex,
+		key:         cacheKey,
+		bookID:      bookID,
+		info:        info,
+		opfDir:      book.opfDir,
+		pkg:         book.pkg,
+		itemsByID:   book.itemsByID,
+		spinePaths:  book.spinePaths,
+		spineLinear: book.spineLinear,
+		spineByPath: book.spineByPath,
+		index:       resIndex,
 	}
+	book.lookup = nil
 	book.file = file
 	book.fileSize = size
 	book.resIndex = resIndex
@@ -169,13 +171,15 @@ func (a epubArchive) parsePackage() (*epubBook, error) {
 		itemsByID[item.ID] = item
 	}
 
+	spineCap := min(len(pkg.Spine.Itemrefs), maxEPUBArchiveEntries)
 	book := &epubBook{
-		lookup:         a.lookup,
-		opfDir:         opfDir,
-		pkg:            &pkg,
-		itemsByID:      itemsByID,
-		spineByPath:    make(map[string]int),
-		spineByPathLow: make(map[string]int),
+		lookup:      a.lookup,
+		opfDir:      opfDir,
+		pkg:         &pkg,
+		itemsByID:   itemsByID,
+		spinePaths:  make([]string, 0, spineCap),
+		spineLinear: make([]bool, 0, spineCap),
+		spineByPath: make(map[string]int, spineCap),
 	}
 
 	for _, ref := range pkg.Spine.Itemrefs {
@@ -191,7 +195,6 @@ func (a epubArchive) parsePackage() (*epubBook, error) {
 		book.spinePaths = append(book.spinePaths, resolved)
 		book.spineLinear = append(book.spineLinear, !strings.EqualFold(strings.TrimSpace(ref.Linear), "no"))
 		book.spineByPath[resolved] = idx
-		book.spineByPathLow[epubzip.FoldName(resolved)] = idx
 	}
 
 	if len(book.spinePaths) == 0 {
@@ -209,7 +212,6 @@ func (a epubArchive) parsePackage() (*epubBook, error) {
 			book.spinePaths = append(book.spinePaths, resolved)
 			book.spineLinear = append(book.spineLinear, true)
 			book.spineByPath[resolved] = idx
-			book.spineByPathLow[epubzip.FoldName(resolved)] = idx
 		}
 	}
 
@@ -263,8 +265,14 @@ func (b *epubBook) buildManifest(bookID, contentHash, fallbackTitle, fallbackAut
 	var totalWeight int64
 	for i, sp := range b.spinePaths {
 		var w int64 = 1024
-		if f := b.lookup(sp); f != nil && f.UncompressedSize64 > 0 {
-			w = int64(f.UncompressedSize64)
+		if b.resIndex != nil {
+			if entry, ok := b.resIndex.lookup(sp); ok && entry.uncompressedSize > 0 {
+				w = int64(entry.uncompressedSize)
+			}
+		} else if b.lookup != nil {
+			if f := b.lookup(sp); f != nil && f.UncompressedSize64 > 0 {
+				w = int64(f.UncompressedSize64)
+			}
 		}
 		if w < 1 {
 			w = 1
@@ -297,6 +305,36 @@ func (b *epubBook) buildManifest(bookID, contentHash, fallbackTitle, fallbackAut
 	}
 }
 
+func (b *epubBook) readTextEntry(relPath string) ([]byte, bool) {
+	if b.resIndex != nil && b.file != nil {
+		if raw, found, ok := b.resIndex.readRawByPath(b.file, relPath, maxEPUBTextEntryBytes); ok {
+			return raw, true
+		} else if !found {
+			return nil, false
+		}
+		if fb, err := openEPUBArchive(b.file, b.fileSize); err == nil {
+			if f := fb.lookup(relPath); f != nil {
+				if data, readErr := readZipLimited(f, maxEPUBTextEntryBytes); readErr == nil {
+					return data, true
+				}
+			}
+		}
+		return nil, false
+	}
+	if b.lookup == nil {
+		return nil, false
+	}
+	f := b.lookup(relPath)
+	if f == nil {
+		return nil, false
+	}
+	data, err := readZipLimited(f, maxEPUBTextEntryBytes)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
 func (b *epubBook) extractTOC() []ManifestTOCItem {
 	// 1. EPUB 3 Nav document.
 	for _, item := range b.pkg.Manifest.Items {
@@ -307,12 +345,8 @@ func (b *epubBook) extractTOC() []ManifestTOCItem {
 		if !ok {
 			continue
 		}
-		f := b.lookup(navPath)
-		if f == nil {
-			continue
-		}
-		data, err := readZipLimited(f, maxEPUBTextEntryBytes)
-		if err != nil {
+		data, ok := b.readTextEntry(navPath)
+		if !ok {
 			continue
 		}
 		if items := b.parseEPUB3Nav(navPath, data); len(items) > 0 {
@@ -339,11 +373,9 @@ func (b *epubBook) extractTOC() []ManifestTOCItem {
 		}
 	}
 	if ncxPath != "" {
-		if f := b.lookup(ncxPath); f != nil {
-			if data, err := readZipLimited(f, maxEPUBTextEntryBytes); err == nil {
-				if items := b.parseEPUB2NCX(ncxPath, data); len(items) > 0 {
-					return items
-				}
+		if data, ok := b.readTextEntry(ncxPath); ok {
+			if items := b.parseEPUB2NCX(ncxPath, data); len(items) > 0 {
+				return items
 			}
 		}
 	}
@@ -522,6 +554,18 @@ func (b *epubBook) resolveInternalTarget(baseDir, rawHref string) (int, string, 
 	}
 	if idx, exists := b.spineByPath[resolved]; exists {
 		return idx, anchor, true
+	}
+	if b.pkgCache != nil {
+		if idx, exists := b.pkgCache.lookupSpineLow(resolved); exists {
+			return idx, anchor, true
+		}
+		return 0, "", false
+	}
+	if b.spineByPathLow == nil {
+		b.spineByPathLow = make(map[string]int, len(b.spinePaths))
+		for idx, sp := range b.spinePaths {
+			b.spineByPathLow[epubzip.FoldName(sp)] = idx
+		}
 	}
 	if idx, exists := b.spineByPathLow[epubzip.FoldName(resolved)]; exists {
 		return idx, anchor, true

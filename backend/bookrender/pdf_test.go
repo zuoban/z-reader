@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -708,5 +709,1189 @@ func TestPreparePDFUpload(t *testing.T) {
 	cancel()
 	if _, _, err := engine.PreparePDFUpload(canceledCtx, book, file, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func buildTestPDFBytes(pageTexts []string) []byte {
+	const (
+		catalog   = 1
+		pageTree  = 2
+		font      = 3
+		firstPage = 4
+	)
+	refs := make([]string, len(pageTexts))
+	for i := range pageTexts {
+		refs[i] = fmt.Sprintf("%d 0 R", firstPage+i*2)
+	}
+	objects := make([]string, 0, 3+len(pageTexts)*2)
+	objects = append(objects,
+		fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pageTree),
+		fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(refs, " "), len(pageTexts)),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	)
+	for i, text := range pageTexts {
+		streamID := firstPage + i*2 + 1
+		content := fmt.Sprintf("BT\n/F1 14 Tf\n72 700 Td\n(%s) Tj\nET\n", text)
+		objects = append(objects,
+			fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", pageTree, font, streamID),
+			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content),
+		)
+	}
+
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, catalog, xref)
+	return buf.Bytes()
+}
+
+func buildTestMultiPagePDF(tb testing.TB, pageCount int, marker string) string {
+	tb.Helper()
+	const (
+		catalog   = 1
+		pageTree  = 2
+		font      = 3
+		firstPage = 4
+	)
+	refs := make([]string, pageCount)
+	for i := range pageCount {
+		refs[i] = fmt.Sprintf("%d 0 R", firstPage+i*2)
+	}
+	objects := make([]string, 0, 3+pageCount*2)
+	objects = append(objects,
+		fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pageTree),
+		fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(refs, " "), pageCount),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	)
+	var content strings.Builder
+	for i := range pageCount {
+		content.Reset()
+		content.WriteString("BT\n/F1 12 Tf\n22 TL\n72 720 Td\n")
+		for line := range 20 {
+			fmt.Fprintf(&content, "(%s Page %d, line %d: first edition reference text.) Tj T*\n", marker, i+1, line+1)
+		}
+		content.WriteString("ET\n")
+		stream := content.String()
+		streamID := firstPage + i*2 + 1
+		objects = append(objects,
+			fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", pageTree, font, streamID),
+			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(stream), stream),
+		)
+	}
+
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "%%PDF-1.7\n%% Benchmark %s\n", marker)
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, catalog, xref)
+
+	path := filepath.Join(tb.TempDir(), fmt.Sprintf("multi-%s-%d.pdf", marker, pageCount))
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		tb.Fatalf("write multi-page pdf: %v", err)
+	}
+	return path
+}
+
+func pdfIdleCount(rt *pdfRuntime) int {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return len(rt.idle)
+}
+
+func pdfTextJoined(text *RenderedPDFPageText) string {
+	var b strings.Builder
+	for _, s := range text.Spans {
+		b.WriteString(s.Text)
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+func TestPDFDocumentReuseSameFileAndFDClosure(t *testing.T) {
+	pdfPath := buildTestMultiPagePDF(t, 6, "ReuseDoc")
+	rt := newPDFRuntime()
+	defer rt.Close()
+
+	withFreshFile := func(fn func(f *os.File, size int64)) {
+		t.Helper()
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatalf("open pdf: %v", err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatalf("stat pdf: %v", err)
+		}
+		fn(f, info.Size())
+		if err := f.Close(); err != nil {
+			t.Fatalf("close pdf: %v", err)
+		}
+		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("expected closed file descriptor, got %v", err)
+		}
+	}
+
+	withFreshFile(func(f *os.File, size int64) {
+		m, err := rt.buildManifest(t.Context(), f, size, "b1", "h1", "Title", "Author")
+		if err != nil {
+			t.Fatalf("buildManifest: %v", err)
+		}
+		if len(m.Sections) != 6 {
+			t.Fatalf("manifest pages = %d, want 6", len(m.Sections))
+		}
+	})
+	if got := rt.openCount.Load(); got != 1 {
+		t.Fatalf("openCount after buildManifest = %d, want 1", got)
+	}
+	if got := pdfIdleCount(rt); got != 1 {
+		t.Fatalf("idle sessions = %d, want 1", got)
+	}
+
+	// Verify idle session releases all file references while parked.
+	rt.mu.Lock()
+	swappable := rt.idle[0].swappable
+	rt.mu.Unlock()
+	var probe [8]byte
+	if n, err := swappable.ReadAt(probe[:], 0); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("unbound swappable.ReadAt = (%d, %v), want (0, io.EOF)", n, err)
+	}
+
+	withFreshFile(func(f *os.File, size int64) {
+		img, err := rt.renderPageImage(t.Context(), f, size, 0, 1200)
+		if err != nil {
+			t.Fatalf("renderPageImage(0): %v", err)
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(img)); err != nil {
+			t.Fatalf("invalid PNG page 0: %v", err)
+		}
+	})
+	withFreshFile(func(f *os.File, size int64) {
+		txt, err := rt.extractPageText(t.Context(), f, size, 0)
+		if err != nil {
+			t.Fatalf("extractPageText(0): %v", err)
+		}
+		if !strings.Contains(pdfTextJoined(txt), "ReuseDoc Page 1") {
+			t.Fatalf("unexpected page 0 text: %q", pdfTextJoined(txt))
+		}
+	})
+	withFreshFile(func(f *os.File, size int64) {
+		img, err := rt.renderPageImage(t.Context(), f, size, 3, 1200)
+		if err != nil {
+			t.Fatalf("renderPageImage(3): %v", err)
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(img)); err != nil {
+			t.Fatalf("invalid PNG page 3: %v", err)
+		}
+	})
+	withFreshFile(func(f *os.File, size int64) {
+		txt, err := rt.extractPageText(t.Context(), f, size, 5)
+		if err != nil {
+			t.Fatalf("extractPageText(5): %v", err)
+		}
+		if !strings.Contains(pdfTextJoined(txt), "ReuseDoc Page 6") {
+			t.Fatalf("unexpected page 5 text: %q", pdfTextJoined(txt))
+		}
+	})
+	withFreshFile(func(f *os.File, size int64) {
+		if _, err := rt.extractPageText(t.Context(), f, size, 99); !errors.Is(err, ErrPageNotFound) {
+			t.Fatalf("extractPageText(99) err = %v, want ErrPageNotFound", err)
+		}
+	})
+
+	if got := rt.openCount.Load(); got != 1 {
+		t.Fatalf("openCount across 6 operations = %d, want 1", got)
+	}
+	if got := rt.reuseCount.Load(); got != 5 {
+		t.Fatalf("reuseCount across 6 operations = %d, want 5", got)
+	}
+	if got := pdfIdleCount(rt); got != 1 {
+		t.Fatalf("idle sessions after reuse = %d, want 1", got)
+	}
+
+	// Non-*os.File io.ReaderAt (bytes.Reader) bypasses idle caching cleanly without adding idle sessions.
+	raw, err := os.ReadFile(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		br := bytes.NewReader(raw)
+		txt, err := rt.extractPageText(t.Context(), br, int64(len(raw)), 1)
+		if err != nil {
+			t.Fatalf("extractPageText(bytes.Reader): %v", err)
+		}
+		if !strings.Contains(pdfTextJoined(txt), "ReuseDoc Page 2") {
+			t.Fatalf("unexpected bytes.Reader text: %q", pdfTextJoined(txt))
+		}
+	}
+	if got := rt.openCount.Load(); got != 3 {
+		t.Fatalf("openCount after two bytes.Reader ops = %d, want 3", got)
+	}
+	if got := pdfIdleCount(rt); got != 1 {
+		t.Fatalf("bytes.Reader should not add idle sessions, got %d want 1", got)
+	}
+}
+
+func TestPDFDocumentReuseFileVersionIsolation(t *testing.T) {
+	t.Run("atomic rename same size and mtime", func(t *testing.T) {
+		dir := t.TempDir()
+		pdfPath := filepath.Join(dir, "doc.pdf")
+		v1 := buildTestPDFBytes([]string{"Alpha Token 0001"})
+		v2 := buildTestPDFBytes([]string{"Bravo Token 0002"})
+		if len(v1) != len(v2) {
+			t.Fatalf("expected identical PDF lengths, got %d vs %d", len(v1), len(v2))
+		}
+		if err := os.WriteFile(pdfPath, v1, 0600); err != nil {
+			t.Fatal(err)
+		}
+		oldInfo, err := os.Stat(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		readPage0 := func() string {
+			t.Helper()
+			f, err := os.Open(pdfPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			txt, err := rt.extractPageText(t.Context(), f, info.Size(), 0)
+			if err != nil {
+				t.Fatalf("extractPageText: %v", err)
+			}
+			return pdfTextJoined(txt)
+		}
+
+		if got := readPage0(); !strings.Contains(got, "Alpha Token 0001") {
+			t.Fatalf("initial text = %q, want Alpha Token 0001", got)
+		}
+
+		tmpPath := filepath.Join(dir, "doc.pdf.tmp")
+		if err := os.WriteFile(tmpPath, v2, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(tmpPath, oldInfo.ModTime(), oldInfo.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmpPath, pdfPath); err != nil {
+			t.Fatal(err)
+		}
+		newInfo, err := os.Stat(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(oldInfo, newInfo) {
+			t.Fatal("expected atomic rename to produce a new inode")
+		}
+		if oldInfo.Size() != newInfo.Size() || !oldInfo.ModTime().Equal(newInfo.ModTime()) {
+			t.Fatalf("expected matching size/mtime across rename")
+		}
+
+		if got := readPage0(); !strings.Contains(got, "Bravo Token 0002") {
+			t.Fatalf("after atomic rename text = %q, want Bravo Token 0002", got)
+		}
+		if got := rt.openCount.Load(); got != 2 {
+			t.Fatalf("openCount = %d, want 2", got)
+		}
+		if got := rt.reuseCount.Load(); got != 0 {
+			t.Fatalf("reuseCount = %d, want 0", got)
+		}
+	})
+
+	t.Run("in-place overwrite same inode", func(t *testing.T) {
+		dir := t.TempDir()
+		pdfPath := filepath.Join(dir, "inplace.pdf")
+		v1 := buildTestPDFBytes([]string{"Delta Token 0001"})
+		v2 := buildTestPDFBytes([]string{"Epsilon Updated Longer Token 0002"})
+		if err := os.WriteFile(pdfPath, v1, 0600); err != nil {
+			t.Fatal(err)
+		}
+		oldInfo, err := os.Stat(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		readPage0 := func() string {
+			t.Helper()
+			f, err := os.Open(pdfPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			txt, err := rt.extractPageText(t.Context(), f, info.Size(), 0)
+			if err != nil {
+				t.Fatalf("extractPageText: %v", err)
+			}
+			return pdfTextJoined(txt)
+		}
+
+		if got := readPage0(); !strings.Contains(got, "Delta Token 0001") {
+			t.Fatalf("initial text = %q, want Delta Token 0001", got)
+		}
+		if got := pdfIdleCount(rt); got != 1 {
+			t.Fatalf("idle count = %d, want 1", got)
+		}
+
+		wf, err := os.OpenFile(pdfPath, os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wf.Write(v2); err != nil {
+			_ = wf.Close()
+			t.Fatal(err)
+		}
+		if err := wf.Close(); err != nil {
+			t.Fatal(err)
+		}
+		nextMod := oldInfo.ModTime().Add(2 * time.Second)
+		if err := os.Chtimes(pdfPath, nextMod, nextMod); err != nil {
+			t.Fatal(err)
+		}
+		newInfo, err := os.Stat(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(oldInfo, newInfo) {
+			t.Fatal("expected in-place overwrite to preserve inode")
+		}
+
+		if got := readPage0(); !strings.Contains(got, "Epsilon Updated Longer Token 0002") {
+			t.Fatalf("after in-place overwrite text = %q, want Epsilon Updated Longer Token 0002", got)
+		}
+		if got := rt.openCount.Load(); got != 2 {
+			t.Fatalf("openCount = %d, want 2", got)
+		}
+		if got := rt.reuseCount.Load(); got != 0 {
+			t.Fatalf("reuseCount = %d, want 0", got)
+		}
+		if got := pdfIdleCount(rt); got != 1 {
+			t.Fatalf("stale inode session was not evicted, idle count = %d, want 1", got)
+		}
+	})
+
+	t.Run("purgeFile and purgeAll", func(t *testing.T) {
+		pathA := buildTestMultiPagePDF(t, 2, "PurgeA")
+		pathB := buildTestMultiPagePDF(t, 2, "PurgeB")
+		infoA, err := os.Stat(pathA)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		openExtract := func(path string) {
+			t.Helper()
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rt.extractPageText(t.Context(), f, info.Size(), 0); err != nil {
+				t.Fatalf("extractPageText(%s): %v", path, err)
+			}
+		}
+
+		openExtract(pathA)
+		openExtract(pathB)
+		if got := pdfIdleCount(rt); got != 2 {
+			t.Fatalf("idle count = %d, want 2", got)
+		}
+
+		rt.purgeFile(infoA)
+		if got := pdfIdleCount(rt); got != 1 {
+			t.Fatalf("idle count after purgeFile(A) = %d, want 1", got)
+		}
+		openExtract(pathB)
+		if got := rt.reuseCount.Load(); got != 1 {
+			t.Fatalf("expected B to reuse cached session after purgeFile(A), reuseCount = %d", got)
+		}
+		openExtract(pathA)
+		if got := rt.openCount.Load(); got != 3 {
+			t.Fatalf("expected A to reopen after purgeFile(A), openCount = %d", got)
+		}
+
+		rt.purgeAll()
+		if got := pdfIdleCount(rt); got != 0 {
+			t.Fatalf("idle count after purgeAll = %d, want 0", got)
+		}
+	})
+}
+
+func TestPDFDocumentReuseIdleTTLExpiry(t *testing.T) {
+	pdfPath := buildTestMultiPagePDF(t, 2, "TTLExpiry")
+	rt := newPDFRuntime()
+	rt.idleTTL = 60 * time.Millisecond
+	defer rt.Close()
+
+	extract := func() {
+		t.Helper()
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt, err := rt.extractPageText(t.Context(), f, info.Size(), 0)
+		if err != nil {
+			t.Fatalf("extractPageText: %v", err)
+		}
+		if !strings.Contains(pdfTextJoined(txt), "TTLExpiry Page 1") {
+			t.Fatalf("unexpected text: %q", pdfTextJoined(txt))
+		}
+	}
+
+	extract()
+	if got := rt.openCount.Load(); got != 1 {
+		t.Fatalf("openCount = %d, want 1", got)
+	}
+	if got := pdfIdleCount(rt); got != 1 {
+		t.Fatalf("idle count = %d, want 1", got)
+	}
+
+	waitPDFTest(t, func() bool { return pdfIdleCount(rt) == 0 }, "idle session TTL expiry")
+
+	extract()
+	if got := rt.openCount.Load(); got != 2 {
+		t.Fatalf("openCount after TTL expiry = %d, want 2", got)
+	}
+	if got := rt.reuseCount.Load(); got != 0 {
+		t.Fatalf("reuseCount after TTL expiry = %d, want 0", got)
+	}
+}
+
+func TestPDFDocumentReuseConcurrentMixedWorkloadNoStarvation(t *testing.T) {
+	t.Run("mixed renders text and search across more docs than pool", func(t *testing.T) {
+		const numDocs = pdfPoolSize + 2 // 6 distinct PDFs > pdfPoolSize (4)
+		paths := make([]string, numDocs)
+		markers := make([]string, numDocs)
+		for i := range numDocs {
+			markers[i] = fmt.Sprintf("DocMarker-%d", i)
+			paths[i] = buildTestMultiPagePDF(t, 4, markers[i])
+		}
+
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+
+		var wg sync.WaitGroup
+		errCh := make(chan error, numDocs*4)
+		for docIdx := range numDocs {
+			// Two concurrent workers per PDF exercise both same-doc concurrency and >pool multi-doc churn.
+			for worker := range 2 {
+				wg.Add(1)
+				go func(docIdx, worker int) {
+					defer wg.Done()
+					path := paths[docIdx]
+					marker := markers[docIdx]
+
+					open := func() (*os.File, int64, error) {
+						f, err := os.Open(path)
+						if err != nil {
+							return nil, 0, err
+						}
+						info, err := f.Stat()
+						if err != nil {
+							_ = f.Close()
+							return nil, 0, err
+						}
+						return f, info.Size(), nil
+					}
+
+					for round := range 2 {
+						page := (worker*2 + round) % 4
+
+						if round == 0 {
+							f, size, err := open()
+							if err != nil {
+								errCh <- err
+								return
+							}
+							img, err := rt.renderPageImage(ctx, f, size, page, 1200)
+							_ = f.Close()
+							if err != nil {
+								errCh <- fmt.Errorf("doc %d render page %d: %w", docIdx, page, err)
+								return
+							}
+							if _, err := png.DecodeConfig(bytes.NewReader(img)); err != nil {
+								errCh <- fmt.Errorf("doc %d invalid png page %d: %w", docIdx, page, err)
+								return
+							}
+						}
+
+						f, size, err := open()
+						if err != nil {
+							errCh <- err
+							return
+						}
+						txt, err := rt.extractPageText(ctx, f, size, page)
+						_ = f.Close()
+						if err != nil {
+							errCh <- fmt.Errorf("doc %d text page %d: %w", docIdx, page, err)
+							return
+						}
+						joined := pdfTextJoined(txt)
+						want := fmt.Sprintf("%s Page %d", marker, page+1)
+						if !strings.Contains(joined, want) {
+							errCh <- fmt.Errorf("doc %d page %d text mismatch: got %q, want %q", docIdx, page, joined, want)
+							return
+						}
+
+						f, size, err = open()
+						if err != nil {
+							errCh <- err
+							return
+						}
+						err = rt.withSearchDocument(ctx, f, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+							plain, err := extractPagePlainTextFromDoc(instance, doc, page)
+							if err != nil {
+								return err
+							}
+							if !strings.Contains(plain, want) {
+								return fmt.Errorf("doc %d search page %d mismatch: got %q, want %q", docIdx, page, plain, want)
+							}
+							return nil
+						})
+						_ = f.Close()
+						if err != nil {
+							errCh <- fmt.Errorf("doc %d search page %d: %w", docIdx, page, err)
+							return
+						}
+					}
+				}(docIdx, worker)
+			}
+		}
+
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+
+		rt.mu.Lock()
+		idle := len(rt.idle)
+		activeOps := rt.activeOps
+		waiters := rt.poolWaiters
+		rt.mu.Unlock()
+		if idle > rt.maxIdleDocs {
+			t.Fatalf("idle sessions %d exceeded maxIdleDocs %d", idle, rt.maxIdleDocs)
+		}
+		if activeOps != 0 {
+			t.Fatalf("activeOps = %d, want 0", activeOps)
+		}
+		if waiters != 0 {
+			t.Fatalf("poolWaiters = %d, want 0", waiters)
+		}
+	})
+
+	t.Run("pool waiter prevents parking starvation", func(t *testing.T) {
+		paths := make([]string, pdfPoolSize+1)
+		for i := range paths {
+			paths[i] = buildTestMultiPagePDF(t, 1, fmt.Sprintf("Waiter-%d", i))
+		}
+
+		rt := newPDFRuntime()
+		rt.idleTTL = 10 * time.Second
+		defer rt.Close()
+
+		entered := make(chan int, pdfPoolSize)
+		release := make([]chan struct{}, pdfPoolSize)
+		done := make([]chan error, pdfPoolSize)
+		for i := range pdfPoolSize {
+			release[i] = make(chan struct{})
+			done[i] = make(chan error, 1)
+			go func(idx int) {
+				f, err := os.Open(paths[idx])
+				if err != nil {
+					done[idx] <- err
+					return
+				}
+				defer f.Close()
+				info, err := f.Stat()
+				if err != nil {
+					done[idx] <- err
+					return
+				}
+				done[idx] <- rt.withDocument(t.Context(), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+					entered <- idx
+					<-release[idx]
+					return nil
+				})
+			}(i)
+		}
+		for range pdfPoolSize {
+			awaitPDFTest(t, entered, "active worker saturating pool")
+		}
+
+		// Launch a 5th request while all 4 pool slots are occupied.
+		waiterDone := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			f, err := os.Open(paths[pdfPoolSize])
+			if err != nil {
+				waiterDone <- err
+				return
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				waiterDone <- err
+				return
+			}
+			txt, err := rt.extractPageText(ctx, f, info.Size(), 0)
+			if err == nil && !strings.Contains(pdfTextJoined(txt), fmt.Sprintf("Waiter-%d", pdfPoolSize)) {
+				err = fmt.Errorf("unexpected waiter text: %q", pdfTextJoined(txt))
+			}
+			waiterDone <- err
+		}()
+
+		waitPDFTest(t, func() bool {
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			return rt.poolWaiters == 1
+		}, "5th request waiting on pool")
+
+		// Release only worker 0; it must return to the pool instead of parking in idle.
+		close(release[0])
+		if err := awaitPDFTest(t, done[0], "worker 0 finish"); err != nil {
+			t.Fatalf("worker 0: %v", err)
+		}
+		if err := awaitPDFTest(t, waiterDone, "5th waiter wake without TTL delay"); err != nil {
+			t.Fatalf("5th waiter starved: %v", err)
+		}
+
+		for i := 1; i < pdfPoolSize; i++ {
+			close(release[i])
+			if err := awaitPDFTest(t, done[i], fmt.Sprintf("worker %d finish", i)); err != nil {
+				t.Fatalf("worker %d: %v", i, err)
+			}
+		}
+	})
+
+	t.Run("concurrent searches preserve interactive worker headroom", func(t *testing.T) {
+		// Build 5 distinct PDFs: 2 pre-parked in idle, 3 searched concurrently, and 1 interactive render.
+		paths := make([]string, 6)
+		for i := range paths {
+			paths[i] = buildTestMultiPagePDF(t, 1, fmt.Sprintf("Headroom-%d", i))
+		}
+		rt := newPDFRuntime()
+		rt.idleTTL = 10 * time.Second
+		defer rt.Close()
+
+		// Pre-park 2 idle sessions (simulating freshly uploaded books).
+		for i := range 2 {
+			f, err := os.Open(paths[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := f.Stat()
+			if err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			if _, err := rt.extractPageText(t.Context(), f, info.Size(), 0); err != nil {
+				_ = f.Close()
+				t.Fatalf("warm idle %d: %v", i, err)
+			}
+			_ = f.Close()
+		}
+
+		// Start pdfPoolSize-1 (3) concurrent searches on different PDFs.
+		const searchCount = pdfPoolSize - 1
+		entered := make(chan int, searchCount)
+		release := make(chan struct{})
+		searchDone := make([]chan error, searchCount)
+		for i := range searchCount {
+			searchDone[i] = make(chan error, 1)
+			go func(slot int) {
+				f, err := os.Open(paths[2+slot])
+				if err != nil {
+					searchDone[slot] <- err
+					return
+				}
+				defer f.Close()
+				info, err := f.Stat()
+				if err != nil {
+					searchDone[slot] <- err
+					return
+				}
+				searchDone[slot] <- rt.withSearchDocument(t.Context(), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+					entered <- slot
+					<-release
+					return nil
+				})
+			}(i)
+		}
+		for range searchCount {
+			awaitPDFTest(t, entered, "concurrent search entering pool")
+		}
+
+		// Searches must have drained idle sessions rather than consuming the reserved interactive worker.
+		rt.mu.Lock()
+		idleDuringSearch := len(rt.idle)
+		activeDuringSearch := rt.activeOps
+		rt.mu.Unlock()
+		if idleDuringSearch != 0 {
+			t.Fatalf("expected concurrent searches to drain idle cache to preserve interactive slot, got idle=%d", idleDuringSearch)
+		}
+		if activeDuringSearch != searchCount {
+			t.Fatalf("expected activeOps=%d during search, got %d", searchCount, activeDuringSearch)
+		}
+
+		// Interactive page text extraction must complete immediately on the reserved 4th worker.
+		f, err := os.Open(paths[5])
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		txt, err := rt.extractPageText(ctx, f, info.Size(), 0)
+		_ = f.Close()
+		if err != nil || !strings.Contains(pdfTextJoined(txt), "Headroom-5") {
+			t.Fatalf("interactive request blocked or failed under concurrent search: txt=%+v err=%v", txt, err)
+		}
+
+		// Release all concurrent searches; multi-search batches must not park back into idle.
+		close(release)
+		for i := range searchCount {
+			if err := awaitPDFTest(t, searchDone[i], fmt.Sprintf("search %d finish", i)); err != nil {
+				t.Fatalf("search %d: %v", i, err)
+			}
+		}
+		rt.mu.Lock()
+		idleAfterMultiSearch := len(rt.idle)
+		inFlightAfter := rt.searchInFlight
+		rt.mu.Unlock()
+		if inFlightAfter != 0 {
+			t.Fatalf("searchInFlight = %d, want 0", inFlightAfter)
+		}
+		// At most 1 (the last exiting search sees searchInFlight==1 if the others already decremented);
+		// verify single-book search still parks and reuses across consecutive batches.
+		if idleAfterMultiSearch > 1 {
+			t.Fatalf("expected multi-book search not to fill idle cache, got %d", idleAfterMultiSearch)
+		}
+
+		rt.purgeAll()
+		reusesBefore := rt.reuseCount.Load()
+		for batch := range 2 {
+			sf, err := os.Open(paths[5])
+			if err != nil {
+				t.Fatal(err)
+			}
+			sinfo, err := sf.Stat()
+			if err != nil {
+				_ = sf.Close()
+				t.Fatal(err)
+			}
+			err = rt.withSearchDocument(t.Context(), sf, sinfo.Size(), func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+				_, pErr := extractPagePlainTextFromDoc(instance, doc, 0)
+				return pErr
+			})
+			_ = sf.Close()
+			if err != nil {
+				t.Fatalf("single-book search batch %d: %v", batch, err)
+			}
+		}
+		if rt.reuseCount.Load() != reusesBefore+1 {
+			t.Fatalf("expected single-book search to reuse parked doc across batches, reuses=%d want=%d",
+				rt.reuseCount.Load(), reusesBefore+1)
+		}
+	})
+}
+
+func TestPDFDocumentReuseCancelTimeoutAndErrorNeverPark(t *testing.T) {
+	pdfPath := buildTestMultiPagePDF(t, 2, "CancelError")
+
+	warm := func(t *testing.T, rt *pdfRuntime) {
+		t.Helper()
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt, err := rt.extractPageText(t.Context(), f, info.Size(), 0)
+		if err != nil {
+			t.Fatalf("extractPageText: %v", err)
+		}
+		if !strings.Contains(pdfTextJoined(txt), "CancelError Page 1") {
+			t.Fatalf("unexpected text: %q", pdfTextJoined(txt))
+		}
+	}
+
+	t.Run("cancel kills reused session and never parks", func(t *testing.T) {
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		warm(t, rt)
+		if got := pdfIdleCount(rt); got != 1 {
+			t.Fatalf("idle count = %d, want 1", got)
+		}
+
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		inFn := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- rt.withDocument(ctx, f, info.Size(), func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+				close(inFn)
+				<-ctx.Done()
+				// Exercise instance after cancel/kill.
+				_, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: doc.Document})
+				return err
+			})
+		}()
+		awaitPDFTest(t, inFn, "reused callback entry")
+		cancel()
+		err = awaitPDFTest(t, done, "canceled reused call")
+		_ = f.Close()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if got := pdfIdleCount(rt); got != 0 {
+			t.Fatalf("killed session must not park, idle count = %d", got)
+		}
+
+		// Subsequent call cleanly reopens and succeeds.
+		warm(t, rt)
+		if got := rt.openCount.Load(); got != 2 {
+			t.Fatalf("openCount after reopen = %d, want 2", got)
+		}
+	})
+
+	t.Run("timeout kills reused session and never parks", func(t *testing.T) {
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		warm(t, rt)
+
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		err = rt.withDocumentTimeout(t.Context(), 40*time.Millisecond, f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			time.Sleep(100 * time.Millisecond)
+			return nil
+		})
+		_ = f.Close()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if got := pdfIdleCount(rt); got != 0 {
+			t.Fatalf("timed-out session must not park, idle count = %d", got)
+		}
+
+		warm(t, rt)
+		if got := rt.openCount.Load(); got != 2 {
+			t.Fatalf("openCount after timeout reopen = %d, want 2", got)
+		}
+	})
+
+	t.Run("operation error discards session", func(t *testing.T) {
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		warm(t, rt)
+
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		wantErr := errors.New("synthetic pdfium failure")
+		err = rt.withDocument(t.Context(), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			return wantErr
+		})
+		_ = f.Close()
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if got := pdfIdleCount(rt); got != 0 {
+			t.Fatalf("errored session must not park, idle count = %d", got)
+		}
+
+		warm(t, rt)
+		if got := rt.openCount.Load(); got != 2 {
+			t.Fatalf("openCount after error reopen = %d, want 2", got)
+		}
+	})
+}
+
+func TestPDFRuntimeCloseDrainsIdleSessionsCleanly(t *testing.T) {
+	pathA := buildTestMultiPagePDF(t, 2, "CloseA")
+	pathB := buildTestMultiPagePDF(t, 2, "CloseB")
+	pathC := buildTestMultiPagePDF(t, 2, "CloseC")
+
+	rt := newPDFRuntime()
+	rt.idleTTL = 10 * time.Second
+
+	for _, p := range []string{pathA, pathB} {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if _, err := rt.extractPageText(t.Context(), f, info.Size(), 0); err != nil {
+			_ = f.Close()
+			t.Fatalf("warm %s: %v", p, err)
+		}
+		_ = f.Close()
+	}
+	if got := pdfIdleCount(rt); got != 2 {
+		t.Fatalf("idle count before Close = %d, want 2", got)
+	}
+
+	inFlight := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	opDone := make(chan error, 1)
+	go func() {
+		f, err := os.Open(pathC)
+		if err != nil {
+			opDone <- err
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			opDone <- err
+			return
+		}
+		opDone <- rt.withDocument(t.Context(), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			close(inFlight)
+			<-releaseInFlight
+			return nil
+		})
+	}()
+	awaitPDFTest(t, inFlight, "in-flight operation before Close")
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- rt.Close()
+	}()
+
+	waitPDFTest(t, func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return rt.closed && len(rt.idle) == 0
+	}, "Close marks closed and drains idle sessions")
+
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Close returned before in-flight operation finished: %v", err)
+	default:
+	}
+
+	close(releaseInFlight)
+	if err := awaitPDFTest(t, opDone, "in-flight op completion"); err != nil {
+		t.Fatalf("in-flight op: %v", err)
+	}
+	if err := awaitPDFTest(t, closeDone, "Close completion"); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+
+	f, err := os.Open(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.extractPageText(t.Context(), f, info.Size(), 0); err == nil {
+		t.Fatal("expected error after Close")
+	}
+}
+
+func BenchmarkPDFDocumentReuse(b *testing.B) {
+	const pageCount = 320
+	pdfPath := buildTestMultiPagePDF(b, pageCount, "Bench320")
+	info, err := os.Stat(pdfPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	fileSize := info.Size()
+
+	openPDF := func(b *testing.B) *os.File {
+		b.Helper()
+		f, err := os.Open(pdfPath)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return f
+	}
+
+	warmupPath := buildTestMultiPagePDF(b, 1, "BenchWarmup")
+	warmupInfo, err := os.Stat(warmupPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	warmRuntime := func(b *testing.B, maxIdle int) *pdfRuntime {
+		b.Helper()
+		rt := newPDFRuntime()
+		rt.maxIdleDocs = maxIdle
+		// Warm WASM module, exported function cache, and FreeType rasterizer on a
+		// throwaway 1-page PDF, then purge idle sessions so the 320-page benchmark
+		// PDF opens cold on its first timed iteration.
+		wf, err := os.Open(warmupPath)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := rt.renderPageImage(context.Background(), wf, warmupInfo.Size(), 0, pdfDefaultWidthPx); err != nil {
+			_ = wf.Close()
+			b.Fatal(err)
+		}
+		if _, err := rt.extractPageText(context.Background(), wf, warmupInfo.Size(), 0); err != nil {
+			_ = wf.Close()
+			b.Fatal(err)
+		}
+		_ = wf.Close()
+		rt.purgeAll()
+		rt.openCount.Store(0)
+		rt.reuseCount.Store(0)
+		return rt
+	}
+
+	for _, mode := range []struct {
+		name    string
+		maxIdle int
+	}{
+		{name: "UncachedPerOp", maxIdle: 0},
+		{name: "ReusedSession", maxIdle: pdfMaxIdleDocs},
+	} {
+		b.Run("RenderAndText320p/"+mode.name, func(b *testing.B) {
+			const pagesPerOp = 4
+			rt := warmRuntime(b, mode.maxIdle)
+			defer rt.Close()
+
+			ctx := context.Background()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				base := (i * pagesPerOp) % (pageCount - pagesPerOp)
+				for offset := range pagesPerOp {
+					page := base + offset
+
+					f := openPDF(b)
+					img, err := rt.renderPageImage(ctx, f, fileSize, page, pdfDefaultWidthPx)
+					_ = f.Close()
+					if err != nil || len(img) == 0 {
+						b.Fatalf("renderPageImage(%d): len=%d err=%v", page, len(img), err)
+					}
+
+					f = openPDF(b)
+					txt, err := rt.extractPageText(ctx, f, fileSize, page)
+					_ = f.Close()
+					if err != nil || len(txt.Spans) == 0 {
+						b.Fatalf("extractPageText(%d): spans=%d err=%v", page, len(txt.Spans), err)
+					}
+				}
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(rt.openCount.Load())/float64(b.N), "opens/op")
+			b.ReportMetric(float64(rt.reuseCount.Load())/float64(b.N), "reuses/op")
+		})
+
+		b.Run("TextExtract320p/"+mode.name, func(b *testing.B) {
+			const pagesPerOp = 16
+			rt := warmRuntime(b, mode.maxIdle)
+			defer rt.Close()
+
+			ctx := context.Background()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				base := (i * pagesPerOp) % (pageCount - pagesPerOp)
+				for offset := range pagesPerOp {
+					page := base + offset
+
+					f := openPDF(b)
+					txt, err := rt.extractPageText(ctx, f, fileSize, page)
+					_ = f.Close()
+					if err != nil || len(txt.Spans) == 0 {
+						b.Fatalf("extractPageText(%d): spans=%d err=%v", page, len(txt.Spans), err)
+					}
+				}
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(rt.openCount.Load())/float64(b.N), "opens/op")
+			b.ReportMetric(float64(rt.reuseCount.Load())/float64(b.N), "reuses/op")
+		})
 	}
 }

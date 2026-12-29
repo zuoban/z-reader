@@ -4,12 +4,15 @@ import (
 	"archive/zip"
 	"compress/flate"
 	"container/list"
+	"errors"
 	"hash/crc32"
 	"io"
+	"math"
 	"os"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"z-reader/backend/internal/epubzip"
 )
@@ -23,7 +26,23 @@ const (
 	maxMemoizedSearchEntries         = 2048
 	maxMemoizedSearchBytes           = 16 * 1024 * 1024
 	maxMemoizedValidatedCacheEntries = 2048
+
+	// Small EPUBs resolve zip.File.DataOffset eagerly while the archive is already
+	// open; larger archives defer per-entry local-header reads via epubBoundReaderAt
+	// without keeping any *os.File reference alive in the cache.
+	epubEagerDataOffsetLimit = 64
+
+	epubDataOffsetUnresolved = 0
+	epubDataOffsetInvalid    = -1
 )
+
+var errEPUBDirectFallback = errors.New("epub direct zip read fallback")
+
+type epubEOFReader struct{}
+
+// Intentionally omit io.ByteReader so flate.Reset reuses its internal rBuf while
+// detaching the caller's SectionReader/*os.File with zero allocations.
+func (epubEOFReader) Read([]byte) (int, error) { return 0, io.EOF }
 
 var epubFlatePool sync.Pool
 
@@ -40,44 +59,73 @@ func acquireFlateReader(r io.Reader) io.ReadCloser {
 func releaseFlateReader(rc io.ReadCloser, reusable bool) {
 	err := rc.Close()
 	if reusable && err == nil {
-		epubFlatePool.Put(rc)
+		// Detach the caller's SectionReader/*os.File before returning to the pool.
+		if resetter, ok := rc.(flate.Resetter); ok && resetter.Reset(epubEOFReader{}, nil) == nil {
+			epubFlatePool.Put(rc)
+		}
 	}
+}
+
+// epubBoundReaderAt delegates ReadAt to the active request's *os.File while
+// openEPUBArchiveWithZip or resolveDataOffset holds exclusive ownership, and
+// stays nil at rest so cached zip.File entries never retain an open FD.
+type epubBoundReaderAt struct {
+	r io.ReaderAt
+}
+
+func (b *epubBoundReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if b.r == nil {
+		return 0, io.EOF
+	}
+	return b.r.ReadAt(p, off)
 }
 
 type epubZipResourceEntry struct {
 	name             string
-	method           uint16
-	dataOffset       int64
 	compressedSize   uint64
 	uncompressedSize uint64
 	crc32            uint32
-	hasDataOffset    bool
+	method           uint16
+	canRead          bool
 	isTextOnly       bool
 }
 
 type epubResourceIndex struct {
-	key        string
-	bookID     string
-	info       os.FileInfo
-	ordered    []epubZipResourceEntry
-	exact      map[string]int
-	folded     map[string]int
-	foldedOnce sync.Once
+	key         string
+	bookID      string
+	info        os.FileInfo
+	ordered     []epubZipResourceEntry
+	dataOffsets []atomic.Int64 // 0=unresolved, -1=invalid, >0 => dataOffset+1
+	exact       map[string]int
+	folded      map[string]int
+	foldedOnce  sync.Once
+
+	resolveMu  sync.Mutex
+	bound      *epubBoundReaderAt
+	lazyFiles  []*zip.File
+	unresolved int
+}
+
+func sameEPUBFileInfo(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return os.SameFile(a, b) &&
+		a.Size() == b.Size() &&
+		a.ModTime().Equal(b.ModTime())
 }
 
 func (idx *epubResourceIndex) matches(info os.FileInfo) bool {
-	return os.SameFile(idx.info, info) &&
-		idx.info.Size() == info.Size() &&
-		idx.info.ModTime().Equal(info.ModTime())
+	return sameEPUBFileInfo(idx.info, info)
 }
 
-func (idx *epubResourceIndex) lookup(name string) (epubZipResourceEntry, bool) {
+func (idx *epubResourceIndex) lookupPos(name string) (int, bool) {
 	cleaned := cleanZipPath(name)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return epubZipResourceEntry{}, false
+		return -1, false
 	}
 	if pos, ok := idx.exact[cleaned]; ok {
-		return idx.ordered[pos], true
+		return pos, true
 	}
 	idx.foldedOnce.Do(func() {
 		idx.folded = make(map[string]int, len(idx.exact))
@@ -89,9 +137,17 @@ func (idx *epubResourceIndex) lookup(name string) (epubZipResourceEntry, bool) {
 		}
 	})
 	if pos, ok := idx.folded[epubzip.FoldName(cleaned)]; ok {
-		return idx.ordered[pos], true
+		return pos, true
 	}
-	return epubZipResourceEntry{}, false
+	return -1, false
+}
+
+func (idx *epubResourceIndex) lookup(name string) (*epubZipResourceEntry, bool) {
+	pos, ok := idx.lookupPos(name)
+	if !ok {
+		return nil, false
+	}
+	return &idx.ordered[pos], true
 }
 
 func isSkippableResourceExt(name string) bool {
@@ -104,18 +160,53 @@ func isSkippableResourceExt(name string) bool {
 	}
 }
 
-func isTextCSSExt(name string) bool {
+func isInternalEPUBTextExt(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
-	case ".xhtml", ".html", ".htm", ".css":
+	case ".xhtml", ".html", ".htm", ".css", ".ncx", ".xml":
 		return true
 	default:
 		return false
 	}
 }
 
+func validEPUBDataOffset(fileSize, dataOff int64, compressedSize uint64) bool {
+	return dataOff >= 0 && dataOff < math.MaxInt64 &&
+		compressedSize <= uint64(fileSize) &&
+		dataOff <= fileSize-int64(compressedSize)
+}
+
 func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.Reader) *epubResourceIndex {
-	ordered := make([]epubZipResourceEntry, 0, min(len(zr.File), 64))
-	exact := make(map[string]int, min(len(zr.File), 64))
+	return buildEPUBResourceIndexWithBound(cacheKey, bookID, info, zr, nil, epubEagerDataOffsetLimit)
+}
+
+func buildEPUBResourceIndexWithBound(
+	cacheKey, bookID string,
+	info os.FileInfo,
+	zr *zip.Reader,
+	bound *epubBoundReaderAt,
+	eagerLimit int,
+) *epubResourceIndex {
+	capHint := min(len(zr.File), maxEPUBArchiveEntries)
+	ordered := make([]epubZipResourceEntry, 0, capHint)
+	exact := make(map[string]int, capHint)
+	lazy := bound != nil && len(zr.File) > eagerLimit
+	var lazyFiles []*zip.File
+	if lazy {
+		lazyFiles = make([]*zip.File, 0, capHint)
+	}
+	fileSize := int64(0)
+	if info != nil {
+		fileSize = info.Size()
+	}
+
+	idx := &epubResourceIndex{
+		key:         cacheKey,
+		bookID:      bookID,
+		info:        info,
+		exact:       exact,
+		dataOffsets: make([]atomic.Int64, 0, capHint),
+	}
+	unresolved := 0
 	for _, zf := range zr.File {
 		if strings.HasSuffix(zf.Name, "/") {
 			continue
@@ -126,52 +217,144 @@ func buildEPUBResourceIndex(cacheKey, bookID string, info os.FileInfo, zr *zip.R
 		}
 		entry := epubZipResourceEntry{
 			name:             zf.Name,
-			method:           zf.Method,
 			compressedSize:   zf.CompressedSize64,
 			uncompressedSize: zf.UncompressedSize64,
 			crc32:            zf.CRC32,
+			method:           zf.Method,
 		}
+		var initOffset int64
+		var lazyFile *zip.File
 		if zf.Flags&1 == 0 && (zf.Method == zip.Store || zf.Method == zip.Deflate) {
 			isRes := !isSkippableResourceExt(cleaned) && zf.UncompressedSize64 <= uint64(maxResourceBytes)
-			isText := !isRes && isTextCSSExt(cleaned) && zf.UncompressedSize64 <= uint64(maxEPUBTextEntryBytes)
+			isText := !isRes && isInternalEPUBTextExt(cleaned) && zf.UncompressedSize64 <= uint64(maxEPUBTextEntryBytes)
 			if isRes || isText {
-				if offset, err := zf.DataOffset(); err == nil && offset >= 0 {
-					entry.dataOffset = offset
-					entry.hasDataOffset = true
-					entry.isTextOnly = isText
+				entry.canRead = true
+				entry.isTextOnly = isText
+				if lazy {
+					lazyFile = zf
+					unresolved++
+				} else if offset, err := zf.DataOffset(); err == nil &&
+					(info == nil || validEPUBDataOffset(fileSize, offset, zf.CompressedSize64)) {
+					initOffset = offset + 1
+				} else {
+					initOffset = epubDataOffsetInvalid
 				}
 			}
 		}
 		pos := len(ordered)
 		ordered = append(ordered, entry)
 		exact[cleaned] = pos
+		idx.dataOffsets = append(idx.dataOffsets, atomic.Int64{})
+		if initOffset != 0 {
+			idx.dataOffsets[pos].Store(initOffset)
+		}
+		if lazy {
+			lazyFiles = append(lazyFiles, lazyFile)
+		}
 	}
-	return &epubResourceIndex{
-		key:     cacheKey,
-		bookID:  bookID,
-		info:    info,
-		ordered: ordered,
-		exact:   exact,
+	idx.ordered = ordered
+	if lazy && unresolved > 0 {
+		bound.r = nil
+		idx.bound = bound
+		idx.lazyFiles = lazyFiles
+		idx.unresolved = unresolved
+	} else if bound != nil {
+		bound.r = nil
+	}
+	return idx
+}
+
+func readExactAt(r io.ReaderAt, dst []byte, offset int64) error {
+	if offset < 0 {
+		return io.ErrUnexpectedEOF
+	}
+	n, err := r.ReadAt(dst, offset)
+	if n == len(dst) && (err == nil || err == io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
+}
+
+func (idx *epubResourceIndex) resolveDataOffset(file *os.File, pos int) (int64, bool) {
+	if v := idx.dataOffsets[pos].Load(); v != epubDataOffsetUnresolved {
+		if v == epubDataOffsetInvalid {
+			return -1, false
+		}
+		return v - 1, true
+	}
+	if file == nil || idx.info == nil {
+		return -1, false
+	}
+	idx.resolveMu.Lock()
+	defer idx.resolveMu.Unlock()
+	if v := idx.dataOffsets[pos].Load(); v != epubDataOffsetUnresolved {
+		if v == epubDataOffsetInvalid {
+			return -1, false
+		}
+		return v - 1, true
+	}
+	if idx.bound == nil || pos >= len(idx.lazyFiles) || idx.lazyFiles[pos] == nil {
+		idx.dataOffsets[pos].Store(epubDataOffsetInvalid)
+		return -1, false
+	}
+	zf := idx.lazyFiles[pos]
+	idx.bound.r = file
+	dataOff, err := zf.DataOffset()
+	idx.bound.r = nil
+	if err != nil {
+		if errors.Is(err, zip.ErrFormat) {
+			idx.markResolvedLocked(pos, epubDataOffsetInvalid)
+		}
+		return -1, false
+	}
+	entry := &idx.ordered[pos]
+	if !validEPUBDataOffset(idx.info.Size(), dataOff, entry.compressedSize) {
+		idx.markResolvedLocked(pos, epubDataOffsetInvalid)
+		return -1, false
+	}
+	idx.markResolvedLocked(pos, dataOff+1)
+	return dataOff, true
+}
+
+func (idx *epubResourceIndex) markResolvedLocked(pos int, stored int64) {
+	idx.dataOffsets[pos].Store(stored)
+	if pos < len(idx.lazyFiles) && idx.lazyFiles[pos] != nil {
+		idx.lazyFiles[pos] = nil
+		idx.unresolved--
+		if idx.unresolved <= 0 {
+			idx.lazyFiles = nil
+			idx.bound = nil
+		}
 	}
 }
 
-func (idx *epubResourceIndex) readRawZipEntry(file *os.File, entry epubZipResourceEntry, maxBytes int64) ([]byte, bool) {
-	if !entry.hasDataOffset || entry.uncompressedSize > uint64(maxBytes) ||
-		entry.compressedSize > uint64(maxEPUBExpandedBytes) || entry.dataOffset < 0 {
-		return nil, false
+func (idx *epubResourceIndex) readRawZipEntry(file *os.File, pos int, maxBytes int64) ([]byte, error) {
+	entry := &idx.ordered[pos]
+	if !entry.canRead || entry.uncompressedSize > uint64(maxBytes) ||
+		entry.compressedSize > uint64(maxEPUBExpandedBytes) {
+		return nil, errEPUBDirectFallback
 	}
-	section := io.NewSectionReader(file, entry.dataOffset, int64(entry.compressedSize))
+	dataOff, ok := idx.resolveDataOffset(file, pos)
+	if !ok {
+		return nil, errEPUBDirectFallback
+	}
 	var data []byte
 	switch entry.method {
 	case zip.Store:
 		if entry.compressedSize != entry.uncompressedSize {
-			return nil, false
+			return nil, errEPUBDirectFallback
 		}
 		data = make([]byte, int(entry.uncompressedSize))
-		if _, err := io.ReadFull(section, data); err != nil {
-			return nil, false
+		if len(data) > 0 {
+			if err := readExactAt(file, data, dataOff); err != nil {
+				return nil, errEPUBDirectFallback
+			}
 		}
 	case zip.Deflate:
+		section := io.NewSectionReader(file, dataOff, int64(entry.compressedSize))
 		rc := acquireFlateReader(section)
 		reusable := false
 		defer func() {
@@ -190,27 +373,30 @@ func (idx *epubResourceIndex) readRawZipEntry(file *os.File, entry epubZipResour
 					break
 				}
 				if readErr != nil {
-					return nil, false
+					return nil, errEPUBDirectFallback
 				}
 			}
 			if data == nil {
-				return nil, false
+				return nil, errEPUBDirectFallback
 			}
 		} else {
 			limit := min(maxBytes, int64(entry.uncompressedSize))
 			data, err = io.ReadAll(io.LimitReader(rc, limit+1))
 			if err != nil || int64(len(data)) > limit {
-				return nil, false
+				return nil, errEPUBDirectFallback
 			}
 			reusable = true
 		}
+		if uint64(len(data)) != entry.uncompressedSize {
+			return nil, errEPUBDirectFallback
+		}
 	default:
-		return nil, false
+		return nil, errEPUBDirectFallback
 	}
 	if entry.crc32 != 0 && crc32.ChecksumIEEE(data) != entry.crc32 {
-		return nil, false
+		return nil, zip.ErrChecksum
 	}
-	return data, true
+	return data, nil
 }
 
 func (idx *epubResourceIndex) readRawByPath(file *os.File, relPath string, maxBytes int64) (data []byte, found, ok bool) {
@@ -218,12 +404,12 @@ func (idx *epubResourceIndex) readRawByPath(file *os.File, relPath string, maxBy
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, false, false
 	}
-	entry, exists := idx.lookup(cleaned)
+	pos, exists := idx.lookupPos(cleaned)
 	if !exists {
 		return nil, false, false
 	}
-	raw, readOK := idx.readRawZipEntry(file, entry, maxBytes)
-	return raw, true, readOK
+	raw, err := idx.readRawZipEntry(file, pos, maxBytes)
+	return raw, true, err == nil
 }
 
 func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*ResourceData, bool, error) {
@@ -231,11 +417,12 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, true, ErrResourceNotFound
 	}
-	entry, ok := idx.lookup(cleaned)
+	pos, ok := idx.lookupPos(cleaned)
 	if !ok {
 		return nil, true, ErrResourceNotFound
 	}
-	if !entry.hasDataOffset {
+	entry := &idx.ordered[pos]
+	if !entry.canRead {
 		// Encrypted, unsupported-method, or skipped non-image entries are not served as resources.
 		if isSkippableResourceExt(cleaned) || entry.uncompressedSize > uint64(maxResourceBytes) {
 			return nil, true, ErrResourceNotFound
@@ -248,8 +435,11 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 	if entry.uncompressedSize > uint64(maxResourceBytes) {
 		return nil, true, ErrResourceNotFound
 	}
-	data, readOK := idx.readRawZipEntry(file, entry, maxResourceBytes)
-	if !readOK {
+	data, err := idx.readRawZipEntry(file, pos, maxResourceBytes)
+	if err != nil {
+		if errors.Is(err, zip.ErrChecksum) {
+			return nil, true, zip.ErrChecksum
+		}
 		return nil, false, nil
 	}
 	contentType := detectSafeResourceType(cleaned, data)
@@ -262,15 +452,23 @@ func (idx *epubResourceIndex) readEntry(file *os.File, relPath string) (*Resourc
 	}, true, nil
 }
 
-type epubResourceMemo struct {
-	mu      sync.Mutex
-	order   list.List
-	entries map[string]*list.Element
+type epubResourceCall struct {
+	bookID string
+	info   os.FileInfo
+	done   chan struct{}
+	idx    *epubResourceIndex
+	err    error
+	purged bool
 }
 
-func (m *epubResourceMemo) get(cacheKey string, info os.FileInfo) *epubResourceIndex {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+type epubResourceMemo struct {
+	mu       sync.Mutex
+	order    list.List
+	entries  map[string]*list.Element
+	inflight map[string][]*epubResourceCall
+}
+
+func (m *epubResourceMemo) getLocked(cacheKey string, info os.FileInfo) *epubResourceIndex {
 	el, ok := m.entries[cacheKey]
 	if !ok {
 		return nil
@@ -285,9 +483,10 @@ func (m *epubResourceMemo) get(cacheKey string, info os.FileInfo) *epubResourceI
 	return idx
 }
 
-func (m *epubResourceMemo) put(idx *epubResourceIndex) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *epubResourceMemo) putLocked(idx *epubResourceIndex) {
+	if idx == nil {
+		return
+	}
 	if m.entries == nil {
 		m.entries = make(map[string]*list.Element, maxMemoizedEPUBResourceBooks)
 	}
@@ -308,12 +507,100 @@ func (m *epubResourceMemo) put(idx *epubResourceIndex) {
 	}
 }
 
+func (m *epubResourceMemo) removeInflightLocked(cacheKey string, target *epubResourceCall) {
+	calls := m.inflight[cacheKey]
+	for i, call := range calls {
+		if call == target {
+			last := len(calls) - 1
+			calls[i] = calls[last]
+			calls[last] = nil
+			calls = calls[:last]
+			if len(calls) == 0 {
+				delete(m.inflight, cacheKey)
+			} else {
+				m.inflight[cacheKey] = calls
+			}
+			return
+		}
+	}
+}
+
+func (m *epubResourceMemo) get(cacheKey string, info os.FileInfo) *epubResourceIndex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.getLocked(cacheKey, info)
+}
+
+func (m *epubResourceMemo) put(idx *epubResourceIndex) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putLocked(idx)
+}
+
+// getOrLoad coalesces concurrent cold index builds for the same (cacheKey, file identity)
+// without holding the mutex across archive I/O or retaining purged entries.
+func (m *epubResourceMemo) getOrLoad(
+	cacheKey, bookID string, info os.FileInfo, load func() (*epubResourceIndex, error),
+) (*epubResourceIndex, error) {
+	m.mu.Lock()
+	if idx := m.getLocked(cacheKey, info); idx != nil {
+		m.mu.Unlock()
+		return idx, nil
+	}
+	for _, inflight := range m.inflight[cacheKey] {
+		if sameEPUBFileInfo(inflight.info, info) {
+			m.mu.Unlock()
+			<-inflight.done
+			return inflight.idx, inflight.err
+		}
+	}
+	call := &epubResourceCall{
+		bookID: bookID,
+		info:   info,
+		done:   make(chan struct{}),
+	}
+	if m.inflight == nil {
+		m.inflight = make(map[string][]*epubResourceCall)
+	}
+	m.inflight[cacheKey] = append(m.inflight[cacheKey], call)
+	m.mu.Unlock()
+
+	var (
+		idx *epubResourceIndex
+		err error
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				idx = nil
+				err = errors.New("epub resource index build panic")
+			}
+			m.mu.Lock()
+			m.removeInflightLocked(cacheKey, call)
+			if !call.purged && err == nil && idx != nil {
+				m.putLocked(idx)
+			}
+			m.mu.Unlock()
+			call.idx = idx
+			call.err = err
+			close(call.done)
+		}()
+		idx, err = load()
+	}()
+	return idx, err
+}
+
 func (m *epubResourceMemo) purge(bookID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if bookID == "" {
 		m.entries = nil
 		m.order.Init()
+		for _, calls := range m.inflight {
+			for _, call := range calls {
+				call.purged = true
+			}
+		}
 		return
 	}
 	for el := m.order.Front(); el != nil; {
@@ -324,6 +611,13 @@ func (m *epubResourceMemo) purge(bookID string) {
 			delete(m.entries, idx.key)
 		}
 		el = next
+	}
+	for _, calls := range m.inflight {
+		for _, call := range calls {
+			if call.bookID == bookID {
+				call.purged = true
+			}
+		}
 	}
 }
 
@@ -644,6 +938,7 @@ type epubPackageCache struct {
 	spinePaths     []string
 	spineLinear    []bool
 	spineByPath    map[string]int
+	spineLowOnce   sync.Once
 	spineByPathLow map[string]int
 	index          *epubResourceIndex
 
@@ -658,19 +953,30 @@ func (c *epubPackageCache) matches(info os.FileInfo) bool {
 		c.info.ModTime().Equal(info.ModTime())
 }
 
+func (c *epubPackageCache) lookupSpineLow(resolved string) (int, bool) {
+	c.spineLowOnce.Do(func() {
+		m := make(map[string]int, len(c.spinePaths))
+		for idx, sp := range c.spinePaths {
+			m[epubzip.FoldName(sp)] = idx
+		}
+		c.spineByPathLow = m
+	})
+	idx, exists := c.spineByPathLow[epubzip.FoldName(resolved)]
+	return idx, exists
+}
+
 func (c *epubPackageCache) asEPUBBook(file *os.File, fileSize int64) *epubBook {
 	return &epubBook{
-		file:           file,
-		fileSize:       fileSize,
-		resIndex:       c.index,
-		pkgCache:       c,
-		opfDir:         c.opfDir,
-		pkg:            c.pkg,
-		itemsByID:      c.itemsByID,
-		spinePaths:     c.spinePaths,
-		spineLinear:    c.spineLinear,
-		spineByPath:    c.spineByPath,
-		spineByPathLow: c.spineByPathLow,
+		file:        file,
+		fileSize:    fileSize,
+		resIndex:    c.index,
+		pkgCache:    c,
+		opfDir:      c.opfDir,
+		pkg:         c.pkg,
+		itemsByID:   c.itemsByID,
+		spinePaths:  c.spinePaths,
+		spineLinear: c.spineLinear,
+		spineByPath: c.spineByPath,
 	}
 }
 

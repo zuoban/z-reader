@@ -64,6 +64,7 @@ type Engine struct {
 	mobiResources    mobiResourceMemo
 	searchBlocks     searchBlocksMemo
 	searchIndexes    searchIndexMemo
+	searchSummaries  searchSummaryMemo
 	validatedCache   validatedCacheMemo
 	cache            *diskCache
 	pdf              *pdfRuntime
@@ -101,6 +102,7 @@ func (e *Engine) Close() error {
 	e.epubPackages.purge("")
 	e.searchBlocks.purge("")
 	e.searchIndexes.purge("")
+	e.searchSummaries.purge("")
 	e.validatedCache.purge("")
 	e.cache.Close()
 	if e.pdf != nil {
@@ -119,9 +121,13 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.epubPackages.purge(bookID)
 	e.searchBlocks.purge(bookID)
 	e.searchIndexes.purge(bookID)
+	e.searchSummaries.purge(bookID)
 	e.validatedCache.purge(bookID)
 	if bookID != "" {
 		defaultComicIndexCache.purgeBook(bookID)
+	}
+	if e.pdf != nil {
+		e.pdf.purgeAll()
 	}
 	if e.cache == nil {
 		return nil
@@ -140,10 +146,14 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.epubPackages.purge(id)
 		e.searchBlocks.purge(id)
 		e.searchIndexes.purge(id)
+		e.searchSummaries.purge(id)
 		e.validatedCache.purge(id)
 		if id != "" {
 			defaultComicIndexCache.purgeBook(id)
 		}
+	}
+	if e.pdf != nil {
+		e.pdf.purgeAll()
 	}
 	if e.cache == nil {
 		return nil
@@ -798,24 +808,36 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	var res *ResourceData
 	switch format {
 	case "epub":
-		if cached := e.epubResources.get(cacheKey, info); cached != nil {
-			var handled bool
-			res, handled, err = cached.readEntry(file, relPath)
-			if handled {
-				if err != nil {
-					return nil, err
-				}
-				break
+		cached, loadErr := e.epubResources.getOrLoad(cacheKey, book.ID, info, func() (*epubResourceIndex, error) {
+			bound := &epubBoundReaderAt{r: file}
+			defer func() { bound.r = nil }()
+			archive, zr, openErr := openEPUBArchiveWithZip(bound, info.Size())
+			if openErr != nil {
+				return nil, openErr
 			}
+			if openErr := e.validateResourcePackage(archive); openErr != nil {
+				return nil, openErr
+			}
+			return buildEPUBResourceIndexWithBound(cacheKey, book.ID, info, zr, bound, epubEagerDataOffsetLimit), nil
+		})
+		if loadErr != nil {
+			return nil, loadErr
 		}
-		archive, zr, openErr := openEPUBArchiveWithZip(file, info.Size())
+		var handled bool
+		res, handled, err = cached.readEntry(file, relPath)
+		if handled {
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		archive, _, openErr := openEPUBArchiveWithZip(file, info.Size())
 		if openErr != nil {
 			return nil, openErr
 		}
 		if openErr := e.validateResourcePackage(archive); openErr != nil {
 			return nil, openErr
 		}
-		e.epubResources.put(buildEPUBResourceIndex(cacheKey, book.ID, info, zr))
 		res, err = archive.readResource(relPath)
 		if err != nil {
 			return nil, err
@@ -1438,6 +1460,153 @@ func (e *Engine) SearchContentWithManifest(
 	return e.searchContentWithManifest(ctx, book, file, manifest, query, MaxSearchResults, emit)
 }
 
+// PDF rendering can add structured text after a plain-text scan. As in
+// loadPDFSearchBatch, give that text priority. Check the directory in batches
+// instead of issuing a stat per page, and fall back to page checks on errors.
+func (e *Engine) canRejectBySummary(ctx context.Context, summary *bookSearchSummary) bool {
+	if !summary.isPaged || !summary.hasPlain || !e.cache.enabled() {
+		return true
+	}
+	clear := false
+	e.cache.withBookReader(summary.key, func(reader *diskCacheBookReader) {
+		if reader == nil {
+			return
+		}
+		dir, err := reader.dir.Open(".")
+		if err != nil {
+			return
+		}
+		defer dir.Close()
+		for ctx.Err() == nil {
+			names, err := dir.Readdirnames(64)
+			for _, name := range names {
+				if strings.HasPrefix(name, "pdf-p") && strings.HasSuffix(name, "-text.json") {
+					return
+				}
+			}
+			if err != nil {
+				clear = err == io.EOF
+				return
+			}
+		}
+	})
+	return clear
+}
+
+func (e *Engine) readDiskSearchIndexSummary(cacheKey string) (*bookSearchSummary, []byte, bool) {
+	if !e.cache.enabled() {
+		return nil, nil, false
+	}
+	var parsed *bookSearchSummary
+	raw, ok := e.cache.readEntry(cacheKey, searchIndexFilename, true, func(data []byte) bool {
+		summary, _, _, _, valid := decodeSearchIndex(cacheKey, data, false)
+		if !valid {
+			return false
+		}
+		parsed = summary
+		return true
+	})
+	if !ok {
+		return nil, nil, false
+	}
+	return parsed, raw, true
+}
+
+func (e *Engine) hydrateSearchIndex(
+	index *bookSearchIndex, cacheKey string, totalSections int, isPaged bool,
+	diskRaw []byte, diskChecked bool,
+) {
+	if index == nil || index.diskLoaded.Load() {
+		return
+	}
+	index.persistMu.Lock()
+	defer index.persistMu.Unlock()
+	if index.diskLoaded.Load() {
+		return
+	}
+	defer index.diskLoaded.Store(true)
+	if totalSections <= 0 || totalSections > searchIndexSlots || len(index.sections) != totalSections {
+		return
+	}
+	var (
+		summary         *bookSearchSummary
+		sections        []*sectionFilter
+		presentCount    int
+		structuredCount int
+		valid           bool
+	)
+	if diskRaw != nil {
+		summary, sections, presentCount, structuredCount, valid = decodeSearchIndex(cacheKey, diskRaw, true)
+	} else if !diskChecked && e.cache.enabled() {
+		_, _ = e.cache.readEntry(cacheKey, searchIndexFilename, true, func(data []byte) bool {
+			summary, sections, presentCount, structuredCount, valid = decodeSearchIndex(cacheKey, data, true)
+			return valid
+		})
+	}
+	if !valid || summary.sectionCount != totalSections || summary.isPaged != isPaged {
+		return
+	}
+	for i, f := range sections {
+		if f != nil {
+			index.mergeSection(i, f)
+		}
+	}
+	if presentCount > index.persistedPresent {
+		index.persistedPresent = presentCount
+	}
+	if structuredCount > index.persistedStructured {
+		index.persistedStructured = structuredCount
+	}
+	index.persistedVersion.Store(index.version.Load())
+	if summary.complete {
+		index.complete.Store(true)
+		e.searchSummaries.put(summary)
+	}
+}
+
+func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string, isPaged bool) {
+	if index == nil {
+		return
+	}
+	ver := index.version.Load()
+	if ver == 0 {
+		return
+	}
+	if ver == index.persistedVersion.Load() &&
+		(!index.complete.Load() || e.searchSummaries.contains(cacheKey)) {
+		return
+	}
+	index.persistMu.Lock()
+	defer index.persistMu.Unlock()
+	ver = index.version.Load()
+	if ver == 0 {
+		return
+	}
+	snap, summary, presentCount, structuredCount, bitsCount := index.snapshotSummary(isPaged)
+	if summary == nil {
+		return
+	}
+	if summary.complete {
+		index.complete.Store(true)
+		e.searchSummaries.put(summary)
+	}
+	if !e.cache.enabled() {
+		index.persistedVersion.Store(ver)
+		return
+	}
+	if presentCount <= index.persistedPresent && structuredCount <= index.persistedStructured {
+		index.persistedVersion.Store(ver)
+		return
+	}
+	encoded := encodeSearchIndex(snap, summary, bitsCount)
+	if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err != nil {
+		return
+	}
+	index.persistedPresent = presentCount
+	index.persistedStructured = structuredCount
+	index.persistedVersion.Store(ver)
+}
+
 func (e *Engine) searchContentWithManifest(
 	ctx context.Context, book *models.Book, file *os.File, manifest *BookManifest,
 	query string, limit int, emit func(ContentSearchEvent) error,
@@ -1454,6 +1623,96 @@ func (e *Engine) searchContentWithManifest(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if manifest != nil && (len(manifest.Sections) == 0 || manifest.Format == "cbz") {
+		total := 0
+		truncated := false
+		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
+	}
+
+	format := strings.ToLower(strings.TrimSpace(book.Format))
+	var (
+		cacheKey string
+		info     os.FileInfo
+	)
+	if key, hasHash := BookCacheKeyForHash(book); hasHash {
+		cacheKey = key
+	} else {
+		var err error
+		cacheKey, info, err = e.cacheKeyForBook(book, file)
+		if err != nil {
+			return err
+		}
+	}
+
+	matcher := newTextSearchMatcher(trimmed)
+	summaryMatchesRequest := func(s *bookSearchSummary) bool {
+		if s == nil || s.sectionCount <= 0 {
+			return false
+		}
+		if manifest != nil {
+			return s.sectionCount == len(manifest.Sections) && s.isPaged == (manifest.Mode == ModePaged)
+		}
+		switch format {
+		case "epub", "mobi", "azw3":
+			return !s.isPaged
+		case "pdf":
+			return s.isPaged
+		default:
+			return false
+		}
+	}
+
+	var (
+		diskRaw     []byte
+		diskChecked bool
+	)
+	summary := e.searchSummaries.get(cacheKey)
+	if summary != nil && !summaryMatchesRequest(summary) {
+		summary = nil
+	}
+	if summary == nil && e.cache.enabled() {
+		wantSections := 0
+		if manifest != nil {
+			wantSections = len(manifest.Sections)
+		}
+		existing := e.searchIndexes.peek(cacheKey, wantSections)
+		if existing == nil || !existing.diskLoaded.Load() {
+			diskChecked = true
+			if parsed, raw, ok := e.readDiskSearchIndexSummary(cacheKey); ok {
+				if parsed.complete {
+					e.searchSummaries.put(parsed)
+				}
+				if summaryMatchesRequest(parsed) {
+					summary = parsed
+					diskRaw = raw
+				}
+			}
+		}
+	}
+
+	if summary != nil && summary.complete && !summary.mayMatch(matcher.query) &&
+		e.canRejectBySummary(ctx, summary) {
+		progress := 1.0
+		if err := emit(ContentSearchEvent{
+			Type:     "progress",
+			Progress: &progress,
+		}); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		total := 0
+		truncated := false
+		return emit(ContentSearchEvent{
+			Type:      "done",
+			Total:     &total,
+			Truncated: &truncated,
+			Skipped:   0,
+			HasText:   summary.hasText,
+		})
+	}
+
 	if manifest == nil {
 		var err error
 		manifest, err = e.GetManifestContext(ctx, book, file)
@@ -1467,14 +1726,17 @@ func (e *Engine) searchContentWithManifest(
 		truncated := false
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
-
-	matcher := newTextSearchMatcher(trimmed)
-	cacheKey, info, err := e.cacheKeyForBook(book, file)
-	if err != nil {
-		return err
+	if info == nil {
+		var err error
+		info, err = file.Stat()
+		if err != nil {
+			return err
+		}
 	}
-	format := strings.ToLower(strings.TrimSpace(book.Format))
+
+	isPaged := manifest.Mode == ModePaged
 	index := e.searchIndexes.get(cacheKey, totalSections)
+	e.hydrateSearchIndex(index, cacheKey, totalSections, isPaged, diskRaw, diskChecked)
 
 	totalMatches := 0
 	truncated := false
@@ -1505,7 +1767,7 @@ func (e *Engine) searchContentWithManifest(
 		return ctx.Err()
 	}
 
-	if manifest.Mode == ModePaged {
+	if isPaged {
 		searchPDFPage := func(i int, secMeta ManifestSection, page pdfSearchPage) error {
 			var items []SearchMatchItem
 			for span := range page.visitSpans {
@@ -1578,6 +1840,7 @@ func (e *Engine) searchContentWithManifest(
 		if searchErr != nil {
 			return searchErr
 		}
+		e.maybePersistSearchIndex(index, cacheKey, true)
 
 		return emit(ContentSearchEvent{
 			Type:      "done",
@@ -1737,6 +2000,7 @@ func (e *Engine) searchContentWithManifest(
 	if searchErr != nil {
 		return searchErr
 	}
+	e.maybePersistSearchIndex(index, cacheKey, false)
 
 	return emit(ContentSearchEvent{
 		Type:      "done",

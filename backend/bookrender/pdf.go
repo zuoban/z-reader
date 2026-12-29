@@ -3,10 +3,12 @@ package bookrender
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,11 +39,82 @@ const (
 	pdfCoverOperationTimeout = 15 * time.Second
 	pdfMaxMemoryPages        = 8192
 	pdfPoolSize              = 4
+	pdfMaxIdleDocs           = 2
+	pdfIdleDocTTL            = 15 * time.Second
 	pdfSearchBatchSize       = 16
 )
 
 func isValidPDFDim(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
+}
+
+type pdfReaderSlot struct {
+	r io.ReaderAt
+}
+
+// pdfSwappableReaderAt lets a cached PDFium document read from the active
+// caller's file during a lease while holding zero file handles when idle.
+type pdfSwappableReaderAt struct {
+	slot atomic.Pointer[pdfReaderSlot]
+}
+
+func newPDFSwappableReaderAt(r io.ReaderAt) *pdfSwappableReaderAt {
+	s := &pdfSwappableReaderAt{}
+	s.bind(r)
+	return s
+}
+
+func (s *pdfSwappableReaderAt) bind(r io.ReaderAt) {
+	if r == nil {
+		s.slot.Store(nil)
+		return
+	}
+	s.slot.Store(&pdfReaderSlot{r: r})
+}
+
+func (s *pdfSwappableReaderAt) unbind() {
+	s.slot.Store(nil)
+}
+
+func (s *pdfSwappableReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	slot := s.slot.Load()
+	if slot == nil || slot.r == nil {
+		return 0, io.EOF
+	}
+	return slot.r.ReadAt(p, off)
+}
+
+type pdfStatReaderAt interface {
+	Stat() (os.FileInfo, error)
+}
+
+func inspectPDFReader(r io.ReaderAt, size int64) (os.FileInfo, bool) {
+	sr, ok := r.(pdfStatReaderAt)
+	if !ok {
+		return nil, false
+	}
+	info, err := sr.Stat()
+	if err != nil || info == nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	return info, size > 0 && info.Size() == size
+}
+
+func pdfSameFileVersion(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+// pdfIdleSession pairs a single PDFium WASM instance with the document handle it
+// opened. Each session is exclusively leased by at most one goroutine at a time.
+type pdfIdleSession struct {
+	info      os.FileInfo
+	instance  pdfium.Pdfium
+	doc       *responses.OpenDocument
+	swappable *pdfSwappableReaderAt
+	timer     *time.Timer
 }
 
 type pdfRuntime struct {
@@ -50,16 +123,29 @@ type pdfRuntime struct {
 	pool        pdfium.Pool
 	closed      bool
 	searchSlots chan struct{}
+
+	idle           []*pdfIdleSession // LRU at index 0, MRU at end
+	activeOps      int               // active leases or in-flight pool acquisitions (not in idle)
+	poolWaiters    int               // invariant: poolWaiters > 0 ==> len(idle) == 0
+	searchInFlight int               // goroutines inside withSearchDocument (waiting or active)
+	idleTTL        time.Duration
+	maxIdleDocs    int
+
+	openCount  atomic.Int64
+	reuseCount atomic.Int64
 }
 
 var pdfCompilationCache = wazero.NewCompilationCache()
 
 func newPDFRuntime() *pdfRuntime {
-	return &pdfRuntime{searchSlots: make(chan struct{}, pdfPoolSize-1)}
+	return &pdfRuntime{
+		searchSlots: make(chan struct{}, pdfPoolSize-1),
+		idleTTL:     pdfIdleDocTTL,
+		maxIdleDocs: pdfMaxIdleDocs,
+	}
 }
 
-// borrowPool reserves the pool until release, even if the request has returned.
-func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
+func (p *pdfRuntime) borrowRawPool() (pdfium.Pool, func(), error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -90,12 +176,376 @@ func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
 	return p.pool, p.active.Done, nil
 }
 
+// pdfManagedPool ensures direct pool callers cannot be starved by idle cached documents.
+type pdfManagedPool struct {
+	pdfium.Pool
+	runtime *pdfRuntime
+}
+
+func (m pdfManagedPool) GetInstanceWithContext(ctx context.Context) (pdfium.Pdfium, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p := m.runtime
+	for {
+		p.mu.Lock()
+		if len(p.idle) > 0 {
+			sess := popIdleAtLocked(&p.idle, 0)
+			p.mu.Unlock()
+			if inst := closeSessionDocForReuse(sess); inst != nil {
+				return inst, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		p.poolWaiters++
+		p.mu.Unlock()
+
+		inst, err := m.Pool.GetInstanceWithContext(ctx)
+		p.mu.Lock()
+		p.poolWaiters--
+		p.mu.Unlock()
+		return inst, err
+	}
+}
+
+func (m pdfManagedPool) GetInstance(timeout time.Duration) (pdfium.Pdfium, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return m.GetInstanceWithContext(ctx)
+}
+
+// borrowPool reserves the pool until release, even if the request has returned.
+func (p *pdfRuntime) borrowPool() (pdfium.Pool, func(), error) {
+	pool, release, err := p.borrowRawPool()
+	if err != nil {
+		return nil, nil, err
+	}
+	return pdfManagedPool{Pool: pool, runtime: p}, release, nil
+}
+
+func popIdleAtLocked(idle *[]*pdfIdleSession, idx int) *pdfIdleSession {
+	s := *idle
+	sess := s[idx]
+	if sess.timer != nil {
+		sess.timer.Stop()
+		sess.timer = nil
+	}
+	copy(s[idx:], s[idx+1:])
+	s[len(s)-1] = nil
+	*idle = s[:len(s)-1]
+	return sess
+}
+
+func closePDFSession(sess *pdfIdleSession) {
+	if sess == nil {
+		return
+	}
+	if sess.swappable != nil {
+		sess.swappable.unbind()
+	}
+	if sess.instance != nil {
+		if sess.doc != nil {
+			_, _ = sess.instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{
+				Document: sess.doc.Document,
+			})
+		}
+		_ = sess.instance.Close()
+	}
+}
+
+func closeSessionDocForReuse(sess *pdfIdleSession) pdfium.Pdfium {
+	if sess == nil || sess.instance == nil {
+		return nil
+	}
+	if sess.swappable != nil {
+		sess.swappable.unbind()
+	}
+	if sess.doc != nil {
+		if _, err := sess.instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{
+			Document: sess.doc.Document,
+		}); err != nil {
+			_ = sess.instance.Close()
+			return nil
+		}
+	}
+	return sess.instance
+}
+
+func (p *pdfRuntime) closeEvictedSessions(evicted []*pdfIdleSession) {
+	if len(evicted) == 0 {
+		return
+	}
+	for _, sess := range evicted {
+		closePDFSession(sess)
+	}
+	p.mu.Lock()
+	p.activeOps -= len(evicted)
+	p.mu.Unlock()
+}
+
+func (p *pdfRuntime) expireSession(target *pdfIdleSession) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	found := false
+	for i, sess := range p.idle {
+		if sess == target {
+			popIdleAtLocked(&p.idle, i)
+			found = true
+			break
+		}
+	}
+	if !found {
+		p.mu.Unlock()
+		return
+	}
+	p.activeOps++
+	p.active.Add(1)
+	p.mu.Unlock()
+
+	defer p.active.Done()
+	p.closeEvictedSessions([]*pdfIdleSession{target})
+}
+
+// purgeAll evicts and closes all idle cached PDF document sessions.
+func (p *pdfRuntime) purgeAll() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.closed || len(p.idle) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	evicted := p.idle
+	p.idle = nil
+	for _, sess := range evicted {
+		if sess.timer != nil {
+			sess.timer.Stop()
+			sess.timer = nil
+		}
+	}
+	p.activeOps += len(evicted)
+	p.active.Add(1)
+	p.mu.Unlock()
+
+	defer p.active.Done()
+	p.closeEvictedSessions(evicted)
+}
+
+// purgeFile evicts and closes idle cached PDF sessions matching info's file identity.
+func (p *pdfRuntime) purgeFile(info os.FileInfo) {
+	if p == nil || info == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.closed || len(p.idle) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	var evicted []*pdfIdleSession
+	kept := p.idle[:0]
+	for _, sess := range p.idle {
+		if sess.info != nil && os.SameFile(sess.info, info) {
+			if sess.timer != nil {
+				sess.timer.Stop()
+				sess.timer = nil
+			}
+			evicted = append(evicted, sess)
+		} else {
+			kept = append(kept, sess)
+		}
+	}
+	for i := len(kept); i < len(p.idle); i++ {
+		p.idle[i] = nil
+	}
+	p.idle = kept
+	if len(evicted) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	p.activeOps += len(evicted)
+	p.active.Add(1)
+	p.mu.Unlock()
+
+	defer p.active.Done()
+	p.closeEvictedSessions(evicted)
+}
+
+func (p *pdfRuntime) checkoutSessionLocked(
+	info os.FileInfo,
+	cacheable bool,
+	isSearch bool,
+) (hit *pdfIdleSession, evicted *pdfIdleSession, stale []*pdfIdleSession) {
+	if len(p.idle) == 0 {
+		return nil, nil, nil
+	}
+
+	if info != nil {
+		kept := p.idle[:0]
+		for _, sess := range p.idle {
+			if sess.info != nil && os.SameFile(sess.info, info) &&
+				!(cacheable && pdfSameFileVersion(sess.info, info)) {
+				if sess.timer != nil {
+					sess.timer.Stop()
+					sess.timer = nil
+				}
+				stale = append(stale, sess)
+				continue
+			}
+			kept = append(kept, sess)
+		}
+		for i := len(kept); i < len(p.idle); i++ {
+			p.idle[i] = nil
+		}
+		p.idle = kept
+
+		if cacheable {
+			for i := len(p.idle) - 1; i >= 0; i-- {
+				if pdfSameFileVersion(p.idle[i].info, info) {
+					return popIdleAtLocked(&p.idle, i), nil, stale
+				}
+			}
+		}
+	}
+
+	// Cache miss: reuse an already-evicted stale session's worker before evicting another doc.
+	if len(stale) > 0 {
+		return nil, stale[0], stale[1:]
+	}
+
+	// Reserve one worker outside idle caching for interactive page renders when
+	// background search misses the cache; otherwise evict LRU at pool/idle limits.
+	capacityLimit := pdfPoolSize
+	if isSearch && pdfPoolSize > 1 {
+		capacityLimit = pdfPoolSize - 1
+	}
+	if len(p.idle) > 0 && (p.activeOps+len(p.idle) >= capacityLimit || len(p.idle) >= p.maxIdleDocs) {
+		return nil, popIdleAtLocked(&p.idle, 0), nil
+	}
+	return nil, nil, nil
+}
+
+func (p *pdfRuntime) acquireSession(
+	ctx context.Context,
+	opCtx context.Context,
+	pool pdfium.Pool,
+	info os.FileInfo,
+	cacheable bool,
+	isSearch bool,
+) (*pdfIdleSession, pdfium.Pdfium, error) {
+	for {
+		p.mu.Lock()
+		hit, evicted, stale := p.checkoutSessionLocked(info, cacheable, isSearch)
+		p.activeOps += 1 + len(stale)
+		waiting := hit == nil && evicted == nil && len(p.idle) == 0
+		if waiting {
+			p.poolWaiters++
+		}
+		p.mu.Unlock()
+
+		p.closeEvictedSessions(stale)
+		if hit != nil {
+			p.reuseCount.Add(1)
+			return hit, hit.instance, nil
+		}
+		if evicted != nil {
+			if err := contextCancellationErr(ctx, opCtx); err != nil {
+				closePDFSession(evicted)
+				p.mu.Lock()
+				p.activeOps--
+				p.mu.Unlock()
+				return nil, nil, err
+			}
+			if inst := closeSessionDocForReuse(evicted); inst != nil {
+				return nil, inst, nil
+			}
+			p.mu.Lock()
+			p.activeOps--
+			p.mu.Unlock()
+			if err := contextCancellationErr(ctx, opCtx); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+
+		acquireCtx, cancel := context.WithTimeout(opCtx, pdfInstanceTimeout)
+		startedAt := time.Now()
+		inst, acqErr := pool.GetInstanceWithContext(acquireCtx)
+		telemetry.Observe("pdfium_wait", time.Since(startedAt), 1)
+		cancel()
+		if acqErr != nil {
+			p.mu.Lock()
+			if waiting {
+				p.poolWaiters--
+			}
+			p.activeOps--
+			p.mu.Unlock()
+			if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
+				return nil, nil, ctxErr
+			}
+			return nil, nil, fmt.Errorf("acquire pdfium instance: %w", acqErr)
+		}
+		if waiting {
+			p.mu.Lock()
+			p.poolWaiters--
+			p.mu.Unlock()
+		}
+		return nil, inst, nil
+	}
+}
+
+func (p *pdfRuntime) parkSession(sess *pdfIdleSession, isSearch bool) (bool, []*pdfIdleSession) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.maxIdleDocs <= 0 || p.idleTTL <= 0 || p.poolWaiters > 0 {
+		return false, nil
+	}
+	// Concurrent multi-book searches thrash the bounded idle cache and consume
+	// workers needed by queued searches or interactive page renders.
+	if isSearch && p.searchInFlight > 1 {
+		return false, nil
+	}
+	// Never let idle caching consume the final worker slot in the pool.
+	idleAfter := min(len(p.idle), p.maxIdleDocs-1) + 1
+	if (p.activeOps-1)+idleAfter >= pdfPoolSize {
+		return false, nil
+	}
+	var evicted []*pdfIdleSession
+	for len(p.idle) >= p.maxIdleDocs {
+		evicted = append(evicted, popIdleAtLocked(&p.idle, 0))
+	}
+	sess.timer = time.AfterFunc(p.idleTTL, func() {
+		p.expireSession(sess)
+	})
+	p.idle = append(p.idle, sess)
+	p.activeOps += len(evicted) - 1
+	return true, evicted
+}
+
 func (p *pdfRuntime) Close() error {
 	p.mu.Lock()
 	pool := p.pool
 	p.pool = nil
 	p.closed = true
+	idle := p.idle
+	p.idle = nil
+	for _, sess := range idle {
+		if sess.timer != nil {
+			sess.timer.Stop()
+			sess.timer = nil
+		}
+	}
 	p.mu.Unlock()
+
+	for _, sess := range idle {
+		closePDFSession(sess)
+	}
 	p.active.Wait()
 	if pool != nil {
 		return pool.Close()
@@ -138,10 +588,24 @@ func (p *pdfRuntime) withDocumentTimeoutKill(
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument, kill func()) error,
 ) error {
+	return p.withDocumentMode(ctx, timeout, r, size, false, fn)
+}
+
+func (p *pdfRuntime) withDocumentMode(
+	ctx context.Context,
+	timeout time.Duration,
+	r io.ReaderAt,
+	size int64,
+	isSearch bool,
+	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument, kill func()) error,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	pool, release, err := p.borrowPool()
+	pool, release, err := p.borrowRawPool()
 	if err != nil {
 		return err
 	}
@@ -152,16 +616,11 @@ func (p *pdfRuntime) withDocumentTimeoutKill(
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	acquireCtx, cancel := context.WithTimeout(opCtx, pdfInstanceTimeout)
-	startedAt := time.Now()
-	instance, err := pool.GetInstanceWithContext(acquireCtx)
-	telemetry.Observe("pdfium_wait", time.Since(startedAt), 1)
-	cancel()
+
+	info, cacheable := inspectPDFReader(r, size)
+	hit, instance, err := p.acquireSession(ctx, opCtx, pool, info, cacheable, isSearch)
 	if err != nil {
-		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
-			return ctxErr
-		}
-		return fmt.Errorf("acquire pdfium instance: %w", err)
+		return err
 	}
 
 	done := make(chan struct{})
@@ -182,44 +641,102 @@ func (p *pdfRuntime) withDocumentTimeoutKill(
 		case <-done:
 		}
 	}()
+	var stopWatchOnce sync.Once
+	stopWatcher := func() {
+		stopWatchOnce.Do(func() {
+			close(done)
+			<-watchDone
+		})
+	}
+
+	var (
+		doc       *responses.OpenDocument
+		swappable *pdfSwappableReaderAt
+		parked    bool
+	)
+	if hit != nil {
+		doc = hit.doc
+		swappable = hit.swappable
+	}
+
 	defer func() {
-		close(done)
-		<-watchDone
+		stopWatcher()
+		if swappable != nil {
+			swappable.unbind()
+		}
+		if parked {
+			return
+		}
+		if doc != nil {
+			_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{
+				Document: doc.Document,
+			})
+		}
 		if !killed.Load() {
 			_ = instance.Close()
 		}
+		p.mu.Lock()
+		p.activeOps--
+		p.mu.Unlock()
 	}()
 
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	sr := io.NewSectionReader(newPDFBufferedReaderAt(r, size), 0, size)
-	doc, err := instance.OpenDocument(&requests.OpenDocument{
-		FileReader:     sr,
-		FileReaderSize: size,
-	})
-	if err != nil {
-		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
-			return ctxErr
+	if hit != nil {
+		swappable.bind(r)
+	} else {
+		reader := r
+		if _, isBytes := r.(*bytes.Reader); !isBytes && r != nil {
+			swappable = newPDFSwappableReaderAt(r)
+			reader = swappable
 		}
-		return fmt.Errorf("open pdf document: %w", err)
-	}
-	defer func() {
-		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{
-			Document: doc.Document,
+		sr := io.NewSectionReader(newPDFBufferedReaderAt(reader, size), 0, size)
+		p.openCount.Add(1)
+		opened, openErr := instance.OpenDocument(&requests.OpenDocument{
+			FileReader:     sr,
+			FileReaderSize: size,
 		})
-	}()
+		if openErr != nil {
+			if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
+				return ctxErr
+			}
+			return fmt.Errorf("open pdf document: %w", openErr)
+		}
+		doc = opened
+	}
+
 	// Context cancellation or timeout triggers Kill() via the watcher above.
 	if err := contextCancellationErr(ctx, opCtx); err != nil {
 		return err
 	}
-	if err := fn(instance, doc, killInstance); err != nil {
-		if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
-			return ctxErr
-		}
-		return err
+	fnErr := fn(instance, doc, killInstance)
+
+	// Stop the watcher and detach the caller's file handle before parking so
+	// neither late cancellation nor idle caching can retain or kill the session.
+	stopWatcher()
+	if swappable != nil {
+		swappable.unbind()
 	}
-	return contextCancellationErr(ctx, opCtx)
+	ctxErr := contextCancellationErr(ctx, opCtx)
+
+	if cacheable && doc != nil && swappable != nil && !killed.Load() && ctxErr == nil &&
+		(fnErr == nil || errors.Is(fnErr, ErrPageNotFound)) {
+		sess := &pdfIdleSession{
+			info:      info,
+			instance:  instance,
+			doc:       doc,
+			swappable: swappable,
+		}
+		var evicted []*pdfIdleSession
+		parked, evicted = p.parkSession(sess, isSearch)
+		p.closeEvictedSessions(evicted)
+	}
+
+	if ctxErr != nil {
+		return ctxErr
+	}
+	return fnErr
 }
 
 func (p *pdfRuntime) withSearchDocument(
@@ -228,13 +745,26 @@ func (p *pdfRuntime) withSearchDocument(
 	size int64,
 	fn func(instance pdfium.Pdfium, doc *responses.OpenDocument) error,
 ) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.mu.Lock()
+	p.searchInFlight++
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.searchInFlight--
+		p.mu.Unlock()
+	}()
 	select {
 	case p.searchSlots <- struct{}{}:
 		defer func() { <-p.searchSlots }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return p.withDocument(ctx, r, size, fn)
+	return p.withDocumentMode(ctx, pdfOperationTimeout, r, size, true, func(instance pdfium.Pdfium, doc *responses.OpenDocument, _ func()) error {
+		return fn(instance, doc)
+	})
 }
 
 const (

@@ -35,13 +35,17 @@ func (e *mobiMemoEntry) matches(book *models.Book, info os.FileInfo) bool {
 }
 
 func (m *mobiSectionMemo) read(book *models.Book, file *os.File, info os.FileInfo) (*mobiSections, error) {
-	return m.load(book, info, func() (*mobiSections, error) {
+	sections, err := m.load(book, info, func() (*mobiSections, error) {
 		container, err := openMOBIContainer(file, info.Size())
 		if err != nil {
 			return nil, err
 		}
 		return container.decodeSections()
 	})
+	if err != nil {
+		return nil, err
+	}
+	return sections.bindPagedSource(file, info.Size()), nil
 }
 
 func (m *mobiSectionMemo) promoteLocked(idx int) {
@@ -108,7 +112,8 @@ func (m *mobiSectionMemo) load(
 		return nil, err
 	}
 
-	size := sections.backingBytes()
+	cached := sections.detachPagedSource()
+	size := cached.backingBytes()
 	m.mu.Lock()
 	if idx := slices.Index(m.entries, entry); idx >= 0 {
 		if size > maxMemoizedMOBIBytes {
@@ -123,8 +128,8 @@ func (m *mobiSectionMemo) load(
 	m.mu.Unlock()
 
 	// A detached entry is reachable only by requests already using it.
-	entry.sections = sections
-	return sections, nil
+	entry.sections = cached
+	return cached, nil
 }
 
 func (m *mobiSectionMemo) purge(bookID string) {
@@ -163,8 +168,24 @@ func mobiTOCBytes(items []ManifestTOCItem) int64 {
 	return total
 }
 
+func (t *mobiHuffCDICTable) backingBytes() int64 {
+	if t == nil {
+		return 0
+	}
+	return int64(unsafe.Sizeof(*t)) + mobiSliceBytes(t.dict) + int64(cap(t.arena))
+}
+
+func (p *mobiPagedText) backingBytes() int64 {
+	if p == nil {
+		return 0
+	}
+	return int64(unsafe.Sizeof(*p)) + mobiSliceBytes(p.pdbOffsets) +
+		mobiSliceBytes(p.textRecordEnds) + p.huff.backingBytes()
+}
+
 func (s *mobiSections) backingBytes() int64 {
-	return int64(cap(s.rawText)) + mobiSliceBytes(s.mobi6Sections) + mobiSliceBytes(s.mobi6Filepos) +
+	return int64(cap(s.rawText)) + s.paged.backingBytes() +
+		mobiSliceBytes(s.mobi6Sections) + mobiSliceBytes(s.mobi6Filepos) +
 		mobiSliceBytes(s.mobi6NCXTargets) + mobiTOCBytes(s.mobi6TOC) +
 		mobiSliceBytes(s.kf8FDST) + mobiSliceBytes(s.kf8Frags) + mobiSliceBytes(s.kf8Secs) +
 		mobiSliceBytes(s.kf8FIDs)

@@ -385,3 +385,70 @@ func TestCacheEvictionSkipsChangedEntries(t *testing.T) {
 		t.Fatal("removed an entry replaced after the scan")
 	}
 }
+
+func TestDiskCacheSearchIndexFileLifecycleAndEviction(t *testing.T) {
+	dir := t.TempDir()
+	cache := newDiskCache(dir, 500)
+	cache.Close()
+
+	keyA := bookCacheKey("idx-a", "hash-a", 100, time.Now())
+	keyB := bookCacheKey("idx-b", "hash-b", 100, time.Now())
+	payloadA := bytes.Repeat([]byte("A"), 300)
+	payloadB := bytes.Repeat([]byte("B"), 300)
+
+	if err := cache.WriteBytes(keyA, searchIndexFilename, payloadA); err != nil {
+		t.Fatalf("WriteBytes A: %v", err)
+	}
+	if got, ok := cache.ReadBytes(keyA, searchIndexFilename); !ok || !bytes.Equal(got, payloadA) {
+		t.Fatalf("ReadBytes A: ok=%v len=%d", ok, len(got))
+	}
+	// Oversized write is skipped without clobbering the existing valid file.
+	if err := cache.WriteBytes(keyA, searchIndexFilename, make([]byte, 501)); err != nil {
+		t.Fatalf("oversized WriteBytes: %v", err)
+	}
+	if got, ok := cache.ReadBytes(keyA, searchIndexFilename); !ok || !bytes.Equal(got, payloadA) {
+		t.Fatalf("oversized write displaced existing index: ok=%v len=%d", ok, len(got))
+	}
+
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(cache.entryPath(keyA, searchIndexFilename), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.WriteBytes(keyB, searchIndexFilename, payloadB); err != nil {
+		t.Fatalf("WriteBytes B: %v", err)
+	}
+	cache.evictOnce()
+
+	if _, ok := cache.ReadBytes(keyA, searchIndexFilename); ok {
+		t.Fatal("expected aged search-index.bin to be evicted under budget")
+	}
+	if got, ok := cache.ReadBytes(keyB, searchIndexFilename); !ok || !bytes.Equal(got, payloadB) {
+		t.Fatalf("expected fresh search-index.bin to stay cached: ok=%v len=%d", ok, len(got))
+	}
+
+	// Symlink search-index.bin must be ignored.
+	outside := filepath.Join(t.TempDir(), "outside.bin")
+	if err := os.WriteFile(outside, []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keySym := bookCacheKey("idx-sym", "hash-s", 100, time.Now())
+	if err := os.MkdirAll(filepath.Join(dir, keySym), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, cache.entryPath(keySym, searchIndexFilename)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.ReadBytes(keySym, searchIndexFilename); ok {
+		t.Fatal("read search-index.bin through symlink")
+	}
+
+	if err := cache.PurgeBooks([]string{"idx-b", "idx-sym"}); err != nil {
+		t.Fatalf("PurgeBooks: %v", err)
+	}
+	if _, ok := cache.ReadBytes(keyB, searchIndexFilename); ok {
+		t.Fatal("expected purged search-index.bin to be deleted")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "secret" {
+		t.Fatalf("external symlink target was modified: %q %v", data, err)
+	}
+}

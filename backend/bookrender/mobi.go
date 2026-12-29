@@ -67,26 +67,57 @@ func openPDB(r io.ReaderAt, size int64) (*pdbReader, error) {
 	}, nil
 }
 
-func (p *pdbReader) loadRecord(index int) ([]byte, error) {
+func (p *pdbReader) recordRange(index int) (start, end int64, err error) {
 	if index < 0 || index >= len(p.offsets) {
-		return nil, fmt.Errorf("PalmDB record %d out of bounds", index)
+		return 0, 0, fmt.Errorf("PalmDB record %d out of bounds", index)
 	}
-	start := p.offsets[index]
-	end := p.fileSize
+	start = p.offsets[index]
+	end = p.fileSize
 	if index+1 < len(p.offsets) {
 		end = p.offsets[index+1]
 	}
 	if start < 0 || end < start || end > p.fileSize {
-		return nil, fmt.Errorf("PalmDB record %d invalid range", index)
+		return 0, 0, fmt.Errorf("PalmDB record %d invalid range", index)
 	}
-	length := end - start
-	if length > maxResourceBytes {
-		return nil, fmt.Errorf("PalmDB record %d exceeds size limit", index)
+	if end-start > maxResourceBytes {
+		return 0, 0, fmt.Errorf("PalmDB record %d exceeds size limit", index)
 	}
-	if length == 0 {
+	return start, end, nil
+}
+
+func (p *pdbReader) loadRecord(index int) ([]byte, error) {
+	start, end, err := p.recordRange(index)
+	if err != nil {
+		return nil, err
+	}
+	if start == end {
 		return []byte{}, nil
 	}
-	return mobiparse.ReadExactAt(p.r, start, int(length))
+	return mobiparse.ReadExactAt(p.r, start, int(end-start))
+}
+
+func (p *pdbReader) readRecordInto(index int, dst []byte) ([]byte, error) {
+	start, end, err := p.recordRange(index)
+	if err != nil {
+		return nil, err
+	}
+	n := int(end - start)
+	if n == 0 {
+		return dst[:0], nil
+	}
+	if cap(dst) < n {
+		dst = make([]byte, n)
+	} else {
+		dst = dst[:n]
+	}
+	readN, err := p.r.ReadAt(dst, start)
+	if readN == n && (err == nil || err == io.EOF) {
+		return dst, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, io.ErrUnexpectedEOF
 }
 
 type mobiHeaders struct {
@@ -226,11 +257,18 @@ type mobiBook struct {
 	headers *mobiHeaders
 }
 
-// Immutable after decoding; rendering a section needs no open container.
+// Immutable after decoding; rendering a section needs no open container when
+// rawText is populated. Large books (> maxMemoizedMOBIBytes) drop rawText and
+// keep an FD-free paged record-offset index; per-request copies bind a live
+// io.ReaderAt without mutating the cached entry.
 type mobiSections struct {
 	isKF8    bool
 	encoding uint32
 	rawText  []byte
+
+	paged         *mobiPagedText
+	pagedReader   io.ReaderAt
+	pagedFileSize int64
 
 	// MOBI6 fields
 	mobi6Sections   []mobi6Section
@@ -243,6 +281,169 @@ type mobiSections struct {
 	kf8Frags []kf8FragEntry
 	kf8Secs  []kf8Section
 	kf8FIDs  []kf8FIDRef // Only needed when FIDs differ from fragment ordinals.
+}
+
+// Immutable, FD-free record-offset index for large MOBI/AZW3 books.
+type mobiPagedText struct {
+	pdbOffsets     []int64
+	pdbStart       int
+	compression    uint16
+	trailingFlags  uint32
+	textRecordEnds []int // Cumulative uncompressed byte offset after each text record i.
+	totalTextBytes int
+	huff           *mobiHuffCDICTable // Non-nil only when compression == 17480.
+}
+
+type mobiPagedCursor struct {
+	paged        *mobiPagedText
+	pdb          pdbReader
+	lastRec      int
+	lastData     []byte
+	recScratch   []byte
+	plainScratch []byte
+}
+
+func (s *mobiSections) textLen() int {
+	if s.rawText != nil {
+		return len(s.rawText)
+	}
+	if s.paged != nil {
+		return s.paged.totalTextBytes
+	}
+	return 0
+}
+
+func (s *mobiSections) detachPagedSource() *mobiSections {
+	if s == nil || s.pagedReader == nil {
+		return s
+	}
+	copied := *s
+	copied.pagedReader = nil
+	copied.pagedFileSize = 0
+	return &copied
+}
+
+func (s *mobiSections) bindPagedSource(r io.ReaderAt, fileSize int64) *mobiSections {
+	if s == nil || s.paged == nil || s.rawText != nil {
+		return s
+	}
+	copied := *s
+	copied.pagedReader = r
+	copied.pagedFileSize = fileSize
+	return &copied
+}
+
+func (b *mobiBook) boundSections() *mobiSections {
+	if b.mobiSections == nil || b.pdb == nil {
+		return b.mobiSections
+	}
+	return b.mobiSections.bindPagedSource(b.pdb.r, b.pdb.fileSize)
+}
+
+func (s *mobiSections) newPagedCursor() (*mobiPagedCursor, error) {
+	if s == nil || s.paged == nil {
+		return nil, fmt.Errorf("MOBI paged text index unavailable")
+	}
+	if s.pagedReader == nil || s.pagedFileSize < 0 {
+		return nil, fmt.Errorf("MOBI paged text has no bound file")
+	}
+	return &mobiPagedCursor{
+		paged: s.paged,
+		pdb: pdbReader{
+			r:        s.pagedReader,
+			fileSize: s.pagedFileSize,
+			offsets:  s.paged.pdbOffsets,
+		},
+		lastRec: -1,
+	}, nil
+}
+
+func (c *mobiPagedCursor) decodeTextRecord(recIdx int) ([]byte, error) {
+	if recIdx == c.lastRec {
+		return c.lastData, nil
+	}
+	if recIdx < 0 || recIdx >= len(c.paged.textRecordEnds) {
+		return nil, fmt.Errorf("MOBI paged text record %d out of bounds", recIdx)
+	}
+	var err error
+	c.recScratch, err = c.pdb.readRecordInto(c.paged.pdbStart+recIdx+1, c.recScratch)
+	if err != nil {
+		return nil, fmt.Errorf("load MOBI text record %d: %w", recIdx, err)
+	}
+	trimmed := stripMOBITrailingEntries(c.recScratch, c.paged.trailingFlags)
+	var plain []byte
+	switch c.paged.compression {
+	case 1:
+		plain = trimmed
+	case 2:
+		plain, err = decompressPalmDOC(c.plainScratch, trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("decompress MOBI text record %d: %w", recIdx, err)
+		}
+		c.plainScratch = plain
+	case 17480:
+		if c.paged.huff == nil {
+			return nil, fmt.Errorf("missing HUFF/CDIC table")
+		}
+		plain, err = c.paged.huff.decode(c.plainScratch, trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("decompress MOBI text record %d: %w", recIdx, err)
+		}
+		c.plainScratch = plain
+	default:
+		return nil, fmt.Errorf("unsupported MOBI compression %d", c.paged.compression)
+	}
+	recStart := 0
+	if recIdx > 0 {
+		recStart = c.paged.textRecordEnds[recIdx-1]
+	}
+	expectedLen := c.paged.textRecordEnds[recIdx] - recStart
+	if len(plain) != expectedLen {
+		return nil, fmt.Errorf("MOBI text record %d length mismatch: got %d, want %d", recIdx, len(plain), expectedLen)
+	}
+	c.lastRec = recIdx
+	c.lastData = plain
+	return plain, nil
+}
+
+func (c *mobiPagedCursor) readRange(start, end int) ([]byte, error) {
+	if start == end && start >= 0 && start <= c.paged.totalTextBytes {
+		return nil, nil
+	}
+	if start < 0 || end < start || end > c.paged.totalTextBytes {
+		return nil, fmt.Errorf("MOBI text range [%d:%d] out of bounds", start, end)
+	}
+	want := end - start
+	if want > mobiMaxTextBytes {
+		return nil, fmt.Errorf("MOBI text range exceeds size limit")
+	}
+	ends := c.paged.textRecordEnds
+	first := sort.Search(len(ends), func(i int) bool { return ends[i] > start })
+	out := make([]byte, 0, want)
+	for i := first; i < len(ends); i++ {
+		recStart := 0
+		if i > 0 {
+			recStart = ends[i-1]
+		}
+		if recStart >= end {
+			break
+		}
+		recEnd := ends[i]
+		if recEnd <= recStart {
+			continue
+		}
+		plain, err := c.decodeTextRecord(i)
+		if err != nil {
+			return nil, err
+		}
+		lo := max(start, recStart) - recStart
+		hi := min(end, recEnd) - recStart
+		out = append(out, plain[lo:hi]...)
+	}
+	if len(out) != want {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return out, nil
 }
 
 type mobi6Section struct {
@@ -305,7 +506,8 @@ func openMOBIContainer(r io.ReaderAt, size int64) (*mobiBook, error) {
 func (b *mobiBook) decodeSections() (*mobiSections, error) {
 	b.mobiSections = &mobiSections{isKF8: b.headers.version >= 8, encoding: b.headers.encoding}
 
-	if err := b.loadAllTextRecords(); err != nil {
+	textRecordEnds, huffState, err := b.loadAllTextRecordsWithMeta()
+	if err != nil {
 		return nil, err
 	}
 
@@ -317,7 +519,35 @@ func (b *mobiBook) decodeSections() (*mobiSections, error) {
 		b.initMOBI6()
 	}
 
+	if b.mobiSections.backingBytes() > maxMemoizedMOBIBytes {
+		b.compactToPagedText(textRecordEnds, huffState)
+	}
+
 	return b.mobiSections, nil
+}
+
+func (b *mobiBook) compactToPagedText(textRecordEnds []int, huffState *huffCDICState) {
+	paged := &mobiPagedText{
+		pdbOffsets:     slices.Clone(b.pdb.offsets),
+		pdbStart:       b.start,
+		compression:    b.headers.compression,
+		trailingFlags:  b.headers.trailingFlags,
+		textRecordEnds: textRecordEnds,
+		totalTextBytes: len(b.rawText),
+	}
+	if b.headers.compression == 17480 {
+		if huffState == nil {
+			return
+		}
+		paged.huff = huffState.compact()
+		if paged.huff == nil {
+			return
+		}
+	}
+	b.mobiSections.paged = paged
+	b.mobiSections.rawText = nil
+	b.mobiSections.pagedReader = b.pdb.r
+	b.mobiSections.pagedFileSize = b.pdb.fileSize
 }
 
 func (b *mobiBook) loadRelRecord(index int) ([]byte, error) {
@@ -325,7 +555,10 @@ func (b *mobiBook) loadRelRecord(index int) ([]byte, error) {
 }
 
 func (b *mobiBook) stripTrailingEntries(data []byte) []byte {
-	flags := b.headers.trailingFlags
+	return stripMOBITrailingEntries(data, b.headers.trailingFlags)
+}
+
+func stripMOBITrailingEntries(data []byte, flags uint32) []byte {
 	multibyte := flags & 1
 	numTrailing := bits.OnesCount32(flags >> 1)
 
@@ -346,6 +579,11 @@ func (b *mobiBook) stripTrailingEntries(data []byte) []byte {
 }
 
 func (b *mobiBook) loadAllTextRecords() error {
+	_, _, err := b.loadAllTextRecordsWithMeta()
+	return err
+}
+
+func (b *mobiBook) loadAllTextRecordsWithMeta() ([]int, *huffCDICState, error) {
 	var buf bytes.Buffer
 	if b.headers.textLength > 0 {
 		growTarget := min(
@@ -355,7 +593,10 @@ func (b *mobiBook) loadAllTextRecords() error {
 		)
 		buf.Grow(int(growTarget))
 	}
-	var decompress func([]byte) ([]byte, error)
+	var (
+		huffState  *huffCDICState
+		decompress func([]byte) ([]byte, error)
+	)
 	switch b.headers.compression {
 	case 1:
 		decompress = func(data []byte) ([]byte, error) { return data, nil }
@@ -366,38 +607,86 @@ func (b *mobiBook) loadAllTextRecords() error {
 			return decompressPalmDOC(buf.AvailableBuffer(), data)
 		}
 	case 17480:
-		fn, err := buildHuffCDICDecompressor(b)
+		var err error
+		huffState, err = parseHuffCDIC(b)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		decompress = func(data []byte) ([]byte, error) {
-			return fn(buf.AvailableBuffer(), data)
+			return huffState.decode(buf.AvailableBuffer(), data, 0, mobiMaxRecordPlainBytes)
 		}
 	default:
-		return fmt.Errorf("unsupported MOBI compression %d", b.headers.compression)
+		return nil, nil, fmt.Errorf("unsupported MOBI compression %d", b.headers.compression)
 	}
 
-	for i := 0; i < int(b.headers.numTextRecords); i++ {
-		rec, err := b.loadRelRecord(i + 1)
+	const pdbReadAheadSize = 64 * 1024
+	var (
+		winBuf     []byte
+		winOff     int64
+		winEnd     int64
+		recScratch []byte
+	)
+	readTextRecord := func(relIdx int) ([]byte, error) {
+		start, end, err := b.pdb.recordRange(b.start + relIdx)
 		if err != nil {
-			return fmt.Errorf("load MOBI text record %d: %w", i, err)
+			return nil, err
+		}
+		n := int(end - start)
+		if n == 0 {
+			return nil, nil
+		}
+		if start >= winOff && end <= winEnd {
+			return winBuf[start-winOff : end-winOff], nil
+		}
+		if n <= pdbReadAheadSize {
+			want := int(min(int64(pdbReadAheadSize), b.pdb.fileSize-start))
+			if cap(winBuf) < want {
+				winBuf = make([]byte, want)
+			} else {
+				winBuf = winBuf[:want]
+			}
+			readN, rErr := b.pdb.r.ReadAt(winBuf, start)
+			if readN < n {
+				if rErr != nil {
+					return nil, rErr
+				}
+				return nil, io.ErrUnexpectedEOF
+			}
+			if rErr != nil && rErr != io.EOF {
+				return nil, rErr
+			}
+			winOff = start
+			winEnd = start + int64(readN)
+			return winBuf[:n], nil
+		}
+		recScratch, err = b.pdb.readRecordInto(b.start+relIdx, recScratch)
+		return recScratch, err
+	}
+
+	numRecs := int(b.headers.numTextRecords)
+	textRecordEnds := make([]int, numRecs)
+	for i := 0; i < numRecs; i++ {
+		rec, err := readTextRecord(i + 1)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load MOBI text record %d: %w", i, err)
 		}
 		trimmed := b.stripTrailingEntries(rec)
 		plain, err := decompress(trimmed)
 		if err != nil {
-			return fmt.Errorf("decompress MOBI text record %d: %w", i, err)
+			return nil, nil, fmt.Errorf("decompress MOBI text record %d: %w", i, err)
 		}
 		if buf.Len()+len(plain) > mobiMaxTextBytes {
-			return fmt.Errorf("MOBI decompressed content exceeds size limit")
+			return nil, nil, fmt.Errorf("MOBI decompressed content exceeds size limit")
 		}
 		buf.Write(plain)
+		textRecordEnds[i] = buf.Len()
 	}
 	raw := buf.Bytes()
 	if int64(cap(raw)) > maxMemoizedMOBIBytes && int64(len(raw)) <= maxMemoizedMOBIBytes {
 		raw = bytes.Clone(raw)
 	}
 	b.rawText = raw
-	return nil
+	return textRecordEnds, huffState, nil
 }
 
 func nextMOBIPagebreakBytes(b []byte, from int) (int, int) {
@@ -795,7 +1084,7 @@ func (b *mobiBook) buildManifest(bookID, contentHash, format, fallbackTitle, fal
 }
 
 func (b *mobiSections) ncxItem(
-	row indxRow, labels map[int]string, positions map[int]bool,
+	row indxRow, labels map[int]string, positions map[int]bool, cursor *mobiPagedCursor,
 ) (ManifestTOCItem, bool) {
 	if !row.hasTag3 {
 		return ManifestTOCItem{}, false
@@ -810,12 +1099,12 @@ func (b *mobiSections) ncxItem(
 		if row.tag6Len < 2 {
 			return ManifestTOCItem{}, false
 		}
-		section, anchor = b.resolveKF8Pos(row.tag6[0], row.tag6[1])
+		section, anchor = b.resolveKF8PosWithCursor(row.tag6[0], row.tag6[1], cursor)
 		if section < 0 {
 			return ManifestTOCItem{}, false
 		}
 	} else {
-		if !row.hasTag1 || row.tag1 < 0 || row.tag1 >= len(b.rawText) {
+		if !row.hasTag1 || row.tag1 < 0 || row.tag1 >= b.textLen() {
 			return ManifestTOCItem{}, false
 		}
 		fp := row.tag1
@@ -833,6 +1122,11 @@ func (b *mobiSections) ncxItem(
 }
 
 func (b *mobiSections) indexedTOC(index *indxData, positions map[int]bool) []ManifestTOCItem {
+	var cursor *mobiPagedCursor
+	if b.isKF8 && b.rawText == nil && b.paged != nil {
+		cursor, _ = b.newPagedCursor()
+	}
+
 	// Slot 0 is the root; row i lives at i+1. Prepend in reverse so siblings keep file order.
 	type links struct{ firstChild, nextSibling int }
 	tree := make([]links, len(index.entries)+1)
@@ -857,7 +1151,7 @@ func (b *mobiSections) indexedTOC(index *indxData, positions map[int]bool) []Man
 			return out
 		}
 		for id := tree[parent].firstChild; id != 0; id = tree[id].nextSibling {
-			item, ok := b.ncxItem(index.entries[id-1], index.cncx, positions)
+			item, ok := b.ncxItem(index.entries[id-1], index.cncx, positions, cursor)
 			if !ok {
 				out = appendChildren(out, id, depth+1)
 				continue
@@ -873,7 +1167,7 @@ func (b *mobiSections) indexedTOC(index *indxData, positions map[int]bool) []Man
 	// If there is no usable rooted tree, preserve the original flat directory.
 	var flat []ManifestTOCItem
 	for _, row := range index.entries {
-		if item, ok := b.ncxItem(row, index.cncx, positions); ok {
+		if item, ok := b.ncxItem(row, index.cncx, positions, cursor); ok {
 			flat = append(flat, item)
 		}
 	}
@@ -911,17 +1205,21 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 		// Manifests can be mutated by their callers; the decoded edition cannot.
 		return cloneMOBITOC(b.mobi6TOC)
 	}
-	if b.isKF8 {
+	secs := b.boundSections()
+	if secs.isKF8 {
 		if index := b.readNavigationIndex(); index != nil {
-			if toc := b.indexedTOC(index, nil); len(toc) > 0 {
+			if toc := secs.indexedTOC(index, nil); len(toc) > 0 {
 				return toc
 			}
 		}
 	}
 
 	// 2. MOBI6 fallback: parse <a filepos="..."> inside <guide> toc section.
-	if !b.isKF8 && len(b.mobi6Sections) > 0 {
-		firstRaw := b.mobi6SectionHTML(0)
+	if !secs.isKF8 && len(secs.mobi6Sections) > 0 {
+		firstRaw, err := secs.mobi6SectionHTMLWithErr(0)
+		if err != nil {
+			return []ManifestTOCItem{}
+		}
 		doc, err := xhtml.Parse(strings.NewReader(firstRaw))
 		if err == nil {
 			var tocFilepos = -1
@@ -944,39 +1242,42 @@ func (b *mobiBook) extractTOC() []ManifestTOCItem {
 			}
 			findRef(doc)
 			if tocFilepos >= 0 {
-				tocSec := b.sectionForFilepos(tocFilepos)
-				tocDoc, parseErr := xhtml.Parse(strings.NewReader(b.mobi6SectionHTML(tocSec)))
-				if parseErr == nil {
-					var items []ManifestTOCItem
-					var collectLinks func(*xhtml.Node)
-					collectLinks = func(n *xhtml.Node) {
-						if n == nil {
-							return
-						}
-						if n.Type == xhtml.ElementNode && strings.EqualFold(n.Data, "a") {
-							if fpStr := strings.TrimSpace(getAttr(n, "filepos")); fpStr != "" {
-								if fp, convErr := strconv.Atoi(fpStr); convErr == nil {
-									label := strings.TrimSpace(collapseInlineWhitespace(extractNodeText(n)))
-									if label != "" {
-										secIdx := b.sectionForFilepos(fp)
-										anchor := mobiFileposID(fp)
-										items = append(items, ManifestTOCItem{
-											Label:   label,
-											Href:    formatSectionTarget(secIdx, anchor),
-											Section: secIdx,
-											Anchor:  anchor,
-										})
+				tocSec := secs.sectionForFilepos(tocFilepos)
+				tocRaw, readErr := secs.mobi6SectionHTMLWithErr(tocSec)
+				if readErr == nil {
+					tocDoc, parseErr := xhtml.Parse(strings.NewReader(tocRaw))
+					if parseErr == nil {
+						var items []ManifestTOCItem
+						var collectLinks func(*xhtml.Node)
+						collectLinks = func(n *xhtml.Node) {
+							if n == nil {
+								return
+							}
+							if n.Type == xhtml.ElementNode && strings.EqualFold(n.Data, "a") {
+								if fpStr := strings.TrimSpace(getAttr(n, "filepos")); fpStr != "" {
+									if fp, convErr := strconv.Atoi(fpStr); convErr == nil {
+										label := strings.TrimSpace(collapseInlineWhitespace(extractNodeText(n)))
+										if label != "" {
+											secIdx := secs.sectionForFilepos(fp)
+											anchor := mobiFileposID(fp)
+											items = append(items, ManifestTOCItem{
+												Label:   label,
+												Href:    formatSectionTarget(secIdx, anchor),
+												Section: secIdx,
+												Anchor:  anchor,
+											})
+										}
 									}
 								}
 							}
+							for c := n.FirstChild; c != nil; c = c.NextSibling {
+								collectLinks(c)
+							}
 						}
-						for c := n.FirstChild; c != nil; c = c.NextSibling {
-							collectLinks(c)
+						collectLinks(tocDoc)
+						if len(items) > 0 {
+							return items
 						}
-					}
-					collectLinks(tocDoc)
-					if len(items) > 0 {
-						return items
 					}
 				}
 			}
@@ -997,8 +1298,25 @@ func (b *mobiSections) sectionForFilepos(fp int) int {
 }
 
 func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
+	decoded, _ := b.mobi6SectionHTMLWithErr(sectionIndex)
+	return decoded
+}
+
+func (b *mobiSections) mobi6SectionHTMLWithErr(sectionIndex int) (string, error) {
 	sec := b.mobi6Sections[sectionIndex]
-	raw := b.rawText[sec.start:sec.end]
+	var raw []byte
+	if b.rawText != nil || b.paged == nil {
+		raw = b.rawText[sec.start:sec.end]
+	} else {
+		cursor, err := b.newPagedCursor()
+		if err != nil {
+			return "", err
+		}
+		raw, err = cursor.readRange(sec.start, sec.end)
+		if err != nil {
+			return "", err
+		}
+	}
 
 	inSection := func(positions []int) []int {
 		tail := positions[sort.SearchInts(positions, sec.start):]
@@ -1039,51 +1357,165 @@ func (b *mobiSections) mobi6SectionHTML(sectionIndex int) string {
 
 	decoded := mobiparse.DecodeText(raw, b.encoding)
 	if containsASCIIFold(decoded, "pagebreak") {
-		return stripMOBIPagebreaks(decoded)
+		return stripMOBIPagebreaks(decoded), nil
 	}
-	return decoded
+	return decoded, nil
 }
 
 func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
-	sec := b.kf8Secs[sectionIndex]
-	skelEnd := min(sec.offset+sec.length, len(b.rawText))
-	if sec.offset < 0 || sec.offset > len(b.rawText) || skelEnd < sec.offset {
-		return ""
-	}
-	skeleton := b.rawText[sec.offset:skelEnd]
-	fragBase := sec.offset + sec.length
-	fragmentBytes := func(f kf8FragEntry) []byte {
-		start := fragBase + f.offset
-		end := min(start+f.length, len(b.rawText))
-		if start < 0 || start > end {
-			return nil
+	decoded, _ := b.kf8SectionHTMLWithErr(sectionIndex)
+	return decoded
+}
+
+func (b *mobiSections) kf8SectionHTMLWithErr(sectionIndex int) (string, error) {
+	var cursor *mobiPagedCursor
+	if b.rawText == nil && b.paged != nil {
+		var err error
+		cursor, err = b.newPagedCursor()
+		if err != nil {
+			return "", err
 		}
-		return b.rawText[start:end]
+	}
+	return b.kf8SectionHTMLWithCursor(sectionIndex, cursor)
+}
+
+func (b *mobiSections) kf8SectionHTMLWithCursor(sectionIndex int, cursor *mobiPagedCursor) (string, error) {
+	sec := b.kf8Secs[sectionIndex]
+	totalLen := b.textLen()
+	if sec.offset < 0 || sec.offset > totalLen || sec.length < 0 {
+		return "", nil
+	}
+	skelEnd := totalLen
+	if sec.length < totalLen-sec.offset {
+		skelEnd = sec.offset + sec.length
+	}
+	if skelEnd < sec.offset {
+		return "", nil
+	}
+
+	fragBase := sec.offset + sec.length
+	fragSpan := func(f kf8FragEntry) (start, end int, ok bool) {
+		if f.length <= 0 {
+			return 0, 0, false
+		}
+		start = fragBase + f.offset
+		if start < 0 || start >= totalLen {
+			return 0, 0, false
+		}
+		end = totalLen
+		if f.length < totalLen-start {
+			end = start + f.length
+		}
+		if end <= start {
+			return 0, 0, false
+		}
+		return start, end, true
 	}
 
 	// Size the buffer from readable spans, not the lengths claimed by the index.
 	frags := b.kf8Frags[sec.firstFrag:sec.endFrag]
-	size := len(skeleton)
+	skelLen := skelEnd - sec.offset
+	size := skelLen
 	for i, frag := range frags {
-		n := len(fragmentBytes(frag))
+		s, e, ok := fragSpan(frag)
+		n := 0
+		if ok {
+			n = e - s
+		}
 		if int64(size+n) > maxEPUBTextEntryBytes {
 			frags = frags[:i]
 			break
 		}
 		size += n
 	}
-	if size == len(skeleton) {
-		return mobiparse.DecodeText(skeleton, b.encoding)
+
+	if b.rawText != nil || b.paged == nil {
+		skeleton := b.rawText[sec.offset:skelEnd]
+		if size == len(skeleton) {
+			return mobiparse.DecodeText(skeleton, b.encoding), nil
+		}
+
+		// Keep the unread skeleton tail in rawText. Ordered insertions only append;
+		// a backwards insertion can target bytes produced by an earlier fragment.
+		prefix := make([]byte, 0, size)
+		consumed := 0
+		for _, frag := range frags {
+			s, e, ok := fragSpan(frag)
+			if !ok {
+				continue
+			}
+			data := b.rawText[s:e]
+			inserted := len(prefix) - consumed
+			at := min(max(0, frag.insertOffset-sec.offset+inserted), len(skeleton)+inserted)
+			if at < len(prefix) {
+				prefix = slices.Insert(prefix, at, data...)
+				continue
+			}
+			next := at - inserted
+			prefix = append(prefix, skeleton[consumed:next]...)
+			prefix = append(prefix, data...)
+			consumed = next
+		}
+		return mobiparse.DecodeText(append(prefix, skeleton[consumed:]...), b.encoding), nil
 	}
 
-	// Keep the unread skeleton tail in rawText. Ordered insertions only append;
-	// a backwards insertion can target bytes produced by an earlier fragment.
+	if cursor == nil {
+		return "", fmt.Errorf("MOBI paged text has no bound file")
+	}
+	if size == skelLen {
+		skeleton, err := cursor.readRange(sec.offset, skelEnd)
+		if err != nil {
+			return "", err
+		}
+		return mobiparse.DecodeText(skeleton, b.encoding), nil
+	}
+
+	minOff, maxOff := sec.offset, skelEnd
+	for _, frag := range frags {
+		if s, e, ok := fragSpan(frag); ok {
+			if s < minOff {
+				minOff = s
+			}
+			if e > maxOff {
+				maxOff = e
+			}
+		}
+	}
+	var (
+		window   []byte
+		skeleton []byte
+		err      error
+	)
+	windowLimit := min(maxEPUBTextEntryBytes, max(int64(size)*2, 64*1024))
+	useWindow := maxOff > minOff && int64(maxOff-minOff) <= windowLimit
+	if useWindow {
+		window, err = cursor.readRange(minOff, maxOff)
+		if err != nil {
+			return "", err
+		}
+		skeleton = window[sec.offset-minOff : skelEnd-minOff]
+	} else {
+		skeleton, err = cursor.readRange(sec.offset, skelEnd)
+		if err != nil {
+			return "", err
+		}
+	}
+
 	prefix := make([]byte, 0, size)
 	consumed := 0
 	for _, frag := range frags {
-		data := fragmentBytes(frag)
-		if len(data) == 0 {
+		s, e, ok := fragSpan(frag)
+		if !ok {
 			continue
+		}
+		var data []byte
+		if useWindow {
+			data = window[s-minOff : e-minOff]
+		} else {
+			data, err = cursor.readRange(s, e)
+			if err != nil {
+				return "", err
+			}
 		}
 		inserted := len(prefix) - consumed
 		at := min(max(0, frag.insertOffset-sec.offset+inserted), len(skeleton)+inserted)
@@ -1096,7 +1528,7 @@ func (b *mobiSections) kf8SectionHTML(sectionIndex int) string {
 		prefix = append(prefix, data...)
 		consumed = next
 	}
-	return mobiparse.DecodeText(append(prefix, skeleton[consumed:]...), b.encoding)
+	return mobiparse.DecodeText(append(prefix, skeleton[consumed:]...), b.encoding), nil
 }
 
 // KF8 index values use at most four 7-bit groups (see getVarLen). Apply the
@@ -1110,6 +1542,14 @@ func parseKF8Index(encoded string) (int, error) {
 }
 
 func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
+	var cursor *mobiPagedCursor
+	if b.rawText == nil && b.paged != nil {
+		cursor, _ = b.newPagedCursor()
+	}
+	return b.resolveKF8PosWithCursor(fid, off, cursor)
+}
+
+func (b *mobiSections) resolveKF8PosWithCursor(fid, off int, cursor *mobiPagedCursor) (int, string) {
 	ordinal := fid
 	if refs := b.kf8FIDs; refs != nil {
 		i := sort.Search(len(refs), func(i int) bool { return refs[i].fid >= fid })
@@ -1127,9 +1567,22 @@ func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 	sec := b.kf8Secs[frag.section]
 	fragBase := sec.offset + sec.length + frag.offset
 	start := fragBase + off
-	end := min(fragBase+frag.length, len(b.rawText))
+	end := min(fragBase+frag.length, b.textLen())
 	if start >= 0 && start < end {
-		snippet := mobiparse.DecodeText(b.rawText[start:min(start+256, end)], b.encoding)
+		snipEnd := min(start+256, end)
+		var rawSnip []byte
+		if b.rawText != nil || b.paged == nil {
+			rawSnip = b.rawText[start:snipEnd]
+		} else if cursor != nil {
+			var err error
+			rawSnip, err = cursor.readRange(start, snipEnd)
+			if err != nil {
+				return frag.section, ""
+			}
+		} else {
+			return frag.section, ""
+		}
+		snippet := mobiparse.DecodeText(rawSnip, b.encoding)
 		if m := kf8FragAttrRe.FindStringSubmatch(snippet); len(m) >= 3 {
 			return frag.section, m[2]
 		}
@@ -1138,29 +1591,44 @@ func (b *mobiSections) resolveKF8Pos(fid, off int) (int, string) {
 }
 
 func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (string, []string) {
+	var cursor *mobiPagedCursor
+	if b.rawText == nil && b.paged != nil {
+		cursor, _ = b.newPagedCursor()
+	}
+	out, css, _ := b.rewriteKF8ResourcesWithCursor(raw, bookID, versionTag, cursor)
+	return out, css
+}
+
+func (b *mobiSections) rewriteKF8ResourcesWithCursor(
+	raw, bookID, versionTag string, cursor *mobiPagedCursor,
+) (string, []string, error) {
 	if !strings.Contains(raw, "kindle:") {
-		return raw, nil
+		return raw, nil, nil
 	}
 	idxs := kindleResourceRe.FindAllStringSubmatchIndex(raw, -1)
 	if len(idxs) == 0 {
-		return raw, nil
+		return raw, nil, nil
 	}
 	var (
 		extraCSS []string
 		rebuilt  strings.Builder
 	)
 	rebuilt.Grow(len(raw))
-	cursor := 0
+	cursorPos := 0
 	for _, m := range idxs {
-		rebuilt.WriteString(raw[cursor:m[0]])
-		cursor = m[1]
+		rebuilt.WriteString(raw[cursorPos:m[0]])
+		cursorPos = m[1]
 		id, err := parseKF8Index(raw[m[4]:m[5]])
 		if err != nil {
 			continue
 		}
 		if raw[m[2]:m[3]] == "flow" {
 			if m[6] >= 0 && m[7] >= 0 && containsASCIIFold(raw[m[6]:m[7]], "css") {
-				if css := b.loadKF8Flow(id); len(css) > 0 {
+				css, flowErr := b.loadKF8FlowWithCursor(id, cursor)
+				if flowErr != nil {
+					return "", nil, flowErr
+				}
+				if len(css) > 0 {
 					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
 				}
 			}
@@ -1171,8 +1639,8 @@ func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (stri
 		}
 		rebuilt.WriteString(buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", id-1), versionTag))
 	}
-	rebuilt.WriteString(raw[cursor:])
-	return rebuilt.String(), extraCSS
+	rebuilt.WriteString(raw[cursorPos:])
+	return rebuilt.String(), extraCSS, nil
 }
 
 func isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag string) bool {
@@ -1211,12 +1679,12 @@ func (b *mobiSections) sectionPlainHTML(sectionIndex int) (string, error) {
 		if sectionIndex < 0 || sectionIndex >= len(b.kf8Secs) {
 			return "", ErrSectionNotFound
 		}
-		return b.kf8SectionHTML(sectionIndex), nil
+		return b.kf8SectionHTMLWithErr(sectionIndex)
 	}
 	if sectionIndex < 0 || sectionIndex >= len(b.mobi6Sections) {
 		return "", ErrSectionNotFound
 	}
-	return b.mobi6SectionHTML(sectionIndex), nil
+	return b.mobi6SectionHTMLWithErr(sectionIndex)
 }
 
 func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int) (*SectionCachePayload, error) {
@@ -1224,7 +1692,22 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 		if sectionIndex < 0 || sectionIndex >= len(b.kf8Secs) {
 			return nil, ErrSectionNotFound
 		}
-		rawHTML, extraCSS := b.rewriteKF8Resources(b.kf8SectionHTML(sectionIndex), bookID, versionTag)
+		var cursor *mobiPagedCursor
+		if b.rawText == nil && b.paged != nil {
+			var err error
+			cursor, err = b.newPagedCursor()
+			if err != nil {
+				return nil, err
+			}
+		}
+		sectionHTML, err := b.kf8SectionHTMLWithCursor(sectionIndex, cursor)
+		if err != nil {
+			return nil, err
+		}
+		rawHTML, extraCSS, err := b.rewriteKF8ResourcesWithCursor(sectionHTML, bookID, versionTag, cursor)
+		if err != nil {
+			return nil, err
+		}
 
 		bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 		opts := SanitizeOptions{
@@ -1253,7 +1736,7 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 						fid, err1 := parseKF8Index(sub[1])
 						off, err2 := parseKF8Index(sub[2])
 						if err1 == nil && err2 == nil {
-							if secIdx, anchor := b.resolveKF8Pos(fid, off); secIdx >= 0 {
+							if secIdx, anchor := b.resolveKF8PosWithCursor(fid, off, cursor); secIdx >= 0 {
 								return formatSectionTarget(secIdx, anchor)
 							}
 						}
@@ -1269,7 +1752,10 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 	if sectionIndex < 0 || sectionIndex >= len(b.mobi6Sections) {
 		return nil, ErrSectionNotFound
 	}
-	rawHTML := b.mobi6SectionHTML(sectionIndex)
+	rawHTML, err := b.mobi6SectionHTMLWithErr(sectionIndex)
+	if err != nil {
+		return nil, err
+	}
 	// Rewrite <img recindex="K"> -> <img src="/api/books/.../resources/mobi-res/K-1">
 	if containsASCIIFold(rawHTML, "recindex") {
 		if idxs := mobiRecindexTagRe.FindAllStringSubmatchIndex(rawHTML, -1); len(idxs) > 0 {
@@ -1332,14 +1818,32 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 }
 
 func (b *mobiSections) loadKF8Flow(index int) []byte {
+	var cursor *mobiPagedCursor
+	if b.rawText == nil && b.paged != nil {
+		cursor, _ = b.newPagedCursor()
+	}
+	data, _ := b.loadKF8FlowWithCursor(index, cursor)
+	return data
+}
+
+func (b *mobiSections) loadKF8FlowWithCursor(index int, cursor *mobiPagedCursor) ([]byte, error) {
 	if index < 0 || index >= len(b.kf8FDST) {
-		return nil
+		return nil, nil
 	}
 	span := b.kf8FDST[index]
-	if span[0] < 0 || span[1] <= span[0] || span[1] > len(b.rawText) {
-		return nil
+	if span[0] < 0 || span[1] <= span[0] || span[1] > b.textLen() {
+		return nil, nil
 	}
-	return b.rawText[span[0]:span[1]]
+	if b.rawText != nil || b.paged == nil {
+		return b.rawText[span[0]:span[1]], nil
+	}
+	if int64(span[1]-span[0]) > maxEPUBTextEntryBytes {
+		return nil, fmt.Errorf("KF8 flow %d exceeds size limit", index)
+	}
+	if cursor == nil {
+		return nil, fmt.Errorf("MOBI paged text has no bound file")
+	}
+	return cursor.readRange(span[0], span[1])
 }
 
 func (e *Engine) readMOBIResourceCached(bookID, cacheKey string, file *os.File, info os.FileInfo, relPath string) (*ResourceData, error) {
@@ -1496,7 +2000,39 @@ func decompressPalmDOC(scratch, in []byte) ([]byte, error) {
 	return out, nil
 }
 
-func buildHuffCDICDecompressor(book *mobiBook) (func([]byte, []byte) ([]byte, error), error) {
+type mobiHuffT1Entry struct {
+	found   bool
+	codeLen uint32
+	value   uint32
+}
+
+type mobiHuffDictEntry struct {
+	val          []byte
+	decompressed bool
+}
+
+type huffCDICState struct {
+	table1         [256]mobiHuffT1Entry
+	table2         [33][2]uint32
+	dict           []mobiHuffDictEntry
+	totalDictBytes int
+}
+
+type mobiHuffDictRef struct {
+	off          uint32
+	length       uint32
+	decompressed bool
+}
+
+// Immutable, pointer-free HUFF/CDIC table safe for lock-free concurrent reads.
+type mobiHuffCDICTable struct {
+	table1 [256]mobiHuffT1Entry
+	table2 [33][2]uint32
+	dict   []mobiHuffDictRef
+	arena  []byte
+}
+
+func parseHuffCDIC(book *mobiBook) (*huffCDICState, error) {
 	huffIdx := int(book.headers.huffcdic)
 	numRecords := int(book.headers.numHuffcdic)
 	maxAvail := max(0, len(book.pdb.offsets)-book.start)
@@ -1513,33 +2049,21 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte, []byte) ([]byte, er
 		return nil, fmt.Errorf("HUFF tables out of bounds")
 	}
 
-	type t1Entry struct {
-		found   bool
-		codeLen uint32
-		value   uint32
-	}
-	var table1 [256]t1Entry
+	state := &huffCDICState{}
 	for i := range 256 {
 		x := binary.BigEndian.Uint32(huffRec[offset1+i*4 : offset1+i*4+4])
-		table1[i] = t1Entry{
+		state.table1[i] = mobiHuffT1Entry{
 			found:   (x & 0x80) != 0,
 			codeLen: x & 0x1F,
 			value:   x >> 8,
 		}
 	}
-	var table2 [33][2]uint32
 	for i := 1; i <= 32; i++ {
 		off := offset2 + (i-1)*8
-		table2[i][0] = binary.BigEndian.Uint32(huffRec[off : off+4])
-		table2[i][1] = binary.BigEndian.Uint32(huffRec[off+4 : off+8])
+		state.table2[i][0] = binary.BigEndian.Uint32(huffRec[off : off+4])
+		state.table2[i][1] = binary.BigEndian.Uint32(huffRec[off+4 : off+8])
 	}
 
-	type dictEntry struct {
-		val          []byte
-		decompressed bool
-	}
-	var dict []dictEntry
-	totalDictBytes := 0
 	for i := 1; i < numRecords; i++ {
 		rec, err := book.loadRelRecord(huffIdx + i)
 		if err != nil || len(rec) < 16 || string(rec[0:4]) != "CDIC" {
@@ -1552,9 +2076,9 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte, []byte) ([]byte, er
 			return nil, fmt.Errorf("invalid CDIC dimensions")
 		}
 		buf := rec[hdrLen:]
-		n := min(1<<codeLen, totalEntries-len(dict))
+		n := min(1<<codeLen, totalEntries-len(state.dict))
 		for j := 0; j < n && j*2+2 <= len(buf); j++ {
-			if len(dict) >= mobiMaxDictEntries {
+			if len(state.dict) >= mobiMaxDictEntries {
 				return nil, fmt.Errorf("HUFF/CDIC dictionary entries exceed limit")
 			}
 			off := int(binary.BigEndian.Uint16(buf[j*2 : j*2+2]))
@@ -1567,75 +2091,173 @@ func buildHuffCDICDecompressor(book *mobiBook) (func([]byte, []byte) ([]byte, er
 			if off+2+ln > len(buf) {
 				break
 			}
-			if totalDictBytes+ln > mobiMaxDictExpandedBytes {
+			if state.totalDictBytes+ln > mobiMaxDictExpandedBytes {
 				return nil, fmt.Errorf("HUFF/CDIC dictionary size exceeds limit")
 			}
-			totalDictBytes += ln
-			dict = append(dict, dictEntry{val: buf[off+2 : off+2+ln], decompressed: dec})
+			state.totalDictBytes += ln
+			state.dict = append(state.dict, mobiHuffDictEntry{val: buf[off+2 : off+2+ln], decompressed: dec})
 		}
 	}
+	return state, nil
+}
 
-	var decode func([]byte, []byte, int, int) ([]byte, error)
-	decode = func(scratch, in []byte, depth, maxOut int) ([]byte, error) {
-		if depth > 32 {
-			return nil, fmt.Errorf("HUFF/CDIC recursion limit exceeded")
-		}
-		var out []byte
-		if depth == 0 {
-			out = scratch[:0]
-			if cap(out) < min(len(in)*2, maxOut) {
-				out = make([]byte, 0, min(len(in)*2, maxOut))
-			}
-		} else {
-			out = make([]byte, 0, min(len(in)*2, 64))
-		}
-		bitLen := len(in) * 8
-		for pos := 0; pos < bitLen; {
-			bits32 := read32Bits(in, pos)
-			entry := table1[bits32>>24]
-			codeLen := entry.codeLen
-			val := entry.value
-			if !entry.found {
-				for codeLen < 32 && (bits32>>(32-codeLen)) < table2[codeLen][0] {
-					codeLen++
-				}
-				if codeLen == 0 || codeLen > 32 {
-					break
-				}
-				val = table2[codeLen][1]
-			}
-			if codeLen == 0 {
-				break
-			}
-			pos += int(codeLen)
-			if pos > bitLen {
-				break
-			}
-			code := int(val - (bits32 >> (32 - codeLen)))
-			if code < 0 || code >= len(dict) {
-				break
-			}
-			if !dict[code].decompressed {
-				expanded, err := decode(nil, dict[code].val, depth+1, min(maxOut, mobiMaxRecordPlainBytes))
-				if err != nil {
-					return nil, err
-				}
-				if totalDictBytes+len(expanded) > mobiMaxDictExpandedBytes {
-					return nil, fmt.Errorf("HUFF/CDIC dictionary expansion exceeds limit")
-				}
-				totalDictBytes += len(expanded)
-				dict[code] = dictEntry{val: expanded, decompressed: true}
-			}
-			if len(out)+len(dict[code].val) > maxOut {
-				return nil, fmt.Errorf("HUFF/CDIC record output exceeds limit")
-			}
-			out = append(out, dict[code].val...)
-		}
-		return out, nil
+func (h *huffCDICState) decode(scratch, in []byte, depth, maxOut int) ([]byte, error) {
+	if depth > 32 {
+		return nil, fmt.Errorf("HUFF/CDIC recursion limit exceeded")
 	}
+	var out []byte
+	if depth == 0 {
+		out = scratch[:0]
+		if cap(out) < min(len(in)*2, maxOut) {
+			out = make([]byte, 0, min(len(in)*2, maxOut))
+		}
+	} else {
+		out = make([]byte, 0, min(len(in)*2, 64))
+	}
+	bitLen := len(in) * 8
+	for pos := 0; pos < bitLen; {
+		bits32 := read32Bits(in, pos)
+		entry := h.table1[bits32>>24]
+		codeLen := entry.codeLen
+		val := entry.value
+		if !entry.found {
+			for codeLen < 32 && (bits32>>(32-codeLen)) < h.table2[codeLen][0] {
+				codeLen++
+			}
+			if codeLen == 0 || codeLen > 32 {
+				break
+			}
+			val = h.table2[codeLen][1]
+		}
+		if codeLen == 0 {
+			break
+		}
+		pos += int(codeLen)
+		if pos > bitLen {
+			break
+		}
+		code := int(val - (bits32 >> (32 - codeLen)))
+		if code < 0 || code >= len(h.dict) {
+			break
+		}
+		if !h.dict[code].decompressed {
+			expanded, err := h.decode(nil, h.dict[code].val, depth+1, min(maxOut, mobiMaxRecordPlainBytes))
+			if err != nil {
+				return nil, err
+			}
+			if h.totalDictBytes+len(expanded) > mobiMaxDictExpandedBytes {
+				return nil, fmt.Errorf("HUFF/CDIC dictionary expansion exceeds limit")
+			}
+			h.totalDictBytes += len(expanded)
+			h.dict[code] = mobiHuffDictEntry{val: expanded, decompressed: true}
+		}
+		if len(out)+len(h.dict[code].val) > maxOut {
+			return nil, fmt.Errorf("HUFF/CDIC record output exceeds limit")
+		}
+		out = append(out, h.dict[code].val...)
+	}
+	return out, nil
+}
 
+func (h *huffCDICState) compact() *mobiHuffCDICTable {
+	total := 0
+	for _, d := range h.dict {
+		total += len(d.val)
+		if total > mobiMaxDictExpandedBytes {
+			return nil
+		}
+	}
+	arena := make([]byte, 0, total)
+	refs := make([]mobiHuffDictRef, len(h.dict))
+	for i, d := range h.dict {
+		off := uint32(len(arena))
+		arena = append(arena, d.val...)
+		refs[i] = mobiHuffDictRef{
+			off:          off,
+			length:       uint32(len(d.val)),
+			decompressed: d.decompressed,
+		}
+	}
+	return &mobiHuffCDICTable{
+		table1: h.table1,
+		table2: h.table2,
+		dict:   refs,
+		arena:  arena,
+	}
+}
+
+func (t *mobiHuffCDICTable) decode(scratch, in []byte) ([]byte, error) {
+	budget := mobiMaxDictExpandedBytes
+	return t.decodeAt(scratch, in, 0, mobiMaxRecordPlainBytes, &budget)
+}
+
+func (t *mobiHuffCDICTable) decodeAt(scratch, in []byte, depth, maxOut int, budget *int) ([]byte, error) {
+	if depth > 32 {
+		return nil, fmt.Errorf("HUFF/CDIC recursion limit exceeded")
+	}
+	var out []byte
+	if depth == 0 {
+		out = scratch[:0]
+		if cap(out) < min(len(in)*2, maxOut) {
+			out = make([]byte, 0, min(len(in)*2, maxOut))
+		}
+	} else {
+		out = make([]byte, 0, min(len(in)*2, 64))
+	}
+	bitLen := len(in) * 8
+	for pos := 0; pos < bitLen; {
+		bits32 := read32Bits(in, pos)
+		entry := t.table1[bits32>>24]
+		codeLen := entry.codeLen
+		val := entry.value
+		if !entry.found {
+			for codeLen < 32 && (bits32>>(32-codeLen)) < t.table2[codeLen][0] {
+				codeLen++
+			}
+			if codeLen == 0 || codeLen > 32 {
+				break
+			}
+			val = t.table2[codeLen][1]
+		}
+		if codeLen == 0 {
+			break
+		}
+		pos += int(codeLen)
+		if pos > bitLen {
+			break
+		}
+		code := int(val - (bits32 >> (32 - codeLen)))
+		if code < 0 || code >= len(t.dict) {
+			break
+		}
+		ref := t.dict[code]
+		piece := t.arena[ref.off : ref.off+ref.length]
+		if !ref.decompressed {
+			expanded, err := t.decodeAt(nil, piece, depth+1, min(maxOut, mobiMaxRecordPlainBytes), budget)
+			if err != nil {
+				return nil, err
+			}
+			*budget -= len(expanded)
+			if *budget < 0 {
+				return nil, fmt.Errorf("HUFF/CDIC dictionary expansion exceeds limit")
+			}
+			piece = expanded
+		}
+		if len(out)+len(piece) > maxOut {
+			return nil, fmt.Errorf("HUFF/CDIC record output exceeds limit")
+		}
+		out = append(out, piece...)
+	}
+	return out, nil
+}
+
+func buildHuffCDICDecompressor(book *mobiBook) (func([]byte, []byte) ([]byte, error), error) {
+	state, err := parseHuffCDIC(book)
+	if err != nil {
+		return nil, err
+	}
 	return func(scratch, in []byte) ([]byte, error) {
-		return decode(scratch, in, 0, mobiMaxRecordPlainBytes)
+		return state.decode(scratch, in, 0, mobiMaxRecordPlainBytes)
 	}, nil
 }
 

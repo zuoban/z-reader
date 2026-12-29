@@ -629,3 +629,178 @@ func BenchmarkReaderEPUBResource(b *testing.B) {
 		}
 	})
 }
+
+// Compares the old >16 MiB eviction cliff (full PalmDB re-decode on every chapter)
+// against the new compact paged-index cache (reads only overlapping text records).
+func BenchmarkReaderLargeMOBISections(b *testing.B) {
+	const numChapters = 512 // ~18 MiB across ~4,500 PalmDB 4 KiB records (~35 KiB/chapter)
+	midChapter := numChapters / 2
+
+	for _, format := range []string{"mobi", "azw3"} {
+		b.Run(format, func(b *testing.B) {
+			var path string
+			if format == "mobi" {
+				path, _ = buildLargeTestMOBI6Fixture(b, numChapters)
+			} else {
+				path, _ = buildLargeTestAZW3Fixture(b, numChapters)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				b.Fatal(err)
+			}
+			book := &models.Book{ID: "large-" + format, Format: format, ContentHash: "bench-large-" + format}
+
+			b.Run("FullReDecode", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					container, err := openMOBIContainer(file, info.Size())
+					if err != nil {
+						b.Fatal(err)
+					}
+					secs, err := container.decodeSections()
+					if err != nil {
+						b.Fatal(err)
+					}
+					payload, err := secs.renderSection(book.ID, "v1", midChapter)
+					if err != nil || len(payload.Blocks) == 0 {
+						b.Fatalf("render chapter %d: %v", midChapter, err)
+					}
+				}
+			})
+
+			b.Run("CompactPagedCached", func(b *testing.B) {
+				engine := NewEngine("", 0)
+				defer engine.Close()
+				// Warm only the compact paged-text index (disk HTML cache disabled).
+				if _, err := engine.GetSection(book, file, 0); err != nil {
+					b.Fatal(err)
+				}
+				b.ResetTimer()
+				b.ReportAllocs()
+				for b.Loop() {
+					sec, err := engine.GetSection(book, file, midChapter)
+					if err != nil || sec.BlockCount == 0 {
+						b.Fatalf("cached paged chapter %d: %v", midChapter, err)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Compares eager per-entry zip.File.DataOffset() against the new lazy CD-offset
+// index when cold-opening a 1,000-entry EPUB to read 1 chapter + 1 image.
+func BenchmarkReaderLargeEPUBColdOpen(b *testing.B) {
+	const (
+		numChapters = 500
+		numImages   = 500
+	)
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	writeEntry := func(name string, method uint16, data []byte) {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			b.Fatal(err)
+		}
+	}
+	writeEntry("mimetype", zip.Store, []byte("application/epub+zip"))
+	writeEntry("META-INF/container.xml", zip.Deflate, []byte(`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`))
+	var opf strings.Builder
+	opf.WriteString(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Large Cold EPUB</dc:title></metadata><manifest><item id="css" href="Styles/main.css" media-type="text/css"/>`)
+	for i := range numChapters {
+		fmt.Fprintf(&opf, `<item id="c%d" href="Text/ch%d.xhtml" media-type="application/xhtml+xml"/>`, i, i)
+	}
+	for i := range numImages {
+		fmt.Fprintf(&opf, `<item id="img%d" href="Images/fig-%d.png" media-type="image/png"/>`, i, i)
+	}
+	opf.WriteString(`</manifest><spine>`)
+	for i := range numChapters {
+		fmt.Fprintf(&opf, `<itemref idref="c%d"/>`, i)
+	}
+	opf.WriteString(`</spine></package>`)
+	writeEntry("OEBPS/content.opf", zip.Deflate, []byte(opf.String()))
+	writeEntry("OEBPS/Styles/main.css", zip.Deflate, []byte(`.line { text-indent: 2em; }`))
+
+	pngData := make([]byte, 8*1024)
+	copy(pngData, []byte("\x89PNG\r\n\x1a\n"))
+	random := rand.New(rand.NewPCG(7, 11))
+	for i := 8; i < len(pngData); i++ {
+		pngData[i] = uint8(random.Uint32())
+	}
+	for i := range numChapters {
+		ch := fmt.Sprintf(`<html><head><link rel="stylesheet" href="../Styles/main.css"/></head><body><h1>Chapter %d</h1><p class="line">Text %d</p><img src="../Images/fig-%d.png"/></body></html>`, i, i, i%numImages)
+		writeEntry(fmt.Sprintf("OEBPS/Text/ch%d.xhtml", i), zip.Deflate, []byte(ch))
+	}
+	for i := range numImages {
+		writeEntry(fmt.Sprintf("OEBPS/Images/fig-%d.png", i), zip.Store, pngData)
+	}
+	if err := zw.Close(); err != nil {
+		b.Fatal(err)
+	}
+
+	epubPath := filepath.Join(b.TempDir(), "large-1000.epub")
+	if err := os.WriteFile(epubPath, archive.Bytes(), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	file, err := os.Open(epubPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		b.Fatal(err)
+	}
+	book := &models.Book{ID: "large-cold-epub", Format: "epub", ContentHash: "large-cold-1000"}
+
+	b.Run("EagerDataOffset", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			archive, zr, err := openEPUBArchiveWithZip(file, info.Size())
+			if err != nil {
+				b.Fatal(err)
+			}
+			eb, err := archive.parsePackage()
+			if err != nil {
+				b.Fatal(err)
+			}
+			// Matches f1fd7b4 eager buildEPUBResourceIndex: calls zf.DataOffset()
+			// on every resource & text/CSS entry before reading 1 chapter + 1 image.
+			idx := buildEPUBResourceIndex("bench-eager", book.ID, info, zr)
+			eb.lookup = nil
+			eb.file = file
+			eb.fileSize = info.Size()
+			eb.resIndex = idx
+			if _, err := eb.renderSection(book.ID, "v1", 0, nil); err != nil {
+				b.Fatal(err)
+			}
+			if res, handled, err := idx.readEntry(file, "OEBPS/Images/fig-0.png"); err != nil || !handled || res == nil {
+				b.Fatalf("eager readEntry: handled=%v err=%v", handled, err)
+			}
+		}
+	})
+
+	b.Run("LazyDataOffset", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			eb, pkgCache, err := openEPUBBookWithCache(file, info.Size(), "bench-lazy", book.ID, info)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := eb.renderSection(book.ID, "v1", 0, nil); err != nil {
+				b.Fatal(err)
+			}
+			if res, handled, err := pkgCache.index.readEntry(file, "OEBPS/Images/fig-0.png"); err != nil || !handled || res == nil {
+				b.Fatalf("lazy readEntry: handled=%v err=%v", handled, err)
+			}
+		}
+	})
+}

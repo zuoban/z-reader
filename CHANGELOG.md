@@ -8,6 +8,49 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+### Added
+
+- Cross-book search can reuse indexes after a restart. The indexes share the existing
+  render cache size limit and rebuild on demand after eviction.
+- The library remembers duplicate NAS imports across restarts and uses an index for
+  reading status and favorite filters.
+
+### Changed
+
+- Show books sooner on slow connections by loading the grid in parallel, sharing
+  cover downloads and giving visible covers priority. Returning from a book opens
+  the rows around the saved position without briefly showing the top of the library.
+- Load the opening chapter alongside reader startup. Reuse resources when reading
+  large EPUB, MOBI, AZW3, PDF and CBZ files. Rapid PDF page turns skip text requests
+  for intermediate pages that never appear.
+
+### Fixed
+
+- Prevent stalled cover downloads, incomplete layout in long chapters and lingering
+  narration preloads after cancellation.
+- Include newly extracted PDF text in search results and recover the saved position
+  when a search result points to an unreadable chapter.
+- Cache the public app files needed to open the library offline after installation.
+
+### Upgrade notes
+
+**Stop the service and back up both `/app/data` and `/app/uploads` before upgrading.**
+Start `ghcr.io/zuoban/z-reader:v0.11.0` with the same volumes. The first start upgrades
+v0.10.0 databases from schema 12 to 14. Large libraries may take longer to start while
+indexes are built. Wait for `/readyz`, refresh open tabs and check a saved reading position.
+
+To roll back, stop the service and restore both pre-upgrade volumes before starting
+v0.10.0. It cannot open the upgraded database. See the
+[upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.11.0/docs/operations-runbook.md#升级与回滚).
+
+### Known limitations
+
+- The first search after a cache miss can still require scanning book contents.
+- Sharing bandwidth across visible covers can delay the first individual cover even
+  when the entire row finishes sooner. PDF page latency can vary during concurrent searches.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added

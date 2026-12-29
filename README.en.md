@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/zuoban/z-reader)](https://github.com/zuoban/z-reader/releases/latest)
 [![CI](https://github.com/zuoban/z-reader/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zuoban/z-reader/actions/workflows/ci.yml)
-[![Docker](https://img.shields.io/badge/ghcr.io-v0.10.0-2468aa?logo=docker)](https://github.com/zuoban/z-reader/pkgs/container/z-reader)
+[![Docker](https://img.shields.io/badge/ghcr.io-v0.11.0-2468aa?logo=docker)](https://github.com/zuoban/z-reader/pkgs/container/z-reader)
 [![MIT](https://img.shields.io/github/license/zuoban/z-reader)](LICENSE)
 
 **A lightweight, self-hosted ebook reader for your own library.**
@@ -36,7 +36,7 @@ docker run -d --name z-reader \
   -p 127.0.0.1:8080:8080 \
   -v z-reader-data:/app/data \
   -v z-reader-uploads:/app/uploads \
-  ghcr.io/zuoban/z-reader:v0.10.0
+  ghcr.io/zuoban/z-reader:v0.11.0
 ```
 
 Open [the local library](http://127.0.0.1:8080) or run `curl -fsS http://127.0.0.1:8080/readyz`.
@@ -48,7 +48,7 @@ The command binds only to localhost. Choose **EN** on the home or sign-in page, 
 From the repository root, copy `.env.example` to `.env` and set `ACCESS_PASSWORD` before sharing access. Run `docker compose up -d` to pull the stable image. To build the development version locally, run `docker build -t z-reader:dev .` and use that tag in the command above. All devices share one library. Anyone with access can modify books when the password is empty.
 
 - For other devices use an HTTPS reverse proxy. Preserve Host, Authorization and the original protocol. Forward the app, `/api` and `/opds`. Keep diagnostic endpoints internal. Sign-in requires secure cookies.
-- The standalone command stores the database, caches and automatic snapshots in `/app/data` and the books in `/app/uploads`. Compose mounts `./data` and `./uploads`. Stop the service and copy both volumes before upgrading.
+- The standalone command stores the database, caches and automatic snapshots in `/app/data` and the books in `/app/uploads`. Compose mounts `./data` and `./uploads`. Stop the service and copy both volumes before upgrading. v0.11.0 upgrades the database on first start. Restore both pre-upgrade volumes before rolling back.
 - For automatic imports, add `-v /path/to/inbox:/inbox:ro -e IMPORT_DIR=/inbox` before the image name. Files must be stable across two scans, five minutes apart by default. Import copies books and skips duplicate content. [NAS setup](docs/nas.md)
 - For OPDS 1.2, use the server URL followed by `/opds`. With password protection, use HTTP Basic authentication with username `reader` and the library password.
 

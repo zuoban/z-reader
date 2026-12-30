@@ -13,14 +13,19 @@ const (
 )
 
 // ImportDedupRecord remembers the last successfully imported or deduplicated
-// source file at a specific IMPORT_DIR relative path so restarts avoid copying
-// and fsyncing unchanged files into uploads/.
+// source file at a specific IMPORT_DIR relative path so restarts avoid
+// re-reading, copying, and fsyncing unchanged files.
 type ImportDedupRecord struct {
-	Format          string `json:"format"`
-	Size            int64  `json:"size"`
-	ModTimeUnixNano int64  `json:"mod_time_unix_nano"`
-	SourceHash      string `json:"source_hash"`
-	ContentHash     string `json:"content_hash"`
+	Format             string `json:"format"`
+	Size               int64  `json:"size"`
+	ModTimeUnixNano    int64  `json:"mod_time_unix_nano"`
+	SourceHash         string `json:"source_hash"`
+	ContentHash        string `json:"content_hash"`
+	Device             uint64 `json:"device,omitempty"`
+	Inode              uint64 `json:"inode,omitempty"`
+	CtimeUnixNano      int64  `json:"ctime_unix_nano,omitempty"`
+	IdentityStrong     bool   `json:"identity_strong,omitempty"`
+	VerifiedAtUnixNano int64  `json:"verified_at_unix_nano,omitempty"`
 }
 
 func initImportDedupBucket(tx *bbolt.Tx) error {

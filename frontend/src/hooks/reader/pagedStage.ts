@@ -51,6 +51,7 @@ interface PaginatedSwapContext {
   pendingSwap: boolean;
   direction: PageDirection;
   generation: number;
+  atEnd?: boolean;
 }
 
 export class PagedPDFStage {
@@ -92,6 +93,7 @@ export class PagedPDFStage {
   private readonly activeLoadCancels = new Map<HTMLImageElement, () => void>();
   private outgoingSlot: HTMLDivElement | null = null;
   private outgoingPageIndex: number | null = null;
+  private pendingSwapAtEnd = false;
   private turnGeneration = 0;
   private lastWheelZoomAt = 0;
   private loadedTexts = new Map<number, RenderedPDFPageText>();
@@ -282,6 +284,7 @@ export class PagedPDFStage {
     if (this.scrollFrame !== null) window.cancelAnimationFrame(this.scrollFrame);
     this.scrollFrame = null;
     this.turnGeneration += 1;
+    this.pendingSwapAtEnd = false;
     this.clearPrefetches();
     this.clearOutgoing(false);
     for (const [index, slot] of this.pageSlots) this.evict(index, slot);
@@ -414,6 +417,7 @@ export class PagedPDFStage {
     const pageIdx = this.outgoingPageIndex;
     this.outgoingSlot = null;
     this.outgoingPageIndex = null;
+    this.pendingSwapAtEnd = false;
     this.cancelUpgrade(slot);
     const img = slot.querySelector<HTMLImageElement>('img');
     if (img) {
@@ -548,7 +552,12 @@ export class PagedPDFStage {
           const dir: PageDirection =
             this.outgoingPageIndex !== null && index < this.outgoingPageIndex ? 'prev' : 'next';
           this.loadPageImage(slot, img, index, src, isPendingSwap
-            ? { pendingSwap: true, direction: dir, generation: this.turnGeneration }
+            ? {
+                pendingSwap: true,
+                direction: dir,
+                generation: this.turnGeneration,
+                atEnd: this.pendingSwapAtEnd,
+              }
             : undefined);
         }
       }
@@ -618,6 +627,7 @@ export class PagedPDFStage {
     readyImage?: HTMLImageElement,
     adoptedPrefetch?: PrefetchEntry,
     swap?: PaginatedSwapContext,
+    atEnd = false,
   ) {
     if (this.pageSlots.has(index)) return;
     const slot = document.createElement('div');
@@ -636,11 +646,18 @@ export class PagedPDFStage {
       next = next.nextElementSibling as HTMLElement | null;
     }
     this.pagesWrapperEl.insertBefore(slot, next);
-    if (this.textMode && !readyImage && !adoptedPrefetch) void this.mountReflowedPage(slot, index);
-    else this.mountOriginalPage(slot, index, undefined, readyImage, adoptedPrefetch, swap);
+    if (this.textMode && !readyImage && !adoptedPrefetch) {
+      void this.mountReflowedPage(slot, index, atEnd);
+    } else {
+      this.mountOriginalPage(slot, index, undefined, readyImage, adoptedPrefetch, swap);
+    }
   }
 
-  private async mountReflowedPage(slot: HTMLDivElement, pageIdx: number): Promise<void> {
+  private async mountReflowedPage(
+    slot: HTMLDivElement,
+    pageIdx: number,
+    atEnd = false,
+  ): Promise<void> {
     const pending = document.createComment('');
     slot.append(pending);
     const pageText = this.loadedTexts.get(pageIdx) ?? await this.startPageTextFetch(pageIdx);
@@ -648,6 +665,9 @@ export class PagedPDFStage {
         pending.parentNode !== slot) return;
     if (!pageText?.spans.some((span) => span.text.trim())) {
       this.mountOriginalPage(slot, pageIdx, pageText);
+      if (atEnd && !this.layout && pageIdx === this.currentPageIndex) {
+        this.scrollToPageEnd();
+      }
       return;
     }
 
@@ -701,6 +721,10 @@ export class PagedPDFStage {
     slot.dataset.zrPdfText = 'ready';
     if (this.layout) this.textObserver?.observe(slot);
     this.updateReflowHighlight(slot, pageIdx, pageIdx === this.currentPageIndex);
+    if (atEnd && !this.layout && pageIdx === this.currentPageIndex &&
+        this.highlightTarget?.page !== pageIdx) {
+      this.scrollToPageEnd();
+    }
     this.reportLoadedPage(pageIdx);
   }
 
@@ -824,17 +848,23 @@ export class PagedPDFStage {
     if (!this.layout && swap && swap.generation !== this.turnGeneration) return;
     img.dataset.loaded = 'true';
     if (!this.layout && swap?.pendingSwap) {
-      this.scrollEl.scrollTop = 0;
-      this.scrollEl.scrollLeft = 0;
       slot.style.opacity = '';
       slot.style.pointerEvents = '';
       slot.style.zIndex = '';
       slot.dataset.zrPageTransition = 'enter';
       slot.dataset.zrPageDirection = swap.direction;
       this.clearOutgoing(true);
+      this.scrollEl.scrollLeft = 0;
+      this.scrollEl.scrollTop = swap.atEnd ? this.maxScrollTop() : 0;
     }
-    if (this.manifest.format !== 'cbz' && !slot.querySelector('.zr-pdf-text-layer')) {
+    const existingTextLayer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
+    if (this.manifest.format !== 'cbz' && !existingTextLayer) {
       this.mountTextLayer(slot, pageIdx);
+    } else if (!this.layout && swap?.pendingSwap && existingTextLayer &&
+        this.highlightTarget?.page === pageIdx && this.highlightTarget.block !== undefined) {
+      existingTextLayer
+        .querySelector(`[data-zr-block="${this.highlightTarget.block}"]`)
+        ?.scrollIntoView?.({ block: 'center' });
     }
     this.reportLoadedPage(pageIdx);
     this.warmNeighbors(pageIdx);
@@ -1051,7 +1081,7 @@ export class PagedPDFStage {
       fragment.append(el);
     }
     container.replaceChildren(fragment);
-    if (target?.endBlock !== undefined && this.currentPageIndex === pageIdx && this.theme.flow === 'paginated') {
+    if (target?.block !== undefined && this.currentPageIndex === pageIdx && this.theme.flow === 'paginated') {
       container.querySelector(`[data-zr-block="${target.block}"]`)?.scrollIntoView?.({ block: 'center' });
     }
   }
@@ -1163,12 +1193,17 @@ export class PagedPDFStage {
       const textLayer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
       if (textLayer) {
         const resolvedText = pageText ?? this.loadedTexts.get(clamped);
-        if (textLayer.children.length === 0 && resolvedText) {
+        const renderedNow = textLayer.children.length === 0 && Boolean(resolvedText);
+        if (renderedNow && resolvedText) {
           this.renderTextLayer(textLayer, clamped, resolvedText);
         } else {
           this.updateTextLayerHighlight(textLayer, clamped);
         }
-        if (highlight?.endBlock !== undefined) {
+        if (
+          highlight?.page === clamped &&
+          highlight.block !== undefined &&
+          !(renderedNow && this.theme.flow === 'paginated')
+        ) {
           textLayer.querySelector(`[data-zr-block="${highlight.block}"]`)?.scrollIntoView?.({ block: 'center' });
         }
       }
@@ -1278,9 +1313,13 @@ export class PagedPDFStage {
     });
   }
 
-  goToPage(pageIndex: number, highlight?: ParsedPagedLocator | null): void {
+  goToPage(
+    pageIndex: number,
+    highlight?: ParsedPagedLocator | null,
+    options?: { atEnd?: boolean },
+  ): void {
     this.pageJump?.abort();
-    this.commitPage(pageIndex, highlight);
+    this.commitPage(pageIndex, highlight, undefined, Boolean(options?.atEnd));
   }
 
   private removeHighlightClasses(): void {
@@ -1290,7 +1329,10 @@ export class PagedPDFStage {
   }
 
   private commitPage(
-    pageIndex: number, highlight?: ParsedPagedLocator | null, readyImage?: HTMLImageElement,
+    pageIndex: number,
+    highlight?: ParsedPagedLocator | null,
+    readyImage?: HTMLImageElement,
+    atEnd = false,
   ): void {
     if (this.destroyed || this.manifest.sections.length === 0) return;
     const wasNavigated = this.hasNavigated;
@@ -1353,7 +1395,10 @@ export class PagedPDFStage {
         this.clearOutgoing(!this.textMode);
         this.scrollEl.scrollTop = 0;
         this.scrollEl.scrollLeft = 0;
-        this.mountPage(clamped, resolvedImage);
+        this.mountPage(clamped, resolvedImage, undefined, undefined, atEnd);
+        if (atEnd && !this.textMode) {
+          this.scrollToPageEnd();
+        }
         const slot = this.pageSlots.get(clamped)!;
         slot.dataset.zrPageTransition = 'enter';
         slot.dataset.zrPageDirection = direction;
@@ -1374,13 +1419,20 @@ export class PagedPDFStage {
           this.outgoingPageIndex !== null ? [this.outgoingPageIndex, clamped] : [clamped],
         );
         const pendingSwap = Boolean(this.outgoingSlot);
+        this.pendingSwapAtEnd = pendingSwap && atEnd;
         if (!pendingSwap) {
           this.scrollEl.scrollTop = 0;
           this.scrollEl.scrollLeft = 0;
         }
-        this.mountPage(clamped, undefined, adoptedPrefetch, { pendingSwap, direction, generation });
+        this.mountPage(clamped, undefined, adoptedPrefetch, {
+          pendingSwap,
+          direction,
+          generation,
+          atEnd,
+        });
         const slot = this.pageSlots.get(clamped)!;
         if (!pendingSwap) {
+          if (atEnd) this.scrollToPageEnd();
           slot.dataset.zrPageTransition = 'enter';
           slot.dataset.zrPageDirection = direction;
         }
@@ -1392,7 +1444,7 @@ export class PagedPDFStage {
       this.renderWindow(clamped, readyImage);
       const slot = this.pageSlots.get(clamped);
       if (slot) {
-        const destination = highlight?.endBlock !== undefined
+        const destination = highlight?.page === clamped && highlight.block !== undefined
           ? slot.querySelector(`.zr-pdf-text-layer span[data-zr-block="${highlight.block}"]`) : null;
         if (destination) destination.scrollIntoView?.({ block: 'center' });
         const textLayer = slot.querySelector('.zr-pdf-text-layer') as HTMLDivElement | null;
@@ -1413,6 +1465,7 @@ export class PagedPDFStage {
 
   next(): boolean {
     if (this.theme.flow === 'scrolled') return this.scrollViewport(1);
+    if (!this.outgoingSlot && this.scrollViewport(1)) return true;
     if (this.currentPageIndex + 1 >= this.manifest.sections.length) return false;
     this.goToPage(this.currentPageIndex + 1);
     return true;
@@ -1420,9 +1473,19 @@ export class PagedPDFStage {
 
   prev(): boolean {
     if (this.theme.flow === 'scrolled') return this.scrollViewport(-1);
+    if (!this.outgoingSlot && this.scrollViewport(-1)) return true;
     if (this.currentPageIndex <= 0) return false;
-    this.goToPage(this.currentPageIndex - 1);
+    this.goToPage(this.currentPageIndex - 1, undefined, { atEnd: true });
     return true;
+  }
+
+  private maxScrollTop(): number {
+    return Math.max(0, this.scrollEl.scrollHeight - this.scrollEl.clientHeight);
+  }
+
+  private scrollToPageEnd(): void {
+    const max = this.maxScrollTop();
+    if (max > 0) this.scrollEl.scrollTop = max;
   }
 
   private scrollViewport(direction: -1 | 1): boolean {

@@ -10,6 +10,22 @@ interface ReaderChromeState {
 
 const CHROME_PREFERENCE_KEY = "z-reader-chrome";
 
+type TOCLocateHandler = (behavior: ScrollBehavior) => boolean;
+const tocLocateHandlers = new WeakMap<HTMLElement, TOCLocateHandler>();
+
+export function registerTOCLocateHandler(
+  element: HTMLElement | null,
+  handler: TOCLocateHandler,
+): () => void {
+  if (!element) return () => {};
+  tocLocateHandlers.set(element, handler);
+  return () => {
+    if (tocLocateHandlers.get(element) === handler) {
+      tocLocateHandlers.delete(element);
+    }
+  };
+}
+
 /** Immersive by default: the chrome starts hidden once loaded unless the reader chose otherwise. */
 function readChromeVisiblePreference() {
   try {
@@ -44,11 +60,8 @@ export function useReaderChrome() {
 
   const scrollToCurrentChapter = useCallback(
     (behavior: ScrollBehavior = "smooth") => {
-      const activeItem = tocListRef.current?.querySelector(
-        '[data-current-chapter="true"]',
-      );
-
-      if (!(activeItem instanceof HTMLElement)) {
+      const container = tocListRef.current;
+      if (!container) {
         return false;
       }
 
@@ -56,11 +69,25 @@ export function useReaderChrome() {
         typeof window !== "undefined" &&
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const resolvedBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
+
+      const registeredHandler = tocLocateHandlers.get(container);
+      if (registeredHandler) {
+        return registeredHandler(resolvedBehavior);
+      }
+
+      const activeItem = container.querySelector(
+        '[data-current-chapter="true"]',
+      );
+
+      if (!(activeItem instanceof HTMLElement)) {
+        return false;
+      }
 
       activeItem.scrollIntoView({
         block: "center",
         inline: "nearest",
-        behavior: prefersReducedMotion ? "auto" : behavior,
+        behavior: resolvedBehavior,
       });
 
       return true;

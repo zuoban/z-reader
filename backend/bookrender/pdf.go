@@ -1158,6 +1158,7 @@ func shouldEncodePDFPageJPEG(img image.Image) bool {
 	stepX := max(1, w/48)
 	stepY := max(1, h/48)
 	var seen [4096]uint8
+	var midLuma [64]uint16
 	distinct := 0
 	total := 0
 	midTone := 0
@@ -1169,6 +1170,10 @@ func shouldEncodePDFPageJPEG(img image.Image) bool {
 			total++
 			if !((r >= 245 && g >= 245 && bl >= 245) || (r <= 18 && g <= 18 && bl <= 18)) {
 				midTone++
+				luma := (int(r) + 2*int(g) + int(bl)) >> 4
+				if midLuma[luma] < math.MaxUint16 {
+					midLuma[luma]++
+				}
 			}
 			bucket := (int(r>>4) << 8) | (int(g>>4) << 4) | int(bl>>4)
 			if seen[bucket] == 0 {
@@ -1177,7 +1182,24 @@ func shouldEncodePDFPageJPEG(img image.Image) bool {
 			}
 		}
 	}
-	return total > 0 && distinct >= 24 && midTone*100/total >= 15
+	if total == 0 || midTone*100/total < 15 {
+		return false
+	}
+	if distinct >= 24 {
+		return true
+	}
+	// Pure grayscale photos and scans can occupy at most 16 diagonal 4-bit RGB
+	// buckets (r == g == bl). Detect continuous-tone grayscale via populated
+	// 6-bit luma bins while keeping flat gray vector fills/tables with AA edges
+	// encoded as lossless PNG.
+	minBin := max(4, total/512)
+	populatedLuma := 0
+	for _, count := range midLuma {
+		if int(count) >= minBin {
+			populatedLuma++
+		}
+	}
+	return populatedLuma >= 16
 }
 
 func (p *pdfRuntime) renderPageImage(

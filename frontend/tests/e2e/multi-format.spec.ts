@@ -6,6 +6,88 @@ import {
   type ReaderFixtureFormat,
 } from './helpers/fixtures';
 
+const MAX_TALL_PDF_PAGE_TURNS = 8;
+
+type PagedViewportState = {
+  pages: number[];
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+};
+
+async function readPagedViewport(page: Page): Promise<PagedViewportState> {
+  return page.locator('[data-zr-reader="paged"] .zr-pdf-scroll').evaluate((el) => ({
+    pages: Array.from(el.querySelectorAll<HTMLElement>('[data-page-index]')).map((slot) =>
+      Number(slot.dataset.pageIndex)
+    ),
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+}
+
+async function advancePagedReaderToNextPage(
+  page: Page,
+  fromPage: number,
+  toPage: number,
+  options: { expectOverflow?: boolean } = {}
+): Promise<void> {
+  const initial = await readPagedViewport(page);
+  expect(initial.pages).toEqual([fromPage]);
+  expect(initial.scrollTop).toBe(0);
+
+  const isTallPage = initial.scrollHeight > initial.clientHeight + 1;
+  if (options.expectOverflow === true) {
+    expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight + 1);
+  } else if (options.expectOverflow === false) {
+    expect(initial.scrollHeight).toBeLessThanOrEqual(initial.clientHeight);
+  }
+
+  if (!isTallPage && initial.scrollHeight <= initial.clientHeight) {
+    await page.keyboard.press('ArrowRight');
+    const afterPress = await readPagedViewport(page);
+    expect(afterPress.pages).toEqual([toPage]);
+    await expect(
+      page.locator(`[data-page-index="${toPage}"] img[data-loaded="true"]`)
+    ).toBeVisible();
+    const landed = await readPagedViewport(page);
+    expect(landed.pages).toEqual([toPage]);
+    expect(landed.scrollTop).toBe(0);
+    return;
+  }
+
+  let state = initial;
+  if (isTallPage) {
+    // Tall overflowing pages scroll vertically within the current page before turning.
+    await page.keyboard.press('ArrowRight');
+    state = await readPagedViewport(page);
+    expect(state.pages).toEqual([fromPage]);
+    expect(state.scrollTop).toBeGreaterThan(initial.scrollTop);
+    await expect(page.locator(`[data-page-index="${toPage}"]`)).toHaveCount(0);
+    await expect(
+      page.locator(`[data-page-index="${fromPage}"] img[data-loaded="true"]`)
+    ).toBeVisible();
+  }
+
+  for (let turn = 0; turn < MAX_TALL_PDF_PAGE_TURNS && !state.pages.includes(toPage); turn += 1) {
+    const previousScrollTop = state.scrollTop;
+    await page.keyboard.press('ArrowRight');
+    state = await readPagedViewport(page);
+    if (!state.pages.includes(toPage)) {
+      expect(state.pages).toEqual([fromPage]);
+      expect(state.scrollTop).toBeGreaterThan(previousScrollTop);
+    }
+  }
+
+  expect(state.pages).toEqual([toPage]);
+  await expect(
+    page.locator(`[data-page-index="${toPage}"] img[data-loaded="true"]`)
+  ).toBeVisible();
+  const landed = await readPagedViewport(page);
+  expect(landed.pages).toEqual([toPage]);
+  expect(landed.scrollTop).toBe(0);
+}
+
 type ServerReaderInspectResult = {
   mode: string | null;
   hasRenderedImage: boolean;
@@ -196,7 +278,12 @@ test.describe('multi-format reader E2E', () => {
 
       // Focus main reader area and navigate to the next page/section with ArrowRight.
       await page.locator('#main-content').focus();
-      await page.keyboard.press('ArrowRight');
+      if (tc.format === 'pdf') {
+        await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeVisible();
+        await advancePagedReaderToNextPage(page, 0, 1, { expectOverflow: true });
+      } else {
+        await page.keyboard.press('ArrowRight');
+      }
 
       await expect
         .poll(() => inspectServerReader(page), { timeout: 15_000 })
@@ -226,4 +313,45 @@ test.describe('multi-format reader E2E', () => {
       expect(pageErrors).toEqual([]);
     });
   }
+
+  test('turns directly to the next physical PDF page when the page fits the viewport', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 480, height: 800 });
+    await installBrowserStubs(page, { preset: 'light', authenticated: true });
+    const tc = formatCases[0];
+    const bookId = `${tc.bookId}-fit`;
+    await mockReaderHappyPath(page, bookId, {
+      filename: tc.filename,
+      title: tc.title,
+      author: tc.author,
+      format: tc.format,
+    });
+
+    await gotoStable(page, `/read/${bookId}`);
+    await waitForFormatReaderReady(page, tc.title);
+    await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeVisible();
+    await expect
+      .poll(() => inspectServerReader(page), { timeout: 20_000 })
+      .toEqual({
+        mode: 'paged',
+        hasRenderedImage: true,
+        textContent: expect.stringContaining(tc.firstPageText),
+      });
+
+    await page.locator('#main-content').focus();
+    await advancePagedReaderToNextPage(page, 0, 1, { expectOverflow: false });
+
+    await expect
+      .poll(() => inspectServerReader(page), { timeout: 15_000 })
+      .toEqual({
+        mode: 'paged',
+        hasRenderedImage: true,
+        textContent: expect.stringContaining(tc.secondPageText),
+      });
+    expect(pageErrors).toEqual([]);
+  });
 });

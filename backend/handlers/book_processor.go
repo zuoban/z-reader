@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"z-reader/backend/bookrender"
 	"z-reader/backend/logger"
 	"z-reader/backend/models"
 	"z-reader/backend/storage"
@@ -362,7 +363,7 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 				_, pdfCover, coverErr := h.renderEngine.PreparePDFUpload(procCtx, &bookCopy, file, needPDFCover)
 				if needPDFCover && len(pdfCover) > 0 {
 					coverData = pdfCover
-					contentType = "image/png"
+					contentType = bookrender.DetectImageContentType(pdfCover)
 				} else if needPDFCover && coverErr != nil && procCtx.Err() == nil {
 					logger.Warn("Failed to render first PDF page as cover", slog.Any("error", coverErr))
 				}
@@ -436,7 +437,7 @@ func (h *BooksHandler) extractPDFCover(ctx context.Context, file *os.File) ([]by
 		}
 		return nil, ""
 	}
-	return data, "image/png"
+	return data, bookrender.DetectImageContentType(data)
 }
 
 func applyPreviewMetadata(book *models.Book, initialTitle string, metadata epubMetadata) {

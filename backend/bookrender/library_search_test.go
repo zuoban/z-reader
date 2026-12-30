@@ -104,6 +104,213 @@ func TestLibrarySearchPDFSummaryYieldsToNewPageText(t *testing.T) {
 	}
 }
 
+func TestLibrarySearchPDFSyncsExtractedPageTextAndAvoidsRepeatedScans(t *testing.T) {
+	const pageCount = 24
+	pdfPath := buildTestMultiPagePDF(t, pageCount, "PDFSyncDoc")
+	file, err := os.Open(pdfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	cacheDir := t.TempDir()
+	book := &models.Book{ID: "pdf-sync-perf", Format: "pdf", ContentHash: "pdf-sync-v1"}
+	key, _ := BookCacheKeyForHash(book)
+	source := testPDFPageSource(t, pdfPath)
+
+	engine := NewEngine(cacheDir, 16<<20)
+	// Reuse the process-wide wazero compilation cache so this search-index test
+	// doesn't spend ~50s recompiling PDFium WASM under -race into a throwaway dir.
+	engine.pdf.compCacheDir = ""
+	defer engine.Close()
+
+	searchHits := func(e *Engine, query string) []SearchMatchItem {
+		t.Helper()
+		var hits []SearchMatchItem
+		err := e.SearchContentLimited(t.Context(), book, file, query, 5, func(ev ContentSearchEvent) error {
+			hits = append(hits, ev.Items...)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("SearchContentLimited(%q): %v", query, err)
+		}
+		return hits
+	}
+
+	// 1. Cold negative search indexes all 24 pages with plain text.
+	if hits := searchHits(engine, "absent-cold-0"); len(hits) != 0 {
+		t.Fatalf("expected 0 cold hits, got %+v", hits)
+	}
+	// Ensure initial async cache eviction settles before checking steady-state counters.
+	engine.cache.wg.Wait()
+	// One stabilizing negative query if initial eviction finished after search-index.bin write.
+	if hits := searchHits(engine, "absent-settle"); len(hits) != 0 {
+		t.Fatalf("expected 0 hits, got %+v", hits)
+	}
+
+	// 2. Reading pages via GetPDFPageTextJSON and GetPDFPageText immediately syncs
+	//    their structured text into both memory and search-index.bin on disk.
+	for _, p := range []int{0, 1, 2} {
+		if _, _, err := engine.GetPDFPageTextJSON(t.Context(), book, source, p); err != nil {
+			t.Fatalf("GetPDFPageTextJSON(%d): %v", p, err)
+		}
+	}
+	if _, _, err := engine.GetPDFPageText(t.Context(), book, source, 3); err != nil {
+		t.Fatalf("GetPDFPageText(3): %v", err)
+	}
+
+	rawIdx, err := os.ReadFile(filepath.Join(cacheDir, key, searchIndexFilename))
+	if err != nil {
+		t.Fatalf("read persisted search-index.bin: %v", err)
+	}
+	decSummary, _, decPresent, decStructured, ok := decodeSearchIndex(key, rawIdx, false)
+	if !ok || !decSummary.complete || !decSummary.hasPlain || decPresent != pageCount || decStructured != 4 {
+		t.Fatalf("unexpected persisted search-index.bin after page text extraction: ok=%v summary=%+v present=%d structured=%d",
+			ok, decSummary, decPresent, decStructured)
+	}
+	for p := range pageCount {
+		wantStructured := p < 4
+		if got := decSummary.isStructured(p); got != wantStructured {
+			t.Fatalf("isStructured(%d) = %v, want %v", p, got, wantStructured)
+		}
+	}
+
+	// 3. Repeated negative searches on this partially-read PDF must trigger ZERO
+	//    directory scans and ZERO per-page stats.
+	dirScansBefore := engine.pdfSearchDirScans.Load()
+	pageStatsBefore := engine.pdfSearchPageStats.Load()
+	for i := range 5 {
+		if hits := searchHits(engine, fmt.Sprintf("absent-repeat-%d", i)); len(hits) != 0 {
+			t.Fatalf("unexpected hit on negative query %d: %+v", i, hits)
+		}
+	}
+	if got := engine.pdfSearchDirScans.Load() - dirScansBefore; got != 0 {
+		t.Fatalf("repeated negative searches triggered %d dir scans, want 0", got)
+	}
+	if got := engine.pdfSearchPageStats.Load() - pageStatsBefore; got != 0 {
+		t.Fatalf("repeated negative searches triggered %d per-page stats, want 0", got)
+	}
+
+	// 4. Positive search matching a single page must not stat all 20 plain pages.
+	pageStatsBefore = engine.pdfSearchPageStats.Load()
+	dirScansBefore = engine.pdfSearchDirScans.Load()
+	hits := searchHits(engine, "Page 16, line 1:")
+	if len(hits) != 1 || !strings.HasPrefix(hits[0].CFI, "zr:v1:page=15&") {
+		t.Fatalf("expected 1 hit on page 15, got %+v", hits)
+	}
+	if got := engine.pdfSearchDirScans.Load() - dirScansBefore; got != 0 {
+		t.Fatalf("positive search triggered %d dir scans, want 0", got)
+	}
+	if got := engine.pdfSearchPageStats.Load() - pageStatsBefore; got > 2 {
+		t.Fatalf("positive search stat'd %d pages (expected <= 2, not all %d plain pages)", got, pageCount-4)
+	}
+
+	// 5. Even when the per-section index is evicted from the 64-book LRU,
+	//    GetPDFPageTextJSON still upgrades summary + search-index.bin on disk
+	//    without repopulating the per-section LRU or forcing repeated dir scans.
+	engine.searchIndexes.purge(book.ID)
+	if _, _, err := engine.GetPDFPageTextJSON(t.Context(), book, source, 4); err != nil {
+		t.Fatalf("GetPDFPageTextJSON(4) with evicted per-section index: %v", err)
+	}
+	if engine.searchIndexes.slots != 0 {
+		t.Fatalf("GetPDFPageTextJSON should not populate per-section LRU, got slots=%d", engine.searchIndexes.slots)
+	}
+	dirScansBefore = engine.pdfSearchDirScans.Load()
+	pageStatsBefore = engine.pdfSearchPageStats.Load()
+	for i := range 3 {
+		if hits := searchHits(engine, fmt.Sprintf("absent-post-evict-%d", i)); len(hits) != 0 {
+			t.Fatalf("unexpected hit: %+v", hits)
+		}
+	}
+	if got := engine.pdfSearchDirScans.Load() - dirScansBefore; got != 0 {
+		t.Fatalf("negative searches after LRU-evicted GetPDFPageTextJSON triggered %d dir scans, want 0", got)
+	}
+	if got := engine.pdfSearchPageStats.Load() - pageStatsBefore; got != 0 {
+		t.Fatalf("negative searches after LRU-evicted GetPDFPageTextJSON triggered %d page stats, want 0", got)
+	}
+
+	// 6. Restart with synced search-index.bin: at most 1 initial directory check,
+	//    0 per-page stats, and 0 further scans on repeated negative searches (even with PDFium closed).
+	restartedSynced := NewEngine(cacheDir, 16<<20)
+	defer restartedSynced.Close()
+	if err := restartedSynced.pdf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if hits := searchHits(restartedSynced, "absent-restart-0"); len(hits) != 0 {
+		t.Fatalf("unexpected hit after restart: %+v", hits)
+	}
+	if got := restartedSynced.pdfSearchDirScans.Load(); got != 1 {
+		t.Fatalf("first post-restart search dir scans = %d, want 1", got)
+	}
+	if got := restartedSynced.pdfSearchPageStats.Load(); got != 0 {
+		t.Fatalf("first post-restart search page stats = %d, want 0", got)
+	}
+	for i := range 4 {
+		if hits := searchHits(restartedSynced, fmt.Sprintf("absent-restart-%d", i+1)); len(hits) != 0 {
+			t.Fatalf("unexpected hit after restart: %+v", hits)
+		}
+	}
+	if got := restartedSynced.pdfSearchDirScans.Load(); got != 1 {
+		t.Fatalf("repeated post-restart negative searches rescanned dir: scans=%d, want 1", got)
+	}
+	if got := restartedSynced.pdfSearchPageStats.Load(); got != 0 {
+		t.Fatalf("repeated post-restart negative searches stat'd pages: stats=%d, want 0", got)
+	}
+
+	// 7. Unsynced on-disk structured text (simulating older cache / external write
+	//    whose token differs from plain text) is reconciled once, persisted into
+	//    search-index.bin, 100% searchable on both restarted and running engines,
+	//    and does not regress subsequent negative searches.
+	const syntheticToken = "structuredonlytokenp10"
+	syntheticPage := RenderedPDFPageText{
+		Page: 10, Width: 612, Height: 792,
+		Spans: []PDFTextSpan{{Index: 0, Text: syntheticToken, Width: 80, Height: 12}},
+	}
+	if err := engine.cache.WriteJSON(key, pdfTextCacheFilename(10), syntheticPage); err != nil {
+		t.Fatal(err)
+	}
+
+	restartedUnsynced := NewEngine(cacheDir, 16<<20)
+	defer restartedUnsynced.Close()
+	if err := restartedUnsynced.pdf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if hits := searchHits(restartedUnsynced, "absent-reconcile-first"); len(hits) != 0 {
+		t.Fatalf("unexpected hit on miss: %+v", hits)
+	}
+	if got := restartedUnsynced.pdfSearchDirScans.Load(); got != 1 {
+		t.Fatalf("reconcile dir scans = %d, want 1", got)
+	}
+	if got := restartedUnsynced.pdfSearchPageStats.Load(); got != 0 {
+		t.Fatalf("reconcile miss should not stat all pages, got %d", got)
+	}
+	// Newly reconciled structured token must be found on both restarted and running engines.
+	restartedHits := searchHits(restartedUnsynced, syntheticToken)
+	if len(restartedHits) != 1 || !strings.HasPrefix(restartedHits[0].CFI, "zr:v1:page=10&") {
+		t.Fatalf("restarted engine missed reconciled structured token: %+v", restartedHits)
+	}
+	runningHits := searchHits(engine, syntheticToken)
+	if len(runningHits) != 1 || !strings.HasPrefix(runningHits[0].CFI, "zr:v1:page=10&") {
+		t.Fatalf("running engine missed new structured token: %+v", runningHits)
+	}
+	// Subsequent negative searches after reconciliation stay at 0 additional dir scans / page stats.
+	restartedUnsynced.cache.wg.Wait()
+	_ = searchHits(restartedUnsynced, "absent-post-reconcile-settle")
+	scansAfter := restartedUnsynced.pdfSearchDirScans.Load()
+	statsAfter := restartedUnsynced.pdfSearchPageStats.Load()
+	for i := range 4 {
+		if hits := searchHits(restartedUnsynced, fmt.Sprintf("absent-post-reconcile-%d", i)); len(hits) != 0 {
+			t.Fatalf("unexpected hit: %+v", hits)
+		}
+	}
+	if got := restartedUnsynced.pdfSearchDirScans.Load() - scansAfter; got != 0 {
+		t.Fatalf("post-reconcile repeated negative searches triggered %d dir scans, want 0", got)
+	}
+	if got := restartedUnsynced.pdfSearchPageStats.Load() - statsAfter; got != 0 {
+		t.Fatalf("post-reconcile repeated negative searches triggered %d page stats, want 0", got)
+	}
+}
+
 func TestLibrarySearchReflowLimitsAndCancellation(t *testing.T) {
 	engine := NewEngine(t.TempDir(), 1<<20)
 	defer engine.Close()

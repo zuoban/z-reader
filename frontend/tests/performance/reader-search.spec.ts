@@ -5,6 +5,55 @@ import { test, uploadBook } from './library';
 const pageCount = 320;
 const missingQuery = 'z-reader benchmark phrase absent from all pages';
 const searchConcurrency = 4;
+const MAX_TALL_PDF_SCROLL_STEPS = 8;
+
+async function readPagedViewport(page: Page) {
+  return page.locator('[data-zr-reader="paged"] .zr-pdf-scroll').evaluate(el => ({
+    pages: Array.from(el.querySelectorAll<HTMLElement>('[data-page-index]'))
+      .map(slot => Number(slot.dataset.pageIndex)),
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+}
+
+async function scrollPDFPageToBottom(
+  page: Page,
+  pageIndex: number,
+  options: { expectOverflow?: boolean } = {},
+): Promise<boolean> {
+  let state = await readPagedViewport(page);
+  expect(state.pages).toEqual([pageIndex]);
+  const hasOverflow = state.scrollHeight > state.clientHeight + 1;
+  if (options.expectOverflow === true) {
+    expect(state.scrollHeight).toBeGreaterThan(state.clientHeight + 1);
+  } else if (options.expectOverflow === false) {
+    expect(state.scrollHeight).toBeLessThanOrEqual(state.clientHeight);
+  }
+  if (!hasOverflow) return false;
+
+  const initialScrollTop = state.scrollTop;
+  let scrolled = false;
+  for (
+    let step = 0;
+    step < MAX_TALL_PDF_SCROLL_STEPS &&
+      state.scrollHeight - state.clientHeight - state.scrollTop > 1;
+    step += 1
+  ) {
+    const previousScrollTop = state.scrollTop;
+    await page.keyboard.press('ArrowRight');
+    state = await readPagedViewport(page);
+    expect(state.pages).toEqual([pageIndex]);
+    if (state.scrollTop <= previousScrollTop) break;
+    scrolled = true;
+  }
+
+  expect(scrolled).toBe(true);
+  expect(state.scrollTop).toBeGreaterThan(initialScrollTop);
+  expect(state.pages).toEqual([pageIndex]);
+  expect(state.scrollHeight - state.clientHeight - state.scrollTop).toBeLessThanOrEqual(1);
+  return true;
+}
 
 function longPdf(variant: string, mixedPageHeights = false, pages = pageCount): Buffer {
   const catalog = 1;
@@ -152,6 +201,8 @@ test('measures first PDF page and next-page latency during full-book search', as
     await expect(page.locator('[data-page-index="0"] img[data-loaded="true"]')).toBeVisible();
     const coldOpenMs = Math.round(performance.now() - started);
     await page.locator('#main-content').focus();
+    await scrollPDFPageToBottom(page, 0, { expectOverflow: true });
+    await expect(page.locator('[data-page-index="1"]')).toHaveCount(0);
     await observeNextPage(page);
     if (scenario === 'search') await startContentSearch(page, bookID);
     await page.keyboard.press('ArrowRight');
@@ -387,6 +438,8 @@ test('reuses prefetched PDF pages without duplicate fetches and settles rapid tu
   expect(page1RequestsBeforeTurn).toBeGreaterThanOrEqual(1);
 
   await page.locator('#main-content').focus();
+  await scrollPDFPageToBottom(page, 0, { expectOverflow: true });
+  await expect(page.locator('[data-page-index="1"]')).toHaveCount(0);
   await observeNextPage(page);
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => performance.getEntriesByName('pdf-turn-end').length > 0);
@@ -402,9 +455,41 @@ test('reuses prefetched PDF pages without duplicate fetches and settles rapid tu
   });
 
   // Rapid continuous turns: 1 -> 2 -> 3 -> 4 -> 5.
-  for (let step = 0; step < 4; step += 1) {
+  // Tall already-loaded pages scroll to bottom before advancing; cold in-flight turns advance directly.
+  await scrollPDFPageToBottom(page, 1, { expectOverflow: true });
+  await page.keyboard.press('ArrowRight');
+  const page2State = await page.evaluate(() => {
+    const scroll = document.querySelector<HTMLElement>('[data-zr-reader="paged"] .zr-pdf-scroll');
+    const slot = scroll?.querySelector<HTMLElement>('[data-page-index]');
+    return {
+      pageIndex: slot ? Number(slot.dataset.pageIndex) : -1,
+      hasOutgoing: Boolean(document.querySelector('[data-zr-page-outgoing]')),
+      remainingScroll: scroll ? scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop : 0,
+    };
+  });
+  expect(page2State.pageIndex).toBe(2);
+  if (!page2State.hasOutgoing && page2State.remainingScroll > 1) {
     await page.keyboard.press('ArrowRight');
   }
+  for (let step = 0; step < 3; step += 1) {
+    await page.keyboard.press('ArrowRight');
+  }
+  let currentPage = await page.evaluate(() =>
+    Number(
+      document.querySelector<HTMLElement>('[data-zr-reader="paged"] [data-page-index]')
+        ?.dataset.pageIndex ?? -1,
+    ),
+  );
+  for (let step = 0; step < 8 && currentPage < 5; step += 1) {
+    await page.keyboard.press('ArrowRight');
+    currentPage = await page.evaluate(() =>
+      Number(
+        document.querySelector<HTMLElement>('[data-zr-reader="paged"] [data-page-index]')
+          ?.dataset.pageIndex ?? -1,
+      ),
+    );
+  }
+  expect(currentPage).toBe(5);
   await expect(page.locator('[data-page-index="5"] img[data-loaded="true"]')).toBeVisible();
   await expect(page.locator('[data-page-index="5"] .zr-pdf-text-span').first()).toBeVisible();
   expect(textRequests.get(3) ?? 0).toBe(0);

@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -1892,6 +1895,176 @@ func BenchmarkPDFDocumentReuse(b *testing.B) {
 			b.StopTimer()
 			b.ReportMetric(float64(rt.openCount.Load())/float64(b.N), "opens/op")
 			b.ReportMetric(float64(rt.reuseCount.Load())/float64(b.N), "reuses/op")
+		})
+	}
+}
+
+func TestShouldEncodePDFPageJPEG(t *testing.T) {
+	newPage := func(w, h int, fill func(x, y int) color.RGBA) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.SetRGBA(x, y, fill(x, y))
+			}
+		}
+		return img
+	}
+
+	t.Run("color photograph encodes as JPEG", func(t *testing.T) {
+		img := newPage(600, 800, func(x, y int) color.RGBA {
+			return color.RGBA{R: uint8((x * 255) / 600), G: uint8((y * 255) / 800), B: uint8(((x + y) * 255) / 1400), A: 255}
+		})
+		if !shouldEncodePDFPageJPEG(img) {
+			t.Fatal("expected color gradient/photo page to encode as JPEG")
+		}
+	})
+
+	t.Run("grayscale continuous-tone scan encodes as JPEG", func(t *testing.T) {
+		img := newPage(600, 800, func(x, y int) color.RGBA {
+			v := uint8(24 + ((x+y)*210)/1400)
+			return color.RGBA{R: v, G: v, B: v, A: 255}
+		})
+		if !shouldEncodePDFPageJPEG(img) {
+			t.Fatal("expected continuous-tone grayscale scan/photo page to encode as JPEG")
+		}
+	})
+
+	t.Run("pure vector text on white stays PNG", func(t *testing.T) {
+		img := newPage(600, 800, func(x, y int) color.RGBA {
+			if y%24 == 0 && x >= 60 && x <= 540 {
+				return color.RGBA{R: 10, G: 10, B: 10, A: 255}
+			}
+			if y%24 == 1 && x >= 60 && x <= 540 {
+				v := uint8(40 + (x*17)%180)
+				return color.RGBA{R: v, G: v, B: v, A: 255}
+			}
+			return color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		})
+		if shouldEncodePDFPageJPEG(img) {
+			t.Fatal("expected vector text page on white background to stay PNG")
+		}
+	})
+
+	t.Run("vector table with flat gray fills and AA edges stays PNG", func(t *testing.T) {
+		shades := []uint8{220, 200, 180, 160, 140, 120}
+		img := newPage(600, 800, func(x, y int) color.RGBA {
+			if y < 400 {
+				v := shades[(y/67)%len(shades)]
+				if y%67 == 0 {
+					// Simulated thin AA edge along table rule.
+					v = uint8(30 + (x*29)%190)
+				}
+				return color.RGBA{R: v, G: v, B: v, A: 255}
+			}
+			return color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		})
+		if shouldEncodePDFPageJPEG(img) {
+			t.Fatal("expected flat gray vector table page to stay PNG")
+		}
+	})
+
+	t.Run("flat gray slide with black text stays PNG", func(t *testing.T) {
+		img := newPage(600, 800, func(x, y int) color.RGBA {
+			if y%30 == 0 && x >= 40 && x <= 560 {
+				return color.RGBA{R: 0, G: 0, B: 0, A: 255}
+			}
+			return color.RGBA{R: 204, G: 204, B: 204, A: 255}
+		})
+		if shouldEncodePDFPageJPEG(img) {
+			t.Fatal("expected flat gray slide with vector text to stay PNG")
+		}
+	})
+
+	t.Run("small or non-RGBA image stays PNG", func(t *testing.T) {
+		small := newPage(64, 64, func(x, y int) color.RGBA {
+			return color.RGBA{R: uint8(x * 4), G: uint8(y * 4), B: 128, A: 255}
+		})
+		if shouldEncodePDFPageJPEG(small) {
+			t.Fatal("expected small image to stay PNG")
+		}
+		if shouldEncodePDFPageJPEG(image.NewGray(image.Rect(0, 0, 600, 800))) {
+			t.Fatal("expected non-RGBA image to stay PNG")
+		}
+	})
+}
+
+func buildImageTestPDFBytes(colorSpace string, w, h int, pixels []byte) []byte {
+	content := "q 612 0 0 792 0 0 cm /Im0 Do Q"
+	objects := [][]byte{
+		[]byte(`<< /Type /Catalog /Pages 2 0 R >>`),
+		[]byte(`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`),
+		[]byte(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`),
+		append(
+			append([]byte(fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8 /Length %d >>\nstream\n", w, h, colorSpace, len(pixels))), pixels...),
+			[]byte("\nendstream")...,
+		),
+		[]byte(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)),
+	}
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n", i+1)
+		buf.Write(obj)
+		buf.WriteString("\nendobj\n")
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return buf.Bytes()
+}
+
+func TestPDFRenderCoverAutoFormatJPEGAndPNG(t *testing.T) {
+	rt := newPDFRuntime()
+	defer rt.Close()
+
+	const w, h = 64, 64
+	colorPix := make([]byte, w*h*3)
+	grayPix := make([]byte, w*h)
+	for y := range h {
+		for x := range w {
+			off := (y*w + x) * 3
+			colorPix[off] = byte((x*4 + y) % 256)
+			colorPix[off+1] = byte((y*4 + x/2) % 256)
+			colorPix[off+2] = byte(((x + y) * 2) % 256)
+			grayPix[y*w+x] = byte(24 + ((x+y)*210)/(w+h))
+		}
+	}
+
+	colorPDF := buildImageTestPDFBytes("DeviceRGB", w, h, colorPix)
+	grayPDF := buildImageTestPDFBytes("DeviceGray", w, h, grayPix)
+	vectorPDF := buildTestPDFBytes([]string{"Vector Cover Page"})
+
+	for _, tc := range []struct {
+		name     string
+		pdf      []byte
+		wantMIME string
+	}{
+		{"color photo PDF", colorPDF, "image/jpeg"},
+		{"grayscale scan PDF", grayPDF, "image/jpeg"},
+		{"vector text PDF", vectorPDF, "image/png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := rt.renderCover(t.Context(), bytes.NewReader(tc.pdf), int64(len(tc.pdf)))
+			if err != nil {
+				t.Fatalf("renderCover: %v", err)
+			}
+			if got := DetectImageContentType(data); got != tc.wantMIME {
+				t.Fatalf("DetectImageContentType = %q, want %q", got, tc.wantMIME)
+			}
+			if tc.wantMIME == "image/jpeg" {
+				if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
+					t.Fatalf("invalid JPEG bytes: %v", err)
+				}
+			} else {
+				if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+					t.Fatalf("invalid PNG bytes: %v", err)
+				}
+			}
 		})
 	}
 }

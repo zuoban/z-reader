@@ -33,6 +33,8 @@ const (
 	mobiMaxTOCDepth          = 16
 )
 
+var mobiMaxCompactDictBytes = mobiMaxDictExpandedBytes
+
 var (
 	mobiRecindexTagRe   = regexp.MustCompile(`(?i)(<img\b[^>]*?)\brecindex\s*=\s*['"]?(\d+)['"]?([^>]*>)`)
 	mobiFileposAnchorRe = regexp.MustCompile(`(?i)(<a\b[^>]*?)\bfilepos\s*=\s*['"]?(\d+)['"]?([^>]*>)`)
@@ -568,7 +570,15 @@ func (b *mobiBook) decodeSections() (*mobiSections, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.installPagedText(textRecordEnds, totalBytes, huffState)
+		if b.installPagedText(textRecordEnds, totalBytes, huffState) {
+			return b.mobiSections, nil
+		}
+		// Paged text installation declined (for example, HUFF/CDIC compaction
+		// unavailable): fall back to full in-memory decoding rather than
+		// returning empty sections with both rawText and paged nil.
+		if _, _, err := b.loadAllTextRecordsWithMeta(); err != nil {
+			return nil, err
+		}
 		return b.mobiSections, nil
 	}
 
@@ -592,7 +602,7 @@ func (b *mobiBook) decodeSections() (*mobiSections, error) {
 	return b.mobiSections, nil
 }
 
-func (b *mobiBook) installPagedText(textRecordEnds []int, totalBytes int, huffState *huffCDICState) {
+func (b *mobiBook) installPagedText(textRecordEnds []int, totalBytes int, huffState *huffCDICState) bool {
 	paged := &mobiPagedText{
 		pdbOffsets:     slices.Clone(b.pdb.offsets),
 		pdbStart:       b.start,
@@ -603,17 +613,18 @@ func (b *mobiBook) installPagedText(textRecordEnds []int, totalBytes int, huffSt
 	}
 	if b.headers.compression == 17480 {
 		if huffState == nil {
-			return
+			return false
 		}
 		paged.huff = huffState.compact()
 		if paged.huff == nil {
-			return
+			return false
 		}
 	}
 	b.mobiSections.paged = paged
 	b.mobiSections.rawText = nil
 	b.mobiSections.pagedReader = b.pdb.r
 	b.mobiSections.pagedFileSize = b.pdb.fileSize
+	return true
 }
 
 func (b *mobiBook) compactToPagedText(textRecordEnds []int, huffState *huffCDICState) {
@@ -1152,6 +1163,8 @@ func (b *mobiBook) initKF8() error {
 }
 
 func (b *mobiSections) indexKF8Sections(skels, fragments []indxRow) {
+	b.kf8Secs = b.kf8Secs[:0]
+	b.kf8FIDs = nil
 	// SKEL assigns consecutive FRAG rows to each section. Unclaimed trailing rows
 	// are neither renderable nor valid navigation targets.
 	used := 0
@@ -2424,7 +2437,7 @@ func (h *huffCDICState) compact() *mobiHuffCDICTable {
 	total := 0
 	for _, d := range h.dict {
 		total += len(d.val)
-		if total > mobiMaxDictExpandedBytes {
+		if total > mobiMaxCompactDictBytes {
 			return nil
 		}
 	}

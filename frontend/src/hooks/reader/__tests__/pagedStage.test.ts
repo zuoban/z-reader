@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { DEFAULT_READER_THEME } from '@/hooks/useReaderTheme';
+import { parseReaderLocator, type ParsedPagedLocator } from '@/lib/reader-locator';
 import { PagedPDFStage } from '../pagedStage';
 import { observeAnnotations, readPassage } from '../annotations';
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
@@ -671,6 +672,198 @@ it('defers cold paginated PDF text-layer fetches across rapid turns until the la
     );
     expect(fetchPageText).toHaveBeenCalledTimes(1);
     expect(fetchPageText).toHaveBeenCalledWith(4, undefined);
+  } finally {
+    stage.destroy();
+  }
+});
+
+it('scrolls PDF image search matches without endBlock into view across cold jumps, same-page reuse, and scrolled flow', async () => {
+  const multi = createMultiPageManifest(3, 'pdf');
+  const pageTexts: Record<number, RenderedPDFPageText> = {
+    0: {
+      page: 0,
+      width: 612,
+      height: 792,
+      spans: [
+        { text: 'Header line', index: 0, left: 0.1, top: 0.05, width: 0.4, height: 0.04 },
+        { text: 'Middle match', index: 1, left: 0.1, top: 0.5, width: 0.4, height: 0.04 },
+        { text: 'Bottom match', index: 2, left: 0.1, top: 0.9, width: 0.4, height: 0.04 },
+      ],
+    },
+    1: {
+      page: 1,
+      width: 612,
+      height: 792,
+      spans: [
+        { text: 'Page two top', index: 0, left: 0.1, top: 0.1, width: 0.4, height: 0.04 },
+        { text: 'Page two target', index: 1, left: 0.1, top: 0.85, width: 0.4, height: 0.04 },
+      ],
+    },
+  };
+  const scrolledBlocks: string[] = [];
+  const scrollIntoViewSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(
+    function (this: HTMLElement) {
+      scrolledBlocks.push(this.dataset.zrBlock ?? '');
+    },
+  );
+  const tracker = trackCreatedImages();
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async (page) => pageTexts[page] ?? null,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    const searchHitBottom = parseReaderLocator('zr:v1:page=0&blk=2&off=0&eoff=6') as ParsedPagedLocator;
+    expect(searchHitBottom.block).toBe(2);
+    expect(searchHitBottom.endBlock).toBeUndefined();
+
+    // 1. Cold jump to a search hit without endBlock in paginated image mode.
+    const jump0 = stage.goToReadyPage(0, searchHitBottom, new AbortController().signal, true);
+    await vi.waitFor(() =>
+      expect(tracker.images.some((img) => img.src.includes('/pages/0/image'))).toBe(true),
+    );
+    tracker.images.find((img) => img.src.includes('/pages/0/image'))!.dispatchEvent(new Event('load'));
+    await jump0;
+
+    expect(stage.host.querySelector('.zr-pdf-image-highlight')?.textContent).toBe('Bottom match');
+    expect(scrolledBlocks).toEqual(['2']);
+    expect(scrollIntoViewSpy).toHaveBeenLastCalledWith({ block: 'center' });
+
+    // 2. Same-page jump to another search hit (reuseMountedPage path).
+    scrolledBlocks.length = 0;
+    const searchHitMid = parseReaderLocator('zr:v1:page=0&blk=1&off=0&eoff=6') as ParsedPagedLocator;
+    await stage.goToReadyPage(0, searchHitMid, new AbortController().signal, true);
+
+    expect(stage.host.querySelector('.zr-pdf-image-highlight')?.textContent).toBe('Middle match');
+    expect(scrolledBlocks).toEqual(['1']);
+
+    // 3. Saved annotation locator (with endBlock) still scrolls into view without search highlight class.
+    scrolledBlocks.length = 0;
+    const savedAnnotation = parseReaderLocator(
+      'zr:v1:page=0&blk=0&off=0&eblk=0&eoff=6',
+    ) as ParsedPagedLocator;
+    expect(savedAnnotation.endBlock).toBe(0);
+    await stage.goToReadyPage(0, savedAnnotation, new AbortController().signal, true);
+
+    expect(stage.host.querySelector('.zr-pdf-image-highlight')).toBeNull();
+    expect(scrolledBlocks).toEqual(['0']);
+
+    // 4. Scrolled flow search hit without endBlock also scrolls into view.
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'scrolled' });
+    scrolledBlocks.length = 0;
+    const scrolledSearchHit = parseReaderLocator('zr:v1:page=1&blk=1&off=0&eoff=8') as ParsedPagedLocator;
+    const jump1 = stage.goToReadyPage(1, scrolledSearchHit, new AbortController().signal, true);
+    await vi.waitFor(() =>
+      expect(tracker.images.some((img) => img.src.includes('/pages/1/image'))).toBe(true),
+    );
+    tracker.images
+      .filter((img) => img.src.includes('/pages/1/image'))
+      .at(-1)!
+      .dispatchEvent(new Event('load'));
+    await jump1;
+
+    expect(stage.host.querySelector('[data-page-index="1"] .zr-pdf-image-highlight')?.textContent)
+      .toBe('Page two target');
+    expect(scrolledBlocks).toContain('1');
+  } finally {
+    stage.destroy();
+    tracker.restore();
+    scrollIntoViewSpy.mockRestore();
+  }
+});
+
+it('scrolls tall overflowing PDF pages before turning in paginated mode and turns directly when pages fit', async () => {
+  const multi = createMultiPageManifest(3, 'pdf');
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async (page) => ({
+      page,
+      width: 612,
+      height: 792,
+      spans: [{ text: `Reflow page ${page + 1}`, index: 0, left: 0, top: 0.1, width: 0.8, height: 0.05 }],
+    }),
+    onRelocate: vi.fn(),
+  });
+  const scroll = stage.host.querySelector<HTMLElement>('.zr-pdf-scroll')!;
+  let clientHeight = 680;
+  let scrollHeight = 1145;
+  vi.spyOn(scroll, 'clientHeight', 'get').mockImplementation(() => clientHeight);
+  vi.spyOn(scroll, 'scrollHeight', 'get').mockImplementation(() => scrollHeight);
+
+  try {
+    // 1. Tall overflowing page in paginated image mode (680px viewport, 1145px tall A4 page).
+    stage.goToPage(0);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!.dispatchEvent(new Event('load'));
+    expect(scroll.scrollTop).toBe(0);
+
+    // First next() scrolls down within page 0 instead of skipping the bottom half.
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(0);
+    expect(scroll.scrollTop).toBe(465);
+
+    // Second next() is at the bottom of page 0, so it turns to page 1.
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(1);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="1"] img')!.dispatchEvent(new Event('load'));
+    expect(scroll.scrollTop).toBe(0);
+
+    // prev() from the top of page 1 switches back to page 0 and lands at its bottom.
+    expect(stage.prev()).toBe(true);
+    expect(stage.pageIndex).toBe(0);
+    expect(scroll.scrollTop).toBe(465);
+
+    // prev() inside page 0 scrolls back to the top before stopping at page 0 start.
+    expect(stage.prev()).toBe(true);
+    expect(stage.pageIndex).toBe(0);
+    expect(scroll.scrollTop).toBe(0);
+    expect(stage.prev()).toBe(false);
+
+    // On the last page when tall, next() still scrolls to its bottom before returning false.
+    stage.goToPage(2);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="2"] img')!.dispatchEvent(new Event('load'));
+    expect(scroll.scrollTop).toBe(0);
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(2);
+    expect(scroll.scrollTop).toBe(465);
+    expect(stage.next()).toBe(false);
+
+    // 2. Tall overflowing page in paginated PDF text reflow mode.
+    stage.goToPage(0);
+    stage.host.querySelector<HTMLButtonElement>('.zr-pdf-text-mode')!.click();
+    await vi.waitFor(() => expect(stage.host.querySelector('.zr-pdf-reflow-text')).not.toBeNull());
+    scroll.scrollTop = 0;
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(0);
+    expect(scroll.scrollTop).toBe(465);
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(1);
+    await vi.waitFor(() =>
+      expect(stage.host.querySelector('.zr-pdf-reflow-text')?.textContent).toContain('Reflow page 2'),
+    );
+    expect(scroll.scrollTop).toBe(0);
+    expect(stage.prev()).toBe(true);
+    expect(stage.pageIndex).toBe(0);
+    await vi.waitFor(() =>
+      expect(stage.host.querySelector('.zr-pdf-reflow-text')?.textContent).toContain('Reflow page 1'),
+    );
+    expect(scroll.scrollTop).toBe(465);
+
+    // 3. Non-overflowing page turns directly without scrolling.
+    stage.host.querySelector<HTMLButtonElement>('.zr-pdf-text-mode')!.click();
+    clientHeight = 900;
+    scrollHeight = 820;
+    scroll.scrollTop = 0;
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')?.dispatchEvent(new Event('load'));
+    expect(stage.next()).toBe(true);
+    expect(stage.pageIndex).toBe(1);
+    expect(scroll.scrollTop).toBe(0);
   } finally {
     stage.destroy();
   }

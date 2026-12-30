@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -695,5 +698,189 @@ func TestBooksHandlerCloseRespectsContextTimeout(t *testing.T) {
 	defer drainCancel()
 	if err := handler.Close(drainCtx); err != nil {
 		t.Fatalf("Close(drainCtx) after task released = %v, want nil", err)
+	}
+}
+
+func buildPhotoCoverTestPDF() []byte {
+	const w, h = 64, 64
+	rgb := make([]byte, w*h*3)
+	for y := range h {
+		for x := range w {
+			off := (y*w + x) * 3
+			rgb[off] = byte((x*4 + y) % 256)
+			rgb[off+1] = byte((y*4 + x/2) % 256)
+			rgb[off+2] = byte(((x + y) * 2) % 256)
+		}
+	}
+	content := "q 612 0 0 792 0 0 cm /Im0 Do Q"
+	objects := [][]byte{
+		[]byte(`<< /Type /Catalog /Pages 2 0 R >>`),
+		[]byte(`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`),
+		[]byte(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`),
+		append(
+			append([]byte(fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length %d >>\nstream\n", w, h, len(rgb))), rgb...),
+			[]byte("\nendstream")...,
+		),
+		[]byte(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)),
+	}
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n", i+1)
+		buf.Write(obj)
+		buf.WriteString("\nendobj\n")
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return buf.Bytes()
+}
+
+func buildVectorTextCoverTestPDF() []byte {
+	stream := "BT /F1 18 Tf 72 700 Td (Vector Text PDF Cover) ET"
+	return buildSyntheticPDFWithXref([]string{
+		`<< /Type /Catalog /Pages 2 0 R >>`,
+		`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+		`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+		`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`,
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+	}, "/Root 1 0 R")
+}
+
+func TestPDFCoverUsesDetectedContentTypeAndExtension(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	photoPDF := buildPhotoCoverTestPDF()
+	vectorPDF := buildVectorTextCoverTestPDF()
+
+	t.Run("extractPDFCover detects jpeg for photographic PDF and png for vector PDF", func(t *testing.T) {
+		db := openHandlerTestDB(t)
+		handler := newBooksHandler(t, &config.Config{UploadDir: t.TempDir()}, db)
+
+		photoPath := filepath.Join(t.TempDir(), "photo.pdf")
+		if err := os.WriteFile(photoPath, photoPDF, 0600); err != nil {
+			t.Fatal(err)
+		}
+		photoFile, err := os.Open(photoPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer photoFile.Close()
+
+		photoData, photoMIME := handler.extractPDFCover(context.Background(), photoFile)
+		if photoMIME != "image/jpeg" {
+			t.Fatalf("extractPDFCover(photo) MIME = %q, want image/jpeg", photoMIME)
+		}
+		if _, err := jpeg.DecodeConfig(bytes.NewReader(photoData)); err != nil {
+			t.Fatalf("extractPDFCover(photo) did not return valid JPEG bytes: %v", err)
+		}
+
+		vectorPath := filepath.Join(t.TempDir(), "vector.pdf")
+		if err := os.WriteFile(vectorPath, vectorPDF, 0600); err != nil {
+			t.Fatal(err)
+		}
+		vectorFile, err := os.Open(vectorPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vectorFile.Close()
+
+		vectorData, vectorMIME := handler.extractPDFCover(context.Background(), vectorFile)
+		if vectorMIME != "image/png" {
+			t.Fatalf("extractPDFCover(vector) MIME = %q, want image/png", vectorMIME)
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(vectorData)); err != nil {
+			t.Fatalf("extractPDFCover(vector) did not return valid PNG bytes: %v", err)
+		}
+	})
+
+	for _, withRenderCache := range []bool{false, true} {
+		name := "upload without render cache"
+		if withRenderCache {
+			name = "upload with render cache (PreparePDFUpload)"
+		}
+		t.Run(name, func(t *testing.T) {
+			uploadDir := t.TempDir()
+			cfg := &config.Config{UploadDir: uploadDir}
+			if withRenderCache {
+				cfg.RenderCacheDir = t.TempDir()
+			}
+			db := openHandlerTestDB(t)
+			handler := newBooksHandler(t, cfg, db)
+
+			cases := []struct {
+				filename string
+				data     []byte
+				wantExt  string
+				wantMIME string
+			}{
+				{"photo-cover.pdf", photoPDF, ".cover.jpg", "image/jpeg"},
+				{"vector-cover.pdf", vectorPDF, ".cover.png", "image/png"},
+			}
+			for _, tc := range cases {
+				rec := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(rec)
+				ctx.Request = newMultipartUploadRequest(t, tc.filename, tc.data)
+				handler.Upload(ctx)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("Upload(%s) = %d %s", tc.filename, rec.Code, rec.Body.String())
+				}
+				var uploaded models.Book
+				if err := json.Unmarshal(rec.Body.Bytes(), &uploaded); err != nil {
+					t.Fatal(err)
+				}
+
+				deadline := time.Now().Add(2 * time.Minute)
+				var saved *models.Book
+				for time.Now().Before(deadline) {
+					b, err := db.GetBookForUser(uploaded.ID, uploaded.UserID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if b != nil && b.ProcessingState == models.BookProcessingReady {
+						saved = b
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if saved == nil {
+					t.Fatalf("timed out waiting for %s processing", tc.filename)
+				}
+				if !strings.HasSuffix(saved.CoverPath, tc.wantExt) {
+					t.Fatalf("%s CoverPath = %q, want suffix %q", tc.filename, saved.CoverPath, tc.wantExt)
+				}
+				coverBytes, err := os.ReadFile(filepath.Join(uploadDir, saved.CoverPath))
+				if err != nil {
+					t.Fatalf("read cover %q: %v", saved.CoverPath, err)
+				}
+				if tc.wantMIME == "image/jpeg" {
+					if _, err := jpeg.DecodeConfig(bytes.NewReader(coverBytes)); err != nil {
+						t.Fatalf("%s stored cover is not valid JPEG: %v", tc.filename, err)
+					}
+				} else {
+					if _, err := png.DecodeConfig(bytes.NewReader(coverBytes)); err != nil {
+						t.Fatalf("%s stored cover is not valid PNG: %v", tc.filename, err)
+					}
+				}
+
+				// Verify GetCover serves the exact matching Content-Type.
+				coverRec := httptest.NewRecorder()
+				coverCtx, _ := gin.CreateTestContext(coverRec)
+				coverCtx.Params = gin.Params{{Key: "id", Value: saved.ID}}
+				coverCtx.Request = httptest.NewRequest(http.MethodGet, "/api/books/"+saved.ID+"/cover", nil)
+				handler.GetCover(coverCtx)
+				if coverRec.Code != http.StatusOK {
+					t.Fatalf("GetCover(%s) = %d %s", tc.filename, coverRec.Code, coverRec.Body.String())
+				}
+				if gotCT := coverRec.Header().Get("Content-Type"); !strings.HasPrefix(gotCT, tc.wantMIME) {
+					t.Fatalf("GetCover(%s) Content-Type = %q, want %q", tc.filename, gotCT, tc.wantMIME)
+				}
+			}
+		})
 	}
 }

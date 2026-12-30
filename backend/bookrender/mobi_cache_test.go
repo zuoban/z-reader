@@ -896,3 +896,260 @@ func TestLargeMOBIHuffCDICPagedAndOverCapFallback(t *testing.T) {
 		t.Fatalf("expected over-cap compact entry to be declined from cache, got %d entries", kept)
 	}
 }
+
+func buildLargeTestAZW3HuffCDICFixture(tb testing.TB, numChapters int) (filePath string, totalText int) {
+	tb.Helper()
+	const (
+		skel     = `<html><head><link rel="stylesheet" href="kindle:flow:1?mime=text/css"/></head><body></body></html>`
+		insertAt = len(`<html><head><link rel="stylesheet" href="kindle:flow:1?mime=text/css"/></head><body>`)
+		fragOpen = `<h1 id="huff-ch">AZW3 Huff Chapter</h1><p class="lead">开篇正文</p>`
+		filler   = `<p>Huff KF8 padded paragraph 0123456789abcdefghijklmnopqrstuvwxyz.</p>`
+		cssFlow  = `.lead { text-indent: 2em; }`
+	)
+	// 8-bit HUFF/CDIC dictionary:
+	//   code 0 -> skel (decompressed)
+	//   code 1 -> fragOpen (decompressed)
+	//   code 2 -> filler (decompressed)
+	//   code 3 -> code 1 + code 2 (compressed, exercises recursive expansion)
+	//   code 4 -> cssFlow (decompressed)
+	huff := make([]byte, 16+256*4+32*8)
+	copy(huff[0:4], "HUFF")
+	binary.BigEndian.PutUint32(huff[8:12], 16)
+	binary.BigEndian.PutUint32(huff[12:16], 16+256*4)
+	for code := range uint32(5) {
+		val := code * 2
+		binary.BigEndian.PutUint32(huff[16+code*4:16+code*4+4], (val<<8)|0x88)
+	}
+
+	dictVals := []struct {
+		data []byte
+		dec  bool
+	}{
+		{[]byte(skel), true},
+		{[]byte(fragOpen), true},
+		{[]byte(filler), true},
+		{[]byte{0x01, 0x02}, false},
+		{[]byte(cssFlow), true},
+	}
+	cdicBody := make([]byte, len(dictVals)*2)
+	for i, dv := range dictVals {
+		off := uint16(len(cdicBody))
+		binary.BigEndian.PutUint16(cdicBody[i*2:i*2+2], off)
+		flag := uint16(len(dv.data))
+		if dv.dec {
+			flag |= 0x8000
+		}
+		cdicBody = binary.BigEndian.AppendUint16(cdicBody, flag)
+		cdicBody = append(cdicBody, dv.data...)
+	}
+	cdic := make([]byte, 16)
+	copy(cdic[0:4], "CDIC")
+	binary.BigEndian.PutUint32(cdic[4:8], 16)
+	binary.BigEndian.PutUint32(cdic[8:12], uint32(len(dictVals)))
+	binary.BigEndian.PutUint32(cdic[12:16], 8)
+	cdic = append(cdic, cdicBody...)
+
+	// Ensure total uncompressed text exceeds maxMemoizedMOBIBytes (16 MiB).
+	const codesPerRec = 64
+	recsPerChapter := max((18*1024*1024)/(numChapters*codesPerRec*len(filler))+1, 2)
+	// First record of each chapter: code 0 (skel) + code 3 (fragOpen+filler) + (codesPerRec-2)*code 2.
+	firstRec := make([]byte, codesPerRec)
+	firstRec[0] = 0x00
+	firstRec[1] = 0x03
+	for i := 2; i < codesPerRec; i++ {
+		firstRec[i] = 0x02
+	}
+	bodyRec := bytes.Repeat([]byte{0x02}, codesPerRec)
+	fragLen := len(fragOpen) + (codesPerRec-1)*len(filler) + (recsPerChapter-1)*codesPerRec*len(filler)
+	secLen := len(skel) + fragLen
+
+	skels := make([]testINDXRow, 0, numChapters)
+	frags := make([]testINDXRow, 0, numChapters)
+	textRecs := make([][]byte, 0, numChapters*recsPerChapter+1)
+	for i := range numChapters {
+		secStart := i * secLen
+		skels = append(skels, testINDXRow{formatDec10(i), []byte{3}, []int{1, secStart, len(skel)}})
+		frags = append(frags, testINDXRow{formatDec10(secStart + insertAt), []byte{7}, []int{0, i, 0, fragLen}})
+		textRecs = append(textRecs, firstRec)
+		for range recsPerChapter - 1 {
+			textRecs = append(textRecs, bodyRec)
+		}
+	}
+	htmlEnd := numChapters * secLen
+	textRecs = append(textRecs, []byte{0x04})
+	totalText = htmlEnd + len(cssFlow)
+	if totalText <= maxMemoizedMOBIBytes {
+		tb.Fatalf("kf8 huff fixture too small: %d <= %d", totalText, maxMemoizedMOBIBytes)
+	}
+
+	skelRecs := buildTestINDX([][4]byte{{1, 1, 0x01, 0}, {6, 2, 0x02, 0}, {0, 0, 0, 1}}, 1, skels, nil)
+	fragRecs := buildTestINDX([][4]byte{{2, 1, 0x01, 0}, {4, 1, 0x02, 0}, {6, 2, 0x04, 0}, {0, 0, 0, 1}}, 1, frags, []string{""})
+
+	fdstRec := make([]byte, 12+2*8)
+	copy(fdstRec[0:4], "FDST")
+	binary.BigEndian.PutUint32(fdstRec[4:8], 12)
+	binary.BigEndian.PutUint32(fdstRec[8:12], 2)
+	binary.BigEndian.PutUint32(fdstRec[12:16], 0)
+	binary.BigEndian.PutUint32(fdstRec[16:20], uint32(htmlEnd))
+	binary.BigEndian.PutUint32(fdstRec[20:24], uint32(htmlEnd))
+	binary.BigEndian.PutUint32(fdstRec[24:28], uint32(totalText))
+
+	numTextRecs := len(textRecs)
+	huffIdx := uint32(1 + numTextRecs)
+	skelIdx := huffIdx + 2
+	fragIdx := skelIdx + uint32(len(skelRecs))
+	fdstIdx := fragIdx + uint32(len(fragRecs))
+
+	const mobiHeaderLen = 248
+	rec0 := make([]byte, 16+mobiHeaderLen)
+	binary.BigEndian.PutUint16(rec0[0:2], 17480) // HUFF/CDIC
+	binary.BigEndian.PutUint32(rec0[4:8], uint32(totalText))
+	binary.BigEndian.PutUint16(rec0[8:10], uint16(numTextRecs))
+	binary.BigEndian.PutUint16(rec0[10:12], 4096)
+	copy(rec0[16:20], "MOBI")
+	binary.BigEndian.PutUint32(rec0[20:24], mobiHeaderLen)
+	binary.BigEndian.PutUint32(rec0[24:28], 2)
+	binary.BigEndian.PutUint32(rec0[28:32], 65001)
+	binary.BigEndian.PutUint32(rec0[36:40], 8) // KF8
+	binary.BigEndian.PutUint32(rec0[108:112], mobiNoIndex)
+	binary.BigEndian.PutUint32(rec0[112:116], huffIdx)
+	binary.BigEndian.PutUint32(rec0[116:120], 2)
+	binary.BigEndian.PutUint32(rec0[192:196], fdstIdx)
+	binary.BigEndian.PutUint32(rec0[196:200], 2)
+	binary.BigEndian.PutUint32(rec0[244:248], mobiNoIndex)
+	binary.BigEndian.PutUint32(rec0[248:252], fragIdx)
+	binary.BigEndian.PutUint32(rec0[252:256], skelIdx)
+	binary.BigEndian.PutUint32(rec0[260:264], mobiNoIndex)
+	titleBytes := []byte("Large Huff AZW3")
+	binary.BigEndian.PutUint32(rec0[84:88], uint32(len(rec0)))
+	binary.BigEndian.PutUint32(rec0[88:92], uint32(len(titleBytes)))
+	rec0 = append(rec0, titleBytes...)
+
+	records := make([][]byte, 0, 1+numTextRecs+2+len(skelRecs)+len(fragRecs)+1)
+	records = append(records, rec0)
+	records = append(records, textRecs...)
+	records = append(records, huff, cdic)
+	records = append(records, skelRecs...)
+	records = append(records, fragRecs...)
+	records = append(records, fdstRec)
+
+	filePath = filepath.Join(tb.TempDir(), "large-huff.azw3")
+	if err := os.WriteFile(filePath, assembleTestPDB("LargeHuffAZW3", records), 0600); err != nil {
+		tb.Fatal(err)
+	}
+	return filePath, totalText
+}
+
+func TestLargeAZW3KF8HuffCDICPagedAndCompactDeclineFallback(t *testing.T) {
+	const numChapters = 64
+	path, totalText := buildLargeTestAZW3HuffCDICFixture(t, numChapters)
+	book := &models.Book{ID: "large-kf8-huff", Format: "azw3", ContentHash: "kf8-huff-hash"}
+
+	t.Run("fast path installs paged HUFF/CDIC and renders all chapters", func(t *testing.T) {
+		engine := NewEngine("", 0)
+		defer engine.Close()
+
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+
+		for _, idx := range []int{0, numChapters / 2, numChapters - 1} {
+			sec, err := engine.GetSection(book, file, idx)
+			if err != nil {
+				t.Fatalf("GetSection(%d): %v", idx, err)
+			}
+			if !strings.Contains(sec.HTML, "AZW3 Huff Chapter") || !strings.Contains(sec.HTML, "Huff KF8 padded paragraph") {
+				t.Fatalf("chapter %d missing expected HUFF/CDIC content: %q", idx, sec.HTML[:min(len(sec.HTML), 200)])
+			}
+			if !strings.Contains(sec.CSS, "text-indent: 2em") {
+				t.Fatalf("chapter %d missing FDST CSS: %q", idx, sec.CSS)
+			}
+		}
+
+		engine.mobiText.mu.Lock()
+		if len(engine.mobiText.entries) != 1 {
+			engine.mobiText.mu.Unlock()
+			t.Fatalf("expected 1 cached compact KF8 HUFF/CDIC entry, got %d", len(engine.mobiText.entries))
+		}
+		cached := engine.mobiText.entries[0].sections
+		engine.mobiText.mu.Unlock()
+		if cached.rawText != nil || cached.paged == nil || cached.paged.huff == nil {
+			t.Fatalf("expected paged KF8 HUFF/CDIC entry, got rawText=%d paged=%v", len(cached.rawText), cached.paged != nil)
+		}
+	})
+
+	t.Run("fast path falls back to rawText when HUFF/CDIC compaction declines instead of empty chapters", func(t *testing.T) {
+		prevCap := mobiMaxCompactDictBytes
+		mobiMaxCompactDictBytes = 1
+		t.Cleanup(func() { mobiMaxCompactDictBytes = prevCap })
+
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		container, err := openMOBIContainer(file, info.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		secs, err := container.decodeSections()
+		if err != nil {
+			t.Fatalf("decodeSections fallback error: %v", err)
+		}
+		if secs.paged != nil {
+			t.Fatal("expected paged == nil when HUFF/CDIC compact() declines")
+		}
+		if len(secs.rawText) != totalText {
+			t.Fatalf("fallback rawText length = %d, want %d (must not silently return empty book)", len(secs.rawText), totalText)
+		}
+		for _, idx := range []int{0, numChapters / 2, numChapters - 1} {
+			payload, err := secs.renderSection(book.ID, "v1", idx)
+			if err != nil {
+				t.Fatalf("fallback renderSection(%d): %v", idx, err)
+			}
+			if !strings.Contains(payload.Section.HTML, "AZW3 Huff Chapter") || !strings.Contains(payload.Section.CSS, "text-indent: 2em") {
+				t.Fatalf("fallback chapter %d rendered empty or incomplete: html=%q css=%q",
+					idx, payload.Section.HTML[:min(len(payload.Section.HTML), 200)], payload.Section.CSS)
+			}
+		}
+
+		// Through Engine, the book renders completely and declines caching (>16 MiB rawText)
+		// instead of caching an empty paged=nil rawText=nil entry.
+		engine := NewEngine("", 0)
+		defer engine.Close()
+		sec, err := engine.GetSection(book, file, numChapters-1)
+		if err != nil {
+			t.Fatalf("Engine.GetSection fallback: %v", err)
+		}
+		if !strings.Contains(sec.HTML, "AZW3 Huff Chapter") {
+			t.Fatalf("Engine.GetSection returned empty/wrong chapter: %q", sec.HTML[:min(len(sec.HTML), 200)])
+		}
+		engine.mobiText.mu.Lock()
+		cachedCount := len(engine.mobiText.entries)
+		engine.mobiText.mu.Unlock()
+		if cachedCount != 0 {
+			t.Fatalf("expected oversized rawText fallback not to be memoized, got %d entries", cachedCount)
+		}
+	})
+
+	t.Run("installPagedText rejects compression 17480 with nil huffState", func(t *testing.T) {
+		mb := &mobiBook{
+			mobiSections: &mobiSections{isKF8: true},
+			pdb:          &pdbReader{offsets: []int64{0, 10}},
+			headers:      &mobiHeaders{compression: 17480},
+		}
+		if mb.installPagedText([]int{10}, 10, nil) {
+			t.Fatal("expected installPagedText to return false when huffState is nil")
+		}
+		if mb.mobiSections.paged != nil {
+			t.Fatal("expected paged to remain nil when installPagedText returns false")
+		}
+	})
+}

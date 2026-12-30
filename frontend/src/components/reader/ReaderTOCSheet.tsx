@@ -1,19 +1,23 @@
 import {
   memo,
   useCallback,
+  useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
   type RefObject,
+  type UIEvent,
 } from "react";
 import { ActionIcon } from "@mantine/core";
 import "@/app/styles/mantine-buttons.css";
 import { ChevronLeft, ChevronRight, List, LocateFixed, Search, Undo2, X } from "lucide-react";
 import { t } from '@/locales';
 
+import { registerTOCLocateHandler } from "@/hooks/useReaderChrome";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TOCItem } from "@/lib/types";
 import { getModernReaderSurface, handleRovingListKeyDown } from "@/lib/reader-ui";
@@ -21,16 +25,38 @@ import { ReaderEmptyState, ReaderSheet } from "@/components/reader/ReaderSheet";
 import { MemoizedReaderTOCNode } from "@/components/reader/ReaderTOCNode";
 
 const TOC_FILTER_THRESHOLD = 10;
+const TOC_VIRTUALIZE_THRESHOLD = 120;
+const TOC_ROW_HEIGHT = 44;
+const TOC_ROW_GAP = 2;
+const TOC_ROW_STRIDE = TOC_ROW_HEIGHT + TOC_ROW_GAP;
+const TOC_OVERSCAN = 8;
+const DEFAULT_VIRTUAL_VIEWPORT_HEIGHT = 560;
 
-function countTOCItems(items: TOCItem[]): number {
-  let count = 0;
-  for (const item of items) {
-    count += 1;
+interface FlattenedTOCEntry {
+  key: string;
+  item: TOCItem;
+  depth: number;
+}
+
+function flattenTOCTree(
+  items: TOCItem[],
+  depth = 0,
+  prefix = "",
+  out: FlattenedTOCEntry[] = [],
+): FlattenedTOCEntry[] {
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx];
+    const path = prefix ? `${prefix}.${idx}` : String(idx);
+    out.push({
+      key: `${item.href}-${item.label}-${path}`,
+      item,
+      depth,
+    });
     if (item.subitems && item.subitems.length > 0) {
-      count += countTOCItems(item.subitems);
+      flattenTOCTree(item.subitems, depth + 1, path, out);
     }
   }
-  return count;
+  return out;
 }
 
 function filterTOCItems(items: TOCItem[], query: string): TOCItem[] {
@@ -50,23 +76,44 @@ function filterTOCItems(items: TOCItem[], query: string): TOCItem[] {
   return result;
 }
 
-function flattenTOCItems(items: TOCItem[]): TOCItem[] {
-  const flat: TOCItem[] = [];
-  for (const item of items) {
-    if (item.href) {
-      flat.push(item);
-    }
-    if (item.subitems && item.subitems.length > 0) {
-      flat.push(...flattenTOCItems(item.subitems));
-    }
+function findFirstMatchingTOCItem(
+  entries: readonly FlattenedTOCEntry[],
+  query: string,
+): TOCItem | null {
+  let fallback: TOCItem | null = null;
+  for (const { item } of entries) {
+    if (!item.href) continue;
+    if (fallback === null) fallback = item;
+    if (item.label.toLowerCase().includes(query)) return item;
   }
-  return flat;
+  return fallback;
 }
 
-function findFirstMatchingTOCItem(items: TOCItem[], query: string): TOCItem | null {
-  const flat = flattenTOCItems(items);
-  if (flat.length === 0) return null;
-  return flat.find((item) => item.label.toLowerCase().includes(query)) ?? flat[0];
+function computeVirtualRange(
+  scrollTop: number,
+  viewportHeight: number,
+  itemCount: number,
+): { start: number; end: number } {
+  if (itemCount <= 0) return { start: 0, end: -1 };
+  const effectiveHeight =
+    viewportHeight > 0 ? viewportHeight : DEFAULT_VIRTUAL_VIEWPORT_HEIGHT;
+  const totalHeight = itemCount * TOC_ROW_STRIDE - TOC_ROW_GAP;
+  const maxScrollTop = Math.max(0, totalHeight - effectiveHeight);
+  const clampedTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
+  const start = Math.max(0, Math.floor(clampedTop / TOC_ROW_STRIDE) - TOC_OVERSCAN);
+  const end = Math.min(
+    itemCount - 1,
+    Math.ceil((clampedTop + effectiveHeight) / TOC_ROW_STRIDE) + TOC_OVERSCAN,
+  );
+  return { start, end };
+}
+
+function resolveScrollBehavior(behavior: ScrollBehavior): ScrollBehavior {
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return prefersReducedMotion ? "auto" : behavior;
 }
 
 interface ReaderTOCSheetProps {
@@ -109,10 +156,26 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
   const surface = getModernReaderSurface(uiScheme);
   const [searchQuery, setSearchQuery] = useState("");
   const [draftPercentage, setDraftPercentage] = useState<number | null>(null);
+  const [virtualScrollTop, setVirtualScrollTop] = useState(0);
+  const [virtualViewportHeight, setVirtualViewportHeight] = useState(0);
   const [prevOpen, setPrevOpen] = useState(open);
   const pendingLocateFrameRef = useRef<number | null>(null);
+  const pendingFocusIndexRef = useRef<number | null>(null);
+  const locateHandledRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const listNodeRef = useRef<HTMLDivElement | null>(null);
+  const unregisterLocateRef = useRef<(() => void) | null>(null);
+  const scrollResizeObserverRef = useRef<ResizeObserver | null>(null);
+  const scrollMeasureFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  const onGoToRef = useRef(onGoTo);
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+    onGoToRef.current = onGoTo;
+  }, [onOpenChange, onGoTo]);
 
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -123,12 +186,16 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
       if (draftPercentage !== null) {
         setDraftPercentage(null);
       }
+      if (virtualScrollTop !== 0) {
+        setVirtualScrollTop(0);
+      }
     }
   }
 
   useEffect(() => {
     if (!open) {
       isDraggingRef.current = false;
+      pendingFocusIndexRef.current = null;
     }
   }, [open]);
 
@@ -137,21 +204,42 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
       if (pendingLocateFrameRef.current !== null) {
         window.cancelAnimationFrame(pendingLocateFrameRef.current);
       }
+      if (scrollMeasureFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrollMeasureFrameRef.current);
+      }
+      scrollResizeObserverRef.current?.disconnect();
+      scrollResizeObserverRef.current = null;
+      unregisterLocateRef.current?.();
+      unregisterLocateRef.current = null;
     };
   }, []);
 
-  const totalCount = useMemo(() => countTOCItems(toc), [toc]);
+  const allEntries = useMemo(() => flattenTOCTree(toc), [toc]);
+  const totalCount = allEntries.length;
   const showFilter = totalCount > TOC_FILTER_THRESHOLD;
-  const normalizedQuery = open && showFilter ? searchQuery.trim().toLowerCase() : "";
-  const visibleTOC = useMemo(
-    () => (normalizedQuery ? filterTOCItems(toc, normalizedQuery) : toc),
-    [toc, normalizedQuery],
+  const activeQuery = open && showFilter ? searchQuery.trim().toLowerCase() : "";
+  const deferredQuery = useDeferredValue(activeQuery);
+  const visibleEntries = useMemo(
+    () => (deferredQuery ? flattenTOCTree(filterTOCItems(toc, deferredQuery)) : allEntries),
+    [toc, deferredQuery, allEntries],
   );
-  const visibleCount = useMemo(
-    () => (normalizedQuery ? countTOCItems(visibleTOC) : totalCount),
-    [normalizedQuery, visibleTOC, totalCount],
+  const visibleCount = visibleEntries.length;
+  const isVirtualized = visibleCount > TOC_VIRTUALIZE_THRESHOLD;
+  const totalVirtualHeight = isVirtualized
+    ? visibleCount * TOC_ROW_STRIDE - TOC_ROW_GAP
+    : 0;
+  const virtualRange = useMemo(
+    () =>
+      isVirtualized
+        ? computeVirtualRange(virtualScrollTop, virtualViewportHeight, visibleCount)
+        : { start: 0, end: visibleCount - 1 },
+    [isVirtualized, virtualScrollTop, virtualViewportHeight, visibleCount],
   );
-  const flatTOC = useMemo(() => flattenTOCItems(toc), [toc]);
+
+  const flatTOC = useMemo(
+    () => allEntries.filter((entry) => Boolean(entry.item.href)).map((entry) => entry.item),
+    [allEntries],
+  );
   const currentChapterIndex = useMemo(() => {
     if (!open) return -1;
     if (currentChapterHref) {
@@ -162,6 +250,16 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
     }
     return -1;
   }, [open, currentChapter, currentChapterHref, flatTOC]);
+  const currentVisibleIndex = useMemo(() => {
+    if (!open) return -1;
+    if (currentChapterHref) {
+      return visibleEntries.findIndex((entry) => entry.item.href === currentChapterHref);
+    }
+    if (currentChapter) {
+      return visibleEntries.findIndex((entry) => entry.item.label === currentChapter);
+    }
+    return -1;
+  }, [open, currentChapter, currentChapterHref, visibleEntries]);
   const prevChapter =
     currentChapterIndex > 0 ? flatTOC[currentChapterIndex - 1] : null;
   const nextChapter =
@@ -185,21 +283,190 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
     Number.isFinite(jumpBackPercentage);
   const hasNavigation = Boolean(prevChapter || nextChapter || onGoToFraction);
 
+  const locateCurrentInList = useCallback(
+    (behavior: ScrollBehavior): boolean => {
+      if (!open) return false;
+      const resolvedBehavior = resolveScrollBehavior(behavior);
+      if (!isVirtualized) {
+        const activeItem = listNodeRef.current?.querySelector(
+          '[data-current-chapter="true"]',
+        );
+        if (!(activeItem instanceof HTMLElement)) {
+          return false;
+        }
+        activeItem.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: resolvedBehavior,
+        });
+        return true;
+      }
+
+      if (currentVisibleIndex < 0) return false;
+      const scrollBody = scrollBodyRef.current;
+      if (!scrollBody) return false;
+      const measuredHeight =
+        scrollBody.clientHeight > 0
+          ? scrollBody.clientHeight
+          : virtualViewportHeight > 0
+            ? virtualViewportHeight
+            : DEFAULT_VIRTUAL_VIEWPORT_HEIGHT;
+      const rowTop = currentVisibleIndex * TOC_ROW_STRIDE;
+      const maxTop = Math.max(0, totalVirtualHeight - measuredHeight);
+      const targetTop = Math.min(
+        maxTop,
+        Math.max(0, Math.round(rowTop - (measuredHeight - TOC_ROW_HEIGHT) / 2)),
+      );
+      let scrolled = false;
+      if (typeof scrollBody.scrollTo === "function") {
+        try {
+          scrollBody.scrollTo({ top: targetTop, behavior: resolvedBehavior });
+          scrolled = true;
+        } catch {
+          // Fallback to direct scrollTop assignment (e.g. jsdom).
+        }
+      }
+      if (!scrolled || resolvedBehavior === "auto") {
+        scrollBody.scrollTop = targetTop;
+      }
+      setVirtualScrollTop(targetTop);
+      return true;
+    },
+    [open, isVirtualized, currentVisibleIndex, virtualViewportHeight, totalVirtualHeight],
+  );
+
+  const locateCurrentRef = useRef(locateCurrentInList);
+  const isVirtualizedRef = useRef(isVirtualized);
+  useEffect(() => {
+    locateCurrentRef.current = locateCurrentInList;
+    isVirtualizedRef.current = isVirtualized;
+  }, [locateCurrentInList, isVirtualized]);
+
+  const setTOCListRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      listNodeRef.current = node;
+      Object.assign(tocListRef, { current: node });
+      unregisterLocateRef.current?.();
+      unregisterLocateRef.current = null;
+      if (node) {
+        unregisterLocateRef.current = registerTOCLocateHandler(node, (behavior) => {
+          locateHandledRef.current = true;
+          return locateCurrentRef.current(behavior);
+        });
+      }
+    },
+    [tocListRef],
+  );
+
+  const setScrollBodyRef = useCallback((node: HTMLDivElement | null) => {
+    scrollBodyRef.current = node;
+    if (scrollMeasureFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrollMeasureFrameRef.current);
+      scrollMeasureFrameRef.current = null;
+    }
+    scrollResizeObserverRef.current?.disconnect();
+    scrollResizeObserverRef.current = null;
+    if (!node) return;
+    const updateHeight = () => {
+      const nextHeight = node.clientHeight;
+      if (nextHeight > 0) {
+        setVirtualViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      }
+    };
+    scrollMeasureFrameRef.current = window.requestAnimationFrame(() => {
+      scrollMeasureFrameRef.current = null;
+      updateHeight();
+    });
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(updateHeight);
+      observer.observe(node);
+      scrollResizeObserverRef.current = observer;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const targetIndex = pendingFocusIndexRef.current;
+    if (targetIndex === null || !open) return;
+    const button = listNodeRef.current?.querySelector<HTMLButtonElement>(
+      `button[data-toc-index="${targetIndex}"]`,
+    );
+    if (button) {
+      pendingFocusIndexRef.current = null;
+      button.focus({ preventScroll: true });
+    }
+  }, [open, virtualRange.start, virtualRange.end, visibleCount]);
+
   const handleClose = useCallback(() => {
     if (pendingLocateFrameRef.current !== null) {
       window.cancelAnimationFrame(pendingLocateFrameRef.current);
       pendingLocateFrameRef.current = null;
     }
+    pendingFocusIndexRef.current = null;
     isDraggingRef.current = false;
     setDraftPercentage(null);
     setSearchQuery("");
-    onOpenChange(false);
-  }, [onOpenChange]);
+    setVirtualScrollTop(0);
+    onOpenChangeRef.current(false);
+  }, []);
 
   const handleTOCItemGoTo = useCallback((href: string) => {
-    onGoTo(href);
+    onGoToRef.current(href);
     handleClose();
-  }, [onGoTo, handleClose]);
+  }, [handleClose]);
+
+  function resetVirtualScrollPosition() {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+    setVirtualScrollTop(0);
+  }
+
+  function handleVirtualScroll(event: UIEvent<HTMLDivElement>) {
+    if (!isVirtualized) return;
+    const scrollBody = event.currentTarget;
+    const nextTop = scrollBody.scrollTop;
+    const measuredHeight =
+      scrollBody.clientHeight > 0 ? scrollBody.clientHeight : virtualViewportHeight;
+    const nextRange = computeVirtualRange(nextTop, measuredHeight, visibleCount);
+    if (nextRange.start !== virtualRange.start || nextRange.end !== virtualRange.end) {
+      setVirtualScrollTop(nextTop);
+    }
+  }
+
+  function focusVirtualIndex(targetIndex: number) {
+    if (targetIndex < 0 || targetIndex >= visibleCount) return;
+    const scrollBody = scrollBodyRef.current;
+    const effectiveHeight =
+      scrollBody && scrollBody.clientHeight > 0
+        ? scrollBody.clientHeight
+        : virtualViewportHeight > 0
+          ? virtualViewportHeight
+          : DEFAULT_VIRTUAL_VIEWPORT_HEIGHT;
+    const currentTop = scrollBody ? scrollBody.scrollTop : virtualScrollTop;
+    const rowTop = targetIndex * TOC_ROW_STRIDE;
+    const rowBottom = rowTop + TOC_ROW_HEIGHT;
+    let nextTop = currentTop;
+    if (rowTop < currentTop) {
+      nextTop = rowTop;
+    } else if (rowBottom > currentTop + effectiveHeight) {
+      nextTop = Math.max(0, rowBottom - effectiveHeight);
+    }
+    if (scrollBody && nextTop !== currentTop) {
+      scrollBody.scrollTop = nextTop;
+    }
+    if (nextTop !== virtualScrollTop) {
+      setVirtualScrollTop(nextTop);
+    }
+    const existingButton = listNodeRef.current?.querySelector<HTMLButtonElement>(
+      `button[data-toc-index="${targetIndex}"]`,
+    );
+    if (existingButton) {
+      pendingFocusIndexRef.current = null;
+      existingButton.focus({ preventScroll: true });
+    } else {
+      pendingFocusIndexRef.current = targetIndex;
+    }
+  }
 
   function handleScrubPointerDown() {
     isDraggingRef.current = true;
@@ -240,31 +507,82 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
 
   function handleClearSearch() {
     setSearchQuery("");
+    resetVirtualScrollPosition();
     searchInputRef.current?.focus();
   }
 
   function handleTOCListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (visibleTOC.length === 0) return;
-    handleRovingListKeyDown(event, tocListRef.current, {
+    if (visibleCount === 0) return;
+    if (isVirtualized) {
+      if (
+        event.key !== "ArrowDown" &&
+        event.key !== "ArrowUp" &&
+        event.key !== "Home" &&
+        event.key !== "End"
+      ) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (!(activeEl instanceof HTMLElement) || !listNodeRef.current?.contains(activeEl)) {
+        return;
+      }
+      const rawIndex = activeEl.dataset.tocIndex;
+      if (rawIndex === undefined) return;
+      const activeIndex = Number(rawIndex);
+      if (!Number.isInteger(activeIndex)) return;
+
+      event.preventDefault();
+      if (event.key === "Home") {
+        focusVirtualIndex(0);
+        return;
+      }
+      if (event.key === "End") {
+        focusVirtualIndex(visibleCount - 1);
+        return;
+      }
+      if (event.key === "ArrowUp" && activeIndex === 0 && showFilter) {
+        searchInputRef.current?.focus();
+        return;
+      }
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const nextIndex = (activeIndex + delta + visibleCount) % visibleCount;
+      focusVirtualIndex(nextIndex);
+      return;
+    }
+
+    handleRovingListKeyDown(event, listNodeRef.current, {
       requireActiveItem: true,
       onArrowUpFromFirst: showFilter ? () => searchInputRef.current?.focus() : undefined,
     });
   }
 
+  function triggerLocateCurrent() {
+    locateHandledRef.current = false;
+    onLocateCurrent();
+    if (!locateHandledRef.current && isVirtualizedRef.current) {
+      locateCurrentRef.current("smooth");
+    }
+  }
+
   function handleLocateCurrent() {
     if (searchQuery) {
       setSearchQuery("");
+      resetVirtualScrollPosition();
       if (pendingLocateFrameRef.current !== null) {
         window.cancelAnimationFrame(pendingLocateFrameRef.current);
       }
       pendingLocateFrameRef.current = window.requestAnimationFrame(() => {
         pendingLocateFrameRef.current = null;
-        onLocateCurrent();
+        triggerLocateCurrent();
       });
       return;
     }
-    onLocateCurrent();
+    triggerLocateCurrent();
   }
+
+  const renderedEntries = isVirtualized
+    ? visibleEntries.slice(virtualRange.start, virtualRange.end + 1)
+    : visibleEntries;
 
   return (
     <ReaderSheet
@@ -286,7 +604,7 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
             style={{ color: surface.muted }}
             aria-live="polite"
           >
-            {normalizedQuery ? `${visibleCount} / ${totalCount}` : totalCount}
+            {deferredQuery ? `${visibleCount} / ${totalCount}` : totalCount}
           </span>
         ) : null
       }
@@ -336,10 +654,17 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
               ref={searchInputRef}
               type="search"
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.currentTarget.value)}
+              onChange={(event) => {
+                setSearchQuery(event.currentTarget.value);
+                resetVirtualScrollPosition();
+              }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing && normalizedQuery) {
-                  const match = findFirstMatchingTOCItem(visibleTOC, normalizedQuery);
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && activeQuery) {
+                  const entriesToMatch =
+                    activeQuery === deferredQuery
+                      ? visibleEntries
+                      : flattenTOCTree(filterTOCItems(toc, activeQuery));
+                  const match = findFirstMatchingTOCItem(entriesToMatch, activeQuery);
                   if (match) {
                     event.preventDefault();
                     onGoTo(match.href);
@@ -348,8 +673,14 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
                   return;
                 }
                 if (event.key === "ArrowDown" && !event.nativeEvent.isComposing) {
+                  if (visibleCount === 0) return;
+                  if (isVirtualized) {
+                    event.preventDefault();
+                    focusVirtualIndex(0);
+                    return;
+                  }
                   const firstItem =
-                    tocListRef.current?.querySelector<HTMLButtonElement>(
+                    listNodeRef.current?.querySelector<HTMLButtonElement>(
                       "button:not(:disabled)",
                     );
                   if (firstItem) {
@@ -383,25 +714,49 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
         }
       }}
     >
-      <div className="reader-panel-body reader-pad-x custom-scrollbar py-3">
+      <div
+        ref={setScrollBodyRef}
+        onScroll={isVirtualized ? handleVirtualScroll : undefined}
+        className="reader-panel-body reader-pad-x custom-scrollbar py-3"
+      >
         <div
-          ref={tocListRef}
+          ref={setTOCListRef}
           onKeyDown={handleTOCListKeyDown}
-          className="space-y-0.5 pb-2"
+          data-toc-virtualized={isVirtualized ? "true" : undefined}
+          className={isVirtualized ? "relative pb-2" : "space-y-0.5 pb-2"}
+          style={isVirtualized ? { height: `${totalVirtualHeight}px` } : undefined}
         >
-          {visibleTOC.length > 0 ? (
-            visibleTOC.map((item, idx) => (
-              <MemoizedReaderTOCNode
-                key={`${item.href}-${item.label}-${idx}`}
-                item={item}
-                onGoTo={handleTOCItemGoTo}
-                currentChapter={currentChapter}
-                currentChapterHref={currentChapterHref}
-                searchQuery={normalizedQuery}
-                uiScheme={uiScheme}
-              />
-            ))
-          ) : normalizedQuery ? (
+          {visibleCount > 0 ? (
+            renderedEntries.map((entry, offset) => {
+              const index = isVirtualized ? virtualRange.start + offset : offset;
+              const isCurrent = currentChapterHref
+                ? entry.item.href === currentChapterHref
+                : Boolean(currentChapter) && entry.item.label === currentChapter;
+              const rowStyle: CSSProperties | undefined = isVirtualized
+                ? {
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: `${TOC_ROW_HEIGHT}px`,
+                    transform: `translateY(${index * TOC_ROW_STRIDE}px)`,
+                  }
+                : undefined;
+              return (
+                <MemoizedReaderTOCNode
+                  key={entry.key}
+                  item={entry.item}
+                  depth={entry.depth}
+                  index={index}
+                  onGoTo={handleTOCItemGoTo}
+                  isCurrent={isCurrent}
+                  searchQuery={deferredQuery}
+                  uiScheme={uiScheme}
+                  style={rowStyle}
+                />
+              );
+            })
+          ) : deferredQuery ? (
             <ReaderEmptyState
               icon={<Search className="h-4.5 w-4.5" strokeWidth={1.6} aria-hidden="true" />}
               iconTone="muted"

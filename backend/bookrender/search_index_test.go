@@ -264,6 +264,9 @@ func TestSearchIndexBinaryCodecAndCorruptionValidation(t *testing.T) {
 	if !decSummary.mayMatch([]rune("plain")) || !decSummary.mayMatch([]rune("汉字")) || decSummary.mayMatch([]rune("absent-xyz")) {
 		t.Fatal("summary bloom filter mismatch after decode")
 	}
+	if !decSummary.hasPlain || decSummary.isStructured(0) || decSummary.isStructured(1) || !decSummary.isStructured(2) || decSummary.isStructured(-1) || decSummary.isStructured(3) {
+		t.Fatalf("unexpected structuredPages bitset after decode: hasPlain=%v bits=%v", decSummary.hasPlain, decSummary.structuredPages)
+	}
 	if !decSections[0].plain || !decSections[0].hasText || !decSections[0].mayMatch([]rune("zero")) {
 		t.Fatalf("bad section 0: %+v", decSections[0])
 	}

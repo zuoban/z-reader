@@ -29,8 +29,60 @@ const formats = [
   },
 ] as const;
 
+const MAX_TALL_PDF_PAGE_TURNS = 8;
+
+interface PagedViewportState {
+  pages: number[];
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+}
+
 function loadedPDFPage(page: Page, index: number) {
   return page.locator(`[data-page-index="${index}"] img[data-loaded="true"]`);
+}
+
+async function readPagedViewport(page: Page): Promise<PagedViewportState> {
+  return page.locator('[data-zr-reader="paged"] .zr-pdf-scroll').evaluate(el => ({
+    pages: Array.from(el.querySelectorAll<HTMLElement>('[data-page-index]'))
+      .map(slot => Number(slot.dataset.pageIndex)),
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+}
+
+async function advanceTallPDFToNextPage(page: Page, fromPage: number, toPage: number) {
+  const reader = page.locator('#main-content');
+  const initial = await readPagedViewport(page);
+  expect(initial.pages).toEqual([fromPage]);
+  expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight);
+  expect(initial.scrollTop).toBe(0);
+
+  // Tall pages scroll vertically within the current page before turning to the next physical page.
+  await reader.press('ArrowRight');
+  const afterFirstPress = await readPagedViewport(page);
+  expect(afterFirstPress.pages).toEqual([fromPage]);
+  expect(afterFirstPress.scrollTop).toBeGreaterThan(initial.scrollTop);
+  await expect(page.locator(`[data-page-index="${toPage}"]`)).toHaveCount(0);
+  await expect(loadedPDFPage(page, fromPage)).toBeVisible();
+
+  let state = afterFirstPress;
+  for (let turn = 0; turn < MAX_TALL_PDF_PAGE_TURNS && !state.pages.includes(toPage); turn += 1) {
+    const previousScrollTop = state.scrollTop;
+    await reader.press('ArrowRight');
+    state = await readPagedViewport(page);
+    if (!state.pages.includes(toPage)) {
+      expect(state.pages).toEqual([fromPage]);
+      expect(state.scrollTop).toBeGreaterThan(previousScrollTop);
+    }
+  }
+
+  expect(state.pages).toEqual([toPage]);
+  await expect(loadedPDFPage(page, toPage)).toBeVisible();
+  const landed = await readPagedViewport(page);
+  expect(landed.pages).toEqual([toPage]);
+  expect(landed.scrollTop).toBe(0);
 }
 
 for (const format of formats) {
@@ -62,7 +114,11 @@ for (const format of formats) {
     await waitForContent(0, format.first);
     const coldOpenMs = Math.round(performance.now() - started);
     const reader = page.locator('#main-content');
-    await reader.press('ArrowRight');
+    if (format.extension === 'pdf') {
+      await advanceTallPDFToNextPage(page, 0, 1);
+    } else {
+      await reader.press('ArrowRight');
+    }
     await waitForContent(1, format.second);
 
     await reader.press('ArrowLeft');
@@ -114,7 +170,7 @@ test('real PDF saves progress and shows edited metadata on reopen', {
 
   await page.goto(readerPath);
   await expect(loadedPDFPage(page, 0)).toBeVisible();
-  await page.locator('#main-content').press('ArrowRight');
+  await advanceTallPDFToNextPage(page, 0, 1);
   await expect(loadedPDFPage(page, 1)).toBeVisible();
   await expect.poll(async () => {
     const response = await context.request.get(progressPath);

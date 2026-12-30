@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"runtime"
 	"slices"
@@ -57,26 +58,29 @@ type epubPackageKey struct {
 }
 
 type Engine struct {
-	resourcePackages [16]atomic.Pointer[epubPackageKey]
-	epubStyles       stylesheetMemo
-	epubResources    epubResourceMemo
-	epubPackages     epubPackageMemo
-	mobiText         mobiSectionMemo
-	mobiResources    mobiResourceMemo
-	searchBlocks     searchBlocksMemo
-	searchIndexes    searchIndexMemo
-	searchSummaries  searchSummaryMemo
-	validatedCache   validatedCacheMemo
-	hot              *hotByteCache
-	cache            *diskCache
-	pdf              *pdfRuntime
-	manifestSF       singleflight.Group[*BookManifest]
-	manifestRawSF    singleflight.Group[[]byte]
-	sectionSF        singleflight.Group[*RenderedSection]
-	sectionRawSF     singleflight.Group[[]byte]
-	pdfImgSF         singleflight.Group[[]byte]
-	pdfTextSF        singleflight.Group[*RenderedPDFPageText]
-	pdfTextRawSF     singleflight.Group[[]byte]
+	resourcePackages   [16]atomic.Pointer[epubPackageKey]
+	epubStyles         stylesheetMemo
+	epubResources      epubResourceMemo
+	epubPackages       epubPackageMemo
+	mobiText           mobiSectionMemo
+	mobiResources      mobiResourceMemo
+	searchBlocks       searchBlocksMemo
+	searchIndexes      searchIndexMemo
+	searchSummaries    searchSummaryMemo
+	searchPersistMu    [16]sync.Mutex
+	pdfSearchDirScans  atomic.Int64
+	pdfSearchPageStats atomic.Int64
+	validatedCache     validatedCacheMemo
+	hot                *hotByteCache
+	cache              *diskCache
+	pdf                *pdfRuntime
+	manifestSF         singleflight.Group[*BookManifest]
+	manifestRawSF      singleflight.Group[[]byte]
+	sectionSF          singleflight.Group[*RenderedSection]
+	sectionRawSF       singleflight.Group[[]byte]
+	pdfImgSF           singleflight.Group[[]byte]
+	pdfTextSF          singleflight.Group[*RenderedPDFPageText]
+	pdfTextRawSF       singleflight.Group[[]byte]
 }
 
 func NewEngine(cacheDir string, maxCacheBytes int64) *Engine {
@@ -1210,8 +1214,11 @@ func (e *Engine) GetPDFPageTextJSON(
 		if err != nil {
 			return nil, err
 		}
+		beforeDirInfo, _ := e.statBookDir(cacheKey)
+		beforeMark := e.cacheWriteMark()
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, encoded)
 		e.hot.put(book.ID, cacheKey, cacheFile, "", encoded)
+		e.syncPDFPageTextToSearchIndex(cacheKey, extracted, beforeDirInfo, beforeMark)
 		return encoded, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1311,7 +1318,10 @@ func (e *Engine) GetPDFPageText(
 		if err := workCtx.Err(); err != nil {
 			return nil, err
 		}
+		beforeDirInfo, _ := e.statBookDir(cacheKey)
+		beforeMark := e.cacheWriteMark()
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
+		e.syncPDFPageTextToSearchIndex(cacheKey, extracted, beforeDirInfo, beforeMark)
 		return extracted, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1378,6 +1388,8 @@ func (e *Engine) loadPDFSearchBatch(
 	pages []pdfSearchPage,
 	matcher textSearchMatcher,
 	index *bookSearchIndex,
+	plainPagesSynced bool,
+	sawInvalidText *bool,
 ) error {
 	needsExtraction := false
 	for offset := range pages {
@@ -1386,12 +1398,20 @@ func (e *Engine) loadPDFSearchBatch(
 		}
 		pageIndex := start + offset
 		filter := index.section(pageIndex)
-		if filter != nil && !filter.plain && !filter.mayMatch(matcher.query) {
+		if filter != nil && (!filter.plain || plainPagesSynced) && !filter.mayMatch(matcher.query) {
 			pages[offset] = pdfSearchPage{hasText: filter.hasText}
 			continue
 		}
 		filename := pdfTextCacheFilename(pageIndex)
-		if info, ok := reader.statFile(filename); ok {
+		var (
+			info   os.FileInfo
+			exists bool
+		)
+		if reader != nil {
+			e.pdfSearchPageStats.Add(1)
+			info, exists = reader.statFile(filename)
+		}
+		if exists {
 			if cachedSpans, hit := e.searchBlocks.get(cacheKey, filename, info); hit {
 				pages[offset] = pdfSearchPage{cachedSpans: cachedSpans}
 				continue
@@ -1405,11 +1425,14 @@ func (e *Engine) loadPDFSearchBatch(
 			Spans []PlainBlock `json:"spans"`
 		}
 		cached.Page = -1
-		if info, ok := reader.readSearchJSONWithInfo(filename, &cached); ok &&
+		if readInfo, ok := reader.readSearchJSONWithInfo(filename, &cached); ok &&
 			cached.Page == pageIndex && cached.Spans != nil {
-			e.searchBlocks.put(bookID, cacheKey, filename, info, cached.Spans)
+			e.searchBlocks.put(bookID, cacheKey, filename, readInfo, cached.Spans)
 			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
 		} else {
+			if exists && sawInvalidText != nil {
+				*sawInvalidText = true
+			}
 			plain := pdfSearchText{Page: -1}
 			if reader.readSearchJSON(pdfSearchFilename(pageIndex), &plain) &&
 				plain.Page == pageIndex && plain.Text != nil {
@@ -1528,15 +1551,287 @@ func (e *Engine) SearchContentWithManifest(
 	return e.searchContentWithManifestOpener(ctx, book, file, nil, manifest, query, MaxSearchResults, emit)
 }
 
-// PDF rendering can add structured text after a plain-text scan. As in
-// loadPDFSearchBatch, give that text priority. Check the directory in batches
-// instead of issuing a stat per page, and fall back to page checks on errors.
-func (e *Engine) canRejectBySummary(ctx context.Context, summary *bookSearchSummary) bool {
-	if !summary.isPaged || !summary.hasPlain || !e.cache.enabled() {
-		return true
+func (e *Engine) searchPersistLock(cacheKey string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := 0; i < len(cacheKey); i++ {
+		h ^= uint32(cacheKey[i])
+		h *= 16777619
 	}
-	clear := false
-	e.cache.withBookReader(summary.key, func(reader *diskCacheBookReader) {
+	return &e.searchPersistMu[h%uint32(len(e.searchPersistMu))]
+}
+
+func (e *Engine) cacheWriteMark() diskCacheWriteMark {
+	if !e.cache.enabled() {
+		return diskCacheWriteMark{}
+	}
+	e.cache.evictMu.Lock()
+	mark := diskCacheWriteMark{
+		scannedAt:    e.cache.scannedAt,
+		scannedBytes: e.cache.scannedBytes,
+		writtenBytes: e.cache.writtenBytes,
+		evictRunning: e.cache.evictRunning,
+	}
+	e.cache.evictMu.Unlock()
+	return mark
+}
+
+func (e *Engine) statBookDir(cacheKey string) (os.FileInfo, error) {
+	if !e.cache.enabled() || !cacheKeyPattern.MatchString(cacheKey) {
+		return nil, os.ErrNotExist
+	}
+	var info os.FileInfo
+	err := e.cache.borrowRoot(false, func(root *os.Root) error {
+		st, statErr := root.Lstat(cacheKey)
+		if statErr != nil {
+			return statErr
+		}
+		if !st.IsDir() {
+			return os.ErrInvalid
+		}
+		info = st
+		return nil
+	})
+	return info, err
+}
+
+func sameBookDirInfo(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func (e *Engine) isSummaryDirFresh(summary *bookSearchSummary) bool {
+	if summary == nil || !summary.dirSynced || summary.syncedDirInfo == nil {
+		return false
+	}
+	if e.cacheWriteMark() != summary.syncedMark {
+		return false
+	}
+	curInfo, err := e.statBookDir(summary.key)
+	if err != nil {
+		return false
+	}
+	return sameBookDirInfo(summary.syncedDirInfo, curInfo)
+}
+
+func parsePDFTextCachePage(name string) (int, bool) {
+	if !strings.HasPrefix(name, "pdf-p") || !strings.HasSuffix(name, "-text.json") {
+		return 0, false
+	}
+	numStr := name[len("pdf-p") : len(name)-len("-text.json")]
+	if numStr == "" {
+		return 0, false
+	}
+	for i := 0; i < len(numStr); i++ {
+		if numStr[i] < '0' || numStr[i] > '9' {
+			return 0, false
+		}
+	}
+	page, err := strconv.Atoi(numStr)
+	if err != nil || page < 0 {
+		return 0, false
+	}
+	return page, true
+}
+
+// syncPDFPageTextToSearchIndex merges newly extracted PDF structured page text
+// into any existing search index/summary and persists the upgraded search-index.bin
+// so future searches match new structured text without rescanning the directory.
+func (e *Engine) syncPDFPageTextToSearchIndex(
+	cacheKey string, page *RenderedPDFPageText, beforeDirInfo os.FileInfo, beforeMark diskCacheWriteMark,
+) {
+	if page == nil || page.Page < 0 {
+		return
+	}
+	mu := e.searchPersistLock(cacheKey)
+	mu.Lock()
+	defer mu.Unlock()
+
+	index := e.searchIndexes.peek(cacheKey, 0)
+	prevSummary := e.searchSummaries.get(cacheKey)
+	keepDirSynced := prevSummary != nil && prevSummary.dirSynced &&
+		prevSummary.syncedMark == beforeMark &&
+		sameBookDirInfo(prevSummary.syncedDirInfo, beforeDirInfo)
+
+	if index == nil && prevSummary == nil {
+		if !e.cache.enabled() {
+			return
+		}
+		parsed, raw, ok := e.readDiskSearchIndexSummary(cacheKey)
+		if !ok || !parsed.isPaged || page.Page >= parsed.sectionCount || parsed.isStructured(page.Page) {
+			return
+		}
+		f, err := buildPDFSpansFilter(context.Background(), page.Spans)
+		if err != nil {
+			return
+		}
+		_, sections, _, _, valid := decodeSearchIndex(cacheKey, raw, true)
+		if !valid || page.Page >= len(sections) {
+			return
+		}
+		if sections[page.Page] != nil && !sections[page.Page].plain {
+			return
+		}
+		sections[page.Page] = f
+		updated, _, _, bitsCount := buildSearchSummary(cacheKey, sections, true)
+		if updated == nil {
+			return
+		}
+		encoded := encodeSearchIndex(sections, updated, bitsCount)
+		if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err != nil {
+			return
+		}
+		if updated.complete {
+			e.searchSummaries.put(updated)
+		}
+		return
+	}
+
+	if index != nil {
+		if page.Page >= len(index.sections) {
+			return
+		}
+		if !index.diskLoaded.Load() {
+			e.hydrateSearchIndexLocked(index, cacheKey, index.totalSections, true, nil, false)
+		}
+		old := index.section(page.Page)
+		if old != nil && !old.plain {
+			if keepDirSynced && prevSummary.complete {
+				if afterDirInfo, err := e.statBookDir(cacheKey); err == nil {
+					e.searchSummaries.put(prevSummary.withDirSync(afterDirInfo, e.cacheWriteMark()))
+				}
+			}
+			return
+		}
+		f, err := buildPDFSpansFilter(context.Background(), page.Spans)
+		if err != nil {
+			return
+		}
+		if index.mergeSection(page.Page, f) {
+			e.maybePersistSearchIndexLocked(index, cacheKey, true, keepDirSynced)
+		}
+		return
+	}
+
+	// index == nil && prevSummary != nil
+	if !prevSummary.isPaged || page.Page >= prevSummary.sectionCount {
+		return
+	}
+	if prevSummary.isStructured(page.Page) {
+		if keepDirSynced && prevSummary.complete {
+			if afterDirInfo, err := e.statBookDir(cacheKey); err == nil {
+				e.searchSummaries.put(prevSummary.withDirSync(afterDirInfo, e.cacheWriteMark()))
+			}
+		}
+		return
+	}
+	f, err := buildPDFSpansFilter(context.Background(), page.Spans)
+	if err != nil {
+		return
+	}
+	if e.cache.enabled() {
+		var (
+			sections []*sectionFilter
+			valid    bool
+		)
+		_, _ = e.cache.readEntry(cacheKey, searchIndexFilename, true, func(data []byte) bool {
+			var s *bookSearchSummary
+			s, sections, _, _, valid = decodeSearchIndex(cacheKey, data, true)
+			valid = valid && s.isPaged && s.sectionCount == prevSummary.sectionCount
+			return valid
+		})
+		if valid && page.Page < len(sections) {
+			if sections[page.Page] == nil || sections[page.Page].plain {
+				sections[page.Page] = f
+			}
+			updated, _, _, bitsCount := buildSearchSummary(cacheKey, sections, true)
+			if updated != nil {
+				encoded := encodeSearchIndex(sections, updated, bitsCount)
+				if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err == nil {
+					if updated.complete {
+						if keepDirSynced {
+							if afterDirInfo, statErr := e.statBookDir(cacheKey); statErr == nil {
+								updated = updated.withDirSync(afterDirInfo, e.cacheWriteMark())
+							}
+						}
+						e.searchSummaries.put(updated)
+					}
+					return
+				}
+			}
+		}
+	}
+	updated := *prevSummary
+	updated.bits.orFrom(&f.bits)
+	updated.hasText = updated.hasText || f.hasText
+	updated.dirSynced = false
+	updated.syncedDirInfo = nil
+	if len(prevSummary.structuredPages) > 0 {
+		updated.structuredPages = slices.Clone(prevSummary.structuredPages)
+		updated.structuredPages[page.Page/64] |= 1 << (uint(page.Page) % 64)
+		structured := 0
+		for _, word := range updated.structuredPages {
+			structured += bits.OnesCount64(word)
+		}
+		if structured >= updated.sectionCount {
+			updated.hasPlain = false
+			updated.structuredPages = nil
+		}
+	}
+	if keepDirSynced && e.cache.enabled() {
+		if afterDirInfo, statErr := e.statBookDir(cacheKey); statErr == nil {
+			updated = *updated.withDirSync(afterDirInfo, e.cacheWriteMark())
+		}
+	}
+	e.searchSummaries.put(&updated)
+}
+
+// reconcilePDFSearchSummary ensures a paged PDF summary reflects every valid
+// pdf-pN-text.json present in the book's disk cache directory. Once synced,
+// subsequent searches verify the directory with a single stat + cache write
+// mark instead of re-reading the directory or stat'ing every plain page.
+func (e *Engine) reconcilePDFSearchSummary(
+	ctx context.Context,
+	bookID string,
+	cacheKey string,
+	summary *bookSearchSummary,
+	diskRaw []byte,
+) (*bookSearchSummary, []byte, bool) {
+	if summary == nil || !summary.complete || !summary.isPaged || !summary.hasPlain || !e.cache.enabled() {
+		return summary, diskRaw, true
+	}
+	if e.isSummaryDirFresh(summary) {
+		return summary, diskRaw, true
+	}
+
+	mu := e.searchPersistLock(cacheKey)
+	mu.Lock()
+	defer mu.Unlock()
+
+	if latest := e.searchSummaries.get(cacheKey); latest != nil &&
+		latest.complete && latest.isPaged && latest.sectionCount == summary.sectionCount {
+		summary = latest
+		if !summary.hasPlain || e.isSummaryDirFresh(summary) {
+			return summary, nil, true
+		}
+	}
+
+	curDirInfo, statErr := e.statBookDir(cacheKey)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return summary, diskRaw, true
+		}
+		return summary, diskRaw, false
+	}
+	curMark := e.cacheWriteMark()
+
+	var (
+		unindexed    []int
+		scanOK       bool
+		invalidFound bool
+	)
+	e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
 		if reader == nil {
 			return
 		}
@@ -1545,20 +1840,124 @@ func (e *Engine) canRejectBySummary(ctx context.Context, summary *bookSearchSumm
 			return
 		}
 		defer dir.Close()
+		e.pdfSearchDirScans.Add(1)
 		for ctx.Err() == nil {
 			names, err := dir.Readdirnames(64)
 			for _, name := range names {
-				if strings.HasPrefix(name, "pdf-p") && strings.HasSuffix(name, "-text.json") {
-					return
+				pageIdx, ok := parsePDFTextCachePage(name)
+				if !ok || pageIdx >= summary.sectionCount || summary.isStructured(pageIdx) {
+					continue
 				}
+				unindexed = append(unindexed, pageIdx)
 			}
 			if err != nil {
-				clear = err == io.EOF
+				scanOK = err == io.EOF
 				return
 			}
 		}
 	})
-	return clear
+	if !scanOK || ctx.Err() != nil {
+		return summary, diskRaw, false
+	}
+
+	if len(unindexed) == 0 {
+		synced := summary.withDirSync(curDirInfo, curMark)
+		e.searchSummaries.put(synced)
+		return synced, diskRaw, true
+	}
+
+	loadedFilters := make(map[int]*sectionFilter, len(unindexed))
+	e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
+		if reader == nil {
+			invalidFound = true
+			return
+		}
+		for _, pageIdx := range unindexed {
+			if ctx.Err() != nil {
+				return
+			}
+			filename := pdfTextCacheFilename(pageIdx)
+			var cached struct {
+				Page  int          `json:"page"`
+				Spans []PlainBlock `json:"spans"`
+			}
+			cached.Page = -1
+			info, ok := reader.readSearchJSONWithInfo(filename, &cached)
+			if !ok || cached.Page != pageIdx || cached.Spans == nil {
+				invalidFound = true
+				continue
+			}
+			f, err := buildPlainBlocksFilter(ctx, cached.Spans)
+			if err != nil {
+				return
+			}
+			e.searchBlocks.put(bookID, cacheKey, filename, info, cached.Spans)
+			loadedFilters[pageIdx] = f
+		}
+	})
+	if ctx.Err() != nil {
+		return summary, diskRaw, false
+	}
+	if len(loadedFilters) == 0 {
+		return summary, diskRaw, false
+	}
+
+	if index := e.searchIndexes.peek(cacheKey, summary.sectionCount); index != nil {
+		if !index.diskLoaded.Load() {
+			e.hydrateSearchIndexLocked(index, cacheKey, summary.sectionCount, true, diskRaw, diskRaw != nil)
+		}
+		for pageIdx, f := range loadedFilters {
+			index.mergeSection(pageIdx, f)
+		}
+		e.maybePersistSearchIndexLocked(index, cacheKey, true, !invalidFound)
+		if latest := e.searchSummaries.get(cacheKey); latest != nil &&
+			latest.complete && latest.sectionCount == summary.sectionCount {
+			return latest, nil, !invalidFound
+		}
+		return summary, nil, false
+	}
+
+	var (
+		sections []*sectionFilter
+		valid    bool
+	)
+	if diskRaw != nil {
+		var s *bookSearchSummary
+		s, sections, _, _, valid = decodeSearchIndex(cacheKey, diskRaw, true)
+		valid = valid && s.isPaged && s.sectionCount == summary.sectionCount
+	}
+	if !valid {
+		_, _ = e.cache.readEntry(cacheKey, searchIndexFilename, true, func(data []byte) bool {
+			var s *bookSearchSummary
+			s, sections, _, _, valid = decodeSearchIndex(cacheKey, data, true)
+			valid = valid && s.isPaged && s.sectionCount == summary.sectionCount
+			return valid
+		})
+	}
+	if !valid {
+		return summary, diskRaw, false
+	}
+	for pageIdx, f := range loadedFilters {
+		if pageIdx >= 0 && pageIdx < len(sections) && (sections[pageIdx] == nil || sections[pageIdx].plain) {
+			sections[pageIdx] = f
+		}
+	}
+	updated, _, _, bitsCount := buildSearchSummary(cacheKey, sections, true)
+	if updated == nil || !updated.complete {
+		return summary, diskRaw, false
+	}
+	encoded := encodeSearchIndex(sections, updated, bitsCount)
+	if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err == nil {
+		if !invalidFound {
+			if afterDirInfo, err := e.statBookDir(cacheKey); err == nil {
+				updated = updated.withDirSync(afterDirInfo, e.cacheWriteMark())
+			}
+		}
+		e.searchSummaries.put(updated)
+		return updated, encoded, !invalidFound
+	}
+	e.searchSummaries.put(updated)
+	return updated, encoded, !invalidFound
 }
 
 func (e *Engine) readDiskSearchIndexSummary(cacheKey string) (*bookSearchSummary, []byte, bool) {
@@ -1581,6 +1980,19 @@ func (e *Engine) readDiskSearchIndexSummary(cacheKey string) (*bookSearchSummary
 }
 
 func (e *Engine) hydrateSearchIndex(
+	index *bookSearchIndex, cacheKey string, totalSections int, isPaged bool,
+	diskRaw []byte, diskChecked bool,
+) {
+	if index == nil || index.diskLoaded.Load() {
+		return
+	}
+	mu := e.searchPersistLock(cacheKey)
+	mu.Lock()
+	defer mu.Unlock()
+	e.hydrateSearchIndexLocked(index, cacheKey, totalSections, isPaged, diskRaw, diskChecked)
+}
+
+func (e *Engine) hydrateSearchIndexLocked(
 	index *bookSearchIndex, cacheKey string, totalSections int, isPaged bool,
 	diskRaw []byte, diskChecked bool,
 ) {
@@ -1628,11 +2040,24 @@ func (e *Engine) hydrateSearchIndex(
 	index.persistedVersion.Store(index.version.Load())
 	if summary.complete {
 		index.complete.Store(true)
-		e.searchSummaries.put(summary)
+		existing := e.searchSummaries.get(cacheKey)
+		if existing == nil || !existing.complete || !existing.dirSynced {
+			e.searchSummaries.put(summary)
+		}
 	}
 }
 
-func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string, isPaged bool) {
+func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string, isPaged bool, markDirSynced bool) {
+	if index == nil {
+		return
+	}
+	mu := e.searchPersistLock(cacheKey)
+	mu.Lock()
+	defer mu.Unlock()
+	e.maybePersistSearchIndexLocked(index, cacheKey, isPaged, markDirSynced)
+}
+
+func (e *Engine) maybePersistSearchIndexLocked(index *bookSearchIndex, cacheKey string, isPaged bool, markDirSynced bool) {
 	if index == nil {
 		return
 	}
@@ -1641,7 +2066,8 @@ func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string
 		return
 	}
 	if ver == index.persistedVersion.Load() &&
-		(!index.complete.Load() || e.searchSummaries.contains(cacheKey)) {
+		(!index.complete.Load() || (e.searchSummaries.contains(cacheKey) &&
+			(!isPaged || !markDirSynced || e.isSummaryDirFresh(e.searchSummaries.get(cacheKey))))) {
 		return
 	}
 	index.persistMu.Lock()
@@ -1654,24 +2080,35 @@ func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string
 	if summary == nil {
 		return
 	}
+	if !e.cache.enabled() {
+		if summary.complete {
+			index.complete.Store(true)
+			e.searchSummaries.put(summary)
+		}
+		index.persistedVersion.Store(ver)
+		return
+	}
+	if presentCount > index.persistedPresent || structuredCount > index.persistedStructured {
+		encoded := encodeSearchIndex(snap, summary, bitsCount)
+		if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err != nil {
+			if summary.complete {
+				index.complete.Store(true)
+				e.searchSummaries.put(summary)
+			}
+			return
+		}
+		index.persistedPresent = presentCount
+		index.persistedStructured = structuredCount
+	}
 	if summary.complete {
 		index.complete.Store(true)
+		if isPaged && summary.hasPlain && markDirSynced {
+			if dirInfo, err := e.statBookDir(cacheKey); err == nil {
+				summary = summary.withDirSync(dirInfo, e.cacheWriteMark())
+			}
+		}
 		e.searchSummaries.put(summary)
 	}
-	if !e.cache.enabled() {
-		index.persistedVersion.Store(ver)
-		return
-	}
-	if presentCount <= index.persistedPresent && structuredCount <= index.persistedStructured {
-		index.persistedVersion.Store(ver)
-		return
-	}
-	encoded := encodeSearchIndex(snap, summary, bitsCount)
-	if err := e.cache.WriteBytes(cacheKey, searchIndexFilename, encoded); err != nil {
-		return
-	}
-	index.persistedPresent = presentCount
-	index.persistedStructured = structuredCount
 	index.persistedVersion.Store(ver)
 }
 
@@ -1789,27 +2226,43 @@ func (e *Engine) searchContentWithManifestOpener(
 		}
 	}
 
-	if summary != nil && summary.complete && !summary.mayMatch(matcher.query) &&
-		e.canRejectBySummary(ctx, summary) {
-		progress := 1.0
-		if err := emit(ContentSearchEvent{
-			Type:     "progress",
-			Progress: &progress,
-		}); err != nil {
-			return err
+	plainPagesSynced := false
+	if summary != nil && summary.complete {
+		if summary.isPaged && summary.hasPlain && e.cache.enabled() {
+			var synced bool
+			summary, diskRaw, synced = e.reconcilePDFSearchSummary(ctx, book.ID, cacheKey, summary, diskRaw)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			plainPagesSynced = synced
+			if diskRaw == nil {
+				diskChecked = false
+			}
+		} else {
+			plainPagesSynced = true
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+
+		if !summary.mayMatch(matcher.query) && (!summary.isPaged || !summary.hasPlain || plainPagesSynced) {
+			progress := 1.0
+			if err := emit(ContentSearchEvent{
+				Type:     "progress",
+				Progress: &progress,
+			}); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			total := 0
+			truncated := false
+			return emit(ContentSearchEvent{
+				Type:      "done",
+				Total:     &total,
+				Truncated: &truncated,
+				Skipped:   0,
+				HasText:   summary.hasText,
+			})
 		}
-		total := 0
-		truncated := false
-		return emit(ContentSearchEvent{
-			Type:      "done",
-			Total:     &total,
-			Truncated: &truncated,
-			Skipped:   0,
-			HasText:   summary.hasText,
-		})
 	}
 
 	if manifest == nil {
@@ -1902,7 +2355,10 @@ func (e *Engine) searchContentWithManifestOpener(
 		}
 
 		var batch [pdfSearchBatchSize]pdfSearchPage
-		var searchErr error
+		var (
+			searchErr      error
+			sawInvalidText bool
+		)
 		e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
 			for start := 0; start < totalSections && !truncated; {
 				batchSize := min(pdfSearchBatchSize, totalSections-start)
@@ -1911,7 +2367,7 @@ func (e *Engine) searchContentWithManifestOpener(
 				}
 				pages := batch[:batchSize]
 				if err := e.loadPDFSearchBatch(ctx, book.ID, cacheKey, file, info.Size(),
-					reader, start, pages, matcher, index); err != nil {
+					reader, start, pages, matcher, index, plainPagesSynced, &sawInvalidText); err != nil {
 					searchErr = err
 					return
 				}
@@ -1943,10 +2399,10 @@ func (e *Engine) searchContentWithManifestOpener(
 			}
 		})
 		if searchErr != nil {
-			e.maybePersistSearchIndex(index, cacheKey, true)
+			e.maybePersistSearchIndex(index, cacheKey, true, false)
 			return searchErr
 		}
-		e.maybePersistSearchIndex(index, cacheKey, true)
+		e.maybePersistSearchIndex(index, cacheKey, true, !truncated && skipped == 0 && !sawInvalidText)
 
 		return emit(ContentSearchEvent{
 			Type:      "done",
@@ -2193,10 +2649,10 @@ func (e *Engine) searchContentWithManifestOpener(
 		}
 	})
 	if searchErr != nil {
-		e.maybePersistSearchIndex(index, cacheKey, false)
+		e.maybePersistSearchIndex(index, cacheKey, false, false)
 		return searchErr
 	}
-	e.maybePersistSearchIndex(index, cacheKey, false)
+	e.maybePersistSearchIndex(index, cacheKey, false, false)
 
 	return emit(ContentSearchEvent{
 		Type:      "done",

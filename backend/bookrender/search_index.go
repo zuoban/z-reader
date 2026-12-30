@@ -6,9 +6,11 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"iter"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 )
 
@@ -144,20 +146,53 @@ func (m *searchIndexMemo) purge(bookID string) {
 	}
 }
 
+type diskCacheWriteMark struct {
+	scannedAt    time.Time
+	scannedBytes int64
+	writtenBytes int64
+	evictRunning bool
+}
+
 // bookSearchSummary holds the book-level union Bloom filter and metadata for
 // fast miss rejection without retaining per-section filters for every book.
 type bookSearchSummary struct {
-	key          string
-	bits         searchFilterBits
-	sectionCount int
-	complete     bool
-	hasText      bool
-	isPaged      bool
-	hasPlain     bool // Derived from section flags, including when decoding only a summary.
+	key             string
+	bits            searchFilterBits
+	sectionCount    int
+	complete        bool
+	hasText         bool
+	isPaged         bool
+	hasPlain        bool // Derived from section flags, including when decoding only a summary.
+	structuredPages []uint64
+	dirSynced       bool
+	syncedDirInfo   os.FileInfo
+	syncedMark      diskCacheWriteMark
 }
 
 func (s *bookSearchSummary) mayMatch(query []rune) bool {
 	return s.bits.mayMatch(query)
+}
+
+func (s *bookSearchSummary) isStructured(page int) bool {
+	if s == nil || page < 0 || page >= s.sectionCount {
+		return false
+	}
+	if !s.hasPlain {
+		return true
+	}
+	idx := page / 64
+	if idx >= len(s.structuredPages) {
+		return false
+	}
+	return s.structuredPages[idx]&(1<<(uint(page)%64)) != 0
+}
+
+func (s *bookSearchSummary) withDirSync(dirInfo os.FileInfo, mark diskCacheWriteMark) *bookSearchSummary {
+	cp := *s
+	cp.dirSynced = true
+	cp.syncedDirInfo = dirInfo
+	cp.syncedMark = mark
+	return &cp
 }
 
 type searchSummaryMemo struct {
@@ -336,8 +371,80 @@ func (index *bookSearchIndex) record(
 	return nil
 }
 
+func buildPDFSpansFilter(ctx context.Context, spans []PDFTextSpan) (*sectionFilter, error) {
+	f := &sectionFilter{plain: false}
+	for _, span := range spans {
+		if err := f.add(ctx, span.Text); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+func buildPlainBlocksFilter(ctx context.Context, blocks []PlainBlock) (*sectionFilter, error) {
+	f := &sectionFilter{plain: false}
+	for _, blk := range blocks {
+		if err := f.add(ctx, blk.Text); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
 func searchIndexCRC(data []byte) uint32 {
 	return crc32.Update(crc32.ChecksumIEEE(data[:12]), crc32.IEEETable, data[16:])
+}
+
+func buildSearchSummary(key string, sections []*sectionFilter, isPaged bool) (
+	summary *bookSearchSummary, presentCount, structuredCount, bitsCount int,
+) {
+	n := len(sections)
+	if n == 0 || n > searchIndexSlots {
+		return nil, 0, 0, 0
+	}
+	var (
+		summaryBits     searchFilterBits
+		hasText         bool
+		structuredPages []uint64
+	)
+	if isPaged {
+		structuredPages = make([]uint64, (n+63)/64)
+	}
+	for i, f := range sections {
+		if f == nil {
+			continue
+		}
+		presentCount++
+		if !f.plain {
+			structuredCount++
+			if isPaged {
+				structuredPages[i/64] |= 1 << (uint(i) % 64)
+			}
+		}
+		if f.hasText {
+			hasText = true
+			bitsCount++
+			summaryBits.orFrom(&f.bits)
+		}
+	}
+	if presentCount == 0 {
+		return nil, 0, 0, 0
+	}
+	hasPlain := structuredCount < presentCount
+	if !hasPlain {
+		structuredPages = nil
+	}
+	summary = &bookSearchSummary{
+		key:             key,
+		bits:            summaryBits,
+		sectionCount:    n,
+		complete:        presentCount == n,
+		hasText:         hasText,
+		isPaged:         isPaged,
+		hasPlain:        hasPlain,
+		structuredPages: structuredPages,
+	}
+	return summary, presentCount, structuredCount, bitsCount
 }
 
 func (index *bookSearchIndex) snapshotSummary(isPaged bool) (
@@ -348,37 +455,12 @@ func (index *bookSearchIndex) snapshotSummary(isPaged bool) (
 		return nil, nil, 0, 0, 0
 	}
 	snap = make([]*sectionFilter, n)
-	var (
-		summaryBits searchFilterBits
-		hasText     bool
-	)
 	for i := range n {
-		f := index.sections[i].Load()
-		if f == nil {
-			continue
-		}
-		snap[i] = f
-		presentCount++
-		if !f.plain {
-			structuredCount++
-		}
-		if f.hasText {
-			hasText = true
-			bitsCount++
-			summaryBits.orFrom(&f.bits)
-		}
+		snap[i] = index.sections[i].Load()
 	}
-	if presentCount == 0 {
+	summary, presentCount, structuredCount, bitsCount = buildSearchSummary(index.key, snap, isPaged)
+	if summary == nil {
 		return nil, nil, 0, 0, 0
-	}
-	summary = &bookSearchSummary{
-		key:          index.key,
-		bits:         summaryBits,
-		sectionCount: n,
-		complete:     presentCount == n,
-		hasText:      hasText,
-		isPaged:      isPaged,
-		hasPlain:     structuredCount < presentCount,
 	}
 	return snap, summary, presentCount, structuredCount, bitsCount
 }
@@ -458,6 +540,10 @@ func decodeSearchIndex(
 	if wantSections {
 		sections = make([]*sectionFilter, n)
 	}
+	var structuredPages []uint64
+	if isPaged {
+		structuredPages = make([]uint64, (n+63)/64)
+	}
 	off := searchIndexHeaderSize + searchFilterBytes
 	anyHasText := false
 	for i := range n {
@@ -488,6 +574,9 @@ func decodeSearchIndex(
 		presentCount++
 		if !secPlain {
 			structuredCount++
+			if isPaged {
+				structuredPages[i/64] |= 1 << (uint(i) % 64)
+			}
 		}
 		if secHasText {
 			anyHasText = true
@@ -507,13 +596,18 @@ func decodeSearchIndex(
 		return nil, nil, 0, 0, false
 	}
 
+	hasPlain := structuredCount < presentCount
+	if !hasPlain {
+		structuredPages = nil
+	}
 	summary = &bookSearchSummary{
-		key:          cacheKey,
-		sectionCount: n,
-		complete:     complete,
-		hasText:      headerHasText,
-		isPaged:      isPaged,
-		hasPlain:     structuredCount < presentCount,
+		key:             cacheKey,
+		sectionCount:    n,
+		complete:        complete,
+		hasText:         headerHasText,
+		isPaged:         isPaged,
+		hasPlain:        hasPlain,
+		structuredPages: structuredPages,
 	}
 	summary.bits.decodeFrom(data[searchIndexHeaderSize : searchIndexHeaderSize+searchFilterBytes])
 	return summary, sections, presentCount, structuredCount, true

@@ -114,12 +114,34 @@ func selectBookStatusIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilt
 		bookStatusCountKey(userID, filter.ReadingStatus)
 }
 
+type indexSatisfaction uint8
+
+const (
+	indexSatCategory indexSatisfaction = 1 << iota
+	indexSatSeries
+	indexSatTag
+	indexSatStatus
+	indexSatFavorite
+)
+
 func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilter) (*bbolt.Bucket, []byte, int, error) {
+	bucket, prefix, count, _, err := selectBookQueryIndexWithSatisfaction(tx, userID, sortKey, filter)
+	return bucket, prefix, count, err
+}
+
+func selectBookQueryIndexWithSatisfaction(tx *bbolt.Tx, userID, sortKey string, filter BookFilter) (*bbolt.Bucket, []byte, int, indexSatisfaction, error) {
 	hasSeries := filter.Series != ""
 	hasTag := filter.Tag != ""
 	hasCategory := filter.Category != nil
 	statusBucket, statusPrefix, statusCountKey := selectBookStatusIndex(tx, userID, sortKey, filter)
 	hasStatus := statusBucket != nil
+	statusSat := indexSatisfaction(0)
+	if filter.ReadingStatus != "" {
+		statusSat |= indexSatStatus
+	}
+	if filter.Favorite {
+		statusSat |= indexSatFavorite
+	}
 
 	activeGroups := 0
 	if hasSeries {
@@ -136,18 +158,18 @@ func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilte
 	}
 
 	if activeGroups == 0 {
-		return tx.Bucket(BookSortIndex), []byte(sortKey + bookSortSeparator + userID + bookSortSeparator), -1, nil
+		return tx.Bucket(BookSortIndex), []byte(sortKey + bookSortSeparator + userID + bookSortSeparator), -1, 0, nil
 	}
 	if activeGroups == 1 {
 		switch {
 		case hasSeries:
-			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Series, seriesSortPrefix+sortKey), -1, nil
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Series, seriesSortPrefix+sortKey), -1, indexSatSeries, nil
 		case hasTag:
-			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Tag, tagSortPrefix+sortKey), -1, nil
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, filter.Tag, tagSortPrefix+sortKey), -1, indexSatTag, nil
 		case hasCategory:
-			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, *filter.Category, sortKey), -1, nil
+			return tx.Bucket(BookCategorySortIndex), bookCategorySortPrefix(userID, *filter.Category, sortKey), -1, indexSatCategory, nil
 		default:
-			return statusBucket, statusPrefix, -1, nil
+			return statusBucket, statusPrefix, -1, statusSat, nil
 		}
 	}
 
@@ -156,19 +178,20 @@ func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilte
 		var err error
 		summary, err = loadLibrarySummary(tx, userID)
 		if err != nil {
-			return nil, nil, -1, err
+			return nil, nil, -1, 0, err
 		}
 	}
 
 	var bestBucket *bbolt.Bucket
 	var bestPrefix []byte
+	var bestSat indexSatisfaction
 	bestCount := math.MaxInt
-	consider := func(bucket *bbolt.Bucket, prefix []byte, count int) {
+	consider := func(bucket *bbolt.Bucket, prefix []byte, count int, sat indexSatisfaction) {
 		if bucket == nil {
 			return
 		}
 		if bestBucket == nil || count < bestCount {
-			bestBucket, bestPrefix, bestCount = bucket, prefix, count
+			bestBucket, bestPrefix, bestCount, bestSat = bucket, prefix, count, sat
 		}
 	}
 
@@ -177,6 +200,7 @@ func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilte
 			tx.Bucket(BookCategorySortIndex),
 			bookCategorySortPrefix(userID, filter.Series, seriesSortPrefix+sortKey),
 			summary.Series[filter.Series],
+			indexSatSeries,
 		)
 	}
 	if hasTag {
@@ -184,10 +208,11 @@ func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilte
 			tx.Bucket(BookCategorySortIndex),
 			bookCategorySortPrefix(userID, filter.Tag, tagSortPrefix+sortKey),
 			summary.Tags[filter.Tag],
+			indexSatTag,
 		)
 	}
 	if hasStatus {
-		consider(statusBucket, statusPrefix, getStatusCount(statusBucket, statusCountKey))
+		consider(statusBucket, statusPrefix, getStatusCount(statusBucket, statusCountKey), statusSat)
 	}
 	if hasCategory {
 		catCount := summary.Uncategorized
@@ -198,9 +223,10 @@ func selectBookQueryIndex(tx *bbolt.Tx, userID, sortKey string, filter BookFilte
 			tx.Bucket(BookCategorySortIndex),
 			bookCategorySortPrefix(userID, *filter.Category, sortKey),
 			catCount,
+			indexSatCategory,
 		)
 	}
-	return bestBucket, bestPrefix, bestCount, nil
+	return bestBucket, bestPrefix, bestCount, bestSat, nil
 }
 
 func filterPopulation(tx *bbolt.Tx, userID string, filter BookFilter, known int) (int, error) {
@@ -238,14 +264,15 @@ type bookPageRange struct {
 	index             *bbolt.Bucket
 	prefix, start, id []byte
 	population        int
+	satisfied         indexSatisfaction
 }
 
 func newBookPageRange(tx *bbolt.Tx, userID, sortKey string, filter BookFilter, cursor string) (bookPageRange, error) {
-	index, prefix, population, err := selectBookQueryIndex(tx, userID, sortKey, filter)
+	index, prefix, population, satisfied, err := selectBookQueryIndexWithSatisfaction(tx, userID, sortKey, filter)
 	if err != nil {
 		return bookPageRange{}, err
 	}
-	page := bookPageRange{index: index, prefix: prefix, start: prefix, population: population}
+	page := bookPageRange{index: index, prefix: prefix, start: prefix, population: population, satisfied: satisfied}
 	if cursor == "" {
 		return page, nil
 	}
@@ -328,10 +355,28 @@ func scanSortedBooks(
 		if book.UserID != userID {
 			continue
 		}
-		if match, err := filter.matches(tx, &book); err != nil {
-			return nil, err
-		} else if !match {
-			continue
+		residual := filter
+		if page.satisfied&indexSatCategory != 0 {
+			residual.Category = nil
+		}
+		if page.satisfied&indexSatSeries != 0 {
+			residual.Series = ""
+		}
+		if page.satisfied&indexSatTag != 0 {
+			residual.Tag = ""
+		}
+		if page.satisfied&indexSatStatus != 0 {
+			residual.ReadingStatus = ""
+		}
+		if page.satisfied&indexSatFavorite != 0 {
+			residual.Favorite = false
+		}
+		if residual != (BookFilter{}) {
+			if match, err := residual.matches(tx, &book); err != nil {
+				return nil, err
+			} else if !match {
+				continue
+			}
 		}
 		if len(books) == 0 {
 			books = make([]models.Book, 0, limit+1)

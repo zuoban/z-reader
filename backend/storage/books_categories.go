@@ -22,10 +22,14 @@ type BookLibrarySummary struct {
 }
 
 type ResumeBook struct {
-	ID         string  `json:"id"`
-	Title      string  `json:"title"`
-	Author     string  `json:"author"`
-	Percentage float64 `json:"percentage"`
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	Author         string  `json:"author"`
+	Format         string  `json:"format,omitempty"`
+	CoverPath      string  `json:"cover_path,omitempty"`
+	CoverThumbPath string  `json:"cover_thumb_path,omitempty"`
+	CoverMissing   bool    `json:"cover_missing,omitempty"`
+	Percentage     float64 `json:"percentage"`
 }
 
 func (db *DB) GetBookLibrarySummary(userID string) (BookLibrarySummary, error) {
@@ -105,7 +109,16 @@ func loadResumeBookInTx(tx *bbolt.Tx, userID string) (*ResumeBook, error) {
 		if title == "" {
 			title = book.Filename
 		}
-		return &ResumeBook{ID: id, Title: title, Author: book.Author, Percentage: progress.Percentage}, nil
+		return &ResumeBook{
+			ID:             id,
+			Title:          title,
+			Author:         book.Author,
+			Format:         book.Format,
+			CoverPath:      book.CoverPath,
+			CoverThumbPath: book.CoverThumbPath,
+			CoverMissing:   book.CoverMissing,
+			Percentage:     progress.Percentage,
+		}, nil
 	}
 	return nil, nil
 }
@@ -117,6 +130,9 @@ func (db *DB) UpdateBooksCategory(ids []string, userID string, category *string)
 		books, err = updateBooksCategoryInTx(tx, ids, userID, category, true)
 		return err
 	})
+	if err == nil && len(books) > 0 {
+		db.bumpSummaryRev()
+	}
 	return books, err
 }
 

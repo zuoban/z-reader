@@ -95,10 +95,14 @@ func bookSearchText(book *models.Book) string {
 	if book.Category != nil {
 		category = *book.Category
 	}
+	filename := book.Filename
+	if book.ID != "" && strings.HasPrefix(filename, book.ID+".") {
+		filename = ""
+	}
 	return normalizeBookSearchText(strings.Join([]string{
 		book.Title,
 		book.Author,
-		book.Filename,
+		filename,
 		book.Format,
 		category,
 		book.Series,

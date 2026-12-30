@@ -7,10 +7,14 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
 )
+
+var errNoChange = errors.New("no change")
 
 var (
 	BooksBucket         = []byte("books")
@@ -32,16 +36,41 @@ var (
 // Session 数据存储在独立数据库 SessionDB 中以避免锁竞争。
 type DB struct {
 	*bbolt.DB
-	sessionDB       *SessionDB
-	uploadSnapshots uploadSnapshots
+	sessionDB           *SessionDB
+	uploadSnapshots     uploadSnapshots
+	readingPruneMu      sync.Mutex
+	lastReadingPruneDay string
+	summaryRev          atomic.Uint64
+	statsRev            atomic.Uint64
+}
+
+// SummaryRevision returns a monotonically increasing generation counter bumped
+// on any book, category, or progress mutation.
+func (db *DB) SummaryRevision() uint64 {
+	return db.summaryRev.Load()
+}
+
+// StatsRevision returns a monotonically increasing generation counter bumped on
+// any reading-time or book-title/deletion mutation.
+func (db *DB) StatsRevision() uint64 {
+	return db.statsRev.Load()
+}
+
+func (db *DB) bumpSummaryRev() {
+	db.summaryRev.Add(1)
+}
+
+func (db *DB) bumpStatsRev() {
+	db.statsRev.Add(1)
 }
 
 // Open 打开主数据库和独立 session 数据库。
 // session 数据库文件路径为 path + ".sessions"。
 func Open(path string) (*DB, error) {
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{
-		Timeout:      1 * time.Second,
-		FreelistType: bbolt.FreelistMapType,
+		Timeout:        1 * time.Second,
+		FreelistType:   bbolt.FreelistMapType,
+		NoFreelistSync: true,
 	})
 	if err != nil {
 		return nil, err
@@ -55,6 +84,8 @@ func Open(path string) (*DB, error) {
 	}
 
 	resDB := &DB{DB: db, sessionDB: sessionDB}
+	resDB.summaryRev.Store(1)
+	resDB.statsRev.Store(1)
 	if err := resDB.runMigrations(); err != nil {
 		db.Close()
 		sessionDB.Close()
@@ -117,14 +148,12 @@ func (db *DB) BackupTo(path string) error {
 }
 
 // BackupToContext writes a consistent online snapshot of the main database,
-// aborting writes if ctx is canceled.
+// aborting writes if ctx is canceled. File fsync runs after releasing the read tx.
 func (db *DB) BackupToContext(ctx context.Context, path string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return db.View(func(tx *bbolt.Tx) error {
-		return copyTxToFileContext(ctx, tx, path, 0600)
-	})
+	return backupBboltToFileContext(ctx, db.DB, path, 0600)
 }
 
 // SessionBackupTo snapshots the session database together with the main
@@ -154,7 +183,7 @@ func (cw ctxWriter) Write(p []byte) (int, error) {
 	return cw.w.Write(p)
 }
 
-func copyTxToFileContext(ctx context.Context, tx *bbolt.Tx, path string, mode os.FileMode) error {
+func backupBboltToFileContext(ctx context.Context, boltDB *bbolt.DB, path string, mode os.FileMode) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -165,7 +194,10 @@ func copyTxToFileContext(ctx context.Context, tx *bbolt.Tx, path string, mode os
 	if err != nil {
 		return err
 	}
-	_, writeErr := tx.WriteTo(ctxWriter{ctx: ctx, w: f})
+	writeErr := boltDB.View(func(tx *bbolt.Tx) error {
+		_, err := tx.WriteTo(ctxWriter{ctx: ctx, w: f})
+		return err
+	})
 	var syncErr error
 	if writeErr == nil {
 		syncErr = f.Sync()
@@ -176,6 +208,22 @@ func copyTxToFileContext(ctx context.Context, tx *bbolt.Tx, path string, mode os
 		return err
 	}
 	return nil
+}
+
+func updateOrNoop(db *bbolt.DB, fn func(*bbolt.Tx) error) error {
+	err := db.Update(fn)
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
+}
+
+func batchOrNoop(db *bbolt.DB, fn func(*bbolt.Tx) error) error {
+	err := db.Batch(fn)
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
 }
 
 func uniqueNonEmptyStrings(values []string) []string {

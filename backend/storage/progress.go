@@ -58,19 +58,35 @@ func rebuildProgressTimeIndex(tx *bbolt.Tx) error {
 // SaveProgressIfCurrent validates and writes in one transaction so ownership,
 // optimistic concurrency, the book timestamp and progress indexes stay atomic.
 func (db *DB) SaveProgressIfCurrent(progress *models.Progress, userID string, expectedUpdatedAt *time.Time) error {
+	_, err := db.saveProgress(progress, userID, expectedUpdatedAt, false)
+	return err
+}
+
+// SaveProgressIfCurrentWithConflict returns the existing stored progress on
+// ErrProgressConflict so callers avoid a redundant second read transaction.
+func (db *DB) SaveProgressIfCurrentWithConflict(progress *models.Progress, userID string, expectedUpdatedAt *time.Time) (*models.Progress, error) {
 	return db.saveProgress(progress, userID, expectedUpdatedAt, false)
 }
 
 // CreateProgress saves the first progress record, or returns ErrProgressConflict.
 func (db *DB) CreateProgress(progress *models.Progress, userID string) error {
+	_, err := db.saveProgress(progress, userID, nil, true)
+	return err
+}
+
+// CreateProgressWithConflict returns the existing stored progress on ErrProgressConflict.
+func (db *DB) CreateProgressWithConflict(progress *models.Progress, userID string) (*models.Progress, error) {
 	return db.saveProgress(progress, userID, nil, true)
 }
 
-func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpdatedAt *time.Time, createOnly bool) error {
+func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpdatedAt *time.Time, createOnly bool) (*models.Progress, error) {
 	progress.UserID = userID
 	key := progressKey(userID, progress.BookID)
 	assignTimestamp := progress.UpdatedAt.IsZero()
-	return db.Update(func(tx *bbolt.Tx) error {
+	var committed models.Progress
+	var conflictCurrent *models.Progress
+	err := batchOrNoop(db.DB, func(tx *bbolt.Tx) error {
+		conflictCurrent = nil
 		booksBucket, progressBucket := tx.Bucket(BooksBucket), tx.Bucket(ProgressBucket)
 		ownedBook, err := getOwnedBookInTx(tx, progress.BookID, userID)
 		if err != nil {
@@ -93,19 +109,22 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			previous.Percentage == progress.Percentage
 		if createOnly && previous != nil {
 			if sameDeviceCheckpoint {
-				*progress = *previous
-				return nil
+				committed = *previous
+				return errNoChange
 			}
+			conflictCurrent = previous
 			return ErrProgressConflict
 		}
 		if expectedUpdatedAt != nil && (previous == nil || !previous.UpdatedAt.Equal(*expectedUpdatedAt)) {
 			if sameDeviceCheckpoint {
-				*progress = *previous
-				return nil
+				committed = *previous
+				return errNoChange
 			}
+			conflictCurrent = previous
 			return ErrProgressConflict
 		}
 
+		next := *progress
 		if assignTimestamp {
 			now := time.Now().UTC()
 			if previous != nil && !now.After(previous.UpdatedAt) {
@@ -114,21 +133,21 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			if book.LastReadAt != nil && !now.After(*book.LastReadAt) {
 				now = book.LastReadAt.Add(time.Nanosecond)
 			}
-			progress.UpdatedAt = now
+			next.UpdatedAt = now
 		}
 
-		data, err := json.Marshal(progress)
+		data, err := json.Marshal(&next)
 		if err != nil {
 			return err
 		}
 
 		oldBook := book
 		oldStatus := effectiveReadingStatusWithProgress(&oldBook, previous)
-		newStatus := effectiveReadingStatusWithProgress(&book, progress)
+		newStatus := effectiveReadingStatusWithProgress(&book, &next)
 
-		lastReadChanged := book.LastReadAt == nil || !book.LastReadAt.Equal(progress.UpdatedAt)
+		lastReadChanged := book.LastReadAt == nil || !book.LastReadAt.Equal(next.UpdatedAt)
 		if lastReadChanged {
-			lastReadAt := progress.UpdatedAt
+			lastReadAt := next.UpdatedAt
 			book.LastReadAt = &lastReadAt
 			updatedBook, err := book.MarshalDB()
 			if err != nil {
@@ -144,7 +163,7 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 		if err := updateBookStatusForProgressInTx(tx, &oldBook, &book, oldStatus, newStatus, lastReadChanged); err != nil {
 			return err
 		}
-		if previous != nil && !previous.UpdatedAt.Equal(progress.UpdatedAt) {
+		if previous != nil && !previous.UpdatedAt.Equal(next.UpdatedAt) {
 			if err := removeProgressFromTimeIndex(tx, previous); err != nil {
 				return err
 			}
@@ -152,14 +171,25 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 		if err := progressBucket.Put(key, data); err != nil {
 			return err
 		}
-		return addProgressToTimeIndex(tx, progress)
+		if err := addProgressToTimeIndex(tx, &next); err != nil {
+			return err
+		}
+		committed = next
+		return nil
 	})
+	if err != nil {
+		return conflictCurrent, err
+	}
+	db.bumpSummaryRev()
+	*progress = committed
+	return nil, nil
 }
 
 // DeleteProgress removes a book's saved reading progress and updates the
 // progress time and effective reading status indexes atomically.
 func (db *DB) DeleteProgress(bookID string, userID string) error {
-	return db.Update(func(tx *bbolt.Tx) error {
+	deleted := false
+	err := db.Update(func(tx *bbolt.Tx) error {
 		book, err := getOwnedBookInTx(tx, bookID, userID)
 		if err != nil {
 			return err
@@ -182,8 +212,13 @@ func (db *DB) DeleteProgress(bookID string, userID string) error {
 		if err := progressBucket.Delete(key); err != nil {
 			return err
 		}
+		deleted = true
 		return updateBookStatusForProgressInTx(tx, book, book, oldStatus, newStatus, false)
 	})
+	if err == nil && deleted {
+		db.bumpSummaryRev()
+	}
+	return err
 }
 
 func (db *DB) GetProgress(bookID string, userID string) (*models.Progress, error) {

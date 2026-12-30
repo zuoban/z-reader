@@ -9,6 +9,16 @@ import (
 	"z-reader/backend/models"
 )
 
+func hasOwnedBookInTx(tx *bbolt.Tx, id, userID string) bool {
+	if id == "" || userID == "" {
+		return false
+	}
+	if tx.Bucket(UserBooksIndex).Get([]byte(userID+":"+id)) == nil {
+		return false
+	}
+	return tx.Bucket(BooksBucket).Get([]byte(id)) != nil
+}
+
 func getOwnedBookInTx(tx *bbolt.Tx, id, userID string) (*models.Book, error) {
 	data := tx.Bucket(BooksBucket).Get([]byte(id))
 	if data == nil {
@@ -30,7 +40,8 @@ func getOwnedBookInTx(tx *bbolt.Tx, id, userID string) (*models.Book, error) {
 // Returning false leaves the record unchanged and returns the current book.
 func (db *DB) UpdateBook(id, userID string, merge func(*models.Book) bool) (*models.Book, error) {
 	var book models.Book
-	err := db.Update(func(tx *bbolt.Tx) error {
+	changed := false
+	err := updateOrNoop(db.DB, func(tx *bbolt.Tx) error {
 		previous, err := getOwnedBookInTx(tx, id, userID)
 		if err != nil {
 			return err
@@ -48,12 +59,17 @@ func (db *DB) UpdateBook(id, userID string, merge func(*models.Book) bool) (*mod
 		}
 		if !merge(&book) {
 			book = *previous
-			return nil
+			return errNoChange
 		}
+		changed = true
 		return saveBookInTx(tx, &book, previous)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if changed {
+		db.bumpSummaryRev()
+		db.bumpStatsRev()
 	}
 	return &book, nil
 }
@@ -150,7 +166,7 @@ func saveBookInTx(tx *bbolt.Tx, book, oldBook *models.Book) error {
 }
 
 func (db *DB) CreateBook(book *models.Book) error {
-	return db.Update(func(tx *bbolt.Tx) error {
+	err := db.Update(func(tx *bbolt.Tx) error {
 		if book.ContentHash != "" {
 			contentIndex := tx.Bucket(BookContentIndex)
 			if existingID := contentIndex.Get(bookContentIndexKey(book.UserID, book.ContentHash)); existingID != nil && string(existingID) != book.ID {
@@ -160,6 +176,11 @@ func (db *DB) CreateBook(book *models.Book) error {
 
 		return saveBookInTx(tx, book, nil)
 	})
+	if err == nil {
+		db.bumpSummaryRev()
+		db.bumpStatsRev()
+	}
+	return err
 }
 
 func (db *DB) FindBookByContentHash(userID string, contentHash string) (*models.Book, error) {
@@ -311,6 +332,10 @@ func (db *DB) deleteBooksData(ids []string, userID string) ([]models.Book, error
 		}
 		return nil
 	})
+	if err == nil && len(deletedBooks) > 0 {
+		db.bumpSummaryRev()
+		db.bumpStatsRev()
+	}
 	return deletedBooks, err
 }
 

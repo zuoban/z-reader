@@ -16,7 +16,11 @@ import (
 // SessionsBucket 是存储 session 的 bbolt bucket 名称
 var SessionsBucket = []byte("sessions")
 
-const maxSessionCacheEntries = 256
+const (
+	maxSessionCacheEntries    = 256
+	maxSessionNegCacheEntries = 128
+	sessionNegCacheTTL        = 5 * time.Second
+)
 
 // SessionDB 封装独立的 bbolt 实例，仅存储 session 数据。
 // 与主 DB（图书、进度等）分离后，session 验证不再与业务数据争抢 bbolt 全局写锁。
@@ -24,6 +28,7 @@ type SessionDB struct {
 	*bbolt.DB
 	cacheMu             sync.RWMutex
 	cache               map[string]models.Session
+	negCache            map[string]time.Time
 	cacheEpoch          uint64
 	beforeCacheFillHook func()
 }
@@ -31,16 +36,18 @@ type SessionDB struct {
 // OpenSession 打开或创建独立的 session 数据库文件。
 func OpenSession(path string) (*SessionDB, error) {
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{
-		Timeout:      1 * time.Second,
-		FreelistType: bbolt.FreelistMapType,
+		Timeout:        1 * time.Second,
+		FreelistType:   bbolt.FreelistMapType,
+		NoFreelistSync: true,
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	sdb := &SessionDB{
-		DB:    db,
-		cache: make(map[string]models.Session),
+		DB:       db,
+		cache:    make(map[string]models.Session),
+		negCache: make(map[string]time.Time),
 	}
 	if err := sdb.init(); err != nil {
 		db.Close()
@@ -63,14 +70,12 @@ func (sdb *SessionDB) BackupTo(path string) error {
 }
 
 // BackupToContext writes a consistent snapshot of the session database,
-// aborting writes if ctx is canceled.
+// aborting writes if ctx is canceled. File fsync runs outside the read tx.
 func (sdb *SessionDB) BackupToContext(ctx context.Context, path string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return sdb.View(func(tx *bbolt.Tx) error {
-		return copyTxToFileContext(ctx, tx, path, 0600)
-	})
+	return backupBboltToFileContext(ctx, sdb.DB, path, 0600)
 }
 
 func hashToken(token string) string {
@@ -82,6 +87,7 @@ func (sdb *SessionDB) cachePutLocked(hashed string, session models.Session, now 
 	if sdb.cache == nil {
 		sdb.cache = make(map[string]models.Session)
 	}
+	delete(sdb.negCache, hashed)
 	if now.After(session.ExpiresAt) {
 		delete(sdb.cache, hashed)
 		return
@@ -93,10 +99,42 @@ func (sdb *SessionDB) cachePutLocked(hashed string, session models.Session, now 
 			}
 		}
 		if len(sdb.cache) >= maxSessionCacheEntries {
-			clear(sdb.cache)
+			var oldestKey string
+			var oldestExpiry time.Time
+			for key, entry := range sdb.cache {
+				if oldestKey == "" || entry.ExpiresAt.Before(oldestExpiry) {
+					oldestKey = key
+					oldestExpiry = entry.ExpiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(sdb.cache, oldestKey)
+			}
 		}
 	}
 	sdb.cache[hashed] = session
+}
+
+func (sdb *SessionDB) negCachePutIfEpoch(hashed string, now time.Time, epoch uint64) {
+	sdb.cacheMu.Lock()
+	defer sdb.cacheMu.Unlock()
+	if sdb.cacheEpoch != epoch {
+		return
+	}
+	if sdb.negCache == nil {
+		sdb.negCache = make(map[string]time.Time)
+	}
+	if len(sdb.negCache) >= maxSessionNegCacheEntries {
+		for key, exp := range sdb.negCache {
+			if now.After(exp) {
+				delete(sdb.negCache, key)
+			}
+		}
+		if len(sdb.negCache) >= maxSessionNegCacheEntries {
+			clear(sdb.negCache)
+		}
+	}
+	sdb.negCache[hashed] = now.Add(sessionNegCacheTTL)
 }
 
 func (sdb *SessionDB) cachePutIfEpoch(hashed string, session models.Session, now time.Time, epoch uint64) {
@@ -139,6 +177,7 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 
 	sdb.cacheMu.RLock()
 	cached, ok := sdb.cache[hashed]
+	negExp, negHit := sdb.negCache[hashed]
 	epoch := sdb.cacheEpoch
 	hook := sdb.beforeCacheFillHook
 	sdb.cacheMu.RUnlock()
@@ -158,6 +197,9 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 		sdb.cacheMu.Unlock()
 		return nil, nil
 	}
+	if negHit && !now.After(negExp) {
+		return nil, nil
+	}
 
 	err := sdb.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(SessionsBucket)
@@ -169,6 +211,7 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 	})
 	if err != nil {
 		if err == ErrNotFound {
+			sdb.negCachePutIfEpoch(hashed, time.Now(), epoch)
 			return nil, nil
 		}
 		return nil, err
@@ -191,30 +234,46 @@ func (sdb *SessionDB) DeleteSession(token string) error {
 
 // DeleteSessions 在一次事务中撤销所有指定的 session。
 func (sdb *SessionDB) DeleteSessions(tokens ...string) error {
+	if len(tokens) == 0 {
+		return nil
+	}
 	hashedTokens := make([]string, len(tokens))
 	for i, token := range tokens {
 		hashedTokens[i] = hashToken(token)
 	}
-	err := sdb.Update(func(tx *bbolt.Tx) error {
+	// Check read-only first when revoking unknown tokens to avoid taking the write lock or advancing txid.
+	deletedAny := false
+	err := updateOrNoop(sdb.DB, func(tx *bbolt.Tx) error {
 		b := tx.Bucket(SessionsBucket)
+		changed := false
 		for _, hashed := range hashedTokens {
-			if err := b.Delete([]byte(hashed)); err != nil {
+			key := []byte(hashed)
+			if b.Get(key) == nil {
+				continue
+			}
+			if err := b.Delete(key); err != nil {
 				return err
 			}
+			changed = true
 		}
+		if !changed {
+			return errNoChange
+		}
+		deletedAny = true
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	sdb.cacheMu.Lock()
-	if len(hashedTokens) > 0 {
+	if deletedAny {
+		sdb.cacheMu.Lock()
 		sdb.cacheEpoch++
 		for _, hashed := range hashedTokens {
 			delete(sdb.cache, hashed)
+			delete(sdb.negCache, hashed)
 		}
+		sdb.cacheMu.Unlock()
 	}
-	sdb.cacheMu.Unlock()
 	return nil
 }
 
@@ -233,6 +292,7 @@ func (sdb *SessionDB) ClearSessions() error {
 	sdb.cacheMu.Lock()
 	sdb.cacheEpoch++
 	clear(sdb.cache)
+	clear(sdb.negCache)
 	sdb.cacheMu.Unlock()
 	return nil
 }
@@ -241,7 +301,7 @@ func (sdb *SessionDB) ClearSessions() error {
 func (sdb *SessionDB) CleanExpiredSessions() error {
 	now := time.Now()
 	deletedFromDB := false
-	err := sdb.Update(func(tx *bbolt.Tx) error {
+	err := updateOrNoop(sdb.DB, func(tx *bbolt.Tx) error {
 		b := tx.Bucket(SessionsBucket)
 		var toDelete [][]byte
 		err := b.ForEach(func(k, v []byte) error {
@@ -258,12 +318,15 @@ func (sdb *SessionDB) CleanExpiredSessions() error {
 		if err != nil {
 			return err
 		}
+		if len(toDelete) == 0 {
+			return errNoChange
+		}
 		for _, key := range toDelete {
 			if err := b.Delete(key); err != nil {
 				return err
 			}
 		}
-		deletedFromDB = len(toDelete) > 0
+		deletedFromDB = true
 		return nil
 	})
 	if err != nil {

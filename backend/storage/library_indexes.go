@@ -392,5 +392,8 @@ func (db *DB) RenameBookCategory(userID, from string, to *string) ([]string, err
 		_, err := updateBooksCategoryInTx(tx, ids, userID, to, false)
 		return err
 	})
+	if err == nil && len(ids) > 0 {
+		db.bumpSummaryRev()
+	}
 	return ids, err
 }

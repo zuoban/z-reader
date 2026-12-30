@@ -137,7 +137,7 @@ func (db *DB) SetReparseStatus(id, status, message string) (*ReparseJob, error) 
 		return nil, errInvalidReparseJob
 	}
 	var job *ReparseJob
-	err := db.Update(func(tx *bbolt.Tx) error {
+	err := updateOrNoop(db.DB, func(tx *bbolt.Tx) error {
 		var err error
 		job, err = readReparseJob(tx)
 		if err != nil {
@@ -147,7 +147,7 @@ func (db *DB) SetReparseStatus(id, status, message string) (*ReparseJob, error) 
 			return ErrNotFound
 		}
 		if !job.Active() {
-			return nil
+			return errNoChange
 		}
 		if status == ReparseRunning && !slices.Contains(job.Results, ReparsePending) {
 			status = ReparseCompleted
@@ -163,7 +163,8 @@ func (db *DB) SetReparseStatus(id, status, message string) (*ReparseJob, error) 
 // serialized ahead of this transaction prevents any write, including the book.
 func (db *DB) FinishReparseItem(jobID string, index int, merge func(*models.Book) bool) (*models.Book, error) {
 	var updated *models.Book
-	err := db.Update(func(tx *bbolt.Tx) error {
+	err := db.Batch(func(tx *bbolt.Tx) error {
+		updated = nil
 		job, err := readReparseJob(tx)
 		if err != nil {
 			return err

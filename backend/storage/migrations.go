@@ -138,6 +138,36 @@ func (db *DB) runMigrations() error {
 
 	latestVersion := migrations[len(migrations)-1].version
 
+	// Fast read-only check so normal startups skip an unnecessary write transaction and fsync.
+	upToDate := false
+	if viewErr := db.View(func(tx *bbolt.Tx) error {
+		metaB := tx.Bucket(SystemMetaBucket)
+		if metaB == nil {
+			return nil
+		}
+		vBytes := metaB.Get([]byte("schema_version"))
+		if vBytes == nil {
+			return nil
+		}
+		parsedVersion, err := strconv.Atoi(string(vBytes))
+		if err != nil {
+			return fmt.Errorf("invalid schema_version %q: %w", string(vBytes), err)
+		}
+		if parsedVersion < 0 {
+			return fmt.Errorf("invalid negative schema_version %d", parsedVersion)
+		}
+		if parsedVersion > latestVersion {
+			return fmt.Errorf("database schema_version %d is newer than supported version %d", parsedVersion, latestVersion)
+		}
+		upToDate = parsedVersion == latestVersion
+		return nil
+	}); viewErr != nil {
+		return viewErr
+	}
+	if upToDate {
+		return nil
+	}
+
 	return db.Update(func(tx *bbolt.Tx) error {
 		metaB, err := tx.CreateBucketIfNotExists(SystemMetaBucket)
 		if err != nil {

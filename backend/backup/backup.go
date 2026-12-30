@@ -69,7 +69,11 @@ func CreateContext(ctx context.Context, db *storage.DB, config Config) (string, 
 }
 
 // LatestVerifiedTimeContext returns the creation timestamp of the newest
-// verified backup in dir, stopping early if ctx is canceled.
+// valid published backup in dir, stopping early if ctx is canceled.
+// To avoid multi-gigabyte startup I/O storms on large libraries, it verifies
+// manifest integrity, both bbolt snapshots (including SHA-256), and upload
+// presence without re-hashing every immutable upload file; full byte-level
+// verification remains in VerifyContext.
 func LatestVerifiedTimeContext(ctx context.Context, dir string) (time.Time, bool) {
 	if dir == "" || ctx.Err() != nil {
 		return time.Time{}, false
@@ -83,12 +87,69 @@ func LatestVerifiedTimeContext(ctx context.Context, dir string) (time.Time, bool
 		if !ok || manifest.CreatedAt.IsZero() {
 			continue
 		}
-		if err := VerifyContext(ctx, candidate); err != nil {
+		if err := verifyPublishedBackupFast(ctx, candidate, manifest); err != nil {
 			continue
 		}
 		return manifest.CreatedAt, true
 	}
 	return time.Time{}, false
+}
+
+func verifyPublishedBackupFast(ctx context.Context, path string, manifest Manifest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	buf := make([]byte, hashBufferSize)
+	for relativePath, expected := range manifest.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !validManifestFile(relativePath) {
+			return fmt.Errorf("unsafe manifest path %q", relativePath)
+		}
+		file, err := openRegularBackupFile(root, relativePath)
+		if err != nil {
+			return err
+		}
+		if relativePath == "data.db" || relativePath == "data.db.sessions" {
+			actual, hashErr := hashBackupReaderWithBuffer(ctx, file, buf)
+			file.Close()
+			if hashErr != nil {
+				return hashErr
+			}
+			if actual != expected {
+				return fmt.Errorf("checksum mismatch for %s", relativePath)
+			}
+			continue
+		}
+		file.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	uploads, err := root.Lstat("uploads")
+	if err != nil || !uploads.IsDir() {
+		return fmt.Errorf("invalid snapshot uploads directory")
+	}
+	if err := visitSnapshotUploads(root, "data.db", func(name string) error {
+		relativePath := filepath.ToSlash(filepath.Join("uploads", name))
+		if _, ok := manifest.Files[relativePath]; !ok {
+			return fmt.Errorf("%s is missing from the manifest", relativePath)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	sessions, err := openSnapshot(root, "data.db.sessions")
+	if err != nil {
+		return err
+	}
+	return sessions.Close()
 }
 
 func listBackupDirsDescending(dir string) []string {
@@ -309,13 +370,14 @@ func verifyManifestWithDigests(ctx context.Context, root *os.Root, manifest Mani
 		if !validManifestFile(relativePath) {
 			return fmt.Errorf("unsafe manifest path %q", relativePath)
 		}
+		if verified, ok := verifiedDigests[relativePath]; ok && verified != "" && verified == expected {
+			if info, statErr := root.Lstat(relativePath); statErr == nil && info.Mode().IsRegular() {
+				continue
+			}
+		}
 		file, err := openRegularBackupFile(root, relativePath)
 		if err != nil {
 			return err
-		}
-		if verified, ok := verifiedDigests[relativePath]; ok && verified != "" && verified == expected {
-			file.Close()
-			continue
 		}
 		actual, err := hashBackupReaderWithBuffer(ctx, file, readBuffer)
 		file.Close()

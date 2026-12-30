@@ -29,7 +29,11 @@ func openSnapshot(root *os.Root, name string) (*bbolt.DB, error) {
 	return db, nil
 }
 
-func visitSnapshotUploads(root *os.Root, snapshot string, visit func(name string) error) error {
+func visitSnapshotUploadsWithHash(
+	root *os.Root,
+	snapshot string,
+	visit func(name, contentHash string) error,
+) error {
 	db, err := openSnapshot(root, snapshot)
 	if err != nil {
 		return err
@@ -49,24 +53,39 @@ func visitSnapshotUploads(root *os.Root, snapshot string, visit func(name string
 			if strings.TrimSpace(book.Filename) == "" {
 				return fmt.Errorf("snapshot book %q has no filename", id)
 			}
-			for _, name := range []string{book.Filename, book.CoverPath, book.CoverThumbPath} {
-				if name == "" {
+			type uploadRef struct {
+				name        string
+				contentHash string
+			}
+			refs := []uploadRef{
+				{name: book.Filename, contentHash: strings.TrimSpace(book.ContentHash)},
+				{name: book.CoverPath},
+				{name: book.CoverThumbPath},
+			}
+			for _, ref := range refs {
+				if ref.name == "" {
 					continue
 				}
-				if !safeRelativePath(name) {
-					return fmt.Errorf("snapshot book %q has unsafe upload path %q", id, name)
+				if !safeRelativePath(ref.name) {
+					return fmt.Errorf("snapshot book %q has unsafe upload path %q", id, ref.name)
 				}
-				name = filepath.Clean(name)
+				name := filepath.Clean(ref.name)
 				if _, ok := seen[name]; ok {
 					continue
 				}
-				if err := visit(name); err != nil {
+				if err := visit(name, ref.contentHash); err != nil {
 					return fmt.Errorf("snapshot book %q upload %q: %w", id, name, err)
 				}
 				seen[name] = struct{}{}
 			}
 			return nil
 		})
+	})
+}
+
+func visitSnapshotUploads(root *os.Root, snapshot string, visit func(name string) error) error {
+	return visitSnapshotUploadsWithHash(root, snapshot, func(name, _ string) error {
+		return visit(name)
 	})
 }
 
@@ -103,7 +122,7 @@ func copySnapshotUploadsWithDedup(
 		}
 	}
 	var readBuffer []byte
-	return visitSnapshotUploads(snapshotRoot, filepath.Base(snapshot), func(name string) error {
+	return visitSnapshotUploadsWithHash(snapshotRoot, filepath.Base(snapshot), func(name, dbContentHash string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -124,7 +143,9 @@ func copySnapshotUploadsWithDedup(
 		if readBuffer == nil {
 			readBuffer = make([]byte, hashBufferSize)
 		}
-		digest, linked, err := tryHardLinkFromPreviousBackup(ctx, input, info.Size(), name, target, prevRoot, prevBackupDir, prevManifest, readBuffer)
+		digest, linked, err := tryHardLinkFromPreviousBackup(
+			ctx, input, info, dbContentHash, name, target, prevRoot, prevBackupDir, prevManifest, readBuffer,
+		)
 		if err != nil {
 			return err
 		}
@@ -154,7 +175,8 @@ func copySnapshotUploadsWithDedup(
 func tryHardLinkFromPreviousBackup(
 	ctx context.Context,
 	input *os.File,
-	size int64,
+	sourceInfo os.FileInfo,
+	knownDigest string,
 	name, target string,
 	prevRoot *os.Root,
 	prevBackupDir string,
@@ -178,30 +200,43 @@ func tryHardLinkFromPreviousBackup(
 	}
 	defer previous.Close()
 	prevInfo, err := previous.Stat()
-	if err != nil || !prevInfo.Mode().IsRegular() || prevInfo.Size() != size {
+	if err != nil || !prevInfo.Mode().IsRegular() || prevInfo.Size() != sourceInfo.Size() {
 		return "", false, nil
 	}
-	sourceDigest, err := hashBackupReaderWithBuffer(ctx, input, digestBuffer)
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", false, ctx.Err()
+
+	// Fast path: when the caller supplies a verified/recorded immutable digest
+	// matching the prior read-only (0400) backup manifest and the file hasn't
+	// been modified since that backup, avoid re-reading gigabytes of unchanged data.
+	var sourceDigest string
+	if knownDigest != "" && knownDigest == expectedDigest &&
+		prevInfo.Mode().Perm() == 0400 &&
+		!prevManifest.CreatedAt.IsZero() && !sourceInfo.ModTime().After(prevManifest.CreatedAt) {
+		sourceDigest = expectedDigest
+	} else {
+		sourceDigest, err = hashBackupReaderWithBuffer(ctx, input, digestBuffer)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", false, ctx.Err()
+			}
+			return "", false, nil
 		}
-		return "", false, nil
-	}
-	if sourceDigest != expectedDigest {
-		return sourceDigest, false, nil
-	}
-	prevDigest, err := hashBackupReaderWithBuffer(ctx, previous, digestBuffer)
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", false, ctx.Err()
+		if sourceDigest != expectedDigest {
+			return sourceDigest, false, nil
 		}
-		return sourceDigest, false, nil
+		// Only re-hash the prior backup copy if its read-only 0400 permission was altered.
+		if prevInfo.Mode().Perm() != 0400 {
+			prevDigest, err := hashBackupReaderWithBuffer(ctx, previous, digestBuffer)
+			if err != nil {
+				if ctx.Err() != nil {
+					return "", false, ctx.Err()
+				}
+				return sourceDigest, false, nil
+			}
+			if prevDigest != sourceDigest {
+				return sourceDigest, false, nil
+			}
+		}
 	}
-	if prevDigest != sourceDigest {
-		return sourceDigest, false, nil
-	}
-	// The digest of the resulting staged file is verified before publication.
 	if err := os.Link(filepath.Join(prevBackupDir, manifestKey), target); err != nil {
 		return sourceDigest, false, nil
 	}

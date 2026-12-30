@@ -47,8 +47,8 @@ func deleteBookBookmarks(tx *bbolt.Tx, userID, bookID string) error {
 func (db *DB) ListBookmarks(bookID string, userID string) ([]models.Bookmark, error) {
 	items := []models.Bookmark{}
 	err := db.View(func(tx *bbolt.Tx) error {
-		if _, err := getOwnedBookInTx(tx, bookID, userID); err != nil {
-			return err
+		if !hasOwnedBookInTx(tx, bookID, userID) {
+			return ErrNotFound
 		}
 
 		b := tx.Bucket(BookmarksBucket)
@@ -74,8 +74,8 @@ func (db *DB) ListBookmarks(bookID string, userID string) ([]models.Bookmark, er
 func (db *DB) SaveBookmark(bookmark *models.Bookmark, userID string) error {
 	return db.Update(func(tx *bbolt.Tx) error {
 		bookmark.UserID = userID
-		if _, err := getOwnedBookInTx(tx, bookmark.BookID, userID); err != nil {
-			return err
+		if !hasOwnedBookInTx(tx, bookmark.BookID, userID) {
+			return ErrNotFound
 		}
 
 		data, err := json.Marshal(bookmark)
@@ -92,8 +92,8 @@ var ErrNotAnnotation = errors.New("bookmark has no selection")
 func (db *DB) UpdateBookmark(bookID, bookmarkID, userID, note, mark string) (*models.Bookmark, error) {
 	var updated models.Bookmark
 	err := db.Update(func(tx *bbolt.Tx) error {
-		if _, err := getOwnedBookInTx(tx, bookID, userID); err != nil {
-			return err
+		if !hasOwnedBookInTx(tx, bookID, userID) {
+			return ErrNotFound
 		}
 
 		b := tx.Bucket(BookmarksBucket)
@@ -129,8 +129,8 @@ func (db *DB) UpdateBookmark(bookID, bookmarkID, userID, note, mark string) (*mo
 
 func (db *DB) DeleteBookmark(bookID string, bookmarkID string, userID string) error {
 	return db.Update(func(tx *bbolt.Tx) error {
-		if _, err := getOwnedBookInTx(tx, bookID, userID); err != nil {
-			return err
+		if !hasOwnedBookInTx(tx, bookID, userID) {
+			return ErrNotFound
 		}
 
 		b := tx.Bucket(BookmarksBucket)

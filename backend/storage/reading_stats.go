@@ -86,24 +86,42 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 			return ErrInvalidReadingTime
 		}
 	}
-	return db.Update(func(tx *bbolt.Tx) error {
-		if err := initializeReadingStats(tx); err != nil {
-			return err
+	needPrune := false
+	db.readingPruneMu.Lock()
+	if db.lastReadingPruneDay != oldest {
+		needPrune = true
+	}
+	db.readingPruneMu.Unlock()
+
+	pruned := false
+	updated := false
+	err := batchOrNoop(db.DB, func(tx *bbolt.Tx) error {
+		bucketsCreated := tx.Bucket(readingBooks) == nil || tx.Bucket(readingDays) == nil || tx.Bucket(readingSessions) == nil
+		if bucketsCreated {
+			if err := initializeReadingStats(tx); err != nil {
+				return err
+			}
 		}
 		books := tx.Bucket(readingBooks)
 		days, sessions := tx.Bucket(readingDays), tx.Bucket(readingSessions)
-		for _, bucket := range []*bbolt.Bucket{days, sessions} {
-			cursor := bucket.Cursor()
-			for {
-				key, _ := cursor.First()
-				if key == nil || bytes.Compare(key, []byte(oldest)) >= 0 {
-					break
-				}
-				if err := cursor.Delete(); err != nil {
-					return err
+		changed := bucketsCreated
+		if needPrune {
+			for _, bucket := range []*bbolt.Bucket{days, sessions} {
+				cursor := bucket.Cursor()
+				for {
+					key, _ := cursor.First()
+					if key == nil || bytes.Compare(key, []byte(oldest)) >= 0 {
+						break
+					}
+					if err := cursor.Delete(); err != nil {
+						return err
+					}
+					changed = true
 				}
 			}
+			pruned = true
 		}
+		checkedBooks := make(map[string]bool, min(len(checkpoints), 16))
 		for _, p := range checkpoints {
 			if p.Day < oldest {
 				continue
@@ -116,11 +134,14 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 			if p.DurationMS <= previous {
 				continue
 			}
+			owned, seen := checkedBooks[p.BookID]
+			if !seen {
+				owned = hasOwnedBookInTx(tx, p.BookID, PersonalLibrary)
+				checkedBooks[p.BookID] = owned
+			}
 			// A book may have been removed elsewhere while this device was offline.
-			if _, err := getOwnedBookInTx(tx, p.BookID, PersonalLibrary); err == ErrNotFound {
+			if !owned {
 				continue
-			} else if err != nil {
-				return err
 			}
 			delta := p.DurationMS - previous
 			if err := addReadingTime(books, []byte(p.BookID), delta); err != nil {
@@ -132,9 +153,25 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 			if err := sessions.Put(key, binary.BigEndian.AppendUint64(nil, uint64(p.DurationMS))); err != nil {
 				return err
 			}
+			changed = true
 		}
+		if !changed {
+			return errNoChange
+		}
+		updated = true
 		return nil
 	})
+	if err == nil && updated {
+		db.bumpStatsRev()
+	}
+	if err == nil && pruned {
+		db.readingPruneMu.Lock()
+		if oldest > db.lastReadingPruneDay {
+			db.lastReadingPruneDay = oldest
+		}
+		db.readingPruneMu.Unlock()
+	}
+	return err
 }
 
 func (db *DB) ReadingStats(now time.Time) (ReadingStats, error) {

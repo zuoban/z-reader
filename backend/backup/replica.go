@@ -101,7 +101,8 @@ func ReplicateLatest(ctx context.Context, from, to string) (string, error) {
 	if err := os.Mkdir(filepath.Join(stage, "uploads"), 0700); err != nil {
 		return "", err
 	}
-	for name := range manifest.Files {
+	verifiedDigests := make(map[string]string, len(manifest.Files))
+	for name, expectedDigest := range manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -109,8 +110,12 @@ func ReplicateLatest(ctx context.Context, from, to string) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 			return "", err
 		}
-		if err := copyReplicaFile(ctx, root, name, dest, buf, priorRoot, prior); err != nil {
+		writtenDigest, err := copyReplicaFile(ctx, root, name, expectedDigest, dest, buf, priorRoot, prior)
+		if err != nil {
 			return "", err
+		}
+		if writtenDigest != "" {
+			verifiedDigests[name] = writtenDigest
 		}
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
@@ -120,7 +125,7 @@ func ReplicateLatest(ctx context.Context, from, to string) (string, error) {
 	if err := writeSyncedFile(filepath.Join(stage, manifestName), data, 0600); err != nil {
 		return "", err
 	}
-	if err := VerifyContext(ctx, stage); err != nil {
+	if err := verifyContextWithDigests(ctx, stage, verifiedDigests); err != nil {
 		return "", fmt.Errorf("verify replica: %w", err)
 	}
 	if err := renameRestoreNoReplace(stage, final); err != nil {
@@ -130,27 +135,29 @@ func ReplicateLatest(ctx context.Context, from, to string) (string, error) {
 	return final, nil
 }
 
-func copyReplicaFile(ctx context.Context, root *os.Root, name, dest string, buf []byte,
-	priorRoot *os.Root, prior Manifest) error {
+func copyReplicaFile(ctx context.Context, root *os.Root, name, expectedDigest, dest string, buf []byte,
+	priorRoot *os.Root, prior Manifest) (string, error) {
 	file, err := openRegularBackupFile(root, name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer file.Close()
 	if relative, upload := strings.CutPrefix(name, "uploads/"); priorRoot != nil && upload {
 		info, err := file.Stat()
 		if err != nil {
-			return err
+			return "", err
 		}
-		_, linked, err := tryHardLinkFromPreviousBackup(ctx, file, info.Size(), relative,
+		digest, linked, err := tryHardLinkFromPreviousBackup(ctx, file, info, expectedDigest, relative,
 			dest, priorRoot, priorRoot.Name(), prior, buf)
-		if err != nil || linked {
-			return err
+		if err != nil {
+			return "", err
+		}
+		if linked {
+			return digest, nil
 		}
 		if _, err := file.Seek(0, 0); err != nil {
-			return err
+			return "", err
 		}
 	}
-	_, err = writeCopiedFile(ctx, file, dest, 0400, buf, false)
-	return err
+	return writeCopiedFile(ctx, file, dest, 0400, buf, true)
 }

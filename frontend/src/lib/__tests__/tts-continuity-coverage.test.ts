@@ -942,7 +942,9 @@ describe('BackendTTS MSE boundaries, WAV fallback, and non-MSE stream paths', ()
       makeBlob([new Uint8Array([0xff, 0xfb, 0x90, 0x0b])], { type: 'audio/mpeg' }),
       { status: 200, headers: { 'Content-Type': 'audio/mpeg', 'X-TTS-Cache': 'hit' } },
     )));
+    const putsBeforeNonMse = cache.put.mock.calls.length;
     await nonMse.speak(nonMseCacheSsml, [{ name: '0', text: 'n', sentenceIndex: 0 }]);
+    await vi.waitFor(() => expect(cache.put.mock.calls.length).toBeGreaterThan(putsBeforeNonMse));
     nonMse.clearPreload();
     await nonMse.speak(nonMseCacheSsml, [{ name: '0', text: 'n', sentenceIndex: 0 }]);
     nonMse.stop();

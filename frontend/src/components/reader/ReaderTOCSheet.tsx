@@ -219,9 +219,12 @@ export const ReaderTOCSheet = memo(function ReaderTOCSheet({
   const showFilter = totalCount > TOC_FILTER_THRESHOLD;
   const activeQuery = open && showFilter ? searchQuery.trim().toLowerCase() : "";
   const deferredQuery = useDeferredValue(activeQuery);
+  // Clearing the filter reuses memoized allEntries in O(1); never defer clearing
+  // so immediate actions such as "locate current chapter" see the full list.
+  const effectiveQuery = activeQuery ? deferredQuery : "";
   const visibleEntries = useMemo(
-    () => (deferredQuery ? flattenTOCTree(filterTOCItems(toc, deferredQuery)) : allEntries),
-    [toc, deferredQuery, allEntries],
+    () => (effectiveQuery ? flattenTOCTree(filterTOCItems(toc, effectiveQuery)) : allEntries),
+    [toc, effectiveQuery, allEntries],
   );
   const visibleCount = visibleEntries.length;
   const isVirtualized = visibleCount > TOC_VIRTUALIZE_THRESHOLD;

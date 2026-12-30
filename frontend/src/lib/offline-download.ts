@@ -106,6 +106,9 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
   let token = '';
   let published = false;
   try {
+    // Request persistent storage best-effort so mobile browsers do not silently
+    // evict downloaded books under disk pressure.
+    void navigator.storage?.persist?.().catch(() => {});
     await prepareReader(cancel);
     cancel.throwIfAborted();
     assertCurrentAccess(generation);
@@ -140,31 +143,49 @@ async function saveBook({ manifest, first, last, signal, onProgress }: DownloadO
     }
     await json('manifest', manifest);
     const seen = new Set<string>();
+    const MEDIA_CONCURRENCY = 4;
     let next = first;
     async function saveSections() {
       while (next <= last) {
         check();
         const index = next++;
         if (paged) {
-          await media(api.getBookPageImageUrl(id, index, manifest.format), `media/pages/${index}`);
+          const tasks: Promise<void>[] = [
+            media(api.getBookPageImageUrl(id, index, manifest.format), `media/pages/${index}`),
+          ];
           if (manifest.format !== 'cbz') {
-            await json(`pages/${index}`, await api.getBookPDFPageText(id, index, cancel));
+            tasks.push(
+              api.getBookPDFPageText(id, index, cancel).then(text => json(`pages/${index}`, text)),
+            );
           }
+          await Promise.all(tasks);
         } else {
           const section = await api.getBookSection(id, index, cancel);
           const resources = new Set<string>();
           await json(`sections/${index}`, localizeSection(section, id, token, resources));
+          const pendingMedia: string[] = [];
           for (const path of resources) {
             if (seen.has(path)) continue;
             seen.add(path);
-            await media(path, 'media' + path);
+            pendingMedia.push(path);
+          }
+          if (pendingMedia.length > 0) {
+            let mediaCursor = 0;
+            const mediaWorkers = Math.min(MEDIA_CONCURRENCY, pendingMedia.length);
+            await Promise.all(Array.from({ length: mediaWorkers }, async () => {
+              while (mediaCursor < pendingMedia.length) {
+                const path = pendingMedia[mediaCursor++];
+                await media(path, 'media' + path);
+              }
+            }));
           }
         }
         onProgress(++completed, bytes);
       }
     }
     // Limit both render concurrency and the number of uncommitted blobs.
-    await Promise.all([saveSections(), saveSections()]);
+    const sectionWorkers = paged ? 2 : 3;
+    await Promise.all(Array.from({ length: sectionWorkers }, () => saveSections()));
     check();
     const [latest, progress] = await Promise.all([
       currentManifest(id, cancel), api.getProgress(id, cancel),

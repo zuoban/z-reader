@@ -39,7 +39,10 @@ function isPublicResponse(path, response) {
 
 async function installShell() {
   const entries = await Promise.all(STATIC_ASSETS.map(async path => {
-    const response = await fetch(path, { credentials: 'omit', redirect: 'error', cache: 'reload' });
+    // Content-hashed assets under /assets/ are immutable, so reuse the browser HTTP
+    // cache instead of downloading every JS/CSS bundle twice during first paint.
+    const cacheMode = BUNDLE.test(path) ? 'default' : 'reload';
+    const response = await fetch(path, { credentials: 'omit', redirect: 'error', cache: cacheMode });
     if (!isPublicResponse(path, response)) throw new Error(`Invalid offline asset: ${path}`);
     return { path, response };
   }));

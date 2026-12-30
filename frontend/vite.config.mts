@@ -73,8 +73,11 @@ export async function injectOfflineShell(outputDir: string) {
   }
   const precache = JSON.stringify([...assets].sort());
   // A downloaded book must also reopen on a cold start, including lazy sheets and stages.
+  // Exclude online-only shelf dialogs, TTS runtime, and font packs never loaded offline.
+  const OFFLINE_EXCLUDED_RE = /(?:^|\/)(?:@fontsource\/|reader-fonts-(?:editorial|classic)|ReadingStatsDialog|LibrarySearchDialog|ReparseDialog|CategoryManagerSheet|BookMetadataDialog|ReaderTTSRuntime|ReaderBookmarksSheet|ReaderSelectionActions|PrivacyDialog|OpdsDialog|UploadDialog)/;
   const shell = new Set(assets);
   for (const [key, chunk] of Object.entries(manifest)) {
+    if (OFFLINE_EXCLUDED_RE.test(key)) continue;
     if (/\.(js|css)$/.test(chunk.file)) collect(key);
   }
   const reader = JSON.stringify([...assets].filter(path => !shell.has(path)).sort());
@@ -134,6 +137,34 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    build: { manifest: true, assetsInlineLimit: 0, license: { fileName: 'third-party-licenses.txt' } },
+    build: {
+      manifest: true,
+      assetsInlineLimit: 0,
+      license: { fileName: 'third-party-licenses.txt' },
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-icons',
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+                minShareCount: 2,
+                priority: 20,
+              },
+              {
+                name: 'app-core',
+                test: /(?:[\\/]node_modules[\\/]clsx[\\/]|[\\/]src[\\/](?:components[\\/](?:ui[\\/]|AppShell\.tsx|ThemeProvider\.tsx)|hooks[\\/](?:useAuth\.ts|useAppearance\.ts)|lib[\\/](?:utils|toast|navigation|lazy-module|lazy-component|library-access|auth-api|theme-settings|reader-theme-presets|client-metrics|config)\.ts|locales[\\/]index\.ts|app[\\/]route-loaders\.ts))/,
+                priority: 15,
+              },
+            ],
+          },
+        },
+      },
+    },
   };
 });

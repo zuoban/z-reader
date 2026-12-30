@@ -13,7 +13,7 @@ COPY docker/collect-licenses.sh /app/collect-licenses.sh
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH sh /app/collect-licenses.sh /app/licenses
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-w -s" -o /app/z-reader .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -tags go_json -ldflags="-w -s" -o /app/z-reader .
 
 # Stage 2: Build Vite frontend
 FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder

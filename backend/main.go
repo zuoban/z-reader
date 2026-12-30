@@ -132,9 +132,13 @@ func main() {
 		})
 	}
 
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 	server := &http.Server{
 		Addr:              net.JoinHostPort(os.Getenv("APP_HOST"), cfg.AppPort),
 		Handler:           r,
+		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -316,7 +320,11 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 	r.Use(
 		middleware.RequestID(),
 		middleware.RequestLogger(),
-		middleware.HTTPMetrics(),
+	)
+	if cfg.MetricsEnabled {
+		r.Use(middleware.HTTPMetrics())
+	}
+	r.Use(
 		gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
 			route := c.FullPath()
 			if route == "" {
@@ -327,6 +335,7 @@ func newRouter(cfg *config.Config, db *storage.DB, booksHandler *handlers.BooksH
 			response.InternalError(c, "服务器内部错误")
 		}),
 		middleware.SecurityHeaders(),
+		middleware.Gzip(),
 		cors.New(cors.Config{
 			AllowOriginWithContextFunc: buildOriginAllowFunc(cfg.AllowedOrigins, cfg.TrustedProxies),
 			AllowMethods:               []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},

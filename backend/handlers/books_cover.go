@@ -618,11 +618,44 @@ func (h *BooksHandler) prepareExtractedCover(bookID string, data []byte, content
 }
 
 func (h *BooksHandler) prepareExtractedCoverContext(ctx context.Context, bookID string, data []byte, contentType string) (bookCover, error) {
-	return h.prepareCoverContext(ctx, bookID, coverExtForContentType(contentType), bytes.NewReader(data))
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return bookCover{}, err
+	}
+	ext := coverExtForContentType(contentType)
+	filename, err := h.writeCoverFile(bookID, ext, func(target io.Writer) error {
+		_, err := target.Write(data)
+		return err
+	})
+	if err != nil {
+		return bookCover{}, err
+	}
+	release, ok := h.acquireCoverCacheSlot(ctx)
+	if !ok {
+		if err := ctx.Err(); err != nil {
+			h.removeUploadFiles(filename)
+			return bookCover{}, err
+		}
+		return bookCover{path: filename}, nil
+	}
+	defer release()
+	thumb, thumbChecked := h.prepareCoverThumbnailFromBytesChecked(bookID, data)
+	return bookCover{path: filename, thumb: thumb, thumbChecked: thumbChecked}, nil
 }
 
 func (h *BooksHandler) prepareExtractedCoverWithSlot(bookID string, data []byte, contentType string) (bookCover, error) {
-	return h.prepareCoverWithSlot(bookID, coverExtForContentType(contentType), bytes.NewReader(data))
+	ext := coverExtForContentType(contentType)
+	filename, err := h.writeCoverFile(bookID, ext, func(target io.Writer) error {
+		_, err := target.Write(data)
+		return err
+	})
+	if err != nil {
+		return bookCover{}, err
+	}
+	thumb, thumbChecked := h.prepareCoverThumbnailFromBytesChecked(bookID, data)
+	return bookCover{path: filename, thumb: thumb, thumbChecked: thumbChecked}, nil
 }
 
 func (h *BooksHandler) prepareCover(bookID, ext string, source io.Reader) (bookCover, error) {
@@ -856,6 +889,49 @@ func ycbcrPixel(img *image.YCbCr, x, y int) (int, int, int) {
 	ci := img.COffset(x, y)
 	r, g, b := color.YCbCrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
 	return int(r), int(g), int(b)
+}
+
+func (h *BooksHandler) createCoverThumbnailFromBytes(bookID string, data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", nil
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", nil
+	}
+	if config.Width <= coverThumbnailMaxWidth || config.Width <= 0 || config.Height <= 0 {
+		return "", nil
+	}
+	if int64(config.Width)*int64(config.Height) > coverThumbnailMaxPixels {
+		return "", nil
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "", nil
+	}
+	bounds := decoded.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return "", nil
+	}
+	thumbnailHeight := max(1, bounds.Dy()*coverThumbnailMaxWidth/bounds.Dx())
+	thumbnail := resizeCoverThumbnail(decoded, coverThumbnailMaxWidth, thumbnailHeight)
+	return h.writeCoverFile(bookID, ".thumb.jpg", func(target io.Writer) error {
+		return jpeg.Encode(target, thumbnail, &jpeg.Options{Quality: 82})
+	})
+}
+
+func (h *BooksHandler) prepareCoverThumbnailFromBytesChecked(bookID string, data []byte) (string, bool) {
+	startedAt := time.Now()
+	thumbnailPath, err := h.createCoverThumbnailFromBytes(bookID, data)
+	telemetry.Observe("cover_thumbnail", time.Since(startedAt), 1)
+	if err != nil {
+		logger.Warn("Failed to create cover thumbnail",
+			slog.String("book_id", bookID),
+			slog.Any("error", err),
+		)
+		return "", false
+	}
+	return thumbnailPath, true
 }
 
 func (h *BooksHandler) prepareCoverThumbnailChecked(bookID, coverPath string) (string, bool) {

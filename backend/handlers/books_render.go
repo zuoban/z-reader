@@ -376,6 +376,9 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 		imgBytes, mime, err = bookrender.ComicPageImage(ctx, source, pageIdx)
 	} else {
 		imgBytes, etag, err = h.renderEngine.GetPDFPageImage(ctx, book, source, pageIdx, requestedWidth)
+		if err == nil {
+			mime = bookrender.DetectImageContentType(imgBytes)
+		}
 	}
 	if ctx.Err() != nil {
 		return

@@ -103,25 +103,34 @@ func (h *BooksHandler) ingestBook(ctx context.Context, src multipart.File, name 
 	}
 
 	writeStartedAt := time.Now()
-	contentHash, writtenSize, err := saveUploadedBookStream(src, epubArchive, epubRoot, dst, maxExpandedBytes)
+	contentHash, writtenSize, err := writeUploadedBookStreamUnSynced(src, epubArchive, epubRoot, dst, maxExpandedBytes)
 	telemetry.Observe("book_upload_write", time.Since(writeStartedAt), 1)
 	if err != nil {
+		_ = dst.Close()
 		h.removeUploadFiles(filename)
 		return nil, errWriteBook
 	}
 
 	if ctx.Err() != nil || (unchanged != nil && !unchanged()) {
+		_ = dst.Close()
 		h.removeUploadFiles(filename)
 		return nil, errWriteBook
 	}
 	existing, err := h.findDuplicateBook(ctx, contentHash)
 	if err != nil {
+		_ = dst.Close()
 		h.removeUploadFiles(filename)
 		return nil, errCheckDuplicate
 	}
 	if existing != nil {
+		_ = dst.Close()
 		h.removeUploadFiles(filename)
 		return existing, storage.ErrDuplicateBookContent
+	}
+	// Only fsync once we know the book is not a duplicate and context is still live.
+	if err := errors.Join(dst.Sync(), dst.Close()); err != nil {
+		h.removeUploadFiles(filename)
+		return nil, errWriteBook
 	}
 
 	book := &models.Book{
@@ -280,7 +289,7 @@ var (
 	uploadWriteBytesTotal atomic.Int64
 )
 
-func saveUploadedBookStream(
+func writeUploadedBookStreamUnSynced(
 	src multipart.File, archive *zip.Reader, packageRoot string, dst *os.File, expandedLimit int64,
 ) (string, int64, error) {
 	buffered := bufio.NewWriterSize(dst, 64*1024)
@@ -300,15 +309,25 @@ func saveUploadedBookStream(
 	if err == nil {
 		err = buffered.Flush()
 	}
-	if err == nil {
-		err = dst.Sync()
-	}
 	uploadWriteFilesTotal.Add(1)
 	uploadWriteBytesTotal.Add(written.n)
-	if err := errors.Join(err, dst.Close()); err != nil {
+	if err != nil {
 		return "", 0, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), written.n, nil
+}
+
+func saveUploadedBookStream(
+	src multipart.File, archive *zip.Reader, packageRoot string, dst *os.File, expandedLimit int64,
+) (string, int64, error) {
+	contentHash, writtenSize, err := writeUploadedBookStreamUnSynced(src, archive, packageRoot, dst, expandedLimit)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if err := errors.Join(err, dst.Close()); err != nil {
+		return "", 0, err
+	}
+	return contentHash, writtenSize, nil
 }
 
 func readUploadedFormFile(c *gin.Context, maxBytes int64) (*multipart.FileHeader, bool) {

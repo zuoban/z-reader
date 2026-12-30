@@ -5,7 +5,7 @@ run:
 	FRONTEND_DIR="$${FRONTEND_DIR:-$(CURDIR)/frontend/dist}" ./z-reader
 
 build:
-	cd backend && go build -o ../z-reader .
+	cd backend && go build -tags go_json -o ../z-reader .
 
 build-production:
 	cd frontend && npm run build

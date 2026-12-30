@@ -216,6 +216,8 @@ func (h *BooksHandler) reparseBook(
 		return nil, &reparseBookError{status: http.StatusInternalServerError, message: "保存书籍失败"}
 	}
 
-	_ = h.renderEngine.PurgeBook(book.ID)
+	if updated.Format != book.Format || updated.Filename != book.Filename {
+		_ = h.renderEngine.PurgeBook(book.ID)
+	}
 	return updated, nil
 }

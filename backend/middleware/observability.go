@@ -35,18 +35,29 @@ func RequestID() gin.HandlerFunc {
 }
 
 func newRequestID() string {
-	buffer := make([]byte, 16)
-	if _, err := rand.Read(buffer); err == nil {
-		return hex.EncodeToString(buffer)
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		var dst [32]byte
+		hex.Encode(dst[:], raw[:])
+		return string(dst[:])
 	}
 	return strconv.FormatInt(time.Now().UnixNano(), 36)
 }
 
-// RequestLogger emits a single structured completion record for every request.
+// RequestLogger emits a single structured completion record for API and error
+// requests, skipping high-frequency successful static assets and health probes.
 func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startedAt := time.Now()
 		c.Next()
+
+		status := c.Writer.Status()
+		if status < http.StatusBadRequest {
+			urlPath := c.Request.URL.Path
+			if urlPath == "/healthz" || urlPath == "/readyz" || strings.HasPrefix(urlPath, "/assets/") {
+				return
+			}
+		}
 
 		path := c.FullPath()
 		if path == "" {
@@ -57,7 +68,7 @@ func RequestLogger() gin.HandlerFunc {
 			"request_id", c.GetString("request_id"),
 			"method", c.Request.Method,
 			"path", path,
-			"status", c.Writer.Status(),
+			"status", status,
 			"latency_ms", time.Since(startedAt).Milliseconds(),
 			"bytes", c.Writer.Size(),
 			"client_ip", c.ClientIP(),

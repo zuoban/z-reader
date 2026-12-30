@@ -3,11 +3,11 @@ package handlers
 import (
 	"encoding/xml"
 	"errors"
-	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -153,6 +153,21 @@ func (h *BooksHandler) opdsCatalog(c *gin.Context) {
 	writeOPDS(c, opdsFeedType, feed)
 }
 
+func opdsCoverMime(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	default:
+		return ""
+	}
+}
+
 func newOPDSEntry(book *models.Book) opdsEntry {
 	id := url.PathEscape(book.ID)
 	base := "/opds/books/" + id
@@ -171,9 +186,9 @@ func newOPDSEntry(book *models.Book) opdsEntry {
 	if book.CoverPath != "" || (!book.CoverMissing && supportsExtractedCoverFormat(format)) {
 		entry.Links = append(entry.Links,
 			opdsLink{Rel: "http://opds-spec.org/image", Href: base + "/cover",
-				Type: mime.TypeByExtension(filepath.Ext(book.CoverPath))},
+				Type: opdsCoverMime(book.CoverPath)},
 			opdsLink{Rel: "http://opds-spec.org/image/thumbnail", Href: base + "/cover?size=thumb",
-				Type: mime.TypeByExtension(filepath.Ext(book.CoverThumbPath))},
+				Type: opdsCoverMime(book.CoverThumbPath)},
 		)
 	}
 	return entry

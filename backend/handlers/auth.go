@@ -83,6 +83,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 func (h *AuthHandler) Logout(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	c.Header("Clear-Site-Data", `"cache"`)
 	token := middleware.SessionToken(c)
 	cookie, _ := c.Cookie(middleware.SessionCookieName)
 	var candidates []string
@@ -92,19 +93,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	if cookie != "" && cookie != token {
 		candidates = append(candidates, middleware.SessionKey(h.password, cookie))
 	}
-	var keys []string
-	for _, key := range candidates {
-		session, err := h.db.GetSession(key)
-		if err != nil {
-			response.InternalError(c, "退出失败")
-			return
-		}
-		if session != nil {
-			keys = append(keys, key)
-		}
-	}
-	if len(keys) > 0 {
-		if err := h.db.DeleteSessions(keys...); err != nil {
+	if len(candidates) > 0 {
+		if err := h.db.DeleteSessions(candidates...); err != nil {
 			response.InternalError(c, "退出失败")
 			return
 		}

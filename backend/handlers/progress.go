@@ -169,19 +169,15 @@ func (h *ProgressHandler) Save(c *gin.Context) {
 	}
 
 	writeStartedAt := time.Now()
+	var current *models.Progress
 	var err error
 	if req.CreateOnly {
-		err = h.db.CreateProgress(progress, storage.PersonalLibrary)
+		current, err = h.db.CreateProgressWithConflict(progress, storage.PersonalLibrary)
 	} else {
-		err = h.db.SaveProgressIfCurrent(progress, storage.PersonalLibrary, req.ExpectedUpdatedAt)
+		current, err = h.db.SaveProgressIfCurrentWithConflict(progress, storage.PersonalLibrary, req.ExpectedUpdatedAt)
 	}
 	if errors.Is(err, storage.ErrProgressConflict) {
 		telemetry.ObserveProgressWrite(true)
-		current, getErr := h.db.GetProgress(id, storage.PersonalLibrary)
-		if getErr != nil {
-			response.InternalError(c, "获取最新阅读进度失败")
-			return
-		}
 		c.JSON(http.StatusConflict, gin.H{
 			"error":    "阅读进度已在其他设备更新",
 			"progress": current,

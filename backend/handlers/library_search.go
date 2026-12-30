@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	librarySearchBatchSize   = 32
+	librarySearchBatchSize   = 64
 	librarySearchBookLimit   = 8
 	librarySearchMatchLimit  = 5
 	librarySearchBatchBudget = 750 * time.Millisecond
@@ -115,13 +116,11 @@ func (h *BooksHandler) SearchLibraryContent(c *gin.Context) {
 func (h *BooksHandler) searchLibraryBook(
 	parent context.Context, book *models.Book, query string, page *librarySearchPage,
 ) {
-	file, _, err := h.openUploadFile(book.Filename)
-	if err != nil {
-		page.Failed++
+	book.Format = normalizeBookFormat(book.Format, book.Filename)
+	if book.Format == "cbz" {
+		page.NoText++
 		return
 	}
-	defer file.Close()
-	book.Format = normalizeBookFormat(book.Format, book.Filename)
 	ctx, cancel := context.WithTimeout(parent, librarySearchBookTimeout)
 	defer cancel()
 	result := libraryBookMatches{BookID: book.ID, Title: book.Title}
@@ -146,7 +145,10 @@ func (h *BooksHandler) searchLibraryBook(
 		}
 		return ctx.Err()
 	}
-	err = h.renderEngine.SearchContentLimited(ctx, book, file, query, librarySearchMatchLimit, emit)
+	err := h.renderEngine.SearchContentLimitedWithOpener(ctx, book, func() (*os.File, error) {
+		f, _, openErr := h.openUploadFile(book.Filename)
+		return f, openErr
+	}, query, librarySearchMatchLimit, emit)
 	if errors.Is(err, context.DeadlineExceeded) {
 		page.TimedOut++
 	} else if err != nil {

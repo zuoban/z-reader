@@ -89,11 +89,36 @@ type BooksHandler struct {
 	renderCloseOnce      sync.Once
 	renderCloseErr       error
 	extractBookPreviewFn func(*os.File, string) (*epubMetadata, []byte, string, error)
+	summaryCacheMu       sync.RWMutex
+	summaryCacheRev      uint64
+	summaryCacheETag     string
+	summaryCacheJSON     []byte
 }
 
 type bookCursorPageResponse struct {
-	Books      []models.Book `json:"books"`
-	NextCursor string        `json:"next_cursor,omitempty"`
+	Books      []models.Book               `json:"books"`
+	NextCursor string                      `json:"next_cursor,omitempty"`
+	Progress   map[string]*models.Progress `json:"progress,omitempty"`
+}
+
+func (h *BooksHandler) bookProgressMap(books []models.Book) map[string]*models.Progress {
+	if len(books) == 0 {
+		return nil
+	}
+	ids := make([]string, len(books))
+	for i := range books {
+		ids[i] = books[i].ID
+	}
+	items, err := h.db.ListProgressForBooks(storage.PersonalLibrary, ids)
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	result := make(map[string]*models.Progress, len(items))
+	for i := range items {
+		item := items[i]
+		result[item.BookID] = &item
+	}
+	return result
 }
 
 func NewBooksHandler(cfg *config.Config, db *storage.DB) *BooksHandler {
@@ -180,7 +205,11 @@ func (h *BooksHandler) List(c *gin.Context) {
 			return
 		}
 		normalizeBookFormats(books)
-		c.JSON(http.StatusOK, bookCursorPageResponse{Books: books, NextCursor: nextCursor})
+		c.JSON(http.StatusOK, bookCursorPageResponse{
+			Books:      books,
+			NextCursor: nextCursor,
+			Progress:   h.bookProgressMap(books),
+		})
 		return
 	}
 
@@ -210,16 +239,51 @@ func (h *BooksHandler) List(c *gin.Context) {
 }
 
 func (h *BooksHandler) Summary(c *gin.Context) {
-	summary, resumeBook, err := h.db.GetBookLibrarySummaryAndResume(storage.PersonalLibrary)
-	if err != nil {
-		response.InternalError(c, "获取书架汇总失败")
+	rev := h.db.SummaryRevision()
+	var (
+		etag    string
+		payload []byte
+	)
+	if rev > 0 {
+		h.summaryCacheMu.RLock()
+		if h.summaryCacheRev == rev && len(h.summaryCacheJSON) > 0 {
+			etag = h.summaryCacheETag
+			payload = h.summaryCacheJSON
+		}
+		h.summaryCacheMu.RUnlock()
+	}
+	if payload == nil {
+		summary, resumeBook, err := h.db.GetBookLibrarySummaryAndResume(storage.PersonalLibrary)
+		if err != nil {
+			response.InternalError(c, "获取书架汇总失败")
+			return
+		}
+		encoded, err := json.Marshal(struct {
+			storage.BookLibrarySummary
+			ResumeBook *storage.ResumeBook `json:"resume_book"`
+		}{summary, resumeBook})
+		if err != nil {
+			response.InternalError(c, "获取书架汇总失败")
+			return
+		}
+		payload = encoded
+		etag = `"summary-` + strconv.FormatUint(rev, 16) + `-` + hashBytes(encoded)[:16] + `"`
+		if rev > 0 && h.db.SummaryRevision() == rev {
+			h.summaryCacheMu.Lock()
+			if h.db.SummaryRevision() == rev {
+				h.summaryCacheRev = rev
+				h.summaryCacheETag = etag
+				h.summaryCacheJSON = encoded
+			}
+			h.summaryCacheMu.Unlock()
+		}
+	}
+	c.Header("Cache-Control", "private, no-cache")
+	c.Header("ETag", etag)
+	if checkIfNoneMatch(c, etag) {
 		return
 	}
-
-	c.JSON(http.StatusOK, struct {
-		storage.BookLibrarySummary
-		ResumeBook *storage.ResumeBook `json:"resume_book"`
-	}{summary, resumeBook})
+	c.Data(http.StatusOK, "application/json; charset=utf-8", payload)
 }
 
 func (h *BooksHandler) Search(c *gin.Context) {
@@ -254,7 +318,11 @@ func (h *BooksHandler) Search(c *gin.Context) {
 		return
 	}
 	normalizeBookFormats(books)
-	c.JSON(http.StatusOK, bookCursorPageResponse{Books: books, NextCursor: nextCursor})
+	c.JSON(http.StatusOK, bookCursorPageResponse{
+		Books:      books,
+		NextCursor: nextCursor,
+		Progress:   h.bookProgressMap(books),
+	})
 }
 
 func (h *BooksHandler) Get(c *gin.Context) {
@@ -692,6 +760,12 @@ func limitUploadBody(c *gin.Context, maxBytes int64) {
 
 func (h *BooksHandler) setBookCache(c *gin.Context, maxAgeSeconds int) {
 	if h.cfg.AccessPassword != "" {
+		isHTTPS := c.Request != nil && (c.Request.TLS != nil ||
+			strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https"))
+		if isHTTPS && strings.TrimSpace(c.Query("v")) != "" {
+			c.Header("Cache-Control", fmt.Sprintf("private, max-age=%d", maxAgeSeconds))
+			return
+		}
 		c.Header("Cache-Control", "private, no-cache")
 		return
 	}

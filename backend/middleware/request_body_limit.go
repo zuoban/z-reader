@@ -31,6 +31,10 @@ func RequestBodyLimit(maxBytes int64, uploadRoutes ...string) gin.HandlerFunc {
 			})
 			return
 		}
+		if c.Request.Body == http.NoBody {
+			c.Next()
+			return
+		}
 
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
 		c.Next()

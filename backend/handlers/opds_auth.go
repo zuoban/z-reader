@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -54,13 +55,21 @@ func opdsAuth(password string) gin.HandlerFunc {
 // and page, so charge only failures and hide even a correct guess during lockout.
 // The global budget bounds the number of keys held in a window.
 type opdsFailures struct {
-	mu    sync.Mutex
-	until time.Time
-	total int
-	byIP  map[netip.Addr]int
+	activeUntil atomic.Int64 // UnixNano of active failure window; 0 or expired => lock-free fast path
+	mu          sync.Mutex
+	until       time.Time
+	total       int
+	byIP        map[netip.Addr]int
 }
 
 func (f *opdsFailures) check(ip string, valid bool) time.Duration {
+	now := time.Now()
+	if valid {
+		untilNano := f.activeUntil.Load()
+		if untilNano == 0 || now.UnixNano() >= untilNano {
+			return 0
+		}
+	}
 	addr, _ := netip.ParseAddr(ip)
 	addr = addr.Unmap()
 	if addr.Is6() {
@@ -68,12 +77,12 @@ func (f *opdsFailures) check(ip string, valid bool) time.Duration {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now := time.Now()
 	if !now.Before(f.until) {
 		if valid {
 			return 0
 		}
 		f.until = now.Add(5 * time.Minute)
+		f.activeUntil.Store(f.until.UnixNano())
 		f.total = 0
 		f.byIP = make(map[netip.Addr]int)
 	}

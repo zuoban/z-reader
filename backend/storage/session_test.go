@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/bbolt"
+
 	"z-reader/backend/models"
 )
 
@@ -275,5 +277,164 @@ func TestSessionDBConcurrentReadAndRevocationNoResurrection(t *testing.T) {
 		if err != nil || got != nil {
 			t.Fatalf("round %d: revoked session resurrected: got (%+v, %v), want (nil, nil)", round, got, err)
 		}
+	}
+}
+
+func TestSessionDBDeleteUnknownAndCleanNoExpiredAvoidWriteLock(t *testing.T) {
+	sdb, err := OpenSession(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	defer sdb.Close()
+
+	if err := sdb.SaveSession(&models.Session{
+		Token:     "live-session",
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("SaveSession failed: %v", err)
+	}
+
+	var txIDBefore int
+	if err := sdb.View(func(tx *bbolt.Tx) error {
+		txIDBefore = tx.ID()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold bbolt's exclusive write lock in another goroutine. Read-only fast
+	// paths must complete immediately without blocking on the writer.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- sdb.Update(func(tx *bbolt.Tx) error {
+			close(entered)
+			<-release
+			return errNoChange
+		})
+	}()
+	<-entered
+	var stopOnce sync.Once
+	stopWriter := func() {
+		stopOnce.Do(func() {
+			close(release)
+			<-writerDone
+		})
+	}
+	t.Cleanup(stopWriter)
+
+	done := make(chan error, 1)
+	go func() {
+		if err := sdb.DeleteSessions("unknown-1", "unknown-2"); err != nil {
+			done <- err
+			return
+		}
+		done <- sdb.CleanExpiredSessions()
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("read-only fast paths failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("DeleteSessions(unknown) or CleanExpiredSessions(no expired) blocked on bbolt write lock")
+	}
+
+	stopWriter()
+
+	var txIDAfter int
+	if err := sdb.View(func(tx *bbolt.Tx) error {
+		txIDAfter = tx.ID()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if txIDAfter != txIDBefore {
+		t.Fatalf("txID advanced on no-op session maintenance: before=%d after=%d", txIDBefore, txIDAfter)
+	}
+}
+
+func TestSessionDBExpiredSessionPopulatesNegativeCache(t *testing.T) {
+	sdb, err := OpenSession(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	defer sdb.Close()
+
+	// Case 1: Expired session read from bbolt populates negCache so repeated lookups skip bbolt.
+	const dbExpired = "db-expired-token"
+	if err := sdb.SaveSession(&models.Session{
+		Token:     dbExpired,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+		ExpiresAt: time.Now().UTC().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("SaveSession(dbExpired) failed: %v", err)
+	}
+
+	got, err := sdb.GetSession(dbExpired)
+	if err != nil || got != nil {
+		t.Fatalf("GetSession(dbExpired) = (%+v, %v), want (nil, nil)", got, err)
+	}
+	sdb.cacheMu.RLock()
+	negExp, negHit := sdb.negCache[hashToken(dbExpired)]
+	sdb.cacheMu.RUnlock()
+	if !negHit || !negExp.After(time.Now()) {
+		t.Fatalf("expected db-expired token in negCache, got hit=%v exp=%v", negHit, negExp)
+	}
+
+	txBefore := sdb.Stats().TxN
+	got, err = sdb.GetSession(dbExpired)
+	if err != nil || got != nil {
+		t.Fatalf("second GetSession(dbExpired) = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if txAfter := sdb.Stats().TxN; txAfter != txBefore {
+		t.Fatalf("expected second GetSession(dbExpired) to hit negCache without bbolt View: txN %d -> %d", txBefore, txAfter)
+	}
+
+	// Case 2: Expired positive-cache entry populates negCache upon eviction.
+	// Seed both bbolt and sdb.cache with an already-expired record to avoid
+	// wall-clock flakiness under slow fsync.
+	const cachedExpired = "cached-expired-token"
+	expiredSession := models.Session{
+		Token:     cachedExpired,
+		CreatedAt: time.Now().UTC().Add(-time.Hour),
+		ExpiresAt: time.Now().UTC().Add(-time.Second),
+	}
+	if err := sdb.SaveSession(&expiredSession); err != nil {
+		t.Fatalf("SaveSession(cachedExpired) failed: %v", err)
+	}
+	hashedCachedExpired := hashToken(cachedExpired)
+	sdb.cacheMu.Lock()
+	sdb.cache[hashedCachedExpired] = models.Session{
+		Token:     hashedCachedExpired,
+		CreatedAt: expiredSession.CreatedAt,
+		ExpiresAt: expiredSession.ExpiresAt,
+	}
+	sdb.cacheMu.Unlock()
+
+	txBefore = sdb.Stats().TxN
+	if got, err := sdb.GetSession(cachedExpired); err != nil || got != nil {
+		t.Fatalf("GetSession(cachedExpired) = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := sdb.GetSession(cachedExpired); err != nil || got != nil {
+		t.Fatalf("second GetSession(cachedExpired) = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if txAfter := sdb.Stats().TxN; txAfter != txBefore {
+		t.Fatalf("expected evicted expired session to hit negCache without bbolt View: txN %d -> %d", txBefore, txAfter)
+	}
+
+	// Case 3: Saving a fresh session for the same token immediately clears negCache.
+	if err := sdb.SaveSession(&models.Session{
+		Token:     dbExpired,
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("re-SaveSession failed: %v", err)
+	}
+	if got, err := sdb.GetSession(dbExpired); err != nil || got == nil {
+		t.Fatalf("expected re-saved session to be active, got (%+v, %v)", got, err)
 	}
 }

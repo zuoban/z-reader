@@ -115,10 +115,8 @@ func (sdb *SessionDB) cachePutLocked(hashed string, session models.Session, now 
 	sdb.cache[hashed] = session
 }
 
-func (sdb *SessionDB) negCachePutIfEpoch(hashed string, now time.Time, epoch uint64) {
-	sdb.cacheMu.Lock()
-	defer sdb.cacheMu.Unlock()
-	if sdb.cacheEpoch != epoch {
+func (sdb *SessionDB) negCachePutLocked(hashed string, now time.Time) {
+	if entry, exists := sdb.cache[hashed]; exists && !now.After(entry.ExpiresAt) {
 		return
 	}
 	if sdb.negCache == nil {
@@ -135,6 +133,15 @@ func (sdb *SessionDB) negCachePutIfEpoch(hashed string, now time.Time, epoch uin
 		}
 	}
 	sdb.negCache[hashed] = now.Add(sessionNegCacheTTL)
+}
+
+func (sdb *SessionDB) negCachePutIfEpoch(hashed string, now time.Time, epoch uint64) {
+	sdb.cacheMu.Lock()
+	defer sdb.cacheMu.Unlock()
+	if sdb.cacheEpoch != epoch {
+		return
+	}
+	sdb.negCachePutLocked(hashed, now)
 }
 
 func (sdb *SessionDB) cachePutIfEpoch(hashed string, session models.Session, now time.Time, epoch uint64) {
@@ -193,6 +200,7 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 			}
 			delete(sdb.cache, hashed)
 			sdb.cacheEpoch++
+			sdb.negCachePutLocked(hashed, now)
 		}
 		sdb.cacheMu.Unlock()
 		return nil, nil
@@ -221,6 +229,7 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 	}
 	now = time.Now()
 	if now.After(session.ExpiresAt) {
+		sdb.negCachePutIfEpoch(hashed, now, epoch)
 		return nil, nil
 	}
 	sdb.cachePutIfEpoch(hashed, session, now, epoch)
@@ -230,6 +239,33 @@ func (sdb *SessionDB) GetSession(token string) (*models.Session, error) {
 // DeleteSession 从独立 session 数据库删除 session。
 func (sdb *SessionDB) DeleteSession(token string) error {
 	return sdb.DeleteSessions(token)
+}
+
+func (sdb *SessionDB) evictCachedSessions(hashedTokens []string) {
+	sdb.cacheMu.RLock()
+	hasCached := false
+	for _, hashed := range hashedTokens {
+		if _, ok := sdb.cache[hashed]; ok {
+			hasCached = true
+			break
+		}
+	}
+	sdb.cacheMu.RUnlock()
+	if !hasCached {
+		return
+	}
+	sdb.cacheMu.Lock()
+	evicted := false
+	for _, hashed := range hashedTokens {
+		if _, ok := sdb.cache[hashed]; ok {
+			delete(sdb.cache, hashed)
+			evicted = true
+		}
+	}
+	if evicted {
+		sdb.cacheEpoch++
+	}
+	sdb.cacheMu.Unlock()
 }
 
 // DeleteSessions 在一次事务中撤销所有指定的 session。
@@ -242,6 +278,24 @@ func (sdb *SessionDB) DeleteSessions(tokens ...string) error {
 		hashedTokens[i] = hashToken(token)
 	}
 	// Check read-only first when revoking unknown tokens to avoid taking the write lock or advancing txid.
+	hasAny := false
+	if err := sdb.View(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(SessionsBucket)
+		for _, hashed := range hashedTokens {
+			if b.Get([]byte(hashed)) != nil {
+				hasAny = true
+				return nil
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !hasAny {
+		sdb.evictCachedSessions(hashedTokens)
+		return nil
+	}
+
 	deletedAny := false
 	err := updateOrNoop(sdb.DB, func(tx *bbolt.Tx) error {
 		b := tx.Bucket(SessionsBucket)
@@ -273,6 +327,8 @@ func (sdb *SessionDB) DeleteSessions(tokens ...string) error {
 			delete(sdb.negCache, hashed)
 		}
 		sdb.cacheMu.Unlock()
+	} else {
+		sdb.evictCachedSessions(hashedTokens)
 	}
 	return nil
 }
@@ -300,44 +356,61 @@ func (sdb *SessionDB) ClearSessions() error {
 // CleanExpiredSessions 清理独立 session 数据库中已过期的 session。
 func (sdb *SessionDB) CleanExpiredSessions() error {
 	now := time.Now()
-	deletedFromDB := false
-	err := updateOrNoop(sdb.DB, func(tx *bbolt.Tx) error {
+	var expiredKeys [][]byte
+	if err := sdb.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(SessionsBucket)
-		var toDelete [][]byte
-		err := b.ForEach(func(k, v []byte) error {
+		return b.ForEach(func(k, v []byte) error {
 			var session models.Session
-			if err := json.Unmarshal(v, &session); err != nil {
-				toDelete = append(toDelete, append([]byte(nil), k...))
-				return nil
+			if err := json.Unmarshal(v, &session); err != nil || now.After(session.ExpiresAt) {
+				expiredKeys = append(expiredKeys, append([]byte(nil), k...))
 			}
-			if now.After(session.ExpiresAt) {
-				toDelete = append(toDelete, append([]byte(nil), k...))
+			return nil
+		})
+	}); err != nil {
+		return err
+	}
+
+	deletedFromDB := false
+	if len(expiredKeys) > 0 {
+		err := updateOrNoop(sdb.DB, func(tx *bbolt.Tx) error {
+			b := tx.Bucket(SessionsBucket)
+			changed := false
+			for _, key := range expiredKeys {
+				v := b.Get(key)
+				if v == nil {
+					continue
+				}
+				var session models.Session
+				if err := json.Unmarshal(v, &session); err == nil && !now.After(session.ExpiresAt) {
+					continue
+				}
+				if err := b.Delete(key); err != nil {
+					return err
+				}
+				changed = true
 			}
+			if !changed {
+				return errNoChange
+			}
+			deletedFromDB = true
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		if len(toDelete) == 0 {
-			return errNoChange
-		}
-		for _, key := range toDelete {
-			if err := b.Delete(key); err != nil {
-				return err
-			}
-		}
-		deletedFromDB = true
-		return nil
-	})
-	if err != nil {
-		return err
 	}
+
 	sdb.cacheMu.Lock()
 	deletedFromCache := false
 	for key, entry := range sdb.cache {
 		if now.After(entry.ExpiresAt) {
 			delete(sdb.cache, key)
 			deletedFromCache = true
+		}
+	}
+	for key, exp := range sdb.negCache {
+		if now.After(exp) {
+			delete(sdb.negCache, key)
 		}
 	}
 	if deletedFromDB || deletedFromCache {

@@ -94,17 +94,20 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 	db.readingPruneMu.Unlock()
 
 	pruned := false
-	updated := false
-	err := batchOrNoop(db.DB, func(tx *bbolt.Tx) error {
+	_, err := db.writeCoalesced(func(tx *bbolt.Tx) (writeResult, error) {
+		pruned = false
+		statsUpdated := false
+		txMutated := false
+
 		bucketsCreated := tx.Bucket(readingBooks) == nil || tx.Bucket(readingDays) == nil || tx.Bucket(readingSessions) == nil
 		if bucketsCreated {
+			txMutated = true
 			if err := initializeReadingStats(tx); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 		}
 		books := tx.Bucket(readingBooks)
 		days, sessions := tx.Bucket(readingDays), tx.Bucket(readingSessions)
-		changed := bucketsCreated
 		if needPrune {
 			for _, bucket := range []*bbolt.Bucket{days, sessions} {
 				cursor := bucket.Cursor()
@@ -113,10 +116,11 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 					if key == nil || bytes.Compare(key, []byte(oldest)) >= 0 {
 						break
 					}
+					txMutated = true
 					if err := cursor.Delete(); err != nil {
-						return err
+						return writeResult{mutated: true}, err
 					}
-					changed = true
+					statsUpdated = true
 				}
 			}
 			pruned = true
@@ -129,7 +133,7 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 			key := []byte(p.Day + "\x00" + p.BookID + "\x00" + p.SessionID)
 			previous, err := readingTime(sessions.Get(key))
 			if err != nil {
-				return err
+				return writeResult{mutated: txMutated}, err
 			}
 			if p.DurationMS <= previous {
 				continue
@@ -144,26 +148,24 @@ func (db *DB) RecordReadingTime(checkpoints []ReadingCheckpoint, now time.Time) 
 				continue
 			}
 			delta := p.DurationMS - previous
+			txMutated = true
 			if err := addReadingTime(books, []byte(p.BookID), delta); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 			if err := addReadingTime(days, []byte(p.Day), delta); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 			if err := sessions.Put(key, binary.BigEndian.AppendUint64(nil, uint64(p.DurationMS))); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
-			changed = true
+			statsUpdated = true
 		}
-		if !changed {
-			return errNoChange
+		var revs revMask
+		if statsUpdated {
+			revs = revStats
 		}
-		updated = true
-		return nil
+		return writeResult{mutated: txMutated, revs: revs}, nil
 	})
-	if err == nil && updated {
-		db.bumpStatsRev()
-	}
 	if err == nil && pruned {
 		db.readingPruneMu.Lock()
 		if oldest > db.lastReadingPruneDay {

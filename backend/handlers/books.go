@@ -96,21 +96,23 @@ type BooksHandler struct {
 }
 
 type bookCursorPageResponse struct {
-	Books      []models.Book               `json:"books"`
-	NextCursor string                      `json:"next_cursor,omitempty"`
-	Progress   map[string]*models.Progress `json:"progress,omitempty"`
+	Books      []models.Book                `json:"books"`
+	NextCursor string                       `json:"next_cursor,omitempty"`
+	Progress   *map[string]*models.Progress `json:"progress,omitempty"`
 }
 
-func (h *BooksHandler) bookProgressMap(books []models.Book) map[string]*models.Progress {
+func (h *BooksHandler) bookProgressMap(books []models.Book) *map[string]*models.Progress {
 	if len(books) == 0 {
-		return nil
+		empty := map[string]*models.Progress{}
+		return &empty
 	}
 	ids := make([]string, len(books))
 	for i := range books {
 		ids[i] = books[i].ID
 	}
 	items, err := h.db.ListProgressForBooks(storage.PersonalLibrary, ids)
-	if err != nil || len(items) == 0 {
+	if err != nil {
+		logger.Warn("Failed to embed reading progress in book page", slog.Any("error", err))
 		return nil
 	}
 	result := make(map[string]*models.Progress, len(items))
@@ -118,7 +120,7 @@ func (h *BooksHandler) bookProgressMap(books []models.Book) map[string]*models.P
 		item := items[i]
 		result[item.BookID] = &item
 	}
-	return result
+	return &result
 }
 
 func NewBooksHandler(cfg *config.Config, db *storage.DB) *BooksHandler {

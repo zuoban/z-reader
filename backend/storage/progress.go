@@ -85,12 +85,13 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 	assignTimestamp := progress.UpdatedAt.IsZero()
 	var committed models.Progress
 	var conflictCurrent *models.Progress
-	err := batchOrNoop(db.DB, func(tx *bbolt.Tx) error {
+	_, err := db.writeCoalesced(func(tx *bbolt.Tx) (writeResult, error) {
+		committed = models.Progress{}
 		conflictCurrent = nil
 		booksBucket, progressBucket := tx.Bucket(BooksBucket), tx.Bucket(ProgressBucket)
 		ownedBook, err := getOwnedBookInTx(tx, progress.BookID, userID)
 		if err != nil {
-			return err
+			return writeResult{}, err
 		}
 		book := *ownedBook
 
@@ -98,7 +99,7 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 		if previousData := progressBucket.Get(key); previousData != nil {
 			var value models.Progress
 			if err := json.Unmarshal(previousData, &value); err != nil {
-				return err
+				return writeResult{}, err
 			}
 			previous = &value
 		}
@@ -110,18 +111,18 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 		if createOnly && previous != nil {
 			if sameDeviceCheckpoint {
 				committed = *previous
-				return errNoChange
+				return writeResult{}, nil
 			}
 			conflictCurrent = previous
-			return ErrProgressConflict
+			return writeResult{}, ErrProgressConflict
 		}
 		if expectedUpdatedAt != nil && (previous == nil || !previous.UpdatedAt.Equal(*expectedUpdatedAt)) {
 			if sameDeviceCheckpoint {
 				committed = *previous
-				return errNoChange
+				return writeResult{}, nil
 			}
 			conflictCurrent = previous
-			return ErrProgressConflict
+			return writeResult{}, ErrProgressConflict
 		}
 
 		next := *progress
@@ -138,7 +139,7 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 
 		data, err := json.Marshal(&next)
 		if err != nil {
-			return err
+			return writeResult{}, err
 		}
 
 		oldBook := book
@@ -151,36 +152,35 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 			book.LastReadAt = &lastReadAt
 			updatedBook, err := book.MarshalDB()
 			if err != nil {
-				return err
+				return writeResult{}, err
 			}
 			if err := booksBucket.Put([]byte(book.ID), updatedBook); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 			if err := updateBookSortKey(tx, &oldBook, &book, "recent_read"); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 		}
 		if err := updateBookStatusForProgressInTx(tx, &oldBook, &book, oldStatus, newStatus, lastReadChanged); err != nil {
-			return err
+			return writeResult{mutated: true}, err
 		}
 		if previous != nil && !previous.UpdatedAt.Equal(next.UpdatedAt) {
 			if err := removeProgressFromTimeIndex(tx, previous); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 		}
 		if err := progressBucket.Put(key, data); err != nil {
-			return err
+			return writeResult{mutated: true}, err
 		}
 		if err := addProgressToTimeIndex(tx, &next); err != nil {
-			return err
+			return writeResult{mutated: true}, err
 		}
 		committed = next
-		return nil
+		return writeResult{mutated: true, revs: revSummary}, nil
 	})
 	if err != nil {
 		return conflictCurrent, err
 	}
-	db.bumpSummaryRev()
 	*progress = committed
 	return nil, nil
 }
@@ -189,7 +189,7 @@ func (db *DB) saveProgress(progress *models.Progress, userID string, expectedUpd
 // progress time and effective reading status indexes atomically.
 func (db *DB) DeleteProgress(bookID string, userID string) error {
 	deleted := false
-	err := db.Update(func(tx *bbolt.Tx) error {
+	err := updateOrNoop(db.DB, func(tx *bbolt.Tx) error {
 		book, err := getOwnedBookInTx(tx, bookID, userID)
 		if err != nil {
 			return err
@@ -198,7 +198,7 @@ func (db *DB) DeleteProgress(bookID string, userID string) error {
 		key := progressKey(userID, bookID)
 		previousData := progressBucket.Get(key)
 		if previousData == nil {
-			return nil
+			return errNoChange
 		}
 		var previous models.Progress
 		if err := json.Unmarshal(previousData, &previous); err != nil {

@@ -163,39 +163,56 @@ func (db *DB) SetReparseStatus(id, status, message string) (*ReparseJob, error) 
 // serialized ahead of this transaction prevents any write, including the book.
 func (db *DB) FinishReparseItem(jobID string, index int, merge func(*models.Book) bool) (*models.Book, error) {
 	var updated *models.Book
-	err := db.Batch(func(tx *bbolt.Tx) error {
+	_, err := db.writeCoalesced(func(tx *bbolt.Tx) (writeResult, error) {
 		updated = nil
 		job, err := readReparseJob(tx)
 		if err != nil {
-			return err
+			return writeResult{}, err
 		}
 		if job == nil || job.ID != jobID || job.Status != ReparseRunning ||
 			index < 0 || index >= len(job.IDs) || job.Results[index] != ReparsePending {
-			return ErrNotFound
+			return writeResult{}, ErrNotFound
 		}
 		if merge != nil {
 			previous, err := getOwnedBookInTx(tx, job.IDs[index], PersonalLibrary)
 			if err != nil {
-				return err
+				return writeResult{}, err
 			}
 			book := *previous
+			book.Tags = slices.Clone(previous.Tags)
+			if previous.Category != nil {
+				category := *previous.Category
+				book.Category = &category
+			}
+			if previous.LastReadAt != nil {
+				lastReadAt := *previous.LastReadAt
+				book.LastReadAt = &lastReadAt
+			}
 			if !merge(&book) {
-				return ErrNotFound
+				return writeResult{}, ErrNotFound
 			}
 			if err := saveBookInTx(tx, &book, previous); err != nil {
-				return err
+				return writeResult{mutated: true}, err
 			}
 			updated = &book
 		}
+		var revs revMask
 		if updated == nil {
 			job.Results[index] = ReparseItemFailed
 		} else {
 			job.Results[index] = ReparseUpdated
+			revs = revSummary | revStats
 		}
 		if !slices.Contains(job.Results, ReparsePending) {
 			job.Status = ReparseCompleted
 		}
-		return writeReparseJob(tx, job)
+		if err := writeReparseJob(tx, job); err != nil {
+			return writeResult{mutated: true}, err
+		}
+		return writeResult{mutated: true, revs: revs}, nil
 	})
-	return updated, err
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
 }

@@ -119,3 +119,82 @@ func TestReparseJobCheckpointsAndTerminalState(t *testing.T) {
 		}
 	}
 }
+
+func TestFinishReparseItemBumpsRevisionsOnlyOnBookUpdate(t *testing.T) {
+	db := openTestDB(t)
+	category := "Fiction"
+	book := &models.Book{
+		ID:       "reparse-rev-book",
+		UserID:   PersonalLibrary,
+		Title:    "Old Title",
+		Author:   "Old Author",
+		Category: &category,
+		Tags:     []string{"old-tag"},
+	}
+	if err := db.CreateBook(book); err != nil {
+		t.Fatal(err)
+	}
+
+	job, err := db.CreateReparseJob([]string{book.ID, "missing-book"}, ReparseForce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetReparseStatus(job.ID, ReparseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rejected merge must not bump revisions.
+	summaryRev0 := db.SummaryRevision()
+	statsRev0 := db.StatsRevision()
+	if _, err := db.FinishReparseItem(job.ID, 0, func(*models.Book) bool { return false }); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rejected merge error = %v, want ErrNotFound", err)
+	}
+	if db.SummaryRevision() != summaryRev0 || db.StatsRevision() != statsRev0 {
+		t.Fatalf("rejected merge bumped revisions: summary %d->%d, stats %d->%d",
+			summaryRev0, db.SummaryRevision(), statsRev0, db.StatsRevision())
+	}
+
+	// Successful book update must bump both summary and stats revisions, and must
+	// not alias previous slice/pointer fields when updating indexes.
+	updated, err := db.FinishReparseItem(job.ID, 0, func(b *models.Book) bool {
+		b.Title = "New Title"
+		b.Author = "New Author"
+		b.CoverPath = "covers/new.jpg"
+		b.Tags[0] = "new-tag"
+		return true
+	})
+	if err != nil || updated == nil || updated.Title != "New Title" {
+		t.Fatalf("FinishReparseItem update = (%+v, %v)", updated, err)
+	}
+	summaryRev1 := db.SummaryRevision()
+	statsRev1 := db.StatsRevision()
+	if summaryRev1 <= summaryRev0 || statsRev1 <= statsRev0 {
+		t.Fatalf("expected both revisions to increment: summary %d->%d, stats %d->%d",
+			summaryRev0, summaryRev1, statsRev0, statsRev1)
+	}
+	summary, err := db.GetBookLibrarySummary(PersonalLibrary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Tags["old-tag"] != 0 || summary.Tags["new-tag"] != 1 {
+		t.Fatalf("tag index corrupted after FinishReparseItem: %+v", summary.Tags)
+	}
+
+	// Recording an individual item failure (nil merge) must not bump revisions.
+	job2, err := db.CreateReparseJob([]string{"failed-only"}, ReparseAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetReparseStatus(job2.ID, ReparseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	summaryRev2 := db.SummaryRevision()
+	statsRev2 := db.StatsRevision()
+	if got, err := db.FinishReparseItem(job2.ID, 0, nil); err != nil || got != nil {
+		t.Fatalf("nil merge = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if db.SummaryRevision() != summaryRev2 || db.StatsRevision() != statsRev2 {
+		t.Fatalf("nil merge bumped revisions: summary %d->%d, stats %d->%d",
+			summaryRev2, db.SummaryRevision(), statsRev2, db.StatsRevision())
+	}
+}

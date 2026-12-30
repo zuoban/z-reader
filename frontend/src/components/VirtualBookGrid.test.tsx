@@ -223,6 +223,41 @@ describe('VirtualBookGrid', () => {
     expect(virtualizer.measurementsCache).toBe(cachedMeasurements);
   });
 
+  it('keeps stable list row DOM nodes on the first render when a new page is appended', () => {
+    installLayoutMocks(800, 89);
+    const page1 = Array.from({ length: 2 }, (_, i) => ({
+      id: `book-${i + 1}`,
+      title: `List book ${i + 1}`,
+    }));
+    const page2 = [
+      ...page1,
+      { id: 'book-3', title: 'List book 3' },
+      { id: 'book-4', title: 'List book 4' },
+    ];
+    const renderList = (items: GridItem[], isLoadingMore: boolean) => (
+      <VirtualBookGrid
+        items={items}
+        layout="list"
+        isLoadingMore={isLoadingMore}
+        getItemKey={(item) => item.id}
+        renderItem={(item) => <button type="button">{item.title}</button>}
+      />
+    );
+
+    const { container, rerender } = render(renderList(page1, true));
+    expect(container.querySelector('[data-shelf-item="book-3"]')).toBeNull();
+
+    // First render carrying page 2 must already key new rows by item id rather than index.
+    rerender(renderList(page2, true));
+    const mountedNode = container.querySelector('[data-shelf-item="book-3"]');
+    expect(mountedNode).not.toBeNull();
+
+    // Subsequent state update (e.g. isLoadingMore -> false) must not unmount/remount the row.
+    rerender(renderList(page2, false));
+    expect(container.querySelector('[data-shelf-item="book-3"]')).toBe(mountedNode);
+    expect(mountedNode?.isConnected).toBe(true);
+  });
+
   it('requests load more when the end sentinel is near the viewport', async () => {
     const onEndReached = vi.fn();
     renderGrid({
@@ -367,6 +402,43 @@ describe('VirtualBookGrid', () => {
     // reset path exercised without throwing; scroll helpers may be used by virtualizer.
     expect(window.scrollTo).toHaveBeenCalled();
     void scrollToIndex;
+  });
+
+  it('does not scroll down past the shelf controls when resetKey changes near the top', async () => {
+    const { rerender } = render(
+      <VirtualBookGrid
+        items={Array.from({ length: 20 }, (_, i) => ({ id: `b-${i}`, title: `Book ${i}` }))}
+        getItemKey={(item) => item.id}
+        renderItem={(item) => <span>{item.title}</span>}
+        resetKey="all"
+        onEndReached={vi.fn()}
+        canLoadMore={false}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Book 0')).toBeInTheDocument();
+    });
+
+    vi.mocked(window.scrollTo).mockClear();
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0, writable: true });
+
+    rerender(
+      <VirtualBookGrid
+        items={Array.from({ length: 20 }, (_, i) => ({ id: `s-${i}`, title: `Matched ${i}` }))}
+        getItemKey={(item) => item.id}
+        renderItem={(item) => <span>{item.title}</span>}
+        resetKey="q:测试图书"
+        onEndReached={vi.fn()}
+        canLoadMore={false}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Matched 0')).toBeInTheDocument();
+    });
+
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
   it('schedules a trailing retry when a fast page finishes inside the throttle window', async () => {

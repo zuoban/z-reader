@@ -343,6 +343,7 @@ libraryTest('shelf resume prefetches saved chapter directly without chapter zero
 
   const before = await samples(context, 'reader_ready');
   const requests = { manifest: 0, chapter0: 0, chapter2: 0, progress: 0 };
+  let progressListRequests = 0;
   page.on('request', request => {
     if (request.method() !== 'GET') return;
     const path = new URL(request.url()).pathname;
@@ -350,15 +351,24 @@ libraryTest('shelf resume prefetches saved chapter directly without chapter zero
     if (path === `/api/books/${id}/sections/0`) requests.chapter0++;
     if (path === `/api/books/${id}/sections/2`) requests.chapter2++;
     if (path === `/api/progress/${id}`) requests.progress++;
+    if (path === '/api/progress') progressListRequests++;
   });
 
-  const progressHydrated = page.waitForResponse(response =>
+  const shelfLoaded = page.waitForResponse(response =>
     response.request().method() === 'GET' &&
-    new URL(response.url()).pathname === '/api/progress' &&
+    new URL(response.url()).pathname === '/api/books' &&
     response.ok(),
   );
   await page.goto('/shelf');
-  await progressHydrated;
+  const shelfPage = await (await shelfLoaded).json() as {
+    books?: Array<{ id: string }>;
+    progress?: Record<string, { cfi?: string; percentage?: number }>;
+  };
+  expect(shelfPage.books?.some(book => book.id === id)).toBe(true);
+  expect(shelfPage.progress?.[id]).toMatchObject({
+    cfi: 'zr:v1:sec=2&blk=0&off=0',
+    percentage: 68,
+  });
   const card = page.getByRole('button', { name: `阅读《${title}》`, exact: true });
   const open = async () => {
     await expect(card).toBeVisible();
@@ -379,6 +389,7 @@ libraryTest('shelf resume prefetches saved chapter directly without chapter zero
   await expect.poll(() => samples(context, 'reader_ready')).toBe(before + 2);
   console.log('[shelf resume reader]', { firstMs, reopenMs, requests });
   expect(requests).toEqual({ manifest: 2, chapter0: 0, chapter2: 1, progress: 2 });
+  expect(progressListRequests).toBe(0);
 });
 
 libraryTest('real backend shelf, server-rendered large EPUB, cache reuse and first audio', async ({ page, context }) => {

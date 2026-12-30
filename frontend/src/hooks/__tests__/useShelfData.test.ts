@@ -9,8 +9,10 @@ import { api, ApiError } from '@/lib/api';
 import { setAccessGeneration } from '@/lib/library-access';
 import { readShelfPosition, rememberShelfPosition } from '@/lib/shelf-position';
 import { removeOfflineBook } from '@/lib/offline-books';
-import type { BatchReparseBooksResponse } from '@/lib/api';
-import type { Book, BookLibrarySummary, BookSort, BookUploadResponse } from '@/lib/api';
+import type {
+  BatchReparseBooksResponse, Book, BookLibrarySummary, BookPage, BookSort,
+  BookUploadResponse, Progress,
+} from '@/lib/api';
 
 // Mock the API
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -1690,6 +1692,149 @@ describe('useShelfData', () => {
       await act(async () => { poll.resolve(running); });
       expect(result.current.reparse.job).toBeNull();
       expect(result.current.isReparsingMany).toBe(false);
+    });
+  });
+
+  describe('embedded page progress', () => {
+    const progressRecord = (bookId: string, percentage: number): Progress => ({
+      book_id: bookId,
+      user_id: 'user-1',
+      cfi: `zr:v1:sec=1&blk=0&off=${percentage}`,
+      percentage,
+      updated_at: '2026-01-01T00:00:00Z',
+    });
+
+    it('skips listProgress when the server returns an authoritative empty progress map', async () => {
+      const first = mockBook({ id: 'unread-1', title: 'Unread One' });
+      const second = mockBook({ id: 'unread-2', title: 'Unread Two' });
+      vi.mocked(api.listBooksPage)
+        .mockResolvedValueOnce({ books: [first], next_cursor: 'after-1', progress: {} })
+        .mockResolvedValueOnce({ books: [second], progress: {} });
+
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+      expect(result.current.books).toEqual([first]);
+      expect(result.current.progressByBookId).toEqual({});
+      expect(api.listProgress).not.toHaveBeenCalled();
+
+      await act(() => result.current.loadMoreBooks());
+      expect(result.current.books).toEqual([first, second]);
+      expect(result.current.progressByBookId).toEqual({});
+      expect(api.listProgress).not.toHaveBeenCalled();
+    });
+
+    it('falls back to listProgress when progress is omitted or null', async () => {
+      const first = mockBook({ id: 'legacy-1' });
+      const second = mockBook({ id: 'legacy-2' });
+      vi.mocked(api.listBooksPage)
+        .mockResolvedValueOnce({ books: [first], next_cursor: 'after-1' })
+        .mockResolvedValueOnce({
+          books: [second],
+          progress: null as unknown as BookPage['progress'],
+        });
+      vi.mocked(api.listProgress)
+        .mockResolvedValueOnce([progressRecord('legacy-1', 25)])
+        .mockResolvedValueOnce([progressRecord('legacy-2', 70)]);
+
+      const { result } = renderHook(() => useShelfData(true));
+      await waitFor(() => expect(result.current.progressByBookId).toEqual({ 'legacy-1': 25 }));
+      expect(api.listProgress).toHaveBeenNthCalledWith(1, {
+        bookIds: ['legacy-1'],
+        signal: expect.any(AbortSignal),
+      });
+
+      await act(() => result.current.loadMoreBooks());
+      await waitFor(() => expect(result.current.progressByBookId).toEqual({
+        'legacy-1': 25,
+        'legacy-2': 70,
+      }));
+      expect(api.listProgress).toHaveBeenNthCalledWith(2, {
+        bookIds: ['legacy-2'],
+        signal: expect.any(AbortSignal),
+      });
+    });
+
+    it('reuses embedded progress in refreshVisibleBooks and preserves fallback when omitted', async () => {
+      const depth = 500;
+      const books = Array.from({ length: depth + 100 }, (_, i) => mockBook({ id: String(i + 1) }));
+      const cursors = new Map<string, string>();
+      for (let i = 50; i <= depth; i += 50) cursors.set(String(i), `after-${i}`);
+      const card = document.createElement('div');
+      card.dataset.shelfItem = String(depth - 1);
+      card.dataset.shelfIndex = String(depth - 2);
+      card.getBoundingClientRect = () => new DOMRect(0, 100, 80, 120);
+      document.body.append(card);
+      vi.stubGlobal('scrollY', 5000);
+      const original = history.state;
+      try {
+        rememberShelfPosition(String(depth), true, {
+          query: JSON.stringify(['recent_read', {}]),
+          books,
+          cursors,
+        });
+        const position = readShelfPosition();
+        const updated = { ...books[depth - 1], last_read_at: '2026-01-01' };
+        const order = [updated, ...books.filter((book) => book.id !== updated.id)];
+        order[105] = { ...order[105], title: 'Refreshed With Embedded Progress' };
+        order[155] = { ...order[155], title: 'Refreshed With Empty Progress' };
+        order[205] = { ...order[205], title: 'Refreshed Without Embedded Progress' };
+        const embeddedId = order[105].id;
+        const fallbackId = order[205].id;
+
+        vi.mocked(api.listBooksPage).mockImplementation(async (cursor, limit = 50) => {
+          const start = cursor ? order.findIndex((book) => `after-${book.id}` === cursor) + 1 : 0;
+          const items = order.slice(start, start + limit);
+          const nextCursor = `after-${items.at(-1)?.id}`;
+          if (!cursor) {
+            return {
+              books: items,
+              next_cursor: nextCursor,
+              progress: { [updated.id]: progressRecord(updated.id, 78) },
+            };
+          }
+          if (items.some((book) => book.id === embeddedId)) {
+            return {
+              books: items,
+              next_cursor: nextCursor,
+              progress: { [embeddedId]: progressRecord(embeddedId, 64) },
+            };
+          }
+          if (items.some((book) => book.id === fallbackId)) {
+            return { books: items, next_cursor: nextCursor };
+          }
+          return { books: items, next_cursor: nextCursor, progress: {} };
+        });
+        vi.mocked(api.listProgress).mockResolvedValue([progressRecord(fallbackId, 33)]);
+
+        const { result } = renderHook(() => useLibraryData(
+          true, '', 'recent_read', null, vi.fn(), undefined, false, '', '', position,
+        ));
+        await waitFor(() => expect(result.current.isLoadingBooks).toBe(false));
+        expect(result.current.progressByBookId).toEqual({ [updated.id]: 78 });
+        expect(api.listProgress).not.toHaveBeenCalled();
+
+        await act(async () => { result.current.refreshVisibleBooks(104, 110); });
+        expect(result.current.books[105].title).toBe('Refreshed With Embedded Progress');
+        expect(result.current.progressByBookId[embeddedId]).toBe(64);
+        expect(api.listProgress).not.toHaveBeenCalled();
+
+        await act(async () => { result.current.refreshVisibleBooks(154, 160); });
+        expect(result.current.books[155].title).toBe('Refreshed With Empty Progress');
+        expect(api.listProgress).not.toHaveBeenCalled();
+
+        await act(async () => { result.current.refreshVisibleBooks(204, 210); });
+        await waitFor(() => expect(result.current.progressByBookId[fallbackId]).toBe(33));
+        expect(result.current.books[205].title).toBe('Refreshed Without Embedded Progress');
+        expect(api.listProgress).toHaveBeenCalledTimes(1);
+        expect(api.listProgress).toHaveBeenCalledWith({
+          bookIds: expect.arrayContaining([fallbackId]),
+          signal: expect.any(AbortSignal),
+        });
+      } finally {
+        card.remove();
+        history.replaceState(original, '');
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

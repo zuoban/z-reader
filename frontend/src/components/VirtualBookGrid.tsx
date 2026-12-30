@@ -167,10 +167,6 @@ export function VirtualBookGrid<T>({
   }, [measureChrome]);
 
   const estimateSize = useCallback(() => estimatedRowHeight, [estimatedRowHeight]);
-  const itemsRef = useRef(items);
-  useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
   // The virtualizer uses the key function's identity to cache row measurements.
   const getGridRowKey = useCallback(
     (rowIndex: number) => `${columnCount}:${gap}:${rowIndex}`,
@@ -178,10 +174,10 @@ export function VirtualBookGrid<T>({
   );
   const getListRowKey = useCallback(
     (rowIndex: number) => {
-      const item = itemsRef.current[rowIndex];
+      const item = items[rowIndex];
       return item !== undefined ? getItemKey(item, rowIndex) : rowIndex;
     },
-    [getItemKey]
+    [getItemKey, items]
   );
 
   const focusedRow = useMemo(() => focusedRowKey === null
@@ -251,17 +247,18 @@ export function VirtualBookGrid<T>({
     loadTokenRef.current += 1;
     loadLockRef.current = false;
     lastLoadAtRef.current = 0;
+    const node = listRef.current;
+    const measuredTop = node ? node.getBoundingClientRect().top + window.scrollY : scrollMargin;
+    const listTop = scrollMargin > 0 ? Math.min(scrollMargin, measuredTop) : measuredTop;
+    // Only scroll back up when already scrolled past the list top; never push the
+    // shelf heading, filter bar, or an open sort menu out of view.
+    if (window.scrollY <= listTop + 40) return;
     if (rowCount > 0) {
       // Aligns window scroll with first row (accounts for scrollMargin).
       virtualizer.scrollToIndex(0, { align: 'start', behavior: 'auto' });
       return;
     }
-    const node = listRef.current;
-    if (!node) return;
-    const target = node.getBoundingClientRect().top + window.scrollY - 12;
-    if (window.scrollY > target + 40) {
-      window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
-    }
+    window.scrollTo({ top: Math.max(0, listTop - 12), behavior: 'auto' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only on resetKey
   }, [resetKey]);
 

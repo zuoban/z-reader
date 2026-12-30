@@ -268,18 +268,25 @@ export function useShelfData(
     }
   }, []);
 
-  const applyEmbeddedProgress = useCallback((embedded: Record<string, Progress> | undefined) => {
-    if (!embedded) return false;
-    const entries = Object.entries(embedded);
-    if (entries.length === 0) return true;
-    const map: Record<string, number> = {};
-    for (const [id, item] of entries) {
-      if (!item) continue;
-      map[id] = item.percentage;
-    }
-    setProgressByBookId((current) => ({ ...current, ...map }));
-    return true;
-  }, []);
+  const applyEmbeddedProgress = useCallback(
+    (embedded: Record<string, Progress> | null | undefined) => {
+      if (!embedded || typeof embedded !== 'object' || Array.isArray(embedded)) return false;
+      const entries = Object.entries(embedded);
+      if (entries.length === 0) return true;
+      const map: Record<string, number> = {};
+      let hasUpdates = false;
+      for (const [id, item] of entries) {
+        if (!item) continue;
+        map[id] = item.percentage;
+        hasUpdates = true;
+      }
+      if (hasUpdates) {
+        setProgressByBookId((current) => ({ ...current, ...map }));
+      }
+      return true;
+    },
+    [],
+  );
 
   const hydrateBooksProgress = useCallback(
     (items: Book[] | undefined, signal: AbortSignal, isCurrent: () => boolean) => {
@@ -676,12 +683,17 @@ export function useShelfData(
             next.splice(offset, block.ids.length, ...page.books);
             return next;
           });
-          hydrateBooksProgress(page.books, signal, isCurrent);
+          if (!applyEmbeddedProgress(page.progress)) {
+            hydrateBooksProgress(page.books, signal, isCurrent);
+          }
         }).catch(() => {
           if (isCurrent()) for (const id of block.ids) index.cached.set(id, block);
         });
     }
-  }, [queryKey, filteredBooks, sort, queryOptions, refreshBooks, hydrateBooksProgress]);
+  }, [
+    queryKey, filteredBooks, sort, queryOptions, refreshBooks,
+    applyEmbeddedProgress, hydrateBooksProgress,
+  ]);
 
   // An empty grid has no virtualized end sentinel to request the next page.
   useEffect(() => {

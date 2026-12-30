@@ -2708,6 +2708,7 @@ func (e *Engine) searchContentWithManifestOpener(
 		libVersionTag = BookVersionTag(book.ContentHash, 0, time.Time{})
 		if !e.hasCompleteLibraryIndexBook(book.ID, libVersionTag) {
 			libCollector = newLibraryBookGramCollector()
+			defer libCollector.Release()
 			libAllSectionsClean = true
 		}
 	}
@@ -2896,7 +2897,9 @@ func (e *Engine) searchContentWithManifestOpener(
 		}
 	}
 
-	decodeColdSection := func(secIdx int, hadEmptyTextCache bool) ([]PlainBlock, error) {
+	decodeColdSection := func(
+		secIdx int, hadEmptyTextCache, buildFilter, collectGrams bool,
+	) ([]PlainBlock, os.FileInfo, *sectionFilter, *[]uint64, bool, error) {
 		var (
 			rawHTML string
 			err     error
@@ -2907,19 +2910,29 @@ func (e *Engine) searchContentWithManifestOpener(
 		case "mobi", "azw3":
 			rawHTML, err = openedMOBI.sectionPlainHTML(secIdx)
 		default:
-			return nil, ErrUnsupportedFormat
+			return nil, nil, nil, nil, false, ErrUnsupportedFormat
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, nil, false, err
 		}
 		blocks, err := indexChapterText(rawHTML)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, nil, false, err
 		}
+		var writtenInfo os.FileInfo
 		if !hadEmptyTextCache || plainBlocksHaveText(blocks) {
-			_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(secIdx), blocks)
+			writtenInfo, _ = e.cache.writeJSONWithInfo(cacheKey, sectionSearchCacheFilename(secIdx), blocks)
 		}
-		return blocks, nil
+		if !buildFilter {
+			return blocks, writtenInfo, nil, nil, false, nil
+		}
+		builtFilter, builtGrams, builtOverflow, filterErr := buildSectionFilterAndGrams(
+			ctx, blocks, collectGrams, defaultMaxGramsPerBook,
+		)
+		if filterErr != nil {
+			return blocks, writtenInfo, nil, nil, false, nil
+		}
+		return blocks, writtenInfo, builtFilter, builtGrams, builtOverflow, nil
 	}
 
 	type reflowSlot struct {
@@ -2929,6 +2942,10 @@ func (e *Engine) searchContentWithManifestOpener(
 		coldMiss          bool
 		hadEmptyTextCache bool
 		prevTextInfo      os.FileInfo
+		writtenInfo       os.FileInfo
+		builtFilter       *sectionFilter
+		builtGrams        *[]uint64
+		builtOverflow     bool
 		skipped           bool
 	}
 	reflowBatchSize := min(max(runtime.GOMAXPROCS(0), 1), 4)
@@ -2937,6 +2954,14 @@ func (e *Engine) searchContentWithManifestOpener(
 	}
 	slots := make([]reflowSlot, reflowBatchSize)
 	coldOffsets := make([]int, 0, reflowBatchSize)
+	releaseSlotGrams := func(n int) {
+		for off := range n {
+			if slots[off].builtGrams != nil {
+				releaseGramSlice(slots[off].builtGrams)
+				slots[off].builtGrams = nil
+			}
+		}
+	}
 
 	e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
 		for start := 0; start < totalSections && !truncated; start += reflowBatchSize {
@@ -2963,9 +2988,10 @@ func (e *Engine) searchContentWithManifestOpener(
 					hitMemo       bool
 					sawEmptyCache bool
 				)
-				if stInfo, ok := reader.statFile(textCacheFile); ok {
-					slot.prevTextInfo = stInfo
-					if cached, ok := e.searchBlocks.get(cacheKey, textCacheFile, stInfo); ok {
+				textInfo, textExists := reader.statFile(textCacheFile)
+				if textExists {
+					slot.prevTextInfo = textInfo
+					if cached, ok := e.searchBlocks.get(cacheKey, textCacheFile, textInfo); ok {
 						if plainBlocksHaveText(cached) {
 							blocks = cached
 							hitMemo = true
@@ -2976,7 +3002,7 @@ func (e *Engine) searchContentWithManifestOpener(
 					}
 				}
 				if !hitMemo && !sawEmptyCache {
-					if secInfo, ok := reader.readSearchJSONWithInfo(textCacheFile, &blocks); ok {
+					if secInfo, ok := reader.readSearchJSONWithStat(textCacheFile, textInfo, &blocks); ok {
 						slot.prevTextInfo = secInfo
 						if plainBlocksHaveText(blocks) {
 							e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
@@ -2988,8 +3014,11 @@ func (e *Engine) searchContentWithManifestOpener(
 						}
 					}
 				}
+				var legInfo os.FileInfo
+				var legExists bool
 				if !hitMemo && !sawEmptyCache {
-					if legInfo, legOK := reader.statFile(cacheFile); legOK {
+					legInfo, legExists = reader.statFile(cacheFile)
+					if legExists {
 						if cached, ok := e.searchBlocks.get(cacheKey, cacheFile, legInfo); ok {
 							if plainBlocksHaveText(cached) {
 								blocks = cached
@@ -3010,11 +3039,11 @@ func (e *Engine) searchContentWithManifestOpener(
 					}
 					cached.Section.Index = -1
 					cached.Section.BlockCount = -1
-					if legInfo, legOK := reader.readSearchJSONWithInfo(cacheFile, &cached); legOK &&
+					if readLegInfo, legOK := reader.readSearchJSONWithStat(cacheFile, legInfo, &cached); legOK &&
 						cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
 						if plainBlocksHaveText(cached.Blocks) {
 							blocks = cached.Blocks
-							e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
+							e.searchBlocks.put(book.ID, cacheKey, cacheFile, readLegInfo, blocks)
 							hitMemo = true
 						} else {
 							sawEmptyCache = true
@@ -3035,13 +3064,21 @@ func (e *Engine) searchContentWithManifestOpener(
 					searchErr = err
 					return
 				}
+				wantGrams := libCollector != nil && libAllSectionsClean && !libCollector.Overflowed()
 				if len(coldOffsets) == 1 {
 					off := coldOffsets[0]
-					blocks, secErr := decodeColdSection(start+off, slots[off].hadEmptyTextCache)
+					buildFilter := slots[off].filter == nil
+					blocks, wInfo, bFilter, bGrams, bOver, secErr := decodeColdSection(
+						start+off, slots[off].hadEmptyTextCache, buildFilter, wantGrams,
+					)
 					if secErr != nil {
 						slots[off].skipped = true
 					} else {
 						slots[off].blocks = blocks
+						slots[off].writtenInfo = wInfo
+						slots[off].builtFilter = bFilter
+						slots[off].builtGrams = bGrams
+						slots[off].builtOverflow = bOver
 					}
 				} else {
 					var wg sync.WaitGroup
@@ -3052,11 +3089,18 @@ func (e *Engine) searchContentWithManifestOpener(
 							if ctx.Err() != nil {
 								return
 							}
-							blocks, secErr := decodeColdSection(start+slotOff, slots[slotOff].hadEmptyTextCache)
+							buildFilter := slots[slotOff].filter == nil
+							blocks, wInfo, bFilter, bGrams, bOver, secErr := decodeColdSection(
+								start+slotOff, slots[slotOff].hadEmptyTextCache, buildFilter, wantGrams,
+							)
 							if secErr != nil {
 								slots[slotOff].skipped = true
 							} else {
 								slots[slotOff].blocks = blocks
+								slots[slotOff].writtenInfo = wInfo
+								slots[slotOff].builtFilter = bFilter
+								slots[slotOff].builtGrams = bGrams
+								slots[slotOff].builtOverflow = bOver
 							}
 						}(off)
 					}
@@ -3065,7 +3109,11 @@ func (e *Engine) searchContentWithManifestOpener(
 				for _, off := range coldOffsets {
 					if !slots[off].skipped && plainBlocksHaveText(slots[off].blocks) {
 						textCacheFile := sectionSearchCacheFilename(start + off)
-						if stInfo, ok := reader.statFile(textCacheFile); ok &&
+						stInfo := slots[off].writtenInfo
+						if stInfo == nil {
+							stInfo, _ = reader.statFile(textCacheFile)
+						}
+						if stInfo != nil &&
 							(slots[off].prevTextInfo == nil ||
 								!os.SameFile(slots[off].prevTextInfo, stInfo) ||
 								slots[off].prevTextInfo.Size() != stInfo.Size()) {
@@ -3077,6 +3125,7 @@ func (e *Engine) searchContentWithManifestOpener(
 
 			for off := range batchN {
 				if err := ctx.Err(); err != nil {
+					releaseSlotGrams(batchN)
 					searchErr = err
 					return
 				}
@@ -3094,6 +3143,7 @@ func (e *Engine) searchContentWithManifestOpener(
 					}
 					hasText = hasText || slot.filter.hasText
 					if err := emitSection(i, secMeta, nil); err != nil {
+						releaseSlotGrams(batchN)
 						searchErr = err
 						return
 					}
@@ -3107,13 +3157,17 @@ func (e *Engine) searchContentWithManifestOpener(
 					}
 				}
 				blocks := slot.blocks
-				if !slot.skipped && libCollector != nil && libAllSectionsClean {
-					libCollector.AddPlainBlocks(blocks)
-				}
 				var items []SearchMatchItem
+				knownHasText := slot.builtFilter != nil
+				if knownHasText {
+					hasText = hasText || slot.builtFilter.hasText
+				}
 				for blockIndex, blk := range blocks {
-					hasText = hasText || strings.TrimSpace(blk.Text) != ""
+					if !knownHasText && !hasText {
+						hasText = strings.TrimSpace(blk.Text) != ""
+					}
 					for m := range matcher.matches(blk.Text) {
+						hasText = true
 						block := float64(blockIndex) + float64(m.StartByte)/float64(len(blk.Text))
 						within := block / float64(len(blocks))
 						items = append(items, SearchMatchItem{
@@ -3131,17 +3185,46 @@ func (e *Engine) searchContentWithManifestOpener(
 					}
 				}
 
-				if !truncated && slot.filter == nil && blocks != nil {
-					if err := index.record(ctx, i, nil, slices.Values(blocks)); err != nil {
-						searchErr = err
-						return
+				if !truncated {
+					wantLibGrams := !slot.skipped && libCollector != nil && libAllSectionsClean
+					if slot.builtFilter != nil {
+						index.mergeSection(i, slot.builtFilter)
+						if wantLibGrams {
+							if slot.builtOverflow {
+								libCollector.MarkOverflowed()
+							} else if slot.builtGrams != nil {
+								libCollector.MergeGrams(*slot.builtGrams)
+							}
+						}
+					} else if slot.filter == nil && blocks != nil {
+						builtFilter, builtGrams, builtOverflow, recErr := buildSectionFilterAndGrams(
+							ctx, blocks, wantLibGrams && !libCollector.Overflowed(), defaultMaxGramsPerBook,
+						)
+						if recErr != nil {
+							releaseSlotGrams(batchN)
+							searchErr = recErr
+							return
+						}
+						index.mergeSection(i, builtFilter)
+						if wantLibGrams {
+							if builtOverflow {
+								libCollector.MarkOverflowed()
+							} else if builtGrams != nil {
+								libCollector.MergeGrams(*builtGrams)
+							}
+						}
+						releaseGramSlice(builtGrams)
+					} else if wantLibGrams {
+						libCollector.AddPlainBlocks(blocks)
 					}
 				}
 				if err := emitSection(i, secMeta, items); err != nil {
+					releaseSlotGrams(batchN)
 					searchErr = err
 					return
 				}
 			}
+			releaseSlotGrams(batchN)
 		}
 	})
 	if searchErr != nil {
@@ -3392,6 +3475,7 @@ func (e *Engine) IndexBookForLibrarySearch(
 	}
 
 	collector := newLibraryBookGramCollector()
+	defer collector.Release()
 
 	if format == "pdf" {
 		if !hasManifest {

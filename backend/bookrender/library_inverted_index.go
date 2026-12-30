@@ -152,10 +152,48 @@ func isSpecialCaseFoldingRune(r rune) bool {
 	return false
 }
 
+const (
+	gramSeenCacheBits     = 12
+	gramSeenCacheSize     = 1 << gramSeenCacheBits // 4096 slots (32 KiB, L1-resident)
+	gramSeenCacheMask     = gramSeenCacheSize - 1
+	gramHashMult          = uint64(0x9e3779b97f4a7c15)
+	maxPooledGramMapSize  = 16384
+	maxPooledGramSliceLen = 16384
+)
+
+type gramSeenTable [gramSeenCacheSize]uint64
+
+var gramSeenPool = sync.Pool{
+	New: func() any { return new(gramSeenTable) },
+}
+
+var gramMapPool = sync.Pool{
+	New: func() any { return make(map[uint64]struct{}, 256) },
+}
+
+var gramSlicePool = sync.Pool{
+	New: func() any {
+		s := make([]uint64, 0, 256)
+		return &s
+	},
+}
+
+func releaseGramSlice(p *[]uint64) {
+	if p == nil {
+		return
+	}
+	if cap(*p) <= maxPooledGramSliceLen {
+		*p = (*p)[:0]
+		gramSlicePool.Put(p)
+	}
+}
+
 // libraryBookGramCollector accumulates deduplicated 1-, 2-, and 3-grams across
 // all sections/pages of a single book without concatenating the book's full text.
 type libraryBookGramCollector struct {
 	grams      map[uint64]struct{}
+	seen       *gramSeenTable
+	asciiSeen  [2]uint64
 	hasText    bool
 	incomplete bool
 	overflowed bool
@@ -166,6 +204,97 @@ func newLibraryBookGramCollector() *libraryBookGramCollector {
 	return &libraryBookGramCollector{
 		maxGrams: defaultMaxGramsPerBook,
 	}
+}
+
+// Release returns the collector's scratch tables to pools.
+// Calling Release is optional (GC reclaims unpooled tables) and safe to call multiple times.
+// Callers must not inspect c.grams after Release.
+func (c *libraryBookGramCollector) Release() {
+	if c == nil {
+		return
+	}
+	if c.seen != nil {
+		clear(c.seen[:])
+		gramSeenPool.Put(c.seen)
+		c.seen = nil
+	}
+	if c.grams != nil {
+		if len(c.grams) <= maxPooledGramMapSize {
+			clear(c.grams)
+			gramMapPool.Put(c.grams)
+		}
+		c.grams = nil
+	}
+}
+
+func (c *libraryBookGramCollector) MarkOverflowed() {
+	if c == nil {
+		return
+	}
+	c.hasText = true
+	c.overflowed = true
+	c.Release()
+}
+
+// MergeGrams merges pre-extracted gram keys (from a fused section scan) into
+// the collector while enforcing the exact same unique-gram limit as AddText.
+func (c *libraryBookGramCollector) MergeGrams(grams []uint64) {
+	if c == nil || len(grams) == 0 {
+		return
+	}
+	c.hasText = true
+	if c.incomplete || c.overflowed {
+		return
+	}
+	limit := c.maxGrams
+	if limit <= 0 {
+		limit = defaultMaxGramsPerBook
+	}
+	dst := c.grams
+	if dst == nil {
+		dst = gramMapPool.Get().(map[uint64]struct{})
+		c.grams = dst
+	}
+	seen := c.seen
+	if seen == nil {
+		seen = gramSeenPool.Get().(*gramSeenTable)
+		c.seen = seen
+	}
+	ascii0, ascii1 := c.asciiSeen[0], c.asciiSeen[1]
+	for _, g := range grams {
+		var inserted bool
+		if g < utf8.RuneSelf {
+			if g < 64 {
+				bit := uint64(1) << g
+				if ascii0&bit == 0 {
+					ascii0 |= bit
+					dst[g] = struct{}{}
+					inserted = true
+				}
+			} else {
+				bit := uint64(1) << (g - 64)
+				if ascii1&bit == 0 {
+					ascii1 |= bit
+					dst[g] = struct{}{}
+					inserted = true
+				}
+			}
+		} else {
+			slot := (g * gramHashMult) >> (64 - gramSeenCacheBits)
+			if seen[slot] != g {
+				seen[slot] = g
+				dst[g] = struct{}{}
+				inserted = true
+			}
+		}
+		if inserted && len(dst) > limit {
+			c.asciiSeen[0], c.asciiSeen[1] = ascii0, ascii1
+			c.overflowed = true
+			c.Release()
+			return
+		}
+	}
+	c.asciiSeen[0], c.asciiSeen[1] = ascii0, ascii1
 }
 
 func (c *libraryBookGramCollector) HasText() bool {
@@ -184,6 +313,7 @@ func (c *libraryBookGramCollector) MarkIncomplete() {
 	}
 	c.incomplete = true
 	c.grams = nil
+	c.Release()
 }
 
 func (c *libraryBookGramCollector) Incomplete() bool {
@@ -208,7 +338,28 @@ func (c *libraryBookGramCollector) GramCount() int {
 }
 
 func (c *libraryBookGramCollector) AddText(text string) {
-	if c == nil || strings.TrimSpace(text) == "" {
+	if c == nil || text == "" {
+		return
+	}
+	hasNonSpace := false
+	for i := 0; i < len(text); {
+		b := text[i]
+		if b < utf8.RuneSelf {
+			if b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != '\v' && b != '\f' {
+				hasNonSpace = true
+				break
+			}
+			i++
+		} else {
+			r, size := utf8.DecodeRuneInString(text[i:])
+			if !unicode.IsSpace(r) {
+				hasNonSpace = true
+				break
+			}
+			i += size
+		}
+	}
+	if !hasNonSpace {
 		return
 	}
 	c.hasText = true
@@ -219,14 +370,23 @@ func (c *libraryBookGramCollector) AddText(text string) {
 	if limit <= 0 {
 		limit = defaultMaxGramsPerBook
 	}
-	if c.grams == nil {
-		c.grams = make(map[uint64]struct{}, 64)
+	grams := c.grams
+	if grams == nil {
+		grams = gramMapPool.Get().(map[uint64]struct{})
+		c.grams = grams
 	}
+	seen := c.seen
+	if seen == nil {
+		seen = gramSeenPool.Get().(*gramSeenTable)
+		c.seen = seen
+	}
+	ascii0, ascii1 := c.asciiSeen[0], c.asciiSeen[1]
 
 	var prev2, prev1 rune
-	seen := 0
+	seenRunes := 0
 	for i := 0; i < len(text); {
 		var r rune
+		var inserted bool
 		b := text[i]
 		if b < utf8.RuneSelf {
 			if 'A' <= b && b <= 'Z' {
@@ -234,6 +394,21 @@ func (c *libraryBookGramCollector) AddText(text string) {
 			}
 			r = rune(b)
 			i++
+			if b < 64 {
+				bit := uint64(1) << b
+				if ascii0&bit == 0 {
+					ascii0 |= bit
+					grams[uint64(b)] = struct{}{}
+					inserted = true
+				}
+			} else {
+				bit := uint64(1) << (b - 64)
+				if ascii1&bit == 0 {
+					ascii1 |= bit
+					grams[uint64(b)] = struct{}{}
+					inserted = true
+				}
+			}
 		} else {
 			char, size := utf8.DecodeRuneInString(text[i:])
 			i += size
@@ -245,23 +420,44 @@ func (c *libraryBookGramCollector) AddText(text string) {
 					r = utf8.RuneError
 				}
 			}
+			g1 := makeGram1(r)
+			slot1 := (g1 * gramHashMult) >> (64 - gramSeenCacheBits)
+			if seen[slot1] != g1 {
+				seen[slot1] = g1
+				grams[g1] = struct{}{}
+				inserted = true
+			}
 		}
 
-		c.grams[makeGram1(r)] = struct{}{}
-		if seen >= 1 {
-			c.grams[makeGram2(prev1, r)] = struct{}{}
-			if seen >= 2 {
-				c.grams[makeGram3(prev2, prev1, r)] = struct{}{}
+		if seenRunes >= 1 {
+			g2 := makeGram2(prev1, r)
+			slot2 := (g2 * gramHashMult) >> (64 - gramSeenCacheBits)
+			if seen[slot2] != g2 {
+				seen[slot2] = g2
+				grams[g2] = struct{}{}
+				inserted = true
+			}
+			if seenRunes >= 2 {
+				g3 := makeGram3(prev2, prev1, r)
+				slot3 := (g3 * gramHashMult) >> (64 - gramSeenCacheBits)
+				if seen[slot3] != g3 {
+					seen[slot3] = g3
+					grams[g3] = struct{}{}
+					inserted = true
+				}
 			}
 		}
 		prev2, prev1 = prev1, r
-		seen++
-		if len(c.grams) > limit {
+		seenRunes++
+		if inserted && len(grams) > limit {
+			c.asciiSeen[0], c.asciiSeen[1] = ascii0, ascii1
 			c.overflowed = true
 			c.grams = nil
+			c.Release()
 			return
 		}
 	}
+	c.asciiSeen[0], c.asciiSeen[1] = ascii0, ascii1
 }
 
 func (c *libraryBookGramCollector) AddPlainBlocks(blocks []PlainBlock) {
@@ -1248,6 +1444,13 @@ func (idx *libraryInvertedIndex) isDirty() bool {
 	return dirty
 }
 
+func (idx *libraryInvertedIndex) needsImmediateFlush() bool {
+	idx.mu.RLock()
+	need := idx.mutationSeq != idx.flushedSeq && idx.dirtyOps >= idx.flushDirtyThreshold
+	idx.mu.RUnlock()
+	return need
+}
+
 func (idx *libraryInvertedIndex) backgroundLoop() {
 	defer idx.bgWg.Done()
 
@@ -1274,7 +1477,7 @@ func (idx *libraryInvertedIndex) backgroundLoop() {
 			idx.immediateRequested = false
 			idx.bgMu.Unlock()
 
-			if immediate {
+			if immediate && idx.needsImmediateFlush() {
 				stopTimer()
 				_ = idx.Flush()
 				continue

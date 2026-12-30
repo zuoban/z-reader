@@ -805,6 +805,142 @@ func TestLibraryInvertedIndexConcurrentRaceAndNoGoroutineLeak(t *testing.T) {
 	}
 }
 
+func TestLibraryBookGramCollectorExactnessAndPoolReuse(t *testing.T) {
+	referenceGrams := func(texts []string) map[uint64]struct{} {
+		out := make(map[uint64]struct{})
+		for _, text := range texts {
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			var prev2, prev1 rune
+			seen := 0
+			for _, char := range text {
+				r := foldRuneForLibraryIndex(char)
+				out[makeGram1(r)] = struct{}{}
+				if seen >= 1 {
+					out[makeGram2(prev1, r)] = struct{}{}
+					if seen >= 2 {
+						out[makeGram3(prev2, prev1, r)] = struct{}{}
+					}
+				}
+				prev2, prev1 = prev1, r
+				seen++
+			}
+		}
+		return out
+	}
+
+	samples := []string{
+		"   \t\n\r  ",
+		"a\x00b\x00c",
+		"Hello WORLD! Repeated repeated repeated text.",
+		"中文全文搜索测试内容，量子纠缠与编译器优化。中文全文搜索测试内容。",
+		"Café naïve résumé 😀🚀🔥 mixed 12345",
+		strings.Repeat("A realistic book chapter paragraph with English prose and 中文全文搜索测试内容。", 20),
+	}
+
+	c1 := newLibraryBookGramCollector()
+	for _, s := range samples {
+		c1.AddText(s)
+	}
+	want := referenceGrams(samples)
+	if !c1.HasText() || c1.Incomplete() || c1.GramCount() != len(want) {
+		t.Fatalf("collector mismatch: hasText=%v incomplete=%v count=%d want=%d",
+			c1.HasText(), c1.Incomplete(), c1.GramCount(), len(want))
+	}
+	for g := range want {
+		if _, ok := c1.grams[g]; !ok {
+			t.Fatalf("missing expected gram %#x", g)
+		}
+	}
+	for g := range c1.grams {
+		if _, ok := want[g]; !ok {
+			t.Fatalf("unexpected extra gram %#x", g)
+		}
+	}
+	// NUL byte 1-gram (key 0) must be captured accurately.
+	if _, ok := c1.grams[makeGram1(0)]; !ok {
+		t.Fatal("expected NUL 1-gram (key 0) to be recorded")
+	}
+	c1.Release()
+
+	// Reusing a pooled table for a second book must not leak or suppress any grams from c1.
+	c2 := newLibraryBookGramCollector()
+	defer c2.Release()
+	c2Samples := []string{"Hello WORLD!", "中文全文搜索"}
+	for _, s := range c2Samples {
+		c2.AddText(s)
+	}
+	want2 := referenceGrams(c2Samples)
+	if c2.GramCount() != len(want2) {
+		t.Fatalf("reused collector count=%d, want=%d", c2.GramCount(), len(want2))
+	}
+	for g := range want2 {
+		if _, ok := c2.grams[g]; !ok {
+			t.Fatalf("reused collector suppressed gram %#x from prior book", g)
+		}
+	}
+
+	// Overflow limit must still trigger at exact unique gram count and release scratch table.
+	c3 := newLibraryBookGramCollector()
+	c3.maxGrams = 5
+	c3.AddText("abcdef")
+	if !c3.Overflowed() || !c3.Incomplete() || c3.seen != nil {
+		t.Fatalf("expected overflowed collector with released scratch table: overflow=%v incomplete=%v seenNil=%v",
+			c3.Overflowed(), c3.Incomplete(), c3.seen == nil)
+	}
+}
+
+func TestLibraryInvertedIndexStaleImmediateWakeupSkipped(t *testing.T) {
+	dir := t.TempDir()
+	idx := newLibraryInvertedIndex(dir)
+	idx.flushDirtyThreshold = 4
+	idx.flushDebounce = time.Hour
+
+	// Upsert 3 books (< flushDirtyThreshold) so backgroundLoop does not race with our manual Flush.
+	for i := range 3 {
+		idx.UpsertBook(fmt.Sprintf("b-%d", i), "v1", "epub", 1, collectBookText(fmt.Sprintf("unique-term-%d", i)))
+	}
+	if err := idx.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	flushesAfterFirst := idx.Stats().Flushes
+	if flushesAfterFirst != 1 {
+		t.Fatalf("expected 1 flush after initial sync, got %d", flushesAfterFirst)
+	}
+
+	// Add 1 more book (< flushDirtyThreshold) and inject a stale immediate wakeup:
+	// backgroundLoop must skip immediate Flush since dirtyOps < flushDirtyThreshold.
+	idx.UpsertBook("b-extra", "v1", "epub", 1, collectBookText("extra-book-term"))
+	idx.scheduleAsyncFlush(true)
+
+	// Give backgroundLoop a chance to process wakeCh, then verify no immediate flush fired.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		idx.bgMu.Lock()
+		cleared := !idx.immediateRequested
+		idx.bgMu.Unlock()
+		if cleared {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := idx.Stats().Flushes; got != flushesAfterFirst {
+		t.Fatalf("stale immediate wakeup triggered spurious flush: before=%d after=%d", flushesAfterFirst, got)
+	}
+
+	// Close still flushes the remaining dirty book synchronously so nothing is lost on restart.
+	if err := idx.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := newLibraryInvertedIndex(dir)
+	defer reloaded.Close()
+	plan := reloaded.PrepareQuery("extra-book-term")
+	if got := reloaded.ClassifyBook(plan, "b-extra", "v1"); got != libraryIndexCandidate {
+		t.Fatalf("reloaded ClassifyBook(b-extra) = %v, want candidate", got)
+	}
+}
+
 func buildBenchBooks10K() (bookIDs, versionTags []string, collectors []*libraryBookGramCollector) {
 	const totalBooks = 10_000
 	bookIDs = make([]string, totalBooks)

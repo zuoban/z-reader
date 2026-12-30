@@ -30,6 +30,8 @@ const (
 	maxLedgerFileBytes                   = 64 * 1024 * 1024
 	ledgerTempPrefix                     = ".tmp-ledger-"
 	ledgerPersistDirtyOps                = 64
+	ledgerPersistMinInterval             = 5 * time.Second
+	ledgerPersistMaxDirtyOps             = 4096
 	ledgerDriftRebuildThreshold          = 16
 	ledgerDriftZeroEvictThreshold        = 4
 	touchQueueCapacity                   = 256
@@ -75,17 +77,20 @@ type diskCacheLedger struct {
 	untrackedMutation bool       // cleared only by a full rebuildFromDiskLocked
 	syncDirtyFile     func(*os.File) error
 
-	mu           sync.Mutex
-	lru          *list.List                          // MRU at Front, LRU at Back
-	entries      map[ledgerEntryKey]*list.Element    // exact entry lookup
-	byBook       map[string]map[string]*list.Element // bookKey -> filename -> elem
-	byBookID     map[string]map[string]struct{}      // bookID -> set of bookKeys
-	totalBytes   int64
-	loaded       bool
-	dirty        bool
-	dirtyOps     int
-	dirtyVersion uint64
-	seq          uint64
+	mu                 sync.Mutex
+	lru                *list.List                          // MRU at Front, LRU at Back
+	entries            map[ledgerEntryKey]*list.Element    // exact entry lookup
+	byBook             map[string]map[string]*list.Element // bookKey -> filename -> elem
+	byBookID           map[string]map[string]struct{}      // bookID -> set of bookKeys
+	totalBytes         int64
+	loaded             bool
+	dirty              bool
+	dirtyOps           int
+	dirtyVersion       uint64
+	lastPersistAt      time.Time
+	persistMinInterval time.Duration
+	nowFunc            func() time.Time
+	seq                uint64
 
 	loadedFlag        atomic.Bool
 	fullScans         atomic.Int64
@@ -101,9 +106,55 @@ func newDiskCacheLedger() *diskCacheLedger {
 	}
 }
 
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isCacheBookIDFast(id string) bool {
+	n := len(id)
+	if n == 0 {
+		return false
+	}
+	if id[0] == '~' {
+		return n == 33 && isLowerHex(id[1:])
+	}
+	if n > 100 {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		c := id[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func parseCacheBookKey(key string) (string, bool) {
-	if len(key) == 0 || len(key) > 255 {
+	n := len(key)
+	if n == 0 || n > 255 {
 		return "", false
+	}
+	// Fast path for current cacheKeyPattern: "<bookID>.(v6|<cacheSchemaVersion>).<32hex>".
+	// suffixLen = len(".") + len("v7") + len(".") + 32 = 36 (for 2-byte version tag).
+	if n > 34 && key[n-33] == '.' && isLowerHex(key[n-32:]) {
+		prefix := key[:n-33]
+		if dot := len(prefix) - len(cacheSchemaVersion) - 1; dot > 0 && prefix[dot] == '.' && prefix[dot+1:] == cacheSchemaVersion {
+			if bookID := prefix[:dot]; isCacheBookIDFast(bookID) {
+				return bookID, true
+			}
+		}
+		if dot := len(prefix) - 3; dot > 0 && prefix[dot] == '.' && prefix[dot+1:] == "v6" {
+			if bookID := prefix[:dot]; isCacheBookIDFast(bookID) {
+				return bookID, true
+			}
+		}
 	}
 	if match := cacheKeyPattern.FindStringSubmatch(key); match != nil {
 		return match[1], true
@@ -243,17 +294,39 @@ func (l *diskCacheLedger) loadFromSnapshots(entries []ledgerSnapshot) {
 	l.mu.Unlock()
 }
 
+func (l *diskCacheLedger) now() time.Time {
+	if l.nowFunc != nil {
+		return l.nowFunc()
+	}
+	return time.Now()
+}
+
+func (l *diskCacheLedger) shouldPersistPeriodicLocked(now time.Time) bool {
+	if !l.loaded || !l.dirty || l.dirtyOps < ledgerPersistDirtyOps {
+		return false
+	}
+	if l.dirtyOps >= ledgerPersistMaxDirtyOps || l.lastPersistAt.IsZero() {
+		return true
+	}
+	minInterval := l.persistMinInterval
+	if minInterval <= 0 {
+		minInterval = ledgerPersistMinInterval
+	}
+	return now.Sub(l.lastPersistAt) >= minInterval
+}
+
 func (l *diskCacheLedger) recordUpsert(bookKey, filename string, size int64, modTime time.Time, info os.FileInfo) bool {
 	bookID, ok := parseCacheBookKey(bookKey)
 	if !ok || !cacheFilePattern.MatchString(filename) || size <= 0 {
 		return false
 	}
+	now := l.now()
 	l.mu.Lock()
 	l.upsertLocked(bookKey, bookID, filename, size, modTime, info)
 	l.dirty = true
 	l.dirtyVersion++
 	l.dirtyOps++
-	shouldPersist := l.dirtyOps >= ledgerPersistDirtyOps
+	shouldPersist := l.shouldPersistPeriodicLocked(now)
 	l.mu.Unlock()
 	return shouldPersist
 }
@@ -267,6 +340,7 @@ func (l *diskCacheLedger) clearTouchPending(key ledgerEntryKey) {
 }
 
 func (l *diskCacheLedger) removeIfPresent(key ledgerEntryKey) bool {
+	now := l.now()
 	l.mu.Lock()
 	elem, ok := l.entries[key]
 	if !ok {
@@ -277,16 +351,17 @@ func (l *diskCacheLedger) removeIfPresent(key ledgerEntryKey) bool {
 	l.dirty = true
 	l.dirtyVersion++
 	l.dirtyOps++
-	shouldPersist := l.dirtyOps >= ledgerPersistDirtyOps
+	shouldPersist := l.shouldPersistPeriodicLocked(now)
 	l.mu.Unlock()
 	return shouldPersist
 }
 
-func (l *diskCacheLedger) encodeForPersist(force bool) ([]byte, uint64, bool) {
+func (l *diskCacheLedger) encodeForPersist(force bool) ([]byte, uint64, int, bool) {
+	now := l.now()
 	l.mu.Lock()
-	if !l.loaded || !l.dirty || (!force && l.dirtyOps < ledgerPersistDirtyOps) {
+	if !l.loaded || !l.dirty || (!force && !l.shouldPersistPeriodicLocked(now)) {
 		l.mu.Unlock()
-		return nil, 0, false
+		return nil, 0, 0, false
 	}
 	count := l.lru.Len()
 	totalLen := ledgerHeaderSize + ledgerTrailerSize
@@ -309,17 +384,24 @@ func (l *diskCacheLedger) encodeForPersist(force bool) ([]byte, uint64, bool) {
 		buf = binary.LittleEndian.AppendUint64(buf, uint64(entry.modTime.UnixNano()))
 	}
 	version := l.dirtyVersion
+	persistedOps := l.dirtyOps
 	l.mu.Unlock()
 
 	sum := crc32.ChecksumIEEE(buf)
 	buf = binary.LittleEndian.AppendUint32(buf, sum)
-	return buf, version, true
+	return buf, version, persistedOps, true
 }
 
-func (l *diskCacheLedger) markPersisted(version uint64) {
+func (l *diskCacheLedger) markPersisted(version uint64, persistedOps int) {
+	now := l.now()
 	l.mu.Lock()
+	l.lastPersistAt = now
 	if l.dirtyVersion == version {
 		l.dirty = false
+		l.dirtyOps = 0
+	} else if l.dirtyOps >= persistedOps {
+		l.dirtyOps -= persistedOps
+	} else {
 		l.dirtyOps = 0
 	}
 	l.mu.Unlock()
@@ -646,7 +728,7 @@ func (c *diskCache) persistLedgerLocked(force bool) error {
 	isDiskDirty := c.ledger.diskDirty
 	c.ledger.dirtyMarkMu.Unlock()
 
-	data, version, ok := c.ledger.encodeForPersist(force)
+	data, version, persistedOps, ok := c.ledger.encodeForPersist(force)
 	if !ok {
 		if force && canCleanDirty && isDiskDirty {
 			c.tryClearDirtyMarker(snapSeq)
@@ -656,7 +738,7 @@ func (c *diskCache) persistLedgerLocked(force bool) error {
 	if err := c.writeLedgerFile(data); err != nil {
 		return err
 	}
-	c.ledger.markPersisted(version)
+	c.ledger.markPersisted(version, persistedOps)
 	if canCleanDirty {
 		c.tryClearDirtyMarker(snapSeq)
 	}
@@ -667,7 +749,11 @@ func (c *diskCache) persistLedger(force bool) error {
 	if !c.enabled() || c.ledger == nil {
 		return nil
 	}
-	c.ledger.loadMu.Lock()
+	if force {
+		c.ledger.loadMu.Lock()
+	} else if !c.ledger.loadMu.TryLock() {
+		return nil
+	}
 	defer c.ledger.loadMu.Unlock()
 	return c.persistLedgerLocked(force)
 }
@@ -874,7 +960,7 @@ func (c *diskCache) rebuildFromDiskLocked(persistNow bool) error {
 	c.ledger.loaded = true
 	c.ledger.dirty = true
 	c.ledger.dirtyVersion++
-	c.ledger.dirtyOps = ledgerPersistDirtyOps
+	c.ledger.dirtyOps = 0
 	c.ledger.loadedFlag.Store(true)
 	c.ledger.mu.Unlock()
 
@@ -888,7 +974,7 @@ func (c *diskCache) recordWriteEntry(bookKey, filename string, info os.FileInfo)
 	if !c.enabled() || c.ledger == nil || info == nil || info.Size() <= 0 {
 		return false
 	}
-	if !c.ensureLedgerLoaded() {
+	if loaded, _ := c.ensureLedgerLoadedWithOptions(false); !loaded {
 		return false
 	}
 	return c.ledger.recordUpsert(bookKey, filename, info.Size(), info.ModTime(), info)

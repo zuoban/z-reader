@@ -661,3 +661,81 @@ func TestSearchIndexVersionInvalidationPurgeAndEviction(t *testing.T) {
 		t.Fatalf("post-eviction fallback missed hit: hits=%+v err=%v", hits, err)
 	}
 }
+
+func TestBuildSectionFilterAndGramsMatchesReference(t *testing.T) {
+	blocks := []PlainBlock{
+		{Index: 0, Text: "   \t\n  "},
+		{Index: 1, Text: "A"},
+		{Index: 2, Text: "AB"},
+		{Index: 3, Text: "A\x00B\x00C"},
+		{Index: 4, Text: "Hello WORLD! Café naïve résumé 😀🚀🔥 中文全文搜索测试内容。"},
+		{Index: 5, Text: strings.Repeat("Repeated paragraph with English prose and 中文全文搜索测试内容。", 12)},
+	}
+
+	// Reference Bloom filter built via original sectionFilter.add.
+	refFilter := &sectionFilter{plain: false}
+	for _, blk := range blocks {
+		if err := refFilter.add(t.Context(), blk.Text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Reference gram collector built via AddPlainBlocks.
+	refCollector := newLibraryBookGramCollector()
+	defer refCollector.Release()
+	refCollector.AddPlainBlocks(blocks)
+
+	// Fused single-pass buildSectionFilterAndGrams + MergeGrams.
+	fusedFilter, fusedGrams, overflowed, err := buildSectionFilterAndGrams(
+		t.Context(), blocks, true, defaultMaxGramsPerBook,
+	)
+	if err != nil {
+		t.Fatalf("buildSectionFilterAndGrams: %v", err)
+	}
+	defer releaseGramSlice(fusedGrams)
+	if overflowed {
+		t.Fatal("unexpected overflow")
+	}
+	if fusedFilter.hasText != refFilter.hasText || fusedFilter.bits != refFilter.bits {
+		t.Fatal("fused sectionFilter bits diverged from reference sectionFilter.add")
+	}
+
+	mergedCollector := newLibraryBookGramCollector()
+	defer mergedCollector.Release()
+	mergedCollector.MergeGrams(*fusedGrams)
+	if mergedCollector.HasText() != refCollector.HasText() ||
+		mergedCollector.GramCount() != refCollector.GramCount() {
+		t.Fatalf("merged collector count=%d hasText=%v, want count=%d hasText=%v",
+			mergedCollector.GramCount(), mergedCollector.HasText(),
+			refCollector.GramCount(), refCollector.HasText())
+	}
+	for g := range refCollector.grams {
+		if _, ok := mergedCollector.grams[g]; !ok {
+			t.Fatalf("merged collector missing gram %#x", g)
+		}
+	}
+
+	// Overflow cap must still keep sectionFilter exact while reporting gram overflow.
+	overFilter, overGrams, overFlag, err := buildSectionFilterAndGrams(t.Context(), blocks, true, 5)
+	if err != nil {
+		t.Fatalf("overflow buildSectionFilterAndGrams: %v", err)
+	}
+	if !overFlag || overGrams != nil {
+		t.Fatalf("expected overflow flag and nil slice, got over=%v sliceNil=%v", overFlag, overGrams == nil)
+	}
+	if overFilter.bits != refFilter.bits || !overFilter.hasText {
+		t.Fatal("gram overflow must not truncate sectionFilter Bloom bits")
+	}
+
+	// Whitespace-only section leaves hasText=false and emits no grams.
+	wsFilter, wsGrams, wsOver, err := buildSectionFilterAndGrams(
+		t.Context(), []PlainBlock{{Index: 0, Text: " \t\r\n "}}, true, defaultMaxGramsPerBook,
+	)
+	if err != nil {
+		t.Fatalf("whitespace buildSectionFilterAndGrams: %v", err)
+	}
+	defer releaseGramSlice(wsGrams)
+	if wsFilter.hasText || wsOver || (wsGrams != nil && len(*wsGrams) != 0) {
+		t.Fatalf("whitespace-only section produced text/grams: hasText=%v over=%v len=%d",
+			wsFilter.hasText, wsOver, len(*wsGrams))
+	}
+}

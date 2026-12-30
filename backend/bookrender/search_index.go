@@ -7,11 +7,13 @@ import (
 	"hash/crc32"
 	"iter"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Reserve the full cost of a book on admission, but allocate each filter only
@@ -382,13 +384,179 @@ func buildPDFSpansFilter(ctx context.Context, spans []PDFTextSpan) (*sectionFilt
 }
 
 func buildPlainBlocksFilter(ctx context.Context, blocks []PlainBlock) (*sectionFilter, error) {
+	f, _, _, err := buildSectionFilterAndGrams(ctx, blocks, false, 0)
+	return f, err
+}
+
+// buildSectionFilterAndGrams builds a section's Bloom filter and (optionally)
+// extracts its normalized 1-, 2-, and 3-gram keys in a single UTF-8/case-fold
+// pass. Within a section, repeated grams hit the local L1 seen table and skip
+// redundant Bloom bit hashing and gram appends without changing either output.
+func buildSectionFilterAndGrams(
+	ctx context.Context, blocks []PlainBlock, collectGrams bool, maxGrams int,
+) (*sectionFilter, *[]uint64, bool, error) {
 	f := &sectionFilter{plain: false}
+	if len(blocks) == 0 {
+		return f, nil, false, ctx.Err()
+	}
+	if maxGrams <= 0 {
+		maxGrams = defaultMaxGramsPerBook
+	}
+	seen := gramSeenPool.Get().(*gramSeenTable)
+	defer func() {
+		clear(seen[:])
+		gramSeenPool.Put(seen)
+	}()
+
+	var (
+		localPtr   *[]uint64
+		local      []uint64
+		overflowed bool
+	)
+	if collectGrams {
+		localPtr = gramSlicePool.Get().(*[]uint64)
+		local = (*localPtr)[:0]
+	}
+
+	var ascii0, ascii1 uint64
 	for _, blk := range blocks {
-		if err := f.add(ctx, blk.Text); err != nil {
-			return nil, err
+		text := blk.Text
+		if text == "" {
+			continue
+		}
+		hasNonSpace := false
+		for i := 0; i < len(text); {
+			b := text[i]
+			if b < utf8.RuneSelf {
+				if b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != '\v' && b != '\f' {
+					hasNonSpace = true
+					break
+				}
+				i++
+			} else {
+				r, size := utf8.DecodeRuneInString(text[i:])
+				if !unicode.IsSpace(r) {
+					hasNonSpace = true
+					break
+				}
+				i += size
+			}
+		}
+		if !hasNonSpace {
+			if err := ctx.Err(); err != nil {
+				releaseGramSlice(localPtr)
+				return nil, nil, false, err
+			}
+			continue
+		}
+		f.hasText = true
+
+		var a, b rune
+		seenRunes := 0
+		nextCheck := 0
+		for i := 0; i < len(text); {
+			if i >= nextCheck {
+				if err := ctx.Err(); err != nil {
+					releaseGramSlice(localPtr)
+					return nil, nil, false, err
+				}
+				nextCheck = i + 4096
+			}
+			var r rune
+			ch := text[i]
+			if ch < utf8.RuneSelf {
+				if 'A' <= ch && ch <= 'Z' {
+					ch += 'a' - 'A'
+				}
+				r = rune(ch)
+				i++
+				if ch < 64 {
+					bit := uint64(1) << ch
+					if ascii0&bit == 0 {
+						ascii0 |= bit
+						gb := gramBit(0, 0, r)
+						f.bits[gb/64] |= 1 << (gb % 64)
+						if collectGrams && !overflowed {
+							local = append(local, uint64(ch))
+						}
+					}
+				} else {
+					bit := uint64(1) << (ch - 64)
+					if ascii1&bit == 0 {
+						ascii1 |= bit
+						gb := gramBit(0, 0, r)
+						f.bits[gb/64] |= 1 << (gb % 64)
+						if collectGrams && !overflowed {
+							local = append(local, uint64(ch))
+						}
+					}
+				}
+			} else {
+				char, size := utf8.DecodeRuneInString(text[i:])
+				i += size
+				if (char >= 0x3000 && char <= 0x9FFF) || (char >= 0xAC00 && char <= 0xD7AF) || char >= 0x20000 {
+					r = char
+				} else {
+					r = unicode.ToLower(char)
+					if r < 0 || r > unicode.MaxRune {
+						r = utf8.RuneError
+					}
+				}
+				g1 := makeGram1(r)
+				slot1 := (g1 * gramHashMult) >> (64 - gramSeenCacheBits)
+				if seen[slot1] != g1 {
+					seen[slot1] = g1
+					gb := gramBit(0, 0, r)
+					f.bits[gb/64] |= 1 << (gb % 64)
+					if collectGrams && !overflowed {
+						local = append(local, g1)
+					}
+				}
+			}
+
+			if seenRunes >= 1 {
+				g2 := makeGram2(b, r)
+				slot2 := (g2 * gramHashMult) >> (64 - gramSeenCacheBits)
+				if seen[slot2] != g2 {
+					seen[slot2] = g2
+					gb := gramBit(0, b, r)
+					f.bits[gb/64] |= 1 << (gb % 64)
+					if collectGrams && !overflowed {
+						local = append(local, g2)
+					}
+				}
+				if seenRunes >= 2 {
+					g3 := makeGram3(a, b, r)
+					slot3 := (g3 * gramHashMult) >> (64 - gramSeenCacheBits)
+					if seen[slot3] != g3 {
+						seen[slot3] = g3
+						gb := gramBit(a, b, r)
+						f.bits[gb/64] |= 1 << (gb % 64)
+						if collectGrams && !overflowed {
+							local = append(local, g3)
+						}
+					}
+				}
+			}
+			a, b = b, r
+			seenRunes++
+
+			if collectGrams && !overflowed && len(local) > maxGrams {
+				slices.Sort(local)
+				local = slices.Compact(local)
+				if len(local) > maxGrams {
+					overflowed = true
+					releaseGramSlice(localPtr)
+					localPtr = nil
+					local = nil
+				}
+			}
 		}
 	}
-	return f, nil
+	if localPtr != nil {
+		*localPtr = local
+	}
+	return f, localPtr, overflowed, nil
 }
 
 func searchIndexCRC(data []byte) uint32 {

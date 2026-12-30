@@ -270,16 +270,24 @@ func (c *diskCache) withEntryDir(key, filename string, create bool, fn func(*os.
 	if !cacheKeyPattern.MatchString(key) || !cacheFilePattern.MatchString(filename) {
 		return fs.ErrInvalid
 	}
+	return c.withValidatedEntryDir(key, create, fn)
+}
+
+func (c *diskCache) withValidatedEntryDir(key string, create bool, fn func(*os.Root) error) error {
 	var dir *os.Root
 	err := c.borrowRoot(create, func(root *os.Root) error {
-		if create {
-			if err := root.Mkdir(key, 0700); err != nil && !os.IsExist(err) {
-				return err
-			}
-		}
 		opened, err := openCacheDir(root, key)
 		if err != nil {
-			return err
+			if !create || !os.IsNotExist(err) {
+				return err
+			}
+			if mkErr := root.Mkdir(key, 0700); mkErr != nil && !os.IsExist(mkErr) {
+				return mkErr
+			}
+			opened, err = openCacheDir(root, key)
+			if err != nil {
+				return err
+			}
 		}
 		dir = opened
 		return nil
@@ -418,10 +426,9 @@ func (r *diskCacheBookReader) statFile(filename string) (os.FileInfo, bool) {
 	return info, true
 }
 
-func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (result os.FileInfo, hit bool) {
+func (r *diskCacheBookReader) readSearchJSONWithStat(filename string, info os.FileInfo, dst any) (result os.FileInfo, hit bool) {
 	defer func() { telemetry.ObserveRenderCache(hit) }()
-	info, ok := r.statFile(filename)
-	if !ok {
+	if r == nil || info == nil || !cacheFilePattern.MatchString(filename) {
 		return nil, false
 	}
 	limit := maxCacheFileBytes(filename, r.cache.maxBytes)
@@ -444,34 +451,51 @@ func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (
 	return opened, true
 }
 
+func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (result os.FileInfo, hit bool) {
+	info, ok := r.statFile(filename)
+	if !ok {
+		telemetry.ObserveRenderCache(false)
+		return nil, false
+	}
+	return r.readSearchJSONWithStat(filename, info, dst)
+}
+
 func (r *diskCacheBookReader) readSearchJSON(filename string, dst any) bool {
 	_, ok := r.readSearchJSONWithInfo(filename, dst)
 	return ok
 }
 
 func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
+	_, err := c.writeBytesWithInfo(bookKey, filename, data)
+	return err
+}
+
+func (c *diskCache) writeBytesWithInfo(bookKey, filename string, data []byte) (os.FileInfo, error) {
 	if !c.enabled() || len(data) == 0 {
-		return nil
+		return nil, nil
 	}
 	if !cacheKeyPattern.MatchString(bookKey) || !cacheFilePattern.MatchString(filename) {
-		return fs.ErrInvalid
+		return nil, fs.ErrInvalid
 	}
 	if int64(len(data)) > maxCacheFileBytes(filename, c.maxBytes) {
-		return nil
+		return nil, nil
 	}
 	var (
 		writtenInfo os.FileInfo
 		statErr     error
 		mutated     bool
 	)
-	err := c.withEntryDir(bookKey, filename, true, func(dir *os.Root) error {
-		c.ensureLedgerLoaded()
+	err := c.withValidatedEntryDir(bookKey, true, func(dir *os.Root) error {
+		c.ensureLedgerLoadedWithOptions(false)
 		tmpName := ".tmp-" + rand.Text()
 		tmp, err := dir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
 		}
 		_, writeErr := tmp.Write(data)
+		if writeErr == nil {
+			writtenInfo, statErr = tmp.Stat()
+		}
 		err = errors.Join(writeErr, tmp.Close())
 		if err == nil {
 			if dirtyErr := c.beginDiskMutation(); dirtyErr != nil {
@@ -485,13 +509,14 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 			_ = dir.Remove(tmpName)
 			return err
 		}
-		writtenInfo, statErr = dir.Lstat(filename)
 		return nil
 	})
 	shouldPersist := false
+	var resultInfo os.FileInfo
 	if mutated {
 		if err == nil {
 			if statErr == nil && writtenInfo != nil && writtenInfo.Mode().IsRegular() {
+				resultInfo = writtenInfo
 				shouldPersist = c.recordWriteEntry(bookKey, filename, writtenInfo)
 			} else if statErr != nil && !os.IsNotExist(statErr) {
 				c.markUntrackedMutation()
@@ -500,13 +525,13 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 		c.endDiskMutation()
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if shouldPersist {
 		_ = c.persistLedger(false)
 	}
 	c.scheduleEviction(int64(len(data)))
-	return nil
+	return resultInfo, nil
 }
 
 // ReadSearchJSON leaves the eviction order unchanged during a full-book scan.
@@ -533,14 +558,19 @@ func encodeCacheJSON(value any) ([]byte, error) {
 }
 
 func (c *diskCache) WriteJSON(bookKey, filename string, value any) error {
+	_, err := c.writeJSONWithInfo(bookKey, filename, value)
+	return err
+}
+
+func (c *diskCache) writeJSONWithInfo(bookKey, filename string, value any) (os.FileInfo, error) {
 	if !c.enabled() {
-		return nil
+		return nil, nil
 	}
 	data, err := encodeCacheJSON(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.WriteBytes(bookKey, filename, data)
+	return c.writeBytesWithInfo(bookKey, filename, data)
 }
 
 func (c *diskCache) PurgeBook(bookID string) error {

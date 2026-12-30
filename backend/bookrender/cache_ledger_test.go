@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1576,6 +1578,230 @@ func TestCacheLedgerDirtyMarkerFailureAbortsEvictionAndRetriesSync(t *testing.T)
 		}
 		if scans := restarted.ledger.fullScans.Load(); scans != 1 {
 			t.Fatalf("expected 1 recovery fullScan after crash, got %d", scans)
+		}
+	})
+}
+
+func TestCacheLedgerBurstPacingCrashRecoveryAndConcurrentMarkPersisted(t *testing.T) {
+	t.Run("burst_pacing_keeps_dirty_marker_recovers_on_crash_and_persists_after_interval", func(t *testing.T) {
+		dir := t.TempDir()
+		key := bookCacheKey("book-burst", "hash-burst", 100, time.Unix(1, 0))
+		dirtyPath := filepath.Join(dir, ledgerDirtyFilename)
+
+		var nowMu sync.Mutex
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		getNow := func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
+		}
+		advance := func(d time.Duration) {
+			nowMu.Lock()
+			now = now.Add(d)
+			nowMu.Unlock()
+		}
+
+		cache1 := newDiskCache(dir, 64*1024*1024)
+		cache1.Close() // deterministic without background eviction worker
+		cache1.ledger.nowFunc = getNow
+		cache1.ledger.persistMinInterval = 5 * time.Second
+
+		var dirtySyncs atomic.Int64
+		cache1.ledger.syncDirtyFile = func(f *os.File) error {
+			dirtySyncs.Add(1)
+			return f.Sync()
+		}
+
+		// 1. First ledgerPersistDirtyOps (64) writes persist once and clear cache-ledger.dirty.
+		payload := bytes.Repeat([]byte("p"), 64)
+		for i := range ledgerPersistDirtyOps {
+			if err := cache1.WriteBytes(key, fmt.Sprintf("sec-%d.json", i), payload); err != nil {
+				t.Fatalf("WriteBytes %d: %v", i, err)
+			}
+		}
+		if got := dirtySyncs.Load(); got != 1 {
+			t.Fatalf("dirty marker syncs after first 64 writes = %d, want 1", got)
+		}
+		if _, err := os.Lstat(dirtyPath); !os.IsNotExist(err) {
+			t.Fatalf("expected dirty marker cleared at first threshold checkpoint, stat err=%v", err)
+		}
+		cache1.ledger.mu.Lock()
+		firstPersistAt := cache1.ledger.lastPersistAt
+		cache1.ledger.mu.Unlock()
+		if !firstPersistAt.Equal(getNow()) {
+			t.Fatalf("lastPersistAt = %v, want %v", firstPersistAt, getNow())
+		}
+
+		// 2. Burst 128 more writes within 100ms (< persistMinInterval):
+		// dirty marker is synced once on write #65 and reused for the rest of the burst;
+		// no redundant periodic ledger persists run during the burst.
+		advance(100 * time.Millisecond)
+		const burstWrites = 2 * ledgerPersistDirtyOps
+		for i := ledgerPersistDirtyOps; i < ledgerPersistDirtyOps+burstWrites; i++ {
+			if err := cache1.WriteBytes(key, fmt.Sprintf("sec-%d.json", i), payload); err != nil {
+				t.Fatalf("WriteBytes %d: %v", i, err)
+			}
+		}
+		if got := dirtySyncs.Load(); got != 2 {
+			t.Fatalf("dirty marker syncs after burst = %d, want 2 (1 initial + 1 post-checkpoint)", got)
+		}
+		if _, err := os.Lstat(dirtyPath); err != nil {
+			t.Fatalf("expected dirty marker present during paced burst: %v", err)
+		}
+		cache1.ledger.mu.Lock()
+		stillSamePersistAt := cache1.ledger.lastPersistAt.Equal(firstPersistAt)
+		dirtyOpsAfterBurst := cache1.ledger.dirtyOps
+		cache1.ledger.mu.Unlock()
+		if !stillSamePersistAt {
+			t.Fatal("unexpected periodic persist inside persistMinInterval burst")
+		}
+		if dirtyOpsAfterBurst != burstWrites {
+			t.Fatalf("dirtyOps after burst = %d, want %d", dirtyOpsAfterBurst, burstWrites)
+		}
+
+		// 3. Simulate crash without Close(): restart MUST detect dirty marker and recover all 192 files.
+		cache1.rootMu.Lock()
+		if cache1.root != nil {
+			_ = cache1.root.Close()
+			cache1.root = nil
+		}
+		cache1.rootMu.Unlock()
+
+		wantBurstBytes := int64((ledgerPersistDirtyOps + burstWrites) * len(payload))
+		cache2 := newDiskCache(dir, 64*1024*1024)
+		cache2.Close()
+		cache2.ledger.nowFunc = getNow
+		cache2.ledger.persistMinInterval = 5 * time.Second
+		if rem := cache2.evictOnce(); rem != wantBurstBytes {
+			t.Fatalf("post-crash recovery total = %d, want %d", rem, wantBurstBytes)
+		}
+		if scans := cache2.ledger.fullScans.Load(); scans != 1 {
+			t.Fatalf("expected 1 recovery fullScan after burst crash, got %d", scans)
+		}
+		if _, err := os.Lstat(dirtyPath); !os.IsNotExist(err) {
+			t.Fatalf("expected dirty marker cleared after recovery heal, stat err=%v", err)
+		}
+
+		// 4. Once persistMinInterval elapses, the next batch reaching ledgerPersistDirtyOps persists again.
+		advance(6 * time.Second)
+		const startIdx = ledgerPersistDirtyOps + burstWrites
+		for i := range ledgerPersistDirtyOps {
+			if err := cache2.WriteBytes(key, fmt.Sprintf("sec-%d.json", startIdx+i), payload); err != nil {
+				t.Fatalf("post-interval WriteBytes %d: %v", i, err)
+			}
+		}
+		if _, err := os.Lstat(dirtyPath); !os.IsNotExist(err) {
+			t.Fatalf("expected dirty marker cleared after post-interval checkpoint, stat err=%v", err)
+		}
+		cache3 := newDiskCache(dir, 64*1024*1024)
+		defer cache3.Close()
+		wantFinalBytes := int64((startIdx + ledgerPersistDirtyOps) * len(payload))
+		if rem := cache3.evictOnce(); rem != wantFinalBytes {
+			t.Fatalf("post-interval restart total = %d, want %d", rem, wantFinalBytes)
+		}
+		if scans := cache3.ledger.fullScans.Load(); scans != 0 {
+			t.Fatalf("expected 0 fullScans after post-interval checkpoint, got %d", scans)
+		}
+	})
+
+	t.Run("markPersisted_subtracts_persisted_ops_under_concurrent_writes", func(t *testing.T) {
+		ledger := newDiskCacheLedger()
+		ledger.loadFromSnapshots(nil)
+		key := bookCacheKey("book-mp", "hash-mp", 10, time.Unix(1, 0))
+		ts := time.Unix(100, 0)
+
+		for i := range ledgerPersistDirtyOps {
+			ledger.recordUpsert(key, fmt.Sprintf("sec-%d.json", i), 64, ts, nil)
+		}
+		_, ver, persistedOps, ok := ledger.encodeForPersist(false)
+		if !ok || persistedOps != ledgerPersistDirtyOps {
+			t.Fatalf("encodeForPersist: ok=%v persistedOps=%d want %d", ok, persistedOps, ledgerPersistDirtyOps)
+		}
+
+		// Simulate 3 concurrent writes landing before markPersisted runs.
+		for i := range 3 {
+			ledger.recordUpsert(key, fmt.Sprintf("sec-%d.json", ledgerPersistDirtyOps+i), 64, ts, nil)
+		}
+		ledger.markPersisted(ver, persistedOps)
+
+		ledger.mu.Lock()
+		dirty := ledger.dirty
+		dirtyOps := ledger.dirtyOps
+		ledger.mu.Unlock()
+		if !dirty {
+			t.Fatal("expected ledger to remain dirty when newer writes landed during persist")
+		}
+		if dirtyOps != 3 {
+			t.Fatalf("dirtyOps after concurrent markPersisted = %d, want 3", dirtyOps)
+		}
+		// Must not immediately trigger another periodic persist for just 3 ops.
+		if _, _, _, should := ledger.encodeForPersist(false); should {
+			t.Fatal("unexpected immediate re-persist for 3 remaining dirty ops")
+		}
+	})
+
+	t.Run("write_bytes_tmp_stat_matches_disk_and_supports_eviction", func(t *testing.T) {
+		dir := t.TempDir()
+		key := bookCacheKey("book-stat", "hash-stat", 100, time.Unix(1, 0))
+		cache := newDiskCache(dir, 300)
+		cache.Close()
+
+		for i := range 4 {
+			name := fmt.Sprintf("sec-%d.json", i)
+			if err := cache.WriteBytes(key, name, bytes.Repeat([]byte{byte('a' + i)}, 100)); err != nil {
+				t.Fatalf("WriteBytes %s: %v", name, err)
+			}
+			diskInfo, err := os.Lstat(cache.entryPath(key, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache.ledger.mu.Lock()
+			elem := cache.ledger.entries[ledgerEntryKey{bookKey: key, filename: name}]
+			if elem == nil {
+				cache.ledger.mu.Unlock()
+				t.Fatalf("missing ledger entry for %s", name)
+			}
+			entry := elem.Value.(*ledgerEntry)
+			entryInfo := entry.info
+			entrySize := entry.size
+			entryMod := entry.modTime
+			cache.ledger.mu.Unlock()
+			if entryInfo == nil || !os.SameFile(entryInfo, diskInfo) ||
+				entrySize != diskInfo.Size() || !entryMod.Equal(diskInfo.ModTime()) {
+				t.Fatalf("tmp.Stat mismatch for %s: entry=(size=%d mod=%v) disk=(size=%d mod=%v)",
+					name, entrySize, entryMod, diskInfo.Size(), diskInfo.ModTime())
+			}
+		}
+		// 400 bytes > 300 maxBytes (target 255): incremental eviction must evict 2 entries -> 200 bytes.
+		if rem := cache.evictOnce(); rem != 200 {
+			t.Fatalf("evictOnce remaining = %d, want 200", rem)
+		}
+	})
+
+	t.Run("parseCacheBookKey_fast_path_matches_regex", func(t *testing.T) {
+		hash32 := strings.Repeat("a1", 16)
+		cases := []struct {
+			key    string
+			wantID string
+			wantOK bool
+		}{
+			{"book-001." + cacheSchemaVersion + "." + hash32, "book-001", true},
+			{"book_2.v6." + hash32, "book_2", true},
+			{"~" + hash32 + "." + cacheSchemaVersion + "." + hash32, "~" + hash32, true},
+			{"legacy-id.v5." + hash32[:16], "legacy-id", true},
+			{"", "", false},
+			{"BADUPPER." + cacheSchemaVersion + "." + hash32, "", false},
+			{"book-1." + cacheSchemaVersion + "." + hash32[:31], "", false},
+			{"book-1.v9." + hash32, "", false},
+			{"~short." + cacheSchemaVersion + "." + hash32, "", false},
+			{strings.Repeat("a", 101) + "." + cacheSchemaVersion + "." + hash32, "", false},
+		}
+		for _, tc := range cases {
+			gotID, gotOK := parseCacheBookKey(tc.key)
+			if gotID != tc.wantID || gotOK != tc.wantOK {
+				t.Errorf("parseCacheBookKey(%q) = (%q, %v), want (%q, %v)",
+					tc.key, gotID, gotOK, tc.wantID, tc.wantOK)
+			}
 		}
 	})
 }

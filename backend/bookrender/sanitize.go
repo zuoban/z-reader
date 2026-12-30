@@ -16,14 +16,16 @@ import (
 )
 
 type SanitizeOptions struct {
-	DocumentPath    string
-	ExtraCSS        []string
-	ResolveResource func(basePath, rawRef string) string
-	ResolveHref     func(basePath, rawHref string) string
-	LoadStylesheet  func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
-	stylesheetMemo  *stylesheetMemo
-	epubCSSCache    *epubPackageCache
-	epubVersionTag  string
+	DocumentPath          string
+	ExtraCSS              []string
+	PreCleanedExtraCSS    []string
+	ResolveResource       func(basePath, rawRef string) string
+	ResolveHref           func(basePath, rawHref string) string
+	ResolveStylesheetPath func(basePath, rawHref string) (resolvedBase string, ok bool)
+	LoadStylesheet        func(basePath, rawHref string) (cssText string, resolvedBase string, ok bool)
+	stylesheetMemo        *stylesheetMemo
+	epubCSSCache          *epubPackageCache
+	epubVersionTag        string
 }
 
 var (
@@ -330,6 +332,11 @@ func SanitizeAndIndexChapter(
 	var cssChunks []string
 	visitedCSS := make(map[string]bool)
 	collectDocumentStyles(doc, opts, visitedCSS, &cssChunks)
+	for _, preCleaned := range opts.PreCleanedExtraCSS {
+		if preCleaned != "" {
+			cssChunks = append(cssChunks, preCleaned)
+		}
+	}
 	for _, extra := range opts.ExtraCSS {
 		if cleaned := SanitizeStylesheet(extra, opts.DocumentPath, opts, visitedCSS, 0); cleaned != "" {
 			cssChunks = append(cssChunks, cleaned)
@@ -467,6 +474,20 @@ func collectDocumentStyles(
 				}
 			}
 			if isStylesheet && !isAlternate && href != "" && opts.LoadStylesheet != nil {
+				if opts.ResolveStylesheetPath != nil && opts.epubCSSCache != nil && opts.epubVersionTag != "" {
+					if resolvedBase, ok := opts.ResolveStylesheetPath(opts.DocumentPath, href); ok {
+						if visited[resolvedBase] {
+							return
+						}
+						if cached, hit := opts.epubCSSCache.getCleanCSS(opts.epubVersionTag, resolvedBase, 1, visited); hit {
+							visited[resolvedBase] = true
+							if cached != "" {
+								*out = append(*out, cached)
+							}
+							return
+						}
+					}
+				}
 				if cssText, resolvedBase, ok := opts.LoadStylesheet(opts.DocumentPath, href); ok {
 					if !visited[resolvedBase] {
 						visited[resolvedBase] = true
@@ -510,6 +531,35 @@ func getAttr(node *html.Node, name string) string {
 	return ""
 }
 
+func isDroppedAtom(a atom.Atom) bool {
+	switch a {
+	case atom.Script, atom.Noscript, atom.Iframe, atom.Frame, atom.Frameset,
+		atom.Object, atom.Embed, atom.Applet, atom.Form, atom.Input, atom.Button,
+		atom.Select, atom.Textarea, atom.Meta, atom.Base, atom.Link, atom.Title,
+		atom.Head, atom.Style, atom.Audio, atom.Video, atom.Source, atom.Track,
+		atom.Canvas:
+		return true
+	}
+	return false
+}
+
+func isAllowedHTMLAtom(a atom.Atom) bool {
+	switch a {
+	case atom.Div, atom.Section, atom.Article, atom.Aside, atom.Header, atom.Footer,
+		atom.Main, atom.Nav, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6,
+		atom.Hgroup, atom.P, atom.Blockquote, atom.Pre, atom.Code, atom.Kbd, atom.Samp,
+		atom.Ul, atom.Ol, atom.Li, atom.Dl, atom.Dt, atom.Dd, atom.Figure, atom.Figcaption,
+		atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Th, atom.Td,
+		atom.Caption, atom.Colgroup, atom.Col, atom.Hr, atom.Br, atom.Wbr, atom.Span,
+		atom.A, atom.Em, atom.Strong, atom.B, atom.I, atom.U, atom.S, atom.Del, atom.Ins,
+		atom.Mark, atom.Small, atom.Sub, atom.Sup, atom.Q, atom.Cite, atom.Abbr, atom.Dfn,
+		atom.Time, atom.Ruby, atom.Rt, atom.Rp, atom.Bdi, atom.Bdo, atom.Details,
+		atom.Summary, atom.Img, atom.Center:
+		return true
+	}
+	return false
+}
+
 // sanitizeChildren edits the parser's private tree, keeping the original node order.
 func sanitizeChildren(parent *html.Node, inSVG bool, opts *SanitizeOptions) {
 	for node := parent.FirstChild; node != nil; {
@@ -518,7 +568,32 @@ func sanitizeChildren(parent *html.Node, inSVG bool, opts *SanitizeOptions) {
 		case html.TextNode:
 			// Parsed text contains no attributes or child nodes.
 		case html.ElementNode:
-			tag := strings.ToLower(node.Data)
+			a := node.DataAtom
+			if a != 0 {
+				if isDroppedAtom(a) {
+					parent.RemoveChild(node)
+					break
+				}
+				childInSVG := inSVG || a == atom.Svg
+				if isAllowedHTMLAtom(a) || (childInSVG && allowedSVGTags[node.Data]) {
+					if opts == nil {
+						node.Attr = nil
+					} else {
+						node.Attr = sanitizeAttributes(node.Data, node.Attr, childInSVG, *opts)
+					}
+					sanitizeChildren(node, childInSVG, opts)
+					break
+				}
+				// Unwrap unknown tags only after sanitizing their descendants.
+				sanitizeChildren(node, childInSVG, opts)
+				for child := node.FirstChild; child != nil; child = node.FirstChild {
+					node.RemoveChild(child)
+					parent.InsertBefore(child, node)
+				}
+				parent.RemoveChild(node)
+				break
+			}
+			tag := trimLowerASCII(node.Data)
 			if droppedTags[tag] {
 				parent.RemoveChild(node)
 				break
@@ -576,7 +651,14 @@ func sanitizeAttributes(
 	if len(attrs) == 0 && tag != "img" {
 		return nil
 	}
-	out := make([]html.Attribute, 0, len(attrs))
+	var out []html.Attribute
+	if tag == "a" {
+		// <a href> can expand one attribute into up to three attributes.
+		out = make([]html.Attribute, 0, len(attrs)+2)
+	} else {
+		// Reuse the freshly parsed private slice in-place (1:<=1 mapping).
+		out = attrs[:0]
+	}
 	hasID := false
 	nameFallback := ""
 	aidFallback := ""
@@ -1215,40 +1297,34 @@ func sanitizeCSSSelector(raw string) (string, bool) {
 }
 
 func sanitizeInlineStyle(raw, basePath string, opts SanitizeOptions) string {
-	cleaned := raw
-	if strings.Contains(raw, "/*") {
-		cleaned = cssCommentRe.ReplaceAllString(raw, "")
-	}
-	return sanitizeCSSDeclarations(cleaned, basePath, opts, false)
+	return sanitizeCSSDeclarations(stripCSSComments(raw), basePath, opts, false)
 }
 
 func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot bool) string {
-	decls, ok := splitUnquotedCSS(raw, ';')
-	if !ok {
-		return ""
-	}
-	var kept []string
-	for _, decl := range decls {
-		decl = strings.TrimSpace(decl)
-		if decl == "" || strings.ContainsRune(decl, '\\') {
-			continue
+	var out strings.Builder
+	inQuote := byte(0)
+	start := 0
+	emitDecl := func(decl string) {
+		decl = trimASCII(decl)
+		if decl == "" || strings.IndexByte(decl, '\\') >= 0 {
+			return
 		}
 		colon := strings.IndexByte(decl, ':')
 		if colon <= 0 {
-			continue
+			return
 		}
 		prop := trimLowerASCII(decl[:colon])
 		val := trimASCII(decl[colon+1:])
 		if !allowedCSSProperties[prop] || val == "" ||
 			(strings.ContainsAny(val, "(:@-") && cssUnsafeValueRe.MatchString(val)) {
-			continue
+			return
 		}
 
 		// Drop !important so reader theme preferences always win cleanly.
 		if strings.IndexByte(val, '!') >= 0 {
 			val = trimASCII(cssImportantSuffixRe.ReplaceAllString(val, ""))
 			if val == "" {
-				continue
+				return
 			}
 		}
 
@@ -1257,7 +1333,7 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 			expectedCount := countASCIIFold(val, "url(")
 			idxs := cssURLRe.FindAllStringSubmatchIndex(val, -1)
 			if len(idxs) != expectedCount {
-				continue
+				return
 			}
 			var rebuilt strings.Builder
 			rebuilt.Grow(len(val))
@@ -1283,7 +1359,7 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 				rebuilt.WriteString(`")`)
 			}
 			if !valid {
-				continue
+				return
 			}
 			rebuilt.WriteString(val[cursor:])
 			val = rebuilt.String()
@@ -1302,16 +1378,49 @@ func sanitizeCSSDeclarations(raw, basePath string, opts SanitizeOptions, isRoot 
 				"table", "table-row", "table-cell", "table-caption", "list-item":
 			case "none":
 				if isRoot {
-					continue
+					return
 				}
 			default:
-				continue
+				return
 			}
 		}
 
-		kept = append(kept, prop+": "+val)
+		if out.Len() > 0 {
+			out.WriteString("; ")
+		}
+		out.WriteString(prop)
+		out.WriteString(": ")
+		out.WriteString(val)
 	}
-	return strings.Join(kept, "; ")
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < len(raw) {
+				i++
+				continue
+			}
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			inQuote = ch
+			continue
+		}
+		if ch == ';' {
+			emitDecl(raw[start:i])
+			start = i + 1
+		}
+	}
+	if inQuote != 0 {
+		return ""
+	}
+	if start < len(raw) {
+		emitDecl(raw[start:])
+	}
+	return out.String()
 }
 
 func normalizePreStructure(parent *html.Node) {

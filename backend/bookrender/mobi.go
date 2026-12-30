@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	xhtml "golang.org/x/net/html"
 
@@ -257,6 +258,53 @@ type mobiBook struct {
 	headers *mobiHeaders
 }
 
+type mobiFlowCSSKey struct {
+	flowID     int
+	bookID     string
+	versionTag string
+}
+
+type mobiFlowCSSCache struct {
+	mu      sync.RWMutex
+	entries map[mobiFlowCSSKey]string
+}
+
+func (c *mobiFlowCSSCache) get(key mobiFlowCSSKey) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.RLock()
+	v, ok := c.entries[key]
+	c.mu.RUnlock()
+	return v, ok
+}
+
+func (c *mobiFlowCSSCache) put(key mobiFlowCSSKey, cleaned string) {
+	if c == nil || len(cleaned) > maxMemoizedStylesheetBytes {
+		return
+	}
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[mobiFlowCSSKey]string, 4)
+	}
+	if len(c.entries) < 32 {
+		c.entries[key] = cleaned
+	}
+	c.mu.Unlock()
+}
+
+var (
+	mobi6DefaultCSSOnce sync.Once
+	mobi6DefaultCSS     string
+)
+
+func getMOBI6DefaultCleanCSS() string {
+	mobi6DefaultCSSOnce.Do(func() {
+		mobi6DefaultCSS = SanitizeStylesheet("blockquote { margin-inline-start: 1em; }", "mobi-default", SanitizeOptions{}, nil, 0)
+	})
+	return mobi6DefaultCSS
+}
+
 // Immutable after decoding; rendering a section needs no open container when
 // rawText is populated. Large books (> maxMemoizedMOBIBytes) drop rawText and
 // keep an FD-free paged record-offset index; per-request copies bind a live
@@ -277,10 +325,11 @@ type mobiSections struct {
 	mobi6TOC        []ManifestTOCItem
 
 	// KF8 fields
-	kf8FDST  [][2]int
-	kf8Frags []kf8FragEntry
-	kf8Secs  []kf8Section
-	kf8FIDs  []kf8FIDRef // Only needed when FIDs differ from fragment ordinals.
+	kf8FDST    [][2]int
+	kf8Frags   []kf8FragEntry
+	kf8Secs    []kf8Section
+	kf8FIDs    []kf8FIDRef // Only needed when FIDs differ from fragment ordinals.
+	kf8CSSMemo *mobiFlowCSSCache
 }
 
 // Immutable, FD-free record-offset index for large MOBI/AZW3 books.
@@ -504,7 +553,24 @@ func openMOBIContainer(r io.ReaderAt, size int64) (*mobiBook, error) {
 }
 
 func (b *mobiBook) decodeSections() (*mobiSections, error) {
-	b.mobiSections = &mobiSections{isKF8: b.headers.version >= 8, encoding: b.headers.encoding}
+	b.mobiSections = &mobiSections{
+		isKF8:      b.headers.version >= 8,
+		encoding:   b.headers.encoding,
+		kf8CSSMemo: &mobiFlowCSSCache{},
+	}
+
+	// Fast path for large KF8/AZW3 books: initKF8Only reads only INDX/FDST
+	// records and does not touch rawText. Indexing text record boundaries
+	// directly avoids allocating and discarding a multi-megabyte full-book
+	// text buffer on cold open.
+	if b.isKF8 && int64(b.headers.textLength) > maxMemoizedMOBIBytes && b.initKF8Only() {
+		textRecordEnds, totalBytes, huffState, err := b.indexTextRecordsPaged()
+		if err != nil {
+			return nil, err
+		}
+		b.installPagedText(textRecordEnds, totalBytes, huffState)
+		return b.mobiSections, nil
+	}
 
 	textRecordEnds, huffState, err := b.loadAllTextRecordsWithMeta()
 	if err != nil {
@@ -526,14 +592,14 @@ func (b *mobiBook) decodeSections() (*mobiSections, error) {
 	return b.mobiSections, nil
 }
 
-func (b *mobiBook) compactToPagedText(textRecordEnds []int, huffState *huffCDICState) {
+func (b *mobiBook) installPagedText(textRecordEnds []int, totalBytes int, huffState *huffCDICState) {
 	paged := &mobiPagedText{
 		pdbOffsets:     slices.Clone(b.pdb.offsets),
 		pdbStart:       b.start,
 		compression:    b.headers.compression,
 		trailingFlags:  b.headers.trailingFlags,
 		textRecordEnds: textRecordEnds,
-		totalTextBytes: len(b.rawText),
+		totalTextBytes: totalBytes,
 	}
 	if b.headers.compression == 17480 {
 		if huffState == nil {
@@ -548,6 +614,10 @@ func (b *mobiBook) compactToPagedText(textRecordEnds []int, huffState *huffCDICS
 	b.mobiSections.rawText = nil
 	b.mobiSections.pagedReader = b.pdb.r
 	b.mobiSections.pagedFileSize = b.pdb.fileSize
+}
+
+func (b *mobiBook) compactToPagedText(textRecordEnds []int, huffState *huffCDICState) {
+	b.installPagedText(textRecordEnds, len(b.rawText), huffState)
 }
 
 func (b *mobiBook) loadRelRecord(index int) ([]byte, error) {
@@ -581,6 +651,120 @@ func stripMOBITrailingEntries(data []byte, flags uint32) []byte {
 func (b *mobiBook) loadAllTextRecords() error {
 	_, _, err := b.loadAllTextRecordsWithMeta()
 	return err
+}
+
+func (b *mobiBook) indexTextRecordsPaged() ([]int, int, *huffCDICState, error) {
+	numRecs := int(b.headers.numTextRecords)
+	textRecordEnds := make([]int, numRecs)
+
+	// Uncompressed with no trailing entries needs zero record reads.
+	if b.headers.compression == 1 && b.headers.trailingFlags == 0 {
+		total := 0
+		for i := 0; i < numRecs; i++ {
+			start, end, err := b.pdb.recordRange(b.start + i + 1)
+			if err != nil {
+				return nil, 0, nil, fmt.Errorf("load MOBI text record %d: %w", i, err)
+			}
+			recLen := int(end - start)
+			if total+recLen > mobiMaxTextBytes {
+				return nil, 0, nil, fmt.Errorf("MOBI decompressed content exceeds size limit")
+			}
+			total += recLen
+			textRecordEnds[i] = total
+		}
+		return textRecordEnds, total, nil, nil
+	}
+
+	var (
+		huffState    *huffCDICState
+		plainScratch []byte
+	)
+	switch b.headers.compression {
+	case 1, 2:
+	case 17480:
+		var err error
+		huffState, err = parseHuffCDIC(b)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+	default:
+		return nil, 0, nil, fmt.Errorf("unsupported MOBI compression %d", b.headers.compression)
+	}
+
+	const pdbReadAheadSize = 64 * 1024
+	var (
+		winBuf     []byte
+		winOff     int64
+		winEnd     int64
+		recScratch []byte
+	)
+	readTextRecord := func(relIdx int) ([]byte, error) {
+		start, end, err := b.pdb.recordRange(b.start + relIdx)
+		if err != nil {
+			return nil, err
+		}
+		n := int(end - start)
+		if n == 0 {
+			return nil, nil
+		}
+		if start >= winOff && end <= winEnd {
+			return winBuf[start-winOff : end-winOff], nil
+		}
+		if n <= pdbReadAheadSize {
+			want := int(min(int64(pdbReadAheadSize), b.pdb.fileSize-start))
+			if cap(winBuf) < want {
+				winBuf = make([]byte, want)
+			} else {
+				winBuf = winBuf[:want]
+			}
+			readN, rErr := b.pdb.r.ReadAt(winBuf, start)
+			if readN < n {
+				if rErr != nil {
+					return nil, rErr
+				}
+				return nil, io.ErrUnexpectedEOF
+			}
+			if rErr != nil && rErr != io.EOF {
+				return nil, rErr
+			}
+			winOff = start
+			winEnd = start + int64(readN)
+			return winBuf[:n], nil
+		}
+		recScratch, err = b.pdb.readRecordInto(b.start+relIdx, recScratch)
+		return recScratch, err
+	}
+
+	total := 0
+	for i := 0; i < numRecs; i++ {
+		rec, err := readTextRecord(i + 1)
+		if err != nil {
+			return nil, 0, nil, fmt.Errorf("load MOBI text record %d: %w", i, err)
+		}
+		trimmed := b.stripTrailingEntries(rec)
+		var recLen int
+		switch b.headers.compression {
+		case 1:
+			recLen = len(trimmed)
+		case 2:
+			recLen, err = palmDOCDecodedLen(trimmed)
+			if err != nil {
+				return nil, 0, nil, fmt.Errorf("decompress MOBI text record %d: %w", i, err)
+			}
+		case 17480:
+			plainScratch, err = huffState.decode(plainScratch, trimmed, 0, mobiMaxRecordPlainBytes)
+			if err != nil {
+				return nil, 0, nil, fmt.Errorf("decompress MOBI text record %d: %w", i, err)
+			}
+			recLen = len(plainScratch)
+		}
+		if total+recLen > mobiMaxTextBytes {
+			return nil, 0, nil, fmt.Errorf("MOBI decompressed content exceeds size limit")
+		}
+		total += recLen
+		textRecordEnds[i] = total
+	}
+	return textRecordEnds, total, huffState, nil
 }
 
 func (b *mobiBook) loadAllTextRecordsWithMeta() ([]int, *huffCDICState, error) {
@@ -928,10 +1112,11 @@ func hasASCIIPrefixFold(b []byte, lowerPrefix string) bool {
 	return true
 }
 
-func (b *mobiBook) initKF8() error {
+func (b *mobiBook) initKF8Only() bool {
 	if b.headers.fdst != mobiNoIndex {
 		if fdstRec, err := b.loadRelRecord(int(b.headers.fdst)); err == nil && len(fdstRec) >= 12 && string(fdstRec[0:4]) == "FDST" {
 			numEntries := int(binary.BigEndian.Uint32(fdstRec[8:12]))
+			b.kf8FDST = b.kf8FDST[:0]
 			for i := 0; i < numEntries && 12+i*8+8 <= len(fdstRec); i++ {
 				s := int(binary.BigEndian.Uint32(fdstRec[12+i*8 : 12+i*8+4]))
 				e := int(binary.BigEndian.Uint32(fdstRec[12+i*8+4 : 12+i*8+8]))
@@ -941,28 +1126,25 @@ func (b *mobiBook) initKF8() error {
 	}
 
 	if b.headers.skel == mobiNoIndex || b.headers.frag == mobiNoIndex {
-		// Fallback to MOBI6-style splitting if KF8 tables are missing.
-		b.isKF8 = false
-		b.initMOBI6()
-		return nil
+		return false
 	}
 
 	skelIdx, err := b.parseINDX(int(b.headers.skel))
 	if err != nil {
-		b.isKF8 = false
-		b.initMOBI6()
-		return nil
+		return false
 	}
 	fragIdx, err := b.parseINDX(int(b.headers.frag))
 	if err != nil {
-		b.isKF8 = false
-		b.initMOBI6()
-		return nil
+		return false
 	}
 
 	b.indexKF8Sections(skelIdx.entries, fragIdx.entries)
+	return len(b.kf8Secs) > 0
+}
 
-	if len(b.kf8Secs) == 0 {
+func (b *mobiBook) initKF8() error {
+	if !b.initKF8Only() {
+		// Fallback to MOBI6-style splitting if KF8 tables are missing.
 		b.isKF8 = false
 		b.initMOBI6()
 	}
@@ -1595,13 +1777,29 @@ func (b *mobiSections) rewriteKF8Resources(raw, bookID, versionTag string) (stri
 	if b.rawText == nil && b.paged != nil {
 		cursor, _ = b.newPagedCursor()
 	}
-	out, css, _ := b.rewriteKF8ResourcesWithCursor(raw, bookID, versionTag, cursor)
+	out, refs, _ := b.rewriteKF8ResourcesWithCursor(raw, bookID, versionTag, cursor)
+	if len(refs) == 0 {
+		return out, nil
+	}
+	css := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if ref.raw != "" {
+			css = append(css, ref.raw)
+		} else if rawFlow, err := b.loadKF8FlowWithCursor(ref.id, cursor); err == nil && len(rawFlow) > 0 {
+			css = append(css, mobiparse.DecodeText(rawFlow, b.encoding))
+		}
+	}
 	return out, css
+}
+
+type kf8CSSFlowRef struct {
+	id  int
+	raw string
 }
 
 func (b *mobiSections) rewriteKF8ResourcesWithCursor(
 	raw, bookID, versionTag string, cursor *mobiPagedCursor,
-) (string, []string, error) {
+) (string, []kf8CSSFlowRef, error) {
 	if !strings.Contains(raw, "kindle:") {
 		return raw, nil, nil
 	}
@@ -1610,8 +1808,8 @@ func (b *mobiSections) rewriteKF8ResourcesWithCursor(
 		return raw, nil, nil
 	}
 	var (
-		extraCSS []string
-		rebuilt  strings.Builder
+		cssRefs []kf8CSSFlowRef
+		rebuilt strings.Builder
 	)
 	rebuilt.Grow(len(raw))
 	cursorPos := 0
@@ -1624,12 +1822,17 @@ func (b *mobiSections) rewriteKF8ResourcesWithCursor(
 		}
 		if raw[m[2]:m[3]] == "flow" {
 			if m[6] >= 0 && m[7] >= 0 && containsASCIIFold(raw[m[6]:m[7]], "css") {
-				css, flowErr := b.loadKF8FlowWithCursor(id, cursor)
-				if flowErr != nil {
-					return "", nil, flowErr
-				}
-				if len(css) > 0 {
-					extraCSS = append(extraCSS, mobiparse.DecodeText(css, b.encoding))
+				key := mobiFlowCSSKey{flowID: id, bookID: bookID, versionTag: versionTag}
+				if _, hit := b.kf8CSSMemo.get(key); hit {
+					cssRefs = append(cssRefs, kf8CSSFlowRef{id: id})
+				} else {
+					css, flowErr := b.loadKF8FlowWithCursor(id, cursor)
+					if flowErr != nil {
+						return "", nil, flowErr
+					}
+					if len(css) > 0 {
+						cssRefs = append(cssRefs, kf8CSSFlowRef{id: id, raw: mobiparse.DecodeText(css, b.encoding)})
+					}
 				}
 			}
 			continue
@@ -1640,7 +1843,7 @@ func (b *mobiSections) rewriteKF8ResourcesWithCursor(
 		rebuilt.WriteString(buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", id-1), versionTag))
 	}
 	rebuilt.WriteString(raw[cursorPos:])
-	return rebuilt.String(), extraCSS, nil
+	return rebuilt.String(), cssRefs, nil
 }
 
 func isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag string) bool {
@@ -1704,28 +1907,50 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 		if err != nil {
 			return nil, err
 		}
-		rawHTML, extraCSS, err := b.rewriteKF8ResourcesWithCursor(sectionHTML, bookID, versionTag, cursor)
+		rawHTML, cssRefs, err := b.rewriteKF8ResourcesWithCursor(sectionHTML, bookID, versionTag, cursor)
 		if err != nil {
 			return nil, err
 		}
 
 		bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
-		opts := SanitizeOptions{
-			DocumentPath: fmt.Sprintf("kf8-%d", sectionIndex),
-			ExtraCSS:     extraCSS,
-			ResolveResource: func(_, rawRef string) string {
-				if isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag) {
-					return rawRef
-				}
-				if strings.Contains(rawRef, "kindle:") {
-					if sub := kindleResourceRe.FindStringSubmatch(rawRef); len(sub) >= 3 && strings.EqualFold(sub[1], "embed") {
-						if idVal, err := parseKF8Index(sub[2]); err == nil && idVal > 0 {
-							return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idVal-1), versionTag)
-						}
+		resolveResource := func(_, rawRef string) string {
+			if isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag) {
+				return rawRef
+			}
+			if strings.Contains(rawRef, "kindle:") {
+				if sub := kindleResourceRe.FindStringSubmatch(rawRef); len(sub) >= 3 && strings.EqualFold(sub[1], "embed") {
+					if idVal, err := parseKF8Index(sub[2]); err == nil && idVal > 0 {
+						return buildResourceURL(bookID, fmt.Sprintf("mobi-res/%d", idVal-1), versionTag)
 					}
 				}
-				return ""
-			},
+			}
+			return ""
+		}
+		var preCleanedCSS []string
+		for _, ref := range cssRefs {
+			key := mobiFlowCSSKey{flowID: ref.id, bookID: bookID, versionTag: versionTag}
+			if cached, hit := b.kf8CSSMemo.get(key); hit {
+				if cached != "" {
+					preCleanedCSS = append(preCleanedCSS, cached)
+				}
+				continue
+			}
+			if ref.raw == "" {
+				continue
+			}
+			cleaned := SanitizeStylesheet(ref.raw, fmt.Sprintf("kf8-flow-%d", ref.id), SanitizeOptions{
+				ResolveResource: resolveResource,
+			}, nil, 0)
+			b.kf8CSSMemo.put(key, cleaned)
+			if cleaned != "" {
+				preCleanedCSS = append(preCleanedCSS, cleaned)
+			}
+		}
+
+		opts := SanitizeOptions{
+			DocumentPath:       fmt.Sprintf("kf8-%d", sectionIndex),
+			PreCleanedExtraCSS: preCleanedCSS,
+			ResolveResource:    resolveResource,
 			ResolveHref: func(_, rawHref string) string {
 				trimmed := strings.TrimSpace(rawHref)
 				if strings.HasPrefix(trimmed, "#") {
@@ -1791,8 +2016,8 @@ func (b *mobiSections) renderSection(bookID, versionTag string, sectionIndex int
 
 	bookResourcePrefix := "/api/books/" + url.PathEscape(bookID) + "/resources/"
 	opts := SanitizeOptions{
-		DocumentPath: fmt.Sprintf("mobi-%d", sectionIndex),
-		ExtraCSS:     []string{"blockquote { margin-inline-start: 1em; }"},
+		DocumentPath:       fmt.Sprintf("mobi-%d", sectionIndex),
+		PreCleanedExtraCSS: []string{getMOBI6DefaultCleanCSS()},
 		ResolveResource: func(_, rawRef string) string {
 			if isSafeMOBIResourceURL(rawRef, bookResourcePrefix, versionTag) {
 				return rawRef
@@ -1955,6 +2180,42 @@ func readMOBIResource(r io.ReaderAt, size int64, relPath string) (*ResourceData,
 }
 
 // --- PalmDOC, HUFF/CDIC, and INDX helpers ---
+
+func palmDOCDecodedLen(in []byte) (int, error) {
+	outLen := 0
+	for i := 0; i < len(in); i++ {
+		b := in[i]
+		switch {
+		case b == 0:
+			outLen++
+		case b <= 8:
+			count := int(b)
+			end := min(i+1+count, len(in))
+			outLen += end - (i + 1)
+			i += count
+		case b <= 0x7F:
+			outLen++
+		case b <= 0xBF:
+			if i+1 >= len(in) {
+				break
+			}
+			pair := (uint16(b) << 8) | uint16(in[i+1])
+			i++
+			distance := int((pair & 0x3FFF) >> 3)
+			length := int(pair&0x07) + 3
+			if distance == 0 || distance > outLen {
+				continue
+			}
+			outLen += length
+		default:
+			outLen += 2
+		}
+		if outLen > mobiMaxRecordPlainBytes {
+			return 0, fmt.Errorf("PalmDOC record output exceeds limit")
+		}
+	}
+	return outLen, nil
+}
 
 func decompressPalmDOC(scratch, in []byte) ([]byte, error) {
 	out := scratch[:0] // Back-references are relative to this record only.

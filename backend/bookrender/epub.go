@@ -658,6 +658,9 @@ func (b *epubBook) renderSection(bookID, versionTag string, sectionIndex int, st
 			}
 			return formatSectionTarget(secIdx, anchor)
 		},
+		ResolveStylesheetPath: func(basePath, rawHref string) (string, bool) {
+			return epubzip.ResolvePath(epubzip.Dir(basePath), rawHref)
+		},
 		LoadStylesheet: func(basePath, rawHref string) (string, string, bool) {
 			resolved, ok := epubzip.ResolvePath(epubzip.Dir(basePath), rawHref)
 			if !ok {

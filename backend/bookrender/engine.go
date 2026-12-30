@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,6 +67,7 @@ type Engine struct {
 	searchIndexes    searchIndexMemo
 	searchSummaries  searchSummaryMemo
 	validatedCache   validatedCacheMemo
+	hot              *hotByteCache
 	cache            *diskCache
 	pdf              *pdfRuntime
 	manifestSF       singleflight.Group[*BookManifest]
@@ -79,8 +81,9 @@ type Engine struct {
 
 func NewEngine(cacheDir string, maxCacheBytes int64) *Engine {
 	return &Engine{
+		hot:   newHotByteCache(defaultHotCacheMaxBytes),
 		cache: newDiskCache(cacheDir, maxCacheBytes),
-		pdf:   newPDFRuntime(),
+		pdf:   newPDFRuntimeWithCacheDir(cacheDir),
 	}
 }
 
@@ -104,6 +107,7 @@ func (e *Engine) Close() error {
 	e.searchIndexes.purge("")
 	e.searchSummaries.purge("")
 	e.validatedCache.purge("")
+	e.hot.purge("")
 	e.cache.Close()
 	if e.pdf != nil {
 		return e.pdf.Close()
@@ -123,6 +127,7 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.searchIndexes.purge(bookID)
 	e.searchSummaries.purge(bookID)
 	e.validatedCache.purge(bookID)
+	e.hot.purge(bookID)
 	if bookID != "" {
 		defaultComicIndexCache.purgeBook(bookID)
 	}
@@ -148,6 +153,7 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.searchIndexes.purge(id)
 		e.searchSummaries.purge(id)
 		e.validatedCache.purge(id)
+		e.hot.purge(id)
 		if id != "" {
 			defaultComicIndexCache.purgeBook(id)
 		}
@@ -300,6 +306,21 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 }
 
 func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, wantTitle, wantAuthor string) ([]byte, bool) {
+	if raw, _, hit := e.hot.get(cacheKey, "manifest.json"); hit {
+		if matchedTitle, matchedAuthor, valid := isValidManifestHeader(raw, bookID, contentHash, format); valid {
+			if matchedTitle == wantTitle && matchedAuthor == wantAuthor {
+				return raw, true
+			}
+			var manifest BookManifest
+			if json.Unmarshal(raw, &manifest) == nil {
+				manifest.Title = wantTitle
+				manifest.Author = wantAuthor
+				if patched, err := encodeCacheJSON(&manifest); err == nil {
+					return patched, true
+				}
+			}
+		}
+	}
 	var (
 		matchedTitle, matchedAuthor string
 		valid                       bool
@@ -323,6 +344,7 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 	if !ok {
 		return nil, false
 	}
+	e.hot.put(bookID, cacheKey, "manifest.json", "", raw)
 	if !cacheHit || info != nil {
 		e.validatedCache.put(validatedCacheEntry{
 			key:         searchBlocksKey{cacheKey: cacheKey, filename: "manifest.json"},
@@ -452,7 +474,10 @@ func (e *Engine) buildAndCacheManifest(
 	default:
 		return nil, ErrUnsupportedFormat
 	}
-	_ = e.cache.WriteJSON(cacheKey, "manifest.json", manifest)
+	if encoded, encErr := encodeCacheJSON(manifest); encErr == nil {
+		_ = e.cache.WriteBytes(cacheKey, "manifest.json", encoded)
+		e.hot.put(book.ID, cacheKey, "manifest.json", "", encoded)
+	}
 	return manifest, nil
 }
 
@@ -592,6 +617,9 @@ func (e *Engine) GetManifestContext(ctx context.Context, book *models.Book, file
 
 func (e *Engine) readCachedSectionJSON(cacheKey, bookID string, sectionIndex int) ([]byte, bool) {
 	cacheFile := sectionCacheFilename(sectionIndex)
+	if raw, _, hit := e.hot.get(cacheKey, cacheFile); hit {
+		return raw, true
+	}
 	var legacy *RenderedSection
 	var cacheHit bool
 	raw, info, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
@@ -624,8 +652,10 @@ func (e *Engine) readCachedSectionJSON(cacheKey, bookID string, sectionIndex int
 		if err != nil {
 			return nil, false
 		}
+		e.hot.put(bookID, cacheKey, cacheFile, "", encoded)
 		return encoded, true
 	}
+	e.hot.put(bookID, cacheKey, cacheFile, "", raw)
 	return raw, true
 }
 
@@ -670,7 +700,9 @@ func (e *Engine) renderAndCacheSection(book *models.Book, file *os.File, cacheKe
 
 	sectionJSON, err := encodeCacheJSON(&payload.Section)
 	if err == nil {
-		_ = e.cache.WriteBytes(cacheKey, sectionCacheFilename(sectionIndex), sectionJSON)
+		cacheFile := sectionCacheFilename(sectionIndex)
+		_ = e.cache.WriteBytes(cacheKey, cacheFile, sectionJSON)
+		e.hot.put(book.ID, cacheKey, cacheFile, "", sectionJSON)
 	}
 	_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(sectionIndex), payload.Blocks)
 	return payload, sectionJSON, err
@@ -804,6 +836,14 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	if err != nil {
 		return nil, err
 	}
+	hotResKey := "res:" + relPath
+	if data, ct, hit := e.hot.get(cacheKey, hotResKey); hit {
+		return &ResourceData{
+			Data:        data,
+			ContentType: ct,
+			ETag:        resourceETagForTag(cacheVersionTag(cacheKey), relPath),
+		}, nil
+	}
 	format := strings.ToLower(strings.TrimSpace(book.Format))
 	var res *ResourceData
 	switch format {
@@ -851,6 +891,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 		return nil, ErrResourceNotFound
 	}
 	res.ETag = resourceETagForTag(cacheVersionTag(cacheKey), relPath)
+	e.hot.put(book.ID, cacheKey, hotResKey, res.ContentType, res.Data)
 	return res, nil
 }
 
@@ -949,7 +990,14 @@ func (e *Engine) GetPDFPageImage(
 	etag := pdfImageETagForTag(cacheVersionTag(cacheKey), pageIndex, w)
 
 	readImage := func() ([]byte, bool) {
-		return e.cache.readEntry(cacheKey, cacheFile, true, validCachedPageImage)
+		if raw, _, hit := e.hot.get(cacheKey, cacheFile); hit {
+			return raw, true
+		}
+		raw, ok := e.cache.readEntry(cacheKey, cacheFile, true, validCachedPageImage)
+		if ok {
+			e.hot.put(book.ID, cacheKey, cacheFile, "", raw)
+		}
+		return raw, ok
 	}
 	cached, ok := readImage()
 	if err := ctx.Err(); err != nil {
@@ -988,6 +1036,7 @@ func (e *Engine) GetPDFPageImage(
 			return nil, err
 		}
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, imgBytes)
+		e.hot.put(book.ID, cacheKey, cacheFile, "", imgBytes)
 		return imgBytes, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1091,6 +1140,9 @@ func (e *Engine) GetPDFPageTextJSON(
 	etag := pdfTextETagForTag(cacheVersionTag(cacheKey), pageIndex)
 
 	readRaw := func() ([]byte, bool) {
+		if raw, _, hit := e.hot.get(cacheKey, cacheFile); hit {
+			return raw, true
+		}
 		var cacheHit bool
 		raw, info, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
 			if entry, hit := e.validatedCache.get(cacheKey, cacheFile, info); hit &&
@@ -1102,14 +1154,17 @@ func (e *Engine) GetPDFPageTextJSON(
 			}
 			return isValidPDFTextJSON(data, pageIndex)
 		})
-		if ok && (!cacheHit || info != nil) {
-			e.validatedCache.put(validatedCacheEntry{
-				key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
-				bookID:       book.ID,
-				info:         info,
-				kind:         validatedKindPDFText,
-				sectionIndex: pageIndex,
-			})
+		if ok {
+			if !cacheHit || info != nil {
+				e.validatedCache.put(validatedCacheEntry{
+					key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
+					bookID:       book.ID,
+					info:         info,
+					kind:         validatedKindPDFText,
+					sectionIndex: pageIndex,
+				})
+			}
+			e.hot.put(book.ID, cacheKey, cacheFile, "", raw)
 		}
 		return raw, ok
 	}
@@ -1156,6 +1211,7 @@ func (e *Engine) GetPDFPageTextJSON(
 			return nil, err
 		}
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, encoded)
+		e.hot.put(book.ID, cacheKey, cacheFile, "", encoded)
 		return encoded, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1444,7 +1500,19 @@ func (e *Engine) SearchContentLimited(
 	if limit <= 0 || limit > MaxSearchResults {
 		return fmt.Errorf("invalid search limit")
 	}
-	return e.searchContentWithManifest(ctx, book, file, nil, query, limit, emit)
+	return e.searchContentWithManifestOpener(ctx, book, file, nil, nil, query, limit, emit)
+}
+
+// SearchContentLimitedWithOpener defers opening the underlying book file until
+// the in-memory/disk search summary cannot reject the query (or no content hash exists).
+func (e *Engine) SearchContentLimitedWithOpener(
+	ctx context.Context, book *models.Book, openFile func() (*os.File, error),
+	query string, limit int, emit func(ContentSearchEvent) error,
+) error {
+	if limit <= 0 || limit > MaxSearchResults {
+		return fmt.Errorf("invalid search limit")
+	}
+	return e.searchContentWithManifestOpener(ctx, book, nil, openFile, nil, query, limit, emit)
 }
 
 // SearchContentWithManifest searches using a caller-supplied manifest so HTTP handlers
@@ -1457,7 +1525,7 @@ func (e *Engine) SearchContentWithManifest(
 	query string,
 	emit func(ContentSearchEvent) error,
 ) error {
-	return e.searchContentWithManifest(ctx, book, file, manifest, query, MaxSearchResults, emit)
+	return e.searchContentWithManifestOpener(ctx, book, file, nil, manifest, query, MaxSearchResults, emit)
 }
 
 // PDF rendering can add structured text after a plain-text scan. As in
@@ -1607,9 +1675,9 @@ func (e *Engine) maybePersistSearchIndex(index *bookSearchIndex, cacheKey string
 	index.persistedVersion.Store(ver)
 }
 
-func (e *Engine) searchContentWithManifest(
-	ctx context.Context, book *models.Book, file *os.File, manifest *BookManifest,
-	query string, limit int, emit func(ContentSearchEvent) error,
+func (e *Engine) searchContentWithManifestOpener(
+	ctx context.Context, book *models.Book, file *os.File, openFile func() (*os.File, error),
+	manifest *BookManifest, query string, limit int, emit func(ContentSearchEvent) error,
 ) error {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
@@ -1630,6 +1698,34 @@ func (e *Engine) searchContentWithManifest(
 	}
 
 	format := strings.ToLower(strings.TrimSpace(book.Format))
+	if format == "cbz" {
+		total := 0
+		truncated := false
+		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
+	}
+
+	var openedFile *os.File
+	defer func() {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
+	}()
+	ensureFile := func() (*os.File, error) {
+		if file != nil {
+			return file, nil
+		}
+		if openFile == nil {
+			return nil, fmt.Errorf("missing book file")
+		}
+		f, err := openFile()
+		if err != nil {
+			return nil, err
+		}
+		file = f
+		openedFile = f
+		return f, nil
+	}
+
 	var (
 		cacheKey string
 		info     os.FileInfo
@@ -1637,8 +1733,11 @@ func (e *Engine) searchContentWithManifest(
 	if key, hasHash := BookCacheKeyForHash(book); hasHash {
 		cacheKey = key
 	} else {
-		var err error
-		cacheKey, info, err = e.cacheKeyForBook(book, file)
+		f, err := ensureFile()
+		if err != nil {
+			return err
+		}
+		cacheKey, info, err = e.cacheKeyForBook(book, f)
 		if err != nil {
 			return err
 		}
@@ -1714,8 +1813,11 @@ func (e *Engine) searchContentWithManifest(
 	}
 
 	if manifest == nil {
-		var err error
-		manifest, err = e.GetManifestContext(ctx, book, file)
+		f, err := ensureFile()
+		if err != nil {
+			return err
+		}
+		manifest, err = e.GetManifestContext(ctx, book, f)
 		if err != nil {
 			return err
 		}
@@ -1727,8 +1829,11 @@ func (e *Engine) searchContentWithManifest(
 		return emit(ContentSearchEvent{Type: "done", Total: &total, Truncated: &truncated})
 	}
 	if info == nil {
-		var err error
-		info, err = file.Stat()
+		f, err := ensureFile()
+		if err != nil {
+			return err
+		}
+		info, err = f.Stat()
 		if err != nil {
 			return err
 		}
@@ -1838,6 +1943,7 @@ func (e *Engine) searchContentWithManifest(
 			}
 		})
 		if searchErr != nil {
+			e.maybePersistSearchIndex(index, cacheKey, true)
 			return searchErr
 		}
 		e.maybePersistSearchIndex(index, cacheKey, true)
@@ -1852,152 +1958,242 @@ func (e *Engine) searchContentWithManifest(
 	}
 
 	// Reflow formats (EPUB / MOBI / AZW3): lazily open the archive/container at most once on cache miss.
+	// Decode batches of cold sections concurrently across bounded workers while emitting results in order.
 	var (
 		openedEPUB *epubBook
 		openedMOBI *mobiSections
 		searchErr  error
 	)
 
+	ensureReflowContainer := func() error {
+		switch format {
+		case "epub":
+			if openedEPUB != nil {
+				return nil
+			}
+			if pkgCache := e.epubPackages.get(cacheKey, info); pkgCache != nil {
+				openedEPUB = pkgCache.asEPUBBook(file, info.Size())
+				return nil
+			}
+			var (
+				pkgCache *epubPackageCache
+				err      error
+			)
+			openedEPUB, pkgCache, err = openEPUBBookWithCache(file, info.Size(), cacheKey, book.ID, info)
+			if err != nil {
+				return err
+			}
+			e.epubPackages.put(pkgCache)
+			e.epubResources.put(pkgCache.index)
+			return nil
+		case "mobi", "azw3":
+			if openedMOBI != nil {
+				return nil
+			}
+			var err error
+			openedMOBI, err = e.mobiText.read(book, file, info)
+			return err
+		default:
+			return ErrUnsupportedFormat
+		}
+	}
+
+	decodeColdSection := func(secIdx int) ([]PlainBlock, error) {
+		var (
+			rawHTML string
+			err     error
+		)
+		switch format {
+		case "epub":
+			rawHTML, err = openedEPUB.readSectionHTML(secIdx)
+		case "mobi", "azw3":
+			rawHTML, err = openedMOBI.sectionPlainHTML(secIdx)
+		default:
+			return nil, ErrUnsupportedFormat
+		}
+		if err != nil {
+			return nil, err
+		}
+		blocks, err := indexChapterText(rawHTML)
+		if err != nil {
+			return nil, err
+		}
+		_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(secIdx), blocks)
+		return blocks, nil
+	}
+
+	type reflowSlot struct {
+		filter   *sectionFilter
+		rejected bool
+		blocks   []PlainBlock
+		coldMiss bool
+		skipped  bool
+	}
+	reflowBatchSize := min(max(runtime.GOMAXPROCS(0), 1), 4)
+	if totalSections <= 1 || limit <= 1 {
+		reflowBatchSize = 1
+	}
+	slots := make([]reflowSlot, reflowBatchSize)
+	coldOffsets := make([]int, 0, reflowBatchSize)
+
 	e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
-		for i, secMeta := range manifest.Sections {
+		for start := 0; start < totalSections && !truncated; start += reflowBatchSize {
 			if err := ctx.Err(); err != nil {
 				searchErr = err
 				return
 			}
+			batchN := min(reflowBatchSize, totalSections-start)
+			coldOffsets = coldOffsets[:0]
 
-			filter := index.section(i)
-			if filter != nil && !filter.mayMatch(matcher.query) {
-				hasText = hasText || filter.hasText
-				if err := emitSection(i, secMeta, nil); err != nil {
-					searchErr = err
-					return
+			for off := range batchN {
+				i := start + off
+				slot := reflowSlot{filter: index.section(i)}
+				if slot.filter != nil && !slot.filter.mayMatch(matcher.query) {
+					slot.rejected = true
+					slots[off] = slot
+					continue
 				}
-				continue
-			}
 
-			textCacheFile := sectionSearchCacheFilename(i)
-			cacheFile := sectionCacheFilename(i)
-			var blocks []PlainBlock
-			var hitMemo bool
-			if info, ok := reader.statFile(textCacheFile); ok {
-				blocks, hitMemo = e.searchBlocks.get(cacheKey, textCacheFile, info)
-			}
-			if !hitMemo {
-				var cached struct {
-					Section struct {
-						Index      int `json:"index"`
-						BlockCount int `json:"block_count"`
-					} `json:"section"`
-					Blocks []PlainBlock `json:"blocks"`
+				textCacheFile := sectionSearchCacheFilename(i)
+				cacheFile := sectionCacheFilename(i)
+				var (
+					blocks  []PlainBlock
+					hitMemo bool
+				)
+				if stInfo, ok := reader.statFile(textCacheFile); ok {
+					blocks, hitMemo = e.searchBlocks.get(cacheKey, textCacheFile, stInfo)
 				}
-				cached.Section.Index = -1
-				cached.Section.BlockCount = -1
-				if secInfo, ok := reader.readSearchJSONWithInfo(textCacheFile, &blocks); ok {
-					e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
-				} else {
+				if !hitMemo {
+					if secInfo, ok := reader.readSearchJSONWithInfo(textCacheFile, &blocks); ok {
+						e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
+						hitMemo = true
+					}
+				}
+				if !hitMemo {
 					if legInfo, legOK := reader.statFile(cacheFile); legOK {
 						blocks, hitMemo = e.searchBlocks.get(cacheKey, cacheFile, legInfo)
 					}
-					if !hitMemo {
-						if legInfo, legOK := reader.readSearchJSONWithInfo(cacheFile, &cached); legOK &&
-							cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
-							blocks = cached.Blocks
-							e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
-						} else {
-							var secErr error
-							switch format {
-							case "epub":
-								if openedEPUB == nil {
-									if pkgCache := e.epubPackages.get(cacheKey, info); pkgCache != nil {
-										openedEPUB = pkgCache.asEPUBBook(file, info.Size())
-									} else {
-										var pkgCache *epubPackageCache
-										openedEPUB, pkgCache, secErr = openEPUBBookWithCache(file, info.Size(), cacheKey, book.ID, info)
-										if secErr != nil {
-											searchErr = secErr
-											return
-										}
-										e.epubPackages.put(pkgCache)
-										e.epubResources.put(pkgCache.index)
-									}
-								}
-								raw, err := openedEPUB.readSectionHTML(i)
-								if err != nil {
-									secErr = err
-									break
-								}
-								blocks, secErr = indexChapterText(raw)
-								if secErr == nil {
-									_ = e.cache.WriteJSON(cacheKey, textCacheFile, blocks)
-								}
-							case "mobi", "azw3":
-								if openedMOBI == nil {
-									openedMOBI, secErr = e.mobiText.read(book, file, info)
-									if secErr != nil {
-										searchErr = secErr
-										return
-									}
-								}
-								rawHTML, err := openedMOBI.sectionPlainHTML(i)
-								if err != nil {
-									secErr = err
-									break
-								}
-								blocks, secErr = indexChapterText(rawHTML)
-								if secErr == nil {
-									_ = e.cache.WriteJSON(cacheKey, textCacheFile, blocks)
-								}
-							default:
-								searchErr = ErrUnsupportedFormat
-								return
-							}
-							if secErr != nil {
-								skipped++
-								blocks = nil
-							}
-						}
+				}
+				if !hitMemo {
+					var cached struct {
+						Section struct {
+							Index      int `json:"index"`
+							BlockCount int `json:"block_count"`
+						} `json:"section"`
+						Blocks []PlainBlock `json:"blocks"`
+					}
+					cached.Section.Index = -1
+					cached.Section.BlockCount = -1
+					if legInfo, legOK := reader.readSearchJSONWithInfo(cacheFile, &cached); legOK &&
+						cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
+						blocks = cached.Blocks
+						e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
+						hitMemo = true
 					}
 				}
+				if hitMemo {
+					slot.blocks = blocks
+				} else {
+					slot.coldMiss = true
+					coldOffsets = append(coldOffsets, off)
+				}
+				slots[off] = slot
 			}
 
-			var items []SearchMatchItem
-			for blockIndex, blk := range blocks {
-				hasText = hasText || strings.TrimSpace(blk.Text) != ""
-				for m := range matcher.matches(blk.Text) {
-					block := float64(blockIndex) + float64(m.StartByte)/float64(len(blk.Text))
-					within := block / float64(len(blocks))
-					items = append(items, SearchMatchItem{
-						CFI:      fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&src=1&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
-						Excerpt:  buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
-						Position: secMeta.StartFrac + within*(secMeta.EndFrac-secMeta.StartFrac),
-					})
-					if totalMatches+len(items) >= limit {
-						truncated = true
-						break
-					}
-				}
-				if truncated {
-					break
-				}
-			}
-
-			if !truncated && filter == nil && blocks != nil {
-				if err := index.record(ctx, i, nil, slices.Values(blocks)); err != nil {
+			if len(coldOffsets) > 0 {
+				if err := ensureReflowContainer(); err != nil {
 					searchErr = err
 					return
 				}
-			}
-			if err := emitSection(i, secMeta, items); err != nil {
-				searchErr = err
-				return
+				if len(coldOffsets) == 1 {
+					off := coldOffsets[0]
+					blocks, secErr := decodeColdSection(start + off)
+					if secErr != nil {
+						slots[off].skipped = true
+					} else {
+						slots[off].blocks = blocks
+					}
+				} else {
+					var wg sync.WaitGroup
+					for _, off := range coldOffsets {
+						wg.Add(1)
+						go func(slotOff int) {
+							defer wg.Done()
+							if ctx.Err() != nil {
+								return
+							}
+							blocks, secErr := decodeColdSection(start + slotOff)
+							if secErr != nil {
+								slots[slotOff].skipped = true
+							} else {
+								slots[slotOff].blocks = blocks
+							}
+						}(off)
+					}
+					wg.Wait()
+				}
 			}
 
-			if truncated {
-				break
+			for off := range batchN {
+				if err := ctx.Err(); err != nil {
+					searchErr = err
+					return
+				}
+				i := start + off
+				secMeta := manifest.Sections[i]
+				slot := slots[off]
+
+				if truncated {
+					break
+				}
+				if slot.rejected {
+					hasText = hasText || slot.filter.hasText
+					if err := emitSection(i, secMeta, nil); err != nil {
+						searchErr = err
+						return
+					}
+					continue
+				}
+				if slot.skipped {
+					skipped++
+				}
+				blocks := slot.blocks
+				var items []SearchMatchItem
+				for blockIndex, blk := range blocks {
+					hasText = hasText || strings.TrimSpace(blk.Text) != ""
+					for m := range matcher.matches(blk.Text) {
+						block := float64(blockIndex) + float64(m.StartByte)/float64(len(blk.Text))
+						within := block / float64(len(blocks))
+						items = append(items, SearchMatchItem{
+							CFI:      fmt.Sprintf("zr:v1:sec=%d&blk=%d&off=%d&src=1&eblk=%d&eoff=%d", i, blk.Index, m.StartUTF16, blk.Index, m.EndUTF16),
+							Excerpt:  buildSearchExcerpt(blk.Text, m.StartByte, m.EndByte),
+							Position: secMeta.StartFrac + within*(secMeta.EndFrac-secMeta.StartFrac),
+						})
+						if totalMatches+len(items) >= limit {
+							truncated = true
+							break
+						}
+					}
+					if truncated {
+						break
+					}
+				}
+
+				if !truncated && slot.filter == nil && blocks != nil {
+					if err := index.record(ctx, i, nil, slices.Values(blocks)); err != nil {
+						searchErr = err
+						return
+					}
+				}
+				if err := emitSection(i, secMeta, items); err != nil {
+					searchErr = err
+					return
+				}
 			}
 		}
 	})
 	if searchErr != nil {
+		e.maybePersistSearchIndex(index, cacheKey, false)
 		return searchErr
 	}
 	e.maybePersistSearchIndex(index, cacheKey, false)

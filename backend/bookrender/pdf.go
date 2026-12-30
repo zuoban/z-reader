@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,8 +42,8 @@ const (
 	pdfCoverOperationTimeout = 15 * time.Second
 	pdfMaxMemoryPages        = 8192
 	pdfPoolSize              = 4
-	pdfMaxIdleDocs           = 2
-	pdfIdleDocTTL            = 15 * time.Second
+	pdfMaxIdleDocs           = 3
+	pdfIdleDocTTL            = 3 * time.Minute
 	pdfSearchBatchSize       = 16
 )
 
@@ -130,6 +133,8 @@ type pdfRuntime struct {
 	searchInFlight int               // goroutines inside withSearchDocument (waiting or active)
 	idleTTL        time.Duration
 	maxIdleDocs    int
+	compCacheDir   string
+	diskCompCache  wazero.CompilationCache
 
 	openCount  atomic.Int64
 	reuseCount atomic.Int64
@@ -137,11 +142,39 @@ type pdfRuntime struct {
 
 var pdfCompilationCache = wazero.NewCompilationCache()
 
+type pdfPNGEncoderBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *pdfPNGEncoderBufferPool) Get() *png.EncoderBuffer {
+	if v := p.pool.Get(); v != nil {
+		return v.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (p *pdfPNGEncoderBufferPool) Put(b *png.EncoderBuffer) {
+	if b != nil {
+		p.pool.Put(b)
+	}
+}
+
+var pdfPNGBufferPool pdfPNGEncoderBufferPool
+
 func newPDFRuntime() *pdfRuntime {
+	return newPDFRuntimeWithCacheDir("")
+}
+
+func newPDFRuntimeWithCacheDir(cacheDir string) *pdfRuntime {
+	var compDir string
+	if trimmed := strings.TrimSpace(cacheDir); trimmed != "" {
+		compDir = filepath.Join(filepath.Clean(trimmed), "wazero-pdfium")
+	}
 	return &pdfRuntime{
-		searchSlots: make(chan struct{}, pdfPoolSize-1),
-		idleTTL:     pdfIdleDocTTL,
-		maxIdleDocs: pdfMaxIdleDocs,
+		searchSlots:  make(chan struct{}, pdfPoolSize-1),
+		idleTTL:      pdfIdleDocTTL,
+		maxIdleDocs:  pdfMaxIdleDocs,
+		compCacheDir: compDir,
 	}
 }
 
@@ -152,10 +185,19 @@ func (p *pdfRuntime) borrowRawPool() (pdfium.Pool, func(), error) {
 		return nil, nil, fmt.Errorf("pdf renderer is closed")
 	}
 	if p.pool == nil {
+		compCache := pdfCompilationCache
+		if p.compCacheDir != "" {
+			if err := os.MkdirAll(p.compCacheDir, 0700); err == nil {
+				if diskCache, cacheErr := wazero.NewCompilationCacheWithDir(p.compCacheDir); cacheErr == nil {
+					p.diskCompCache = diskCache
+					compCache = diskCache
+				}
+			}
+		}
 		pool, err := webassembly.Init(webassembly.Config{
 			Context:      context.Background(),
 			MinIdle:      0,
-			MaxIdle:      2,
+			MaxIdle:      pdfPoolSize,
 			MaxTotal:     pdfPoolSize,
 			ReuseWorkers: true,
 			FSConfig:     wazero.NewFSConfig(),
@@ -163,11 +205,15 @@ func (p *pdfRuntime) borrowRawPool() (pdfium.Pool, func(), error) {
 				WithCoreFeatures(wazeroapi.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
 				WithCloseOnContextDone(true).
 				WithMemoryLimitPages(pdfMaxMemoryPages).
-				WithCompilationCache(pdfCompilationCache),
+				WithCompilationCache(compCache),
 			Stdout: io.Discard,
 			Stderr: io.Discard,
 		})
 		if err != nil {
+			if p.diskCompCache != nil {
+				_ = p.diskCompCache.Close(context.Background())
+				p.diskCompCache = nil
+			}
 			return nil, nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
 		}
 		p.pool = pool
@@ -532,6 +578,8 @@ func (p *pdfRuntime) Close() error {
 	p.mu.Lock()
 	pool := p.pool
 	p.pool = nil
+	diskCompCache := p.diskCompCache
+	p.diskCompCache = nil
 	p.closed = true
 	idle := p.idle
 	p.idle = nil
@@ -547,10 +595,16 @@ func (p *pdfRuntime) Close() error {
 		closePDFSession(sess)
 	}
 	p.active.Wait()
+	var closeErr error
 	if pool != nil {
-		return pool.Close()
+		closeErr = pool.Close()
 	}
-	return nil
+	if diskCompCache != nil {
+		if err := diskCompCache.Close(context.Background()); err != nil && closeErr == nil {
+			closeErr = err
+		}
+	}
+	return closeErr
 }
 
 func contextCancellationErr(parentCtx, opCtx context.Context) error {
@@ -768,8 +822,8 @@ func (p *pdfRuntime) withSearchDocument(
 }
 
 const (
-	pdfReadBlockSize  = 16 * 1024
-	pdfReadBlockCount = 16
+	pdfReadBlockSize  = 64 * 1024
+	pdfReadBlockCount = 32
 )
 
 // pdfBufferedReaderAt coalesces PDFium's small random reads into 16 KiB cached blocks.
@@ -1062,13 +1116,68 @@ func convertPDFBookmarks(items []responses.GetBookmarksBookmark, numPages int) [
 	return out
 }
 
+// DetectImageContentType inspects magic bytes to distinguish JPEG and PNG page images.
+func DetectImageContentType(data []byte) string {
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	return "image/png"
+}
+
 func validCachedPageImage(data []byte) bool {
+	if len(data) >= 4 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		if data[len(data)-2] != 0xff || data[len(data)-1] != 0xd9 {
+			return false
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		return err == nil && cfg.Width > 0 && cfg.Height > 0 &&
+			cfg.Width <= pdfMaxImageDimension && cfg.Height <= pdfMaxImageDimension
+	}
 	const pngEnd = "\x00\x00\x00\x00IEND\xaeB`\x82"
 	if !bytes.HasSuffix(data, []byte(pngEnd)) {
 		return false
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
-	return err == nil && cfg.Width <= pdfMaxImageDimension && cfg.Height <= pdfMaxImageDimension
+	return err == nil && cfg.Width > 0 && cfg.Height > 0 &&
+		cfg.Width <= pdfMaxImageDimension && cfg.Height <= pdfMaxImageDimension
+}
+
+// shouldEncodePDFPageJPEG samples a lightweight grid across the rendered page to
+// identify photographic/scanned pages where JPEG Q86 is 4x-12x smaller and 3x-8x
+// faster to encode than PNG, while keeping flat vector/text pages razor-sharp PNG.
+func shouldEncodePDFPageJPEG(img image.Image) bool {
+	rgba, ok := img.(*image.RGBA)
+	if !ok {
+		return false
+	}
+	b := rgba.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w < 128 || h < 128 {
+		return false
+	}
+	stepX := max(1, w/48)
+	stepY := max(1, h/48)
+	var seen [4096]uint8
+	distinct := 0
+	total := 0
+	midTone := 0
+	for y := b.Min.Y; y < b.Max.Y; y += stepY {
+		row := rgba.Pix[(y-b.Min.Y)*rgba.Stride:]
+		for x := b.Min.X; x < b.Max.X; x += stepX {
+			off := (x - b.Min.X) * 4
+			r, g, bl := row[off], row[off+1], row[off+2]
+			total++
+			if !((r >= 245 && g >= 245 && bl >= 245) || (r <= 18 && g <= 18 && bl <= 18)) {
+				midTone++
+			}
+			bucket := (int(r>>4) << 8) | (int(g>>4) << 4) | int(bl>>4)
+			if seen[bucket] == 0 {
+				seen[bucket] = 1
+				distinct++
+			}
+		}
+	}
+	return total > 0 && distinct >= 24 && midTone*100/total >= 15
 }
 
 func (p *pdfRuntime) renderPageImage(
@@ -1144,7 +1253,16 @@ func (p *pdfRuntime) renderPageFromDoc(
 	}
 
 	var buf bytes.Buffer
-	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	if shouldEncodePDFPageJPEG(img) {
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 86}); err != nil {
+			return nil, fmt.Errorf("encode pdf page %d jpeg: %w", pageIndex, err)
+		}
+		return buf.Bytes(), nil
+	}
+	encoder := png.Encoder{
+		CompressionLevel: png.BestSpeed,
+		BufferPool:       &pdfPNGBufferPool,
+	}
 	if err := encoder.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("encode pdf page %d png: %w", pageIndex, err)
 	}
@@ -1329,10 +1447,10 @@ func extractPageTextFromDocWithCount(
 		pt := rect.PointPosition
 		yHigh := math.Max(pt.Top, pt.Bottom)
 		yLow := math.Min(pt.Top, pt.Bottom)
-		left := clamp01(math.Min(pt.Left, pt.Right) / pageW)
-		top := clamp01((pageH - yHigh) / pageH)
-		width := clamp01(math.Abs(pt.Right-pt.Left) / pageW)
-		height := clamp01((yHigh - yLow) / pageH)
+		left := roundCoord4(clamp01(math.Min(pt.Left, pt.Right) / pageW))
+		top := roundCoord4(clamp01((pageH - yHigh) / pageH))
+		width := roundCoord4(clamp01(math.Abs(pt.Right-pt.Left) / pageW))
+		height := roundCoord4(clamp01((yHigh - yLow) / pageH))
 		spans = append(spans, PDFTextSpan{
 			Index:  len(spans),
 			Text:   rect.Text,
@@ -1349,6 +1467,10 @@ func extractPageTextFromDocWithCount(
 		Height: pageH,
 		Spans:  spans,
 	}, nil
+}
+
+func roundCoord4(v float64) float64 {
+	return math.Round(v*10000) / 10000
 }
 
 func clamp01(v float64) float64 {

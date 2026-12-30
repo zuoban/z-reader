@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,17 +24,22 @@ import (
 )
 
 const (
-	wsGUID           = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-	wsMaxFrameBytes  = 4 * 1024 * 1024
-	wsMaxIdleAge     = 240 * time.Second
-	wsMaxIdleConns   = 4
-	wsConnectTimeout = 10 * time.Second
-	wsOpContinuation = 0x0
-	wsOpText         = 0x1
-	wsOpBinary       = 0x2
-	wsOpClose        = 0x8
-	wsOpPing         = 0x9
-	wsOpPong         = 0xA
+	wsGUID                    = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	wsMaxFrameBytes           = 4 * 1024 * 1024
+	wsMaxIdleAge              = 45 * time.Second
+	wsMaxIdleConns            = 4
+	wsConnectTimeout          = 10 * time.Second
+	wsWriteTimeout            = 5 * time.Second
+	wsPooledFirstFrameTimeout = 4 * time.Second
+	wsFreshFirstFrameTimeout  = 15 * time.Second
+	wsInterFrameTimeout       = 15 * time.Second
+	wsCircuitCooldown         = 2 * time.Minute
+	wsOpContinuation          = 0x0
+	wsOpText                  = 0x1
+	wsOpBinary                = 0x2
+	wsOpClose                 = 0x8
+	wsOpPing                  = 0x9
+	wsOpPong                  = 0xA
 )
 
 var (
@@ -67,7 +73,25 @@ var wsPool struct {
 	conns map[string][]*wsConn
 }
 
-var wsWarmInFlight atomic.Bool
+var (
+	wsWarmInFlight        atomic.Bool
+	wsCircuitOpenUntil    atomic.Int64
+	wsConsecutiveFailures atomic.Int32
+)
+
+func recordWSDialFailure() {
+	if ttsWSDialOverride != nil || ttsWSForceEnable {
+		return
+	}
+	if wsConsecutiveFailures.Add(1) >= 2 {
+		wsCircuitOpenUntil.Store(time.Now().Add(wsCircuitCooldown).UnixNano())
+	}
+}
+
+func recordWSDialSuccess() {
+	wsConsecutiveFailures.Store(0)
+	wsCircuitOpenUntil.Store(0)
+}
 
 // CloseTTSWSIdleConns closes all pooled idle WebSocket connections during graceful shutdown.
 func CloseTTSWSIdleConns() {
@@ -123,10 +147,22 @@ func canUseTTSWebSocket(provider TTSProvider) bool {
 	if ttsWSForceEnable || ttsWSDialOverride != nil {
 		return true
 	}
+	if until := wsCircuitOpenUntil.Load(); until > 0 && time.Now().UnixNano() < until {
+		return false
+	}
 	switch provider.(type) {
 	case microsoftTranslatorProvider, *azureTTSProvider:
-		_, isStdTransport := sharedHTTPClient.Transport.(*http.Transport)
-		return isStdTransport
+		tr, isStdTransport := sharedHTTPClient.Transport.(*http.Transport)
+		if !isStdTransport {
+			return false
+		}
+		if tr.Proxy != nil {
+			probeReq := &http.Request{URL: &url.URL{Scheme: "https", Host: "eastasia.tts.speech.microsoft.com"}}
+			if proxyURL, err := tr.Proxy(probeReq); err == nil && proxyURL != nil {
+				return false
+			}
+		}
+		return true
 	default:
 		return false
 	}
@@ -208,6 +244,7 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 		rawConn, err = dialer.DialContext(dialCtx, "tcp", addr)
 	}
 	if err != nil {
+		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
 
@@ -262,6 +299,7 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 	}
 
 	_ = rawConn.SetDeadline(time.Time{})
+	recordWSDialSuccess()
 	return &wsConn{
 		conn:     rawConn,
 		br:       br,
@@ -270,9 +308,9 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 	}, nil
 }
 
-func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
+func encodeWSFrame(opcode byte, payload []byte) ([]byte, error) {
 	if len(payload) > wsMaxFrameBytes {
-		return errors.New("websocket frame too large")
+		return nil, errors.New("websocket frame too large")
 	}
 	var hdr [14]byte
 	hdr[0] = 0x80 | opcode
@@ -300,7 +338,15 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 	for i := 0; i < n; i++ {
 		frame[idx+i] = payload[i] ^ mask[i&3]
 	}
-	_, err := c.conn.Write(frame)
+	return frame, nil
+}
+
+func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
+	frame, err := encodeWSFrame(opcode, payload)
+	if err != nil {
+		return err
+	}
+	_, err = c.conn.Write(frame)
 	return err
 }
 
@@ -395,14 +441,25 @@ func sendWSSynthesisMessages(c *wsConn, ssml, outputFormat string) error {
 		"X-Timestamp:%s\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n%s",
 		ts, string(cfgPayload),
 	)
-	if err := c.writeFrame(wsOpText, []byte(cfgMsg)); err != nil {
-		return err
-	}
 	ssmlMsg := fmt.Sprintf(
 		"X-RequestId:%s\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:%s\r\nPath:ssml\r\n\r\n%s",
 		newWSHexID(), ts, ssml,
 	)
-	return c.writeFrame(wsOpText, []byte(ssmlMsg))
+	f1, err := encodeWSFrame(wsOpText, []byte(cfgMsg))
+	if err != nil {
+		return err
+	}
+	f2, err := encodeWSFrame(wsOpText, []byte(ssmlMsg))
+	if err != nil {
+		return err
+	}
+	combined := make([]byte, len(f1)+len(f2))
+	copy(combined, f1)
+	copy(combined[len(f1):], f2)
+	_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
+	_, err = c.conn.Write(combined)
+	_ = c.conn.SetWriteDeadline(time.Time{})
+	return err
 }
 
 func parseWSPath(text string) (string, string) {
@@ -496,7 +553,7 @@ func streamSynthesisWSWithCallback(
 	if !canUseTTSWebSocket(provider) {
 		return nil, errWSFallback
 	}
-	return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, false)
+	return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, false, false)
 }
 
 func streamSynthesisWSAttempt(
@@ -506,6 +563,7 @@ func streamSynthesisWSAttempt(
 	onAudio func([]byte) error,
 	onBoundary func(TTSBoundary, bool),
 	isAuthRetry bool,
+	skipPool bool,
 ) (*TTSBoundaries, error) {
 	region, headers, poolKey, cacheRef, err := wsAuthTarget(ctx, provider)
 	if err != nil {
@@ -513,7 +571,10 @@ func streamSynthesisWSAttempt(
 	}
 
 	var usedPooled bool
-	conn := popIdleWSConn(poolKey)
+	var conn *wsConn
+	if !skipPool {
+		conn = popIdleWSConn(poolKey)
+	}
 	if conn != nil {
 		usedPooled = true
 	} else {
@@ -526,7 +587,7 @@ func streamSynthesisWSAttempt(
 					endpointCache.data = nil
 				}
 				endpointCache.mutex.Unlock()
-				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, true)
+				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, true, true)
 			}
 			return nil, err
 		}
@@ -540,7 +601,7 @@ func streamSynthesisWSAttempt(
 	if err := sendWSSynthesisMessages(conn, ssml, outputFormat); err != nil {
 		conn.close()
 		if usedPooled && ctx.Err() == nil {
-			return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry)
+			return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry, true)
 		}
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
@@ -551,6 +612,7 @@ func streamSynthesisWSAttempt(
 	reusable := false
 	defer func() {
 		if reusable && ctx.Err() == nil {
+			_ = conn.conn.SetDeadline(time.Time{})
 			putIdleWSConn(conn)
 		} else {
 			conn.close()
@@ -558,15 +620,26 @@ func streamSynthesisWSAttempt(
 	}()
 
 	isMP3 := strings.EqualFold(outputFormat, "mp3") || strings.HasSuffix(strings.ToLower(outputFormat), "-mp3")
+	firstFrame := true
 	for {
+		readTimeout := wsInterFrameTimeout
+		if firstFrame {
+			if usedPooled {
+				readTimeout = wsPooledFirstFrameTimeout
+			} else {
+				readTimeout = wsFreshFirstFrameTimeout
+			}
+		}
+		_ = conn.conn.SetReadDeadline(time.Now().Add(readTimeout))
 		opcode, payload, readErr := conn.readMessage()
+		firstFrame = false
 		if readErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			if usedPooled && !audioStarted {
 				conn.close()
-				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry)
+				return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry, true)
 			}
 			if !audioStarted {
 				return nil, fmt.Errorf("%w: %v", errWSFallback, readErr)
@@ -577,6 +650,10 @@ func streamSynthesisWSAttempt(
 		switch opcode {
 		case wsOpClose:
 			if !audioStarted {
+				if usedPooled && ctx.Err() == nil {
+					conn.close()
+					return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry, true)
+				}
 				return nil, errWSFallback
 			}
 			return nil, TTSHTTPError(errors.New("websocket closed before turn.end"))

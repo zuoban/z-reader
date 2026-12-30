@@ -164,7 +164,6 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
       mark.range = range;
       lastHighlightCFIRef.current = cfi;
       view.renderer?.scrollToAnchor?.(range, true);
-      setCurrentMark({ ...mark });
     } catch (error) {
       logTTS('highlight-unavailable', { message: error instanceof Error ? error.message : 'unknown' });
     }
@@ -738,6 +737,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false }: UseTTSOptions
         currentChunkRef.current = entered;
         measuredChunkRef.current = null;
         gaplessRetryChunkRef.current = null;
+        void tryAppendGaplessRef.current();
         void preloadRef.current();
         return;
       }

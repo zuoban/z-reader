@@ -215,12 +215,27 @@ export type TTSChunkStreamSource =
       finalize: (blob: Blob) => void;
     };
 
-export function canUseMP3MediaSource(): boolean {
-  return (
+export function getMediaSourceConstructor(): typeof MediaSource | null {
+  if (
     typeof MediaSource !== 'undefined' &&
     typeof MediaSource.isTypeSupported === 'function' &&
     MediaSource.isTypeSupported('audio/mpeg')
-  );
+  ) {
+    return MediaSource;
+  }
+  const managed = (globalThis as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  if (
+    typeof managed !== 'undefined' &&
+    typeof managed.isTypeSupported === 'function' &&
+    managed.isTypeSupported('audio/mpeg')
+  ) {
+    return managed;
+  }
+  return null;
+}
+
+export function canUseMP3MediaSource(): boolean {
+  return getMediaSourceConstructor() !== null;
 }
 
 function createStreamingAudioSource(
@@ -232,9 +247,10 @@ function createStreamingAudioSource(
   meta: { boundaryKey?: string; hasBoundaries?: boolean },
 ): TTSAudioSource | null {
   const reader = response.body?.getReader();
-  if (!reader) return null;
+  const MediaSourceCtor = getMediaSourceConstructor();
+  if (!reader || !MediaSourceCtor) return null;
 
-  const mediaSource = new MediaSource();
+  const mediaSource = new MediaSourceCtor();
   const collected: Uint8Array[] = [];
   let collectedBytes = 0;
   let aborted = false;

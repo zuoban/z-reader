@@ -48,6 +48,7 @@ type ttsStreamFlight struct {
 	cond       *sync.Cond
 	written    int64
 	ready      bool // true once audio headers and prefix have been verified and written
+	usedWS     bool // true when upstream audio was streamed via WebSocket (boundaries available)
 	writerDone bool
 	committed  bool
 	err        error
@@ -375,6 +376,7 @@ func OpenTTSAudioFromSsmlContext(
 		runtime.metrics.recordResult(err)
 		return nil, err
 	}
+	hasBoundaries := !refresh && flight.usedWS
 	flight.mu.Unlock()
 
 	runtime.metrics.recordResult(nil)
@@ -382,7 +384,7 @@ func OpenTTSAudioFromSsmlContext(
 		ETag:          etag,
 		CacheKey:      key,
 		CacheStatus:   cacheStatus,
-		HasBoundaries: !refresh && canUseTTSWebSocket(provider),
+		HasBoundaries: hasBoundaries,
 		Reader: &ttsStreamReader{
 			flight: flight,
 			ctx:    ctx,
@@ -483,7 +485,15 @@ func runTTSStreamFlight(
 		if persist {
 			onBoundary = flight.appendLiveBoundary
 		}
-		wsBounds, wsErr := streamSynthesisWSWithCallback(ctx, provider, ssml, outputFormat, publishChunk, onBoundary)
+		publishWSChunk := func(chunk []byte) error {
+			if len(chunk) > 0 && total == 0 {
+				flight.mu.Lock()
+				flight.usedWS = true
+				flight.mu.Unlock()
+			}
+			return publishChunk(chunk)
+		}
+		wsBounds, wsErr := streamSynthesisWSWithCallback(ctx, provider, ssml, outputFormat, publishWSChunk, onBoundary)
 		if wsErr == nil {
 			boundaries = wsBounds
 			if ctx.Err() != nil {
@@ -492,15 +502,18 @@ func runTTSStreamFlight(
 			}
 			committed := false
 			if persist && total > 0 && total <= int64(flight.runtime.config.MaxBytes) {
+				// Persist boundaries before publishing .audio so a concurrent disk
+				// cache hit immediately sees matching word/sentence boundaries.
+				if !boundaries.empty() {
+					if bErr := writeDiskTTSBoundariesFile(flight.runtime.config, cacheKey, boundaries); bErr != nil {
+						logger.Warn("Failed to write TTS boundaries sidecar", "key", cacheKey, "error", bErr)
+					}
+				}
 				if commitErr := flight.runtime.commitDiskTTSCacheFile(cacheKey, flight.tmpPath, total); commitErr != nil {
 					logger.Warn("Failed to commit streamed TTS disk cache", "key", cacheKey, "error", commitErr)
+					removeDiskTTSBoundaries(diskTTSCachePath(flight.runtime.config, cacheKey))
 				} else {
 					committed = true
-					if !boundaries.empty() {
-						if bErr := writeDiskTTSBoundariesFile(flight.runtime.config, cacheKey, boundaries); bErr != nil {
-							logger.Warn("Failed to write TTS boundaries sidecar", "key", cacheKey, "error", bErr)
-						}
-					}
 				}
 			}
 			logger.Info(

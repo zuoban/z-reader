@@ -58,11 +58,16 @@ export class TTSAudioFetcher {
         remaining,
       );
     }
+    const ttfbTimer = setTimeout(() => {
+      controller.abort(new DOMException('TTS request timed out', 'TimeoutError'));
+    }, TTS_REQUEST_TIMEOUT_MS);
     try {
       return await requestTTSChunkSource(ssml, controller.signal, refreshAudio);
     } catch (error) {
       this.recordCooldown(error);
       throw error;
+    } finally {
+      clearTimeout(ttfbTimer);
     }
   }
 

@@ -1,3 +1,4 @@
+import { getMediaSourceConstructor } from '@/lib/tts-request';
 import type { CachedAudio, TTSMark } from './types';
 
 export interface GaplessChunkSegment {
@@ -131,6 +132,9 @@ export function findGaplessSegmentIndexAtTime(
   if (!segments.length) return -1;
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i];
+    if (!Number.isFinite(seg.startOffsetSec)) {
+      continue;
+    }
     if (timeSec >= seg.startOffsetSec - 0.02) {
       return i;
     }
@@ -161,6 +165,8 @@ export class TTSGaplessSession {
   readonly objectUrl: string;
   private sourceBuffer: SourceBuffer | null = null;
   private openPromise: Promise<void>;
+  private resolveOpen: (() => void) | null = null;
+  private removeOpenListener: (() => void) | null = null;
   private queue: Promise<void> = Promise.resolve();
   private closed = false;
   private endRequested = false;
@@ -173,7 +179,8 @@ export class TTSGaplessSession {
     private readonly callbacks: GaplessSessionCallbacks,
     private readonly onEvictBefore: (cutoffSec: number) => void,
   ) {
-    this.mediaSource = new MediaSource();
+    const MediaSourceCtor = getMediaSourceConstructor() ?? MediaSource;
+    this.mediaSource = new MediaSourceCtor();
     this.objectUrl = URL.createObjectURL(this.mediaSource);
     this.openPromise = new Promise<void>((resolve, reject) => {
       if (this.mediaSource.readyState === 'open') {
@@ -185,7 +192,10 @@ export class TTSGaplessSession {
         }
         return;
       }
+      this.resolveOpen = resolve;
       const onOpen = () => {
+        this.removeOpenListener = null;
+        this.resolveOpen = null;
         try {
           if (this.closed) {
             resolve();
@@ -198,6 +208,9 @@ export class TTSGaplessSession {
         }
       };
       this.mediaSource.addEventListener('sourceopen', onOpen, { once: true });
+      this.removeOpenListener = () => {
+        this.mediaSource.removeEventListener('sourceopen', onOpen);
+      };
     });
   }
 
@@ -320,12 +333,25 @@ export class TTSGaplessSession {
       }
 
       if (!reader) return false;
+      const STREAM_CHUNK_IDLE_TIMEOUT_MS = 20_000;
       for (;;) {
         if (this.closed || this.endRequested) {
           abortStream?.();
           return false;
         }
-        const { done, value } = await reader.read();
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
+        const readResult = await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => {
+            idleTimer = setTimeout(() => {
+              abortStream?.();
+              reject(new DOMException('TTS stream chunk timed out', 'TimeoutError'));
+            }, STREAM_CHUNK_IDLE_TIMEOUT_MS);
+          }),
+        ]).finally(() => {
+          if (idleTimer !== null) clearTimeout(idleTimer);
+        });
+        const { done, value } = readResult;
         if (done) break;
         if (!value || !value.byteLength) continue;
         if (this.closed || this.endRequested) {
@@ -389,6 +415,10 @@ export class TTSGaplessSession {
     if (this.closed) return;
     this.closed = true;
     this.endRequested = true;
+    this.removeOpenListener?.();
+    this.removeOpenListener = null;
+    this.resolveOpen?.();
+    this.resolveOpen = null;
     this.activeAbort?.();
     this.activeAbort = null;
     try {

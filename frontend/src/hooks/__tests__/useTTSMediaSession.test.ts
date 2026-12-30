@@ -56,6 +56,11 @@ afterEach(() => {
   }
 });
 
+const EXPECTED_ARTWORK = [
+  { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+  { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+];
+
 describe('useTTSMediaSession', () => {
   it('keeps controls registered and does not clear playback state on word updates', () => {
     const { session } = installMediaSession();
@@ -73,15 +78,16 @@ describe('useTTSMediaSession', () => {
       title: 'Book',
       artist: 'Author',
       album: 'Z Reader',
+      artwork: EXPECTED_ARTWORK,
     });
 
     rerender({ state: 'playing', mark: { name: '1', text: 'second' } });
-    expect(session.setActionHandler).toHaveBeenCalledTimes(5);
+    expect(session.setActionHandler).toHaveBeenCalledTimes(7);
     expect(session.playbackState).toBe('playing');
     expect(session.metadata).toBe(metadata);
 
     rerender({ state: 'paused', mark: { name: '1', text: 'second' } });
-    expect(session.setActionHandler).toHaveBeenCalledTimes(5);
+    expect(session.setActionHandler).toHaveBeenCalledTimes(7);
     expect(session.playbackState).toBe('paused');
 
     const play = session.setActionHandler.mock.calls.find(call => call[0] === 'play')?.[1];
@@ -121,7 +127,7 @@ describe('useTTSMediaSession', () => {
 
     expect(session.metadata).toBeNull();
     expect(session.playbackState).toBe('playing');
-    expect(session.setActionHandler).toHaveBeenCalledTimes(5);
+    expect(session.setActionHandler).toHaveBeenCalledTimes(7);
 
     unmount();
     expect(session.playbackState).toBe('none');
@@ -147,6 +153,7 @@ describe('useTTSMediaSession', () => {
       title: '当前正在朗读的句子',
       artist: 'Z Reader',
       album: 'Z Reader',
+      artwork: EXPECTED_ARTWORK,
     });
 
     rerender({ state: 'stopped', mark: null });
@@ -155,6 +162,7 @@ describe('useTTSMediaSession', () => {
       title: 'Z Reader 朗读',
       artist: 'Z Reader',
       album: 'Z Reader',
+      artwork: EXPECTED_ARTWORK,
     });
   });
 
@@ -203,7 +211,7 @@ describe('useTTSMediaSession', () => {
       useTTSMediaSession({ ...options, state: 'playing', currentMark: null }),
     );
 
-    expect(setActionHandler).toHaveBeenCalledTimes(5);
+    expect(setActionHandler).toHaveBeenCalledTimes(7);
     expect(session.playbackState).toBe('playing');
 
     const nextHandler = setActionHandler.mock.calls.find(
@@ -236,6 +244,7 @@ describe('useTTSMediaSession', () => {
       title: longSentence.slice(0, 32),
       artist: 'Z Reader',
       album: 'Z Reader',
+      artwork: EXPECTED_ARTWORK,
     });
 
     rerender({ mark: { name: '1', text: '' } });
@@ -243,6 +252,7 @@ describe('useTTSMediaSession', () => {
       title: 'Z Reader 朗读',
       artist: 'Z Reader',
       album: 'Z Reader',
+      artwork: EXPECTED_ARTWORK,
     });
   });
 
@@ -265,6 +275,8 @@ describe('useTTSMediaSession', () => {
       ['stop', null],
       ['previoustrack', null],
       ['nexttrack', null],
+      ['seekbackward', null],
+      ['seekforward', null],
     ]);
     expect(session.playbackState).toBe('none');
   });

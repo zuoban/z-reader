@@ -177,7 +177,9 @@ export class TTSAudioPlayer {
       }
       for (const idx of order) {
         const seg = this.gaplessSegments[idx];
-        if (!seg.markStartTimesSec) continue;
+        if (!seg.markStartTimesSec || !Number.isFinite(seg.startOffsetSec) || (idx > 0 && seg.bytesAppended === 0)) {
+          continue;
+        }
         const localStart = findSentenceStartTime(seg.marks, seg.markStartTimesSec, sentenceIndex);
         if (localStart === null) continue;
         const targetSec = seg.startOffsetSec + localStart;
@@ -282,7 +284,7 @@ export class TTSAudioPlayer {
       estimatedDuration: Number.isFinite(estimatedDuration) && estimatedDuration > 0
         ? estimatedDuration
         : 0,
-      startOffsetSec: 0,
+      startOffsetSec: Number.POSITIVE_INFINITY,
       endOffsetSec: null,
       appending: false,
       bytesAppended: 0,
@@ -410,7 +412,7 @@ export class TTSAudioPlayer {
       estimatedDuration: Number.isFinite(estimatedDuration) && estimatedDuration > 0
         ? estimatedDuration
         : 0,
-      startOffsetSec: 0,
+      startOffsetSec: Number.POSITIVE_INFINITY,
       endOffsetSec: null,
       appending: false,
       bytesAppended: 0,
@@ -473,6 +475,11 @@ export class TTSAudioPlayer {
     requestId: number,
   ): Promise<void> {
     this.closeGaplessSession();
+    const audio = this.getOrCreateAudio();
+    if (typeof MediaSource === 'undefined' || !(mediaSource instanceof MediaSource)) {
+      // Safari 17.1+ ManagedMediaSource requires disableRemotePlayback on the media element.
+      (audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
+    }
     await this.playObjectSource(
       ssml,
       placeholderEntry,
@@ -671,6 +678,9 @@ export class TTSAudioPlayer {
   private getOrCreateAudio(): HTMLAudioElement {
     if (!this.audio) {
       this.audio = this.createAudio();
+      if (typeof MediaSource === 'undefined' && typeof (globalThis as { ManagedMediaSource?: unknown }).ManagedMediaSource !== 'undefined') {
+        (this.audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
+      }
       this.audio.preload = 'auto';
       this.audio.autoplay = false;
       this.audio.setAttribute('playsinline', 'true');

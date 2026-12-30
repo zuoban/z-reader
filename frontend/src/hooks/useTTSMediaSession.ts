@@ -30,7 +30,15 @@ export function useTTSMediaSession({
     const key = JSON.stringify([title, artist]);
     if (previousMetadata.current === key) return;
     previousMetadata.current = key;
-    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Z Reader' });
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist,
+      album: 'Z Reader',
+      artwork: [
+        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      ],
+    });
   }, [currentMark?.text, normalizeMetadataText, state, viewRef]);
 
   useEffect(() => {
@@ -50,8 +58,12 @@ export function useTTSMediaSession({
     assign('stop', () => { stopRef.current(); });
     assign('previoustrack', () => { void prevRef.current(); });
     assign('nexttrack', () => { void nextRef.current(); });
+    assign('seekbackward', () => { void prevRef.current(); });
+    assign('seekforward', () => { void nextRef.current(); });
     return () => {
-      for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack'] as const) {
+      for (const action of [
+        'play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward',
+      ] as const) {
         assign(action, null);
       }
       session.playbackState = 'none';

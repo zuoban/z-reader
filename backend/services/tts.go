@@ -357,7 +357,7 @@ func hasMP3FrameHeader(data []byte) bool {
 	}
 
 	// Require MPEG sync and Layer III, then reject reserved version, bitrate and sample rate values.
-	return len(data) > 4 && data[0] == 0xff && data[1]&0xe0 == 0xe0 && data[1]&0x06 == 0x02 &&
+	return len(data) >= 4 && data[0] == 0xff && data[1]&0xe0 == 0xe0 && data[1]&0x06 == 0x02 &&
 		data[1]&0x18 != 0x08 && data[2]&0xf0 != 0xf0 && data[2]&0x0c != 0x0c
 }
 

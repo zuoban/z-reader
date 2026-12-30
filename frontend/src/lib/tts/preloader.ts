@@ -23,7 +23,7 @@ export class TTSPreloadManager {
   private preloadedQueue: PreloadedAudio[] = [];
   private maxPreloadCount = 6;
   private maxPreloadConcurrency = 2;
-  private activeStreaming = false;
+  private activeStreamingCount = 0;
   private activePreloadCount = 0;
   private pendingPreloadTasks: PreloadTask[] = [];
   private preloadAbortControllers: Map<string, AbortController> = new Map();
@@ -206,9 +206,13 @@ export class TTSPreloadManager {
   }
 
   setActiveStreaming(active: boolean): void {
-    if (this.activeStreaming === active) return;
-    this.activeStreaming = active;
-    if (!active) this.pumpPreloadQueue();
+    const prev = this.activeStreamingCount > 0;
+    this.activeStreamingCount = active
+      ? this.activeStreamingCount + 1
+      : Math.max(0, this.activeStreamingCount - 1);
+    if (prev && this.activeStreamingCount === 0) {
+      this.pumpPreloadQueue();
+    }
   }
 
   cancelInFlight(ssml: string): void {
@@ -253,7 +257,7 @@ export class TTSPreloadManager {
   }
 
   private pumpPreloadQueue(): void {
-    const concurrency = this.activeStreaming ? 1 : this.maxPreloadConcurrency;
+    const concurrency = this.activeStreamingCount > 0 ? 1 : this.maxPreloadConcurrency;
     while (
       this.activePreloadCount < concurrency &&
       this.pendingPreloadTasks.length > 0

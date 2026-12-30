@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -450,5 +451,201 @@ func TestDiskCacheSearchIndexFileLifecycleAndEviction(t *testing.T) {
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "secret" {
 		t.Fatalf("external symlink target was modified: %q %v", data, err)
+	}
+}
+
+func TestDiskCacheAcceptsMobiIndexAndCBZFiles(t *testing.T) {
+	dir := t.TempDir()
+	cache := newDiskCache(dir, 1024)
+	cache.Close()
+
+	key := bookCacheKey("book-r2", "hash-r2", 100, time.Now())
+	validNames := []string{
+		"mobi-index.bin",
+		"cbz-p0.jpg",
+		"cbz-p12.jpeg",
+		"cbz-p3.png",
+		"cbz-p4.gif",
+		"cbz-p5.webp",
+		"cbz-p0-w1200.jpg",
+		"cbz-p99-w800.webp",
+	}
+	for _, name := range validNames {
+		payload := []byte("payload-" + name)
+		if err := cache.WriteBytes(key, name, payload); err != nil {
+			t.Fatalf("WriteBytes(%s): %v", name, err)
+		}
+		got, ok := cache.ReadBytes(key, name)
+		if !ok || !bytes.Equal(got, payload) {
+			t.Fatalf("ReadBytes(%s): ok=%v got=%q", name, ok, got)
+		}
+	}
+
+	invalidNames := []string{
+		"mobi-index.bin.bak",
+		"mobi-index2.bin",
+		"mobi-indexXbin",
+		"cbz-p.jpg",
+		"cbz-p1-w.png",
+		"cbz-p1.svg",
+		"cbz-p1.bmp",
+		"cbz-p1.JPG",
+		"../mobi-index.bin",
+		"sub/cbz-p0.jpg",
+		"cache-ledger.bin",
+		"cache-ledger.dirty",
+	}
+	for _, name := range invalidNames {
+		if err := cache.WriteBytes(key, name, []byte("x")); !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("expected fs.ErrInvalid writing %q, got %v", name, err)
+		}
+		if _, ok := cache.ReadBytes(key, name); ok {
+			t.Fatalf("expected ReadBytes(%q) miss", name)
+		}
+	}
+
+	if err := cache.PurgeBook("book-r2"); err != nil {
+		t.Fatalf("PurgeBook: %v", err)
+	}
+	for _, name := range validNames {
+		if _, ok := cache.ReadBytes(key, name); ok {
+			t.Fatalf("expected %s to be purged", name)
+		}
+	}
+}
+
+func TestDiskCachePerFileTypeSizeLimits(t *testing.T) {
+	// 1. Verify maxCacheFileBytes caps each file type to min(cacheMax, typeLimit).
+	const bigCacheMax int64 = 512 * 1024 * 1024
+	const smallCacheMax int64 = 1024
+	cases := []struct {
+		filename string
+		wantBig  int64
+	}{
+		{mobiIndexFilename, maxMemoizedMOBIBytes},
+		{searchIndexFilename, maxSearchIndexDiskBytes},
+		{"manifest.json", maxManifestDiskBytes},
+		{"sec-0.json", maxSectionDiskBytes},
+		{"sec-42-search.json", maxSectionSearchDiskBytes},
+		{"pdf-p0-text.json", maxPDFTextDiskBytes},
+		{"pdf-p12-search.json", maxPDFTextDiskBytes},
+		{"pdf-p3-w1200.png", maxPDFImageDiskBytes},
+		{"cbz-p0.jpg", maxCBZImageDiskBytes},
+		{"cbz-p9-w800.webp", maxCBZImageDiskBytes},
+	}
+	for _, tc := range cases {
+		if got := maxCacheFileBytes(tc.filename, bigCacheMax); got != tc.wantBig {
+			t.Fatalf("maxCacheFileBytes(%q, %d) = %d, want %d", tc.filename, bigCacheMax, got, tc.wantBig)
+		}
+		if got := maxCacheFileBytes(tc.filename, smallCacheMax); got != smallCacheMax {
+			t.Fatalf("maxCacheFileBytes(%q, %d) = %d, want %d", tc.filename, smallCacheMax, got, smallCacheMax)
+		}
+	}
+	// Verify maximal legal search-index.bin size fits exactly within maxSearchIndexDiskBytes.
+	fullSections := make([]*sectionFilter, searchIndexSlots)
+	nonEmpty := &sectionFilter{hasText: true}
+	for i := range fullSections {
+		fullSections[i] = nonEmpty
+	}
+	summary := &bookSearchSummary{sectionCount: searchIndexSlots, complete: true, hasText: true}
+	maxEncoded := encodeSearchIndex(fullSections, summary, searchIndexSlots)
+	if int64(len(maxEncoded)) != maxSearchIndexDiskBytes {
+		t.Fatalf("maximal encoded search-index.bin len = %d, want %d", len(maxEncoded), maxSearchIndexDiskBytes)
+	}
+	if maxCacheFileBytes(searchIndexFilename, bigCacheMax) < int64(len(maxEncoded)) {
+		t.Fatalf("maxCacheFileBytes would reject maximal valid search-index.bin")
+	}
+
+	// 2. Verify oversized files are rejected BEFORE allocation on both readEntry and diskCacheBookReader paths.
+	dir := t.TempDir()
+	cache := newDiskCache(dir, 128<<20)
+	cache.Close()
+	key := bookCacheKey("book-limits", "hash-limits", 100, time.Unix(1, 0))
+	if err := os.MkdirAll(filepath.Join(dir, key), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	createSparse := func(name string, size int64) {
+		t.Helper()
+		f, err := os.OpenFile(cache.entryPath(key, name), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(size); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		size int64
+	}{
+		{mobiIndexFilename, maxMOBIIndexDiskBytes + 1},
+		{searchIndexFilename, maxSearchIndexDiskBytes + 1},
+		{"manifest.json", maxManifestDiskBytes + 1},
+		{"sec-0-search.json", maxSectionSearchDiskBytes + 1},
+		{"pdf-p0-text.json", maxPDFTextDiskBytes + 1},
+	} {
+		createSparse(tc.name, tc.size)
+		const calls = 5
+		validCalled := false
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for range calls {
+			if _, ok := cache.readEntry(key, tc.name, false, func([]byte) bool {
+				validCalled = true
+				return true
+			}); ok {
+				t.Fatalf("readEntry unexpectedly accepted oversized %s (%d bytes)", tc.name, tc.size)
+			}
+		}
+		runtime.ReadMemStats(&after)
+		allocPerCall := (after.TotalAlloc - before.TotalAlloc) / calls
+		if validCalled {
+			t.Fatalf("readEntry invoked validator for oversized %s (%d bytes)", tc.name, tc.size)
+		}
+		if allocPerCall >= 64*1024 {
+			t.Fatalf("readEntry allocated %d bytes/call for oversized %s (%d bytes)", allocPerCall, tc.name, tc.size)
+		}
+	}
+
+	// Verify diskCacheBookReader.statFile and readSearchJSON reject oversized files before allocation.
+	cache.withBookReader(key, func(reader *diskCacheBookReader) {
+		if reader == nil {
+			t.Fatal("expected non-nil diskCacheBookReader")
+		}
+		for _, name := range []string{"sec-0-search.json", "pdf-p0-text.json"} {
+			if _, ok := reader.statFile(name); ok {
+				t.Fatalf("statFile unexpectedly accepted oversized %s", name)
+			}
+			var dst any
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			if reader.readSearchJSON(name, &dst) {
+				t.Fatalf("readSearchJSON unexpectedly accepted oversized %s", name)
+			}
+			runtime.ReadMemStats(&after)
+			if delta := after.TotalAlloc - before.TotalAlloc; delta >= 64*1024 {
+				t.Fatalf("readSearchJSON allocated %d bytes for oversized %s", delta, name)
+			}
+		}
+	})
+
+	// 3. WriteBytes skips payloads exceeding the per-file-type cap without clobbering existing valid entries.
+	validPayload := []byte("valid-mobi-index")
+	if err := cache.WriteBytes(key, mobiIndexFilename, validPayload); err != nil {
+		t.Fatalf("WriteBytes valid mobi-index: %v", err)
+	}
+	if err := cache.WriteBytes(key, mobiIndexFilename, make([]byte, maxMOBIIndexDiskBytes+1)); err != nil {
+		t.Fatalf("WriteBytes oversized mobi-index returned unexpected error: %v", err)
+	}
+	if got, ok := cache.ReadBytes(key, mobiIndexFilename); !ok || !bytes.Equal(got, validPayload) {
+		t.Fatalf("oversized WriteBytes clobbered existing mobi-index.bin: ok=%v got=%q", ok, got)
 	}
 }

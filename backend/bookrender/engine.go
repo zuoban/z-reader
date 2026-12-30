@@ -57,6 +57,44 @@ type epubPackageKey struct {
 	hash [sha256.Size]byte
 }
 
+const (
+	validatedKindPDFImage validatedCacheKind = validatedKindPDFText + 1 + iota
+	validatedKindCBZImage
+)
+
+// LibrarySearchDecision classifies a book for library-wide full-text prefiltering.
+type LibrarySearchDecision uint8
+
+const (
+	LibrarySearchUnindexed LibrarySearchDecision = iota
+	LibrarySearchNoText
+	LibrarySearchNoMatch
+	LibrarySearchCandidate
+)
+
+// LibrarySearchPlan holds a prepared per-request query plan against the
+// library-wide inverted index.
+type LibrarySearchPlan struct {
+	plan *libraryQueryPlan
+}
+
+// LibrarySearchIndexStats reports read-only health and sizing statistics for
+// the persistent cross-book inverted index.
+type LibrarySearchIndexStats struct {
+	IndexedBooks         int
+	ActiveBooks          int
+	NoTextBooks          int
+	IncompleteBooks      int
+	Tombstones           int
+	TermCount            int
+	PostingBytes         int64
+	EstimatedMemoryBytes int64
+	CorruptFallbackCount int64
+	DiskBytes            int64
+	Compactions          int64
+	Flushes              int64
+}
+
 type Engine struct {
 	resourcePackages   [16]atomic.Pointer[epubPackageKey]
 	epubStyles         stylesheetMemo
@@ -74,20 +112,29 @@ type Engine struct {
 	hot                *hotByteCache
 	cache              *diskCache
 	pdf                *pdfRuntime
+	libIndex           *libraryInvertedIndex
+	comicIndex         *comicIndexCache
 	manifestSF         singleflight.Group[*BookManifest]
 	manifestRawSF      singleflight.Group[[]byte]
 	sectionSF          singleflight.Group[*RenderedSection]
 	sectionRawSF       singleflight.Group[[]byte]
 	pdfImgSF           singleflight.Group[[]byte]
+	cbzImgSF           singleflight.Group[comicPageResult]
+	resSF              singleflight.Group[*ResourceData]
 	pdfTextSF          singleflight.Group[*RenderedPDFPageText]
 	pdfTextRawSF       singleflight.Group[[]byte]
 }
 
 func NewEngine(cacheDir string, maxCacheBytes int64) *Engine {
+	hot := newHotByteCache(defaultHotCacheMaxBytes)
+	cache := newDiskCache(cacheDir, maxCacheBytes)
+	hot.setOnHit(cache.touchAsync)
 	return &Engine{
-		hot:   newHotByteCache(defaultHotCacheMaxBytes),
-		cache: newDiskCache(cacheDir, maxCacheBytes),
-		pdf:   newPDFRuntimeWithCacheDir(cacheDir),
+		hot:        hot,
+		cache:      cache,
+		pdf:        newPDFRuntimeWithCacheDir(cacheDir),
+		libIndex:   newLibraryInvertedIndex(cacheDir),
+		comicIndex: newDefaultComicIndexCache(),
 	}
 }
 
@@ -101,6 +148,8 @@ func (e *Engine) Close() error {
 	e.sectionRawSF.Close()
 	e.sectionSF.Close()
 	e.pdfImgSF.Close()
+	e.cbzImgSF.Close()
+	e.resSF.Close()
 	e.pdfTextRawSF.Close()
 	e.pdfTextSF.Close()
 	e.mobiText.purge("")
@@ -111,7 +160,14 @@ func (e *Engine) Close() error {
 	e.searchIndexes.purge("")
 	e.searchSummaries.purge("")
 	e.validatedCache.purge("")
+	e.hot.setOnHit(nil)
 	e.hot.purge("")
+	if e.comicIndex != nil {
+		e.comicIndex.purgeAll()
+	}
+	if e.libIndex != nil {
+		_ = e.libIndex.Close()
+	}
 	e.cache.Close()
 	if e.pdf != nil {
 		return e.pdf.Close()
@@ -133,10 +189,16 @@ func (e *Engine) PurgeBook(bookID string) error {
 	e.validatedCache.purge(bookID)
 	e.hot.purge(bookID)
 	if bookID != "" {
+		if e.libIndex != nil {
+			e.libIndex.PurgeBook(bookID)
+		}
+		if e.comicIndex != nil {
+			e.comicIndex.purgeBook(bookID)
+		}
 		defaultComicIndexCache.purgeBook(bookID)
 	}
 	if e.pdf != nil {
-		e.pdf.purgeAll()
+		e.pdf.purgeBook(bookID)
 	}
 	if e.cache == nil {
 		return nil
@@ -159,11 +221,17 @@ func (e *Engine) PurgeBooks(bookIDs []string) error {
 		e.validatedCache.purge(id)
 		e.hot.purge(id)
 		if id != "" {
+			if e.comicIndex != nil {
+				e.comicIndex.purgeBook(id)
+			}
 			defaultComicIndexCache.purgeBook(id)
 		}
+		if e.pdf != nil {
+			e.pdf.purgeBook(id)
+		}
 	}
-	if e.pdf != nil {
-		e.pdf.purgeAll()
+	if e.libIndex != nil {
+		e.libIndex.PurgeBooks(bookIDs)
 	}
 	if e.cache == nil {
 		return nil
@@ -310,9 +378,9 @@ func (e *Engine) GetManifest(book *models.Book, file *os.File) (*BookManifest, e
 }
 
 func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, wantTitle, wantAuthor string) ([]byte, bool) {
-	if raw, _, hit := e.hot.get(cacheKey, "manifest.json"); hit {
-		if matchedTitle, matchedAuthor, valid := isValidManifestHeader(raw, bookID, contentHash, format); valid {
-			if matchedTitle == wantTitle && matchedAuthor == wantAuthor {
+	if raw, _, meta, hit := e.hot.getWithMeta(cacheKey, "manifest.json"); hit {
+		if meta != nil && meta.bookID == bookID && meta.contentHash == contentHash && meta.format == format {
+			if meta.title == wantTitle && meta.author == wantAuthor {
 				return raw, true
 			}
 			var manifest BookManifest
@@ -320,6 +388,39 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 				manifest.Title = wantTitle
 				manifest.Author = wantAuthor
 				if patched, err := encodeCacheJSON(&manifest); err == nil {
+					e.hot.putWithMeta(bookID, cacheKey, "manifest.json", "", patched, &hotManifestMeta{
+						bookID:      bookID,
+						contentHash: contentHash,
+						format:      format,
+						title:       wantTitle,
+						author:      wantAuthor,
+					})
+					return patched, true
+				}
+			}
+		} else if matchedTitle, matchedAuthor, valid := isValidManifestHeader(raw, bookID, contentHash, format); valid {
+			if matchedTitle == wantTitle && matchedAuthor == wantAuthor {
+				e.hot.putWithMeta(bookID, cacheKey, "manifest.json", "", raw, &hotManifestMeta{
+					bookID:      bookID,
+					contentHash: contentHash,
+					format:      format,
+					title:       matchedTitle,
+					author:      matchedAuthor,
+				})
+				return raw, true
+			}
+			var manifest BookManifest
+			if json.Unmarshal(raw, &manifest) == nil {
+				manifest.Title = wantTitle
+				manifest.Author = wantAuthor
+				if patched, err := encodeCacheJSON(&manifest); err == nil {
+					e.hot.putWithMeta(bookID, cacheKey, "manifest.json", "", patched, &hotManifestMeta{
+						bookID:      bookID,
+						contentHash: contentHash,
+						format:      format,
+						title:       wantTitle,
+						author:      wantAuthor,
+					})
 					return patched, true
 				}
 			}
@@ -348,7 +449,6 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 	if !ok {
 		return nil, false
 	}
-	e.hot.put(bookID, cacheKey, "manifest.json", "", raw)
 	if !cacheHit || info != nil {
 		e.validatedCache.put(validatedCacheEntry{
 			key:         searchBlocksKey{cacheKey: cacheKey, filename: "manifest.json"},
@@ -362,6 +462,13 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 		})
 	}
 	if matchedTitle == wantTitle && matchedAuthor == wantAuthor {
+		e.hot.putWithMeta(bookID, cacheKey, "manifest.json", "", raw, &hotManifestMeta{
+			bookID:      bookID,
+			contentHash: contentHash,
+			format:      format,
+			title:       matchedTitle,
+			author:      matchedAuthor,
+		})
 		return raw, true
 	}
 	var manifest BookManifest
@@ -374,6 +481,13 @@ func (e *Engine) readCachedManifestJSON(cacheKey, bookID, contentHash, format, w
 	if err != nil {
 		return nil, false
 	}
+	e.hot.putWithMeta(bookID, cacheKey, "manifest.json", "", patched, &hotManifestMeta{
+		bookID:      bookID,
+		contentHash: contentHash,
+		format:      format,
+		title:       wantTitle,
+		author:      wantAuthor,
+	})
 	return patched, true
 }
 
@@ -460,15 +574,27 @@ func (e *Engine) buildAndCacheManifest(
 		if err != nil {
 			return nil, err
 		}
-		mb.mobiSections, err = e.mobiText.load(book, info, mb.decodeSections)
+		mb.mobiSections, err = e.mobiText.loadWithCache(e.cache, cacheKey, book, info, mb.decodeSections)
 		if err != nil {
 			return nil, err
 		}
 		manifest = mb.buildManifest(book.ID, book.ContentHash, format, book.Title, book.Author)
 	case "cbz":
-		manifest, err = buildComicManifest(workCtx, book, file, info)
+		comicCache := e.comicIndex
+		if comicCache == nil {
+			comicCache = defaultComicIndexCache
+		}
+		manifest, err = comicCache.buildManifest(workCtx, book, file, info)
 		if err != nil {
 			return nil, err
+		}
+		// Keep package-level ComicPageImage warm when callers bypass Engine.
+		if comicCache != defaultComicIndexCache && workCtx.Err() == nil {
+			if idx := comicCache.get(info); idx != nil {
+				defaultComicIndexCache.mu.Lock()
+				defaultComicIndexCache.putLocked(idx, book.ID)
+				defaultComicIndexCache.mu.Unlock()
+			}
 		}
 	case "pdf":
 		manifest, err = e.pdf.buildManifest(workCtx, file, info.Size(), book.ID, book.ContentHash, book.Title, book.Author)
@@ -480,7 +606,13 @@ func (e *Engine) buildAndCacheManifest(
 	}
 	if encoded, encErr := encodeCacheJSON(manifest); encErr == nil {
 		_ = e.cache.WriteBytes(cacheKey, "manifest.json", encoded)
-		e.hot.put(book.ID, cacheKey, "manifest.json", "", encoded)
+		e.hot.putWithMeta(book.ID, cacheKey, "manifest.json", "", encoded, &hotManifestMeta{
+			bookID:      manifest.BookID,
+			contentHash: manifest.ContentHash,
+			format:      manifest.Format,
+			title:       manifest.Title,
+			author:      manifest.Author,
+		})
 	}
 	return manifest, nil
 }
@@ -690,7 +822,7 @@ func (e *Engine) renderAndCacheSection(book *models.Book, file *os.File, cacheKe
 			return nil, nil, err
 		}
 	case "mobi", "azw3":
-		sections, err := e.mobiText.read(book, file, info)
+		sections, err := e.mobiText.readWithCache(e.cache, cacheKey, book, file, info)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -840,16 +972,91 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	if err != nil {
 		return nil, err
 	}
-	hotResKey := "res:" + relPath
+	return e.getResourceWithFile(book, file, cacheKey, info, relPath)
+}
+
+// GetResourceWithOpener serves hot-cached book resources without opening the
+// underlying archive file, and coalesces concurrent misses via singleflight.
+func (e *Engine) GetResourceWithOpener(
+	ctx context.Context,
+	book *models.Book,
+	openFile func() (*os.File, error),
+	relPath string,
+) (*ResourceData, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normPath := cleanZipPath(relPath)
+	hotResKey := "res:" + normPath
+	if cacheKey, hasHash := BookCacheKeyForHash(book); hasHash {
+		if data, ct, hit := e.hot.get(cacheKey, hotResKey); hit {
+			return &ResourceData{
+				Data:        data,
+				ContentType: ct,
+				ETag:        resourceETagForTag(cacheVersionTag(cacheKey), normPath),
+			}, nil
+		}
+		sfKey := cacheKey + ":" + hotResKey
+		res, _, _, err := e.resSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) (*ResourceData, error) {
+			if err := workCtx.Err(); err != nil {
+				return nil, err
+			}
+			if data, ct, hit := e.hot.get(cacheKey, hotResKey); hit {
+				return &ResourceData{
+					Data:        data,
+					ContentType: ct,
+					ETag:        resourceETagForTag(cacheVersionTag(cacheKey), normPath),
+				}, nil
+			}
+			file, err := openFile()
+			if err != nil {
+				return nil, err
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				return nil, err
+			}
+			return e.getResourceWithFile(book, file, cacheKey, info, relPath)
+		})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return res, err
+	}
+
+	file, err := openFile()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return e.GetResource(book, file, relPath)
+}
+
+func (e *Engine) getResourceWithFile(
+	book *models.Book,
+	file *os.File,
+	cacheKey string,
+	info os.FileInfo,
+	relPath string,
+) (*ResourceData, error) {
+	normPath := cleanZipPath(relPath)
+	hotResKey := "res:" + normPath
 	if data, ct, hit := e.hot.get(cacheKey, hotResKey); hit {
 		return &ResourceData{
 			Data:        data,
 			ContentType: ct,
-			ETag:        resourceETagForTag(cacheVersionTag(cacheKey), relPath),
+			ETag:        resourceETagForTag(cacheVersionTag(cacheKey), normPath),
 		}, nil
 	}
 	format := strings.ToLower(strings.TrimSpace(book.Format))
-	var res *ResourceData
+	var (
+		res *ResourceData
+		err error
+	)
 	switch format {
 	case "epub":
 		cached, loadErr := e.epubResources.getOrLoad(cacheKey, book.ID, info, func() (*epubResourceIndex, error) {
@@ -894,7 +1101,7 @@ func (e *Engine) GetResource(book *models.Book, file *os.File, relPath string) (
 	default:
 		return nil, ErrResourceNotFound
 	}
-	res.ETag = resourceETagForTag(cacheVersionTag(cacheKey), relPath)
+	res.ETag = resourceETagForTag(cacheVersionTag(cacheKey), normPath)
 	e.hot.put(book.ID, cacheKey, hotResKey, res.ContentType, res.Data)
 	return res, nil
 }
@@ -997,8 +1204,27 @@ func (e *Engine) GetPDFPageImage(
 		if raw, _, hit := e.hot.get(cacheKey, cacheFile); hit {
 			return raw, true
 		}
-		raw, ok := e.cache.readEntry(cacheKey, cacheFile, true, validCachedPageImage)
+		var cacheHit bool
+		raw, info, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
+			if entry, hit := e.validatedCache.get(cacheKey, cacheFile, info); hit &&
+				entry.kind == validatedKindPDFImage &&
+				entry.bookID == book.ID &&
+				entry.sectionIndex == pageIndex {
+				cacheHit = true
+				return true
+			}
+			return validCachedPageImage(data)
+		})
 		if ok {
+			if !cacheHit || info != nil {
+				e.validatedCache.put(validatedCacheEntry{
+					key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
+					bookID:       book.ID,
+					info:         info,
+					kind:         validatedKindPDFImage,
+					sectionIndex: pageIndex,
+				})
+			}
 			e.hot.put(book.ID, cacheKey, cacheFile, "", raw)
 		}
 		return raw, ok
@@ -1032,7 +1258,7 @@ func (e *Engine) GetPDFPageImage(
 		} else {
 			return nil, statErr
 		}
-		imgBytes, err := e.pdf.renderPageImage(workCtx, file, fileSize, pageIndex, w)
+		imgBytes, err := e.pdf.renderPageImage(withPDFBookID(workCtx, book.ID), file, fileSize, pageIndex, w)
 		if err != nil {
 			return nil, err
 		}
@@ -1050,6 +1276,116 @@ func (e *Engine) GetPDFPageImage(
 		return nil, "", err
 	}
 	return data, etag, nil
+}
+
+// GetComicPageImage serves a CBZ page through the L1 hot cache, L2 disk cache
+// (with validatedCache memo), and singleflight-coalesced per-Engine comic index.
+func (e *Engine) GetComicPageImage(
+	ctx context.Context, book *models.Book, source PDFPageSource, pageIndex int,
+) ([]byte, string, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", "", err
+	}
+	if strings.ToLower(strings.TrimSpace(book.Format)) != "cbz" {
+		return nil, "", "", ErrUnsupportedFormat
+	}
+	if pageIndex < 0 {
+		return nil, "", "", ErrPageNotFound
+	}
+	var cacheKey string
+	if key, hasHash := BookCacheKeyForHash(book); hasHash {
+		cacheKey = key
+	} else {
+		if source.Info == nil {
+			return nil, "", "", fmt.Errorf("missing CBZ file metadata")
+		}
+		cacheKey = bookCacheKey(book.ID, book.ContentHash, source.Info.Size(), source.Info.ModTime())
+	}
+	cacheFile := cbzPageCacheFilename(pageIndex, 0, "img")
+	etag := resourceETagForTag(cacheVersionTag(cacheKey), "cbz/"+strconv.Itoa(pageIndex))
+
+	readImage := func() ([]byte, string, bool) {
+		if raw, ct, hit := e.hot.get(cacheKey, cacheFile); hit && ct != "" {
+			return raw, ct, true
+		}
+		var (
+			mime     string
+			cacheHit bool
+		)
+		raw, info, ok := e.cache.readEntryWithInfo(cacheKey, cacheFile, true, func(data []byte, info os.FileInfo) bool {
+			if entry, hit := e.validatedCache.get(cacheKey, cacheFile, info); hit &&
+				entry.kind == validatedKindCBZImage &&
+				entry.bookID == book.ID &&
+				entry.sectionIndex == pageIndex &&
+				entry.format != "" {
+				mime = entry.format
+				cacheHit = true
+				return true
+			}
+			var valid bool
+			mime, valid = validCachedComicPageImage(data)
+			return valid
+		})
+		if !ok {
+			return nil, "", false
+		}
+		if !cacheHit || info != nil {
+			e.validatedCache.put(validatedCacheEntry{
+				key:          searchBlocksKey{cacheKey: cacheKey, filename: cacheFile},
+				bookID:       book.ID,
+				info:         info,
+				kind:         validatedKindCBZImage,
+				sectionIndex: pageIndex,
+				format:       mime,
+			})
+		}
+		e.hot.put(book.ID, cacheKey, cacheFile, mime, raw)
+		return raw, mime, true
+	}
+
+	if cached, mime, ok := readImage(); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, "", "", err
+		}
+		return cached, mime, etag, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", "", err
+	}
+
+	comicCache := e.comicIndex
+	if comicCache == nil {
+		comicCache = defaultComicIndexCache
+	}
+	sfKey := fmt.Sprintf("%s:cbz:%d", cacheKey, pageIndex)
+	res, _, _, err := e.cbzImgSF.DoContext(ctx, sfKey, 0, func(workCtx context.Context) (comicPageResult, error) {
+		if err := workCtx.Err(); err != nil {
+			return comicPageResult{}, err
+		}
+		if cached, mime, ok := readImage(); ok {
+			return comicPageResult{data: cached, contentType: mime}, nil
+		}
+		data, mime, err := comicCache.pageImageForBook(workCtx, book.ID, source, pageIndex)
+		if err != nil {
+			return comicPageResult{}, err
+		}
+		if err := workCtx.Err(); err != nil {
+			return comicPageResult{}, err
+		}
+		_ = e.cache.WriteBytes(cacheKey, cacheFile, data)
+		e.hot.put(book.ID, cacheKey, cacheFile, mime, data)
+		return comicPageResult{data: data, contentType: mime}, nil
+	})
+	if err := ctx.Err(); err != nil {
+		return nil, "", "", err
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	return res.data, res.contentType, etag, nil
 }
 
 // PreparePDFUpload ensures manifest.json is cached and optionally renders page 0
@@ -1077,7 +1413,7 @@ func (e *Engine) PreparePDFUpload(
 		if !needCover {
 			return &cached, nil, nil
 		}
-		cover, coverErr := e.RenderPDFCover(ctx, file, info.Size())
+		cover, coverErr := e.RenderPDFCover(withPDFBookID(ctx, book.ID), file, info.Size())
 		return &cached, cover, coverErr
 	}
 	if !needCover {
@@ -1090,7 +1426,16 @@ func (e *Engine) PreparePDFUpload(
 	if manifest == nil {
 		return nil, nil, coverErr
 	}
-	_ = e.cache.WriteJSON(cacheKey, "manifest.json", manifest)
+	if encoded, encErr := encodeCacheJSON(manifest); encErr == nil {
+		_ = e.cache.WriteBytes(cacheKey, "manifest.json", encoded)
+		e.hot.putWithMeta(book.ID, cacheKey, "manifest.json", "", encoded, &hotManifestMeta{
+			bookID:      manifest.BookID,
+			contentHash: manifest.ContentHash,
+			format:      manifest.Format,
+			title:       manifest.Title,
+			author:      manifest.Author,
+		})
+	}
 	return manifest, cover, coverErr
 }
 
@@ -1203,7 +1548,7 @@ func (e *Engine) GetPDFPageTextJSON(
 		} else {
 			return nil, statErr
 		}
-		extracted, err := e.pdf.extractPageText(workCtx, file, fileSize, pageIndex)
+		extracted, err := e.pdf.extractPageText(withPDFBookID(workCtx, book.ID), file, fileSize, pageIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -1218,7 +1563,7 @@ func (e *Engine) GetPDFPageTextJSON(
 		beforeMark := e.cacheWriteMark()
 		_ = e.cache.WriteBytes(cacheKey, cacheFile, encoded)
 		e.hot.put(book.ID, cacheKey, cacheFile, "", encoded)
-		e.syncPDFPageTextToSearchIndex(cacheKey, extracted, beforeDirInfo, beforeMark)
+		e.syncPDFPageTextToSearchIndex(book.ID, cacheKey, extracted, beforeDirInfo, beforeMark)
 		return encoded, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1311,7 +1656,7 @@ func (e *Engine) GetPDFPageText(
 		} else {
 			return nil, statErr
 		}
-		extracted, err := e.pdf.extractPageText(workCtx, file, fileSize, pageIndex)
+		extracted, err := e.pdf.extractPageText(withPDFBookID(workCtx, book.ID), file, fileSize, pageIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -1321,7 +1666,7 @@ func (e *Engine) GetPDFPageText(
 		beforeDirInfo, _ := e.statBookDir(cacheKey)
 		beforeMark := e.cacheWriteMark()
 		_ = e.cache.WriteJSON(cacheKey, cacheFile, extracted)
-		e.syncPDFPageTextToSearchIndex(cacheKey, extracted, beforeDirInfo, beforeMark)
+		e.syncPDFPageTextToSearchIndex(book.ID, cacheKey, extracted, beforeDirInfo, beforeMark)
 		return extracted, nil
 	})
 	if err := ctx.Err(); err != nil {
@@ -1351,14 +1696,25 @@ func pdfTextMatches(matcher textSearchMatcher, text string) bool {
 	return false
 }
 
+func plainBlocksHaveText(blocks []PlainBlock) bool {
+	for i := range blocks {
+		if strings.TrimSpace(blocks[i].Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 type pdfSearchPage struct {
-	cachedSpans []PlainBlock
-	extracted   *RenderedPDFPageText
-	cacheMiss   bool
-	needsSpans  bool
-	plain       *pdfSearchText
-	hasText     bool
-	skipped     bool
+	cachedSpans    []PlainBlock
+	extracted      *RenderedPDFPageText
+	cacheMiss      bool
+	healEmptyText  bool
+	sawEmptySearch bool
+	needsSpans     bool
+	plain          *pdfSearchText
+	hasText        bool
+	skipped        bool
 }
 
 func (p pdfSearchPage) visitSpans(yield func(PlainBlock) bool) {
@@ -1411,41 +1767,66 @@ func (e *Engine) loadPDFSearchBatch(
 			e.pdfSearchPageStats.Add(1)
 			info, exists = reader.statFile(filename)
 		}
+		var (
+			hitText      bool
+			sawEmptyText bool
+		)
 		if exists {
 			if cachedSpans, hit := e.searchBlocks.get(cacheKey, filename, info); hit {
-				pages[offset] = pdfSearchPage{cachedSpans: cachedSpans}
-				continue
+				if plainBlocksHaveText(cachedSpans) {
+					pages[offset] = pdfSearchPage{cachedSpans: cachedSpans}
+					continue
+				}
+				sawEmptyText = true
 			}
 		} else if filter != nil && filter.plain && !filter.mayMatch(matcher.query) {
 			pages[offset] = pdfSearchPage{hasText: filter.hasText}
 			continue
 		}
-		var cached struct {
-			Page  int          `json:"page"`
-			Spans []PlainBlock `json:"spans"`
+		if !sawEmptyText {
+			var cached struct {
+				Page  int          `json:"page"`
+				Spans []PlainBlock `json:"spans"`
+			}
+			cached.Page = -1
+			if readInfo, ok := reader.readSearchJSONWithInfo(filename, &cached); ok &&
+				cached.Page == pageIndex && cached.Spans != nil {
+				if plainBlocksHaveText(cached.Spans) {
+					e.searchBlocks.put(bookID, cacheKey, filename, readInfo, cached.Spans)
+					pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
+					hitText = true
+				} else {
+					sawEmptyText = true
+				}
+			}
 		}
-		cached.Page = -1
-		if readInfo, ok := reader.readSearchJSONWithInfo(filename, &cached); ok &&
-			cached.Page == pageIndex && cached.Spans != nil {
-			e.searchBlocks.put(bookID, cacheKey, filename, readInfo, cached.Spans)
-			pages[offset] = pdfSearchPage{cachedSpans: cached.Spans}
-		} else {
-			if exists && sawInvalidText != nil {
+		if !hitText {
+			if exists && !sawEmptyText && sawInvalidText != nil {
 				*sawInvalidText = true
 			}
 			plain := pdfSearchText{Page: -1}
-			if reader.readSearchJSON(pdfSearchFilename(pageIndex), &plain) &&
+			if !sawEmptyText && reader.readSearchJSON(pdfSearchFilename(pageIndex), &plain) &&
 				plain.Page == pageIndex && plain.Text != nil {
-				pages[offset] = pdfSearchPage{
-					hasText:    strings.TrimSpace(*plain.Text) != "",
-					needsSpans: pdfTextMatches(matcher, *plain.Text),
-				}
-				if !pages[offset].needsSpans {
-					pages[offset].plain = &plain
-					continue
+				if strings.TrimSpace(*plain.Text) != "" {
+					pages[offset] = pdfSearchPage{
+						hasText:    true,
+						needsSpans: pdfTextMatches(matcher, *plain.Text),
+					}
+					if !pages[offset].needsSpans {
+						pages[offset].plain = &plain
+						continue
+					}
+				} else {
+					pages[offset] = pdfSearchPage{
+						cacheMiss:      true,
+						sawEmptySearch: true,
+					}
 				}
 			} else {
-				pages[offset] = pdfSearchPage{cacheMiss: true}
+				pages[offset] = pdfSearchPage{
+					cacheMiss:     true,
+					healEmptyText: sawEmptyText,
+				}
 			}
 			needsExtraction = true
 		}
@@ -1454,7 +1835,7 @@ func (e *Engine) loadPDFSearchBatch(
 		return nil
 	}
 
-	return e.pdf.withSearchDocument(ctx, file, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+	return e.pdf.withSearchDocument(withPDFBookID(ctx, bookID), file, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		pageCount := -1
 		for offset, page := range pages {
 			if err := ctx.Err(); err != nil {
@@ -1471,10 +1852,23 @@ func (e *Engine) loadPDFSearchBatch(
 						pages[offset].skipped = true
 						continue
 					}
-					if plainErr == nil && !pdfTextMatches(matcher, plain) {
-						pages[offset].hasText = strings.TrimSpace(plain) != ""
-						pages[offset].plain = &pdfSearchText{Page: pageIndex, Text: &plain}
-						continue
+					if plainErr == nil {
+						plainHasText := strings.TrimSpace(plain) != ""
+						if page.healEmptyText {
+							if !plainHasText {
+								pages[offset].cacheMiss = false
+								pages[offset].cachedSpans = []PlainBlock{}
+								pages[offset].hasText = false
+								continue
+							}
+						} else if !pdfTextMatches(matcher, plain) {
+							pages[offset].hasText = plainHasText
+							pages[offset].plain = &pdfSearchText{Page: pageIndex, Text: &plain}
+							if page.sawEmptySearch && !plainHasText {
+								pages[offset].cacheMiss = false
+							}
+							continue
+						}
 					}
 				}
 				if pageCount < 0 {
@@ -1639,10 +2033,16 @@ func parsePDFTextCachePage(name string) (int, bool) {
 // into any existing search index/summary and persists the upgraded search-index.bin
 // so future searches match new structured text without rescanning the directory.
 func (e *Engine) syncPDFPageTextToSearchIndex(
-	cacheKey string, page *RenderedPDFPageText, beforeDirInfo os.FileInfo, beforeMark diskCacheWriteMark,
+	bookID, cacheKey string, page *RenderedPDFPageText, beforeDirInfo os.FileInfo, beforeMark diskCacheWriteMark,
 ) {
 	if page == nil || page.Page < 0 {
 		return
+	}
+	// Newly extracted structured spans can introduce text not present in earlier
+	// plain-text PDF indexing; conservatively invalidate this book in libIndex so
+	// future library searches reconcile structured spans with zero false negatives.
+	if e.libIndex != nil && bookID != "" && len(page.Spans) > 0 {
+		e.libIndex.PurgeBook(bookID)
 	}
 	mu := e.searchPersistLock(cacheKey)
 	mu.Lock()
@@ -1883,7 +2283,7 @@ func (e *Engine) reconcilePDFSearchSummary(
 			}
 			cached.Page = -1
 			info, ok := reader.readSearchJSONWithInfo(filename, &cached)
-			if !ok || cached.Page != pageIdx || cached.Spans == nil {
+			if !ok || cached.Page != pageIdx || cached.Spans == nil || !plainBlocksHaveText(cached.Spans) {
 				invalidFound = true
 				continue
 			}
@@ -1900,6 +2300,9 @@ func (e *Engine) reconcilePDFSearchSummary(
 	}
 	if len(loadedFilters) == 0 {
 		return summary, diskRaw, false
+	}
+	if e.libIndex != nil && bookID != "" {
+		e.libIndex.PurgeBook(bookID)
 	}
 
 	if index := e.searchIndexes.peek(cacheKey, summary.sectionCount); index != nil {
@@ -2296,6 +2699,19 @@ func (e *Engine) searchContentWithManifestOpener(
 	index := e.searchIndexes.get(cacheKey, totalSections)
 	e.hydrateSearchIndex(index, cacheKey, totalSections, isPaged, diskRaw, diskChecked)
 
+	var (
+		libVersionTag       string
+		libCollector        *libraryBookGramCollector
+		libAllSectionsClean bool
+	)
+	if e.libIndex != nil && strings.TrimSpace(book.ContentHash) != "" {
+		libVersionTag = BookVersionTag(book.ContentHash, 0, time.Time{})
+		if !e.hasCompleteLibraryIndexBook(book.ID, libVersionTag) {
+			libCollector = newLibraryBookGramCollector()
+			libAllSectionsClean = true
+		}
+	}
+
 	totalMatches := 0
 	truncated := false
 	skipped := 0
@@ -2327,6 +2743,19 @@ func (e *Engine) searchContentWithManifestOpener(
 
 	if isPaged {
 		searchPDFPage := func(i int, secMeta ManifestSection, page pdfSearchPage) error {
+			loaded := page.plain != nil || page.cachedSpans != nil || page.extracted != nil
+			if libCollector != nil && libAllSectionsClean {
+				if !loaded || page.skipped {
+					libAllSectionsClean = false
+					libCollector.MarkIncomplete()
+				} else if page.extracted != nil {
+					libCollector.AddPDFSpans(page.extracted.Spans)
+				} else if page.cachedSpans != nil {
+					libCollector.AddPlainBlocks(page.cachedSpans)
+				} else if page.plain != nil && page.plain.Text != nil {
+					libCollector.AddText(*page.plain.Text)
+				}
+			}
 			var items []SearchMatchItem
 			for span := range page.visitSpans {
 				hasText = hasText || strings.TrimSpace(span.Text) != ""
@@ -2345,7 +2774,6 @@ func (e *Engine) searchContentWithManifestOpener(
 					break
 				}
 			}
-			loaded := page.plain != nil || page.cachedSpans != nil || page.extracted != nil
 			if loaded && !truncated && !page.skipped {
 				if err := index.record(ctx, i, page.plain, page.visitSpans); err != nil {
 					return err
@@ -2381,7 +2809,18 @@ func (e *Engine) searchContentWithManifestOpener(
 					if page.cacheMiss && page.plain != nil && e.cache.enabled() {
 						_ = e.cache.WriteJSON(cacheKey, pdfSearchFilename(i), page.plain)
 					} else if page.extracted != nil {
-						_ = e.cache.WriteJSON(cacheKey, pdfTextCacheFilename(i), page.extracted)
+						textFile := pdfTextCacheFilename(i)
+						if page.healEmptyText {
+							if encoded, encErr := encodeCacheJSON(page.extracted); encErr == nil {
+								if e.cache.WriteBytes(cacheKey, textFile, encoded) == nil {
+									e.hot.put(book.ID, cacheKey, textFile, "", encoded)
+									e.validatedCache.purge(book.ID)
+									e.searchBlocks.purge(book.ID)
+								}
+							}
+						} else {
+							_ = e.cache.WriteJSON(cacheKey, textFile, page.extracted)
+						}
 					}
 					if truncated {
 						continue
@@ -2403,6 +2842,9 @@ func (e *Engine) searchContentWithManifestOpener(
 			return searchErr
 		}
 		e.maybePersistSearchIndex(index, cacheKey, true, !truncated && skipped == 0 && !sawInvalidText)
+		if libCollector != nil && libAllSectionsClean && !truncated && skipped == 0 && !sawInvalidText && ctx.Err() == nil {
+			e.libIndex.UpsertBook(book.ID, libVersionTag, format, totalSections, libCollector)
+		}
 
 		return emit(ContentSearchEvent{
 			Type:      "done",
@@ -2447,14 +2889,14 @@ func (e *Engine) searchContentWithManifestOpener(
 				return nil
 			}
 			var err error
-			openedMOBI, err = e.mobiText.read(book, file, info)
+			openedMOBI, err = e.mobiText.readWithCache(e.cache, cacheKey, book, file, info)
 			return err
 		default:
 			return ErrUnsupportedFormat
 		}
 	}
 
-	decodeColdSection := func(secIdx int) ([]PlainBlock, error) {
+	decodeColdSection := func(secIdx int, hadEmptyTextCache bool) ([]PlainBlock, error) {
 		var (
 			rawHTML string
 			err     error
@@ -2474,16 +2916,20 @@ func (e *Engine) searchContentWithManifestOpener(
 		if err != nil {
 			return nil, err
 		}
-		_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(secIdx), blocks)
+		if !hadEmptyTextCache || plainBlocksHaveText(blocks) {
+			_ = e.cache.WriteJSON(cacheKey, sectionSearchCacheFilename(secIdx), blocks)
+		}
 		return blocks, nil
 	}
 
 	type reflowSlot struct {
-		filter   *sectionFilter
-		rejected bool
-		blocks   []PlainBlock
-		coldMiss bool
-		skipped  bool
+		filter            *sectionFilter
+		rejected          bool
+		blocks            []PlainBlock
+		coldMiss          bool
+		hadEmptyTextCache bool
+		prevTextInfo      os.FileInfo
+		skipped           bool
 	}
 	reflowBatchSize := min(max(runtime.GOMAXPROCS(0), 1), 4)
 	if totalSections <= 1 || limit <= 1 {
@@ -2513,24 +2959,48 @@ func (e *Engine) searchContentWithManifestOpener(
 				textCacheFile := sectionSearchCacheFilename(i)
 				cacheFile := sectionCacheFilename(i)
 				var (
-					blocks  []PlainBlock
-					hitMemo bool
+					blocks        []PlainBlock
+					hitMemo       bool
+					sawEmptyCache bool
 				)
 				if stInfo, ok := reader.statFile(textCacheFile); ok {
-					blocks, hitMemo = e.searchBlocks.get(cacheKey, textCacheFile, stInfo)
+					slot.prevTextInfo = stInfo
+					if cached, ok := e.searchBlocks.get(cacheKey, textCacheFile, stInfo); ok {
+						if plainBlocksHaveText(cached) {
+							blocks = cached
+							hitMemo = true
+						} else {
+							sawEmptyCache = true
+							slot.hadEmptyTextCache = true
+						}
+					}
 				}
-				if !hitMemo {
+				if !hitMemo && !sawEmptyCache {
 					if secInfo, ok := reader.readSearchJSONWithInfo(textCacheFile, &blocks); ok {
-						e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
-						hitMemo = true
+						slot.prevTextInfo = secInfo
+						if plainBlocksHaveText(blocks) {
+							e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
+							hitMemo = true
+						} else {
+							blocks = nil
+							sawEmptyCache = true
+							slot.hadEmptyTextCache = true
+						}
 					}
 				}
-				if !hitMemo {
+				if !hitMemo && !sawEmptyCache {
 					if legInfo, legOK := reader.statFile(cacheFile); legOK {
-						blocks, hitMemo = e.searchBlocks.get(cacheKey, cacheFile, legInfo)
+						if cached, ok := e.searchBlocks.get(cacheKey, cacheFile, legInfo); ok {
+							if plainBlocksHaveText(cached) {
+								blocks = cached
+								hitMemo = true
+							} else {
+								sawEmptyCache = true
+							}
+						}
 					}
 				}
-				if !hitMemo {
+				if !hitMemo && !sawEmptyCache {
 					var cached struct {
 						Section struct {
 							Index      int `json:"index"`
@@ -2542,9 +3012,13 @@ func (e *Engine) searchContentWithManifestOpener(
 					cached.Section.BlockCount = -1
 					if legInfo, legOK := reader.readSearchJSONWithInfo(cacheFile, &cached); legOK &&
 						cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
-						blocks = cached.Blocks
-						e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
-						hitMemo = true
+						if plainBlocksHaveText(cached.Blocks) {
+							blocks = cached.Blocks
+							e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
+							hitMemo = true
+						} else {
+							sawEmptyCache = true
+						}
 					}
 				}
 				if hitMemo {
@@ -2563,7 +3037,7 @@ func (e *Engine) searchContentWithManifestOpener(
 				}
 				if len(coldOffsets) == 1 {
 					off := coldOffsets[0]
-					blocks, secErr := decodeColdSection(start + off)
+					blocks, secErr := decodeColdSection(start+off, slots[off].hadEmptyTextCache)
 					if secErr != nil {
 						slots[off].skipped = true
 					} else {
@@ -2578,7 +3052,7 @@ func (e *Engine) searchContentWithManifestOpener(
 							if ctx.Err() != nil {
 								return
 							}
-							blocks, secErr := decodeColdSection(start + slotOff)
+							blocks, secErr := decodeColdSection(start+slotOff, slots[slotOff].hadEmptyTextCache)
 							if secErr != nil {
 								slots[slotOff].skipped = true
 							} else {
@@ -2587,6 +3061,17 @@ func (e *Engine) searchContentWithManifestOpener(
 						}(off)
 					}
 					wg.Wait()
+				}
+				for _, off := range coldOffsets {
+					if !slots[off].skipped && plainBlocksHaveText(slots[off].blocks) {
+						textCacheFile := sectionSearchCacheFilename(start + off)
+						if stInfo, ok := reader.statFile(textCacheFile); ok &&
+							(slots[off].prevTextInfo == nil ||
+								!os.SameFile(slots[off].prevTextInfo, stInfo) ||
+								slots[off].prevTextInfo.Size() != stInfo.Size()) {
+							e.searchBlocks.put(book.ID, cacheKey, textCacheFile, stInfo, slots[off].blocks)
+						}
+					}
 				}
 			}
 
@@ -2603,6 +3088,10 @@ func (e *Engine) searchContentWithManifestOpener(
 					break
 				}
 				if slot.rejected {
+					if libCollector != nil && libAllSectionsClean {
+						libAllSectionsClean = false
+						libCollector.MarkIncomplete()
+					}
 					hasText = hasText || slot.filter.hasText
 					if err := emitSection(i, secMeta, nil); err != nil {
 						searchErr = err
@@ -2612,8 +3101,15 @@ func (e *Engine) searchContentWithManifestOpener(
 				}
 				if slot.skipped {
 					skipped++
+					if libCollector != nil && libAllSectionsClean {
+						libAllSectionsClean = false
+						libCollector.MarkIncomplete()
+					}
 				}
 				blocks := slot.blocks
+				if !slot.skipped && libCollector != nil && libAllSectionsClean {
+					libCollector.AddPlainBlocks(blocks)
+				}
 				var items []SearchMatchItem
 				for blockIndex, blk := range blocks {
 					hasText = hasText || strings.TrimSpace(blk.Text) != ""
@@ -2653,6 +3149,9 @@ func (e *Engine) searchContentWithManifestOpener(
 		return searchErr
 	}
 	e.maybePersistSearchIndex(index, cacheKey, false, false)
+	if libCollector != nil && libAllSectionsClean && !truncated && skipped == 0 && ctx.Err() == nil {
+		e.libIndex.UpsertBook(book.ID, libVersionTag, format, totalSections, libCollector)
+	}
 
 	return emit(ContentSearchEvent{
 		Type:      "done",
@@ -2661,4 +3160,623 @@ func (e *Engine) searchContentWithManifestOpener(
 		Skipped:   skipped,
 		HasText:   hasText,
 	})
+}
+
+func (e *Engine) hasCompleteLibraryIndexBook(bookID, versionTag string) bool {
+	if e == nil || e.libIndex == nil || bookID == "" || versionTag == "" {
+		return false
+	}
+	e.libIndex.mu.RLock()
+	rec, ok := e.libIndex.books[bookID]
+	complete := ok && rec.complete && rec.versionTag == versionTag
+	e.libIndex.mu.RUnlock()
+	return complete
+}
+
+// PrepareLibrarySearchPlan prepares a reusable query plan against the library
+// inverted index for a single cross-book search request.
+func (e *Engine) PrepareLibrarySearchPlan(query string) *LibrarySearchPlan {
+	if e == nil || e.libIndex == nil {
+		return &LibrarySearchPlan{plan: &libraryQueryPlan{conservativeAll: true}}
+	}
+	return &LibrarySearchPlan{plan: e.libIndex.PrepareQuery(query)}
+}
+
+// ClassifyBookForLibrarySearch classifies a book in O(1) using a prepared plan.
+// Unhashed or unindexed books conservatively return LibrarySearchUnindexed.
+func (e *Engine) ClassifyBookForLibrarySearch(plan *LibrarySearchPlan, book *models.Book) LibrarySearchDecision {
+	if e == nil || e.libIndex == nil || plan == nil || plan.plan == nil ||
+		book == nil || strings.TrimSpace(book.ContentHash) == "" {
+		return LibrarySearchUnindexed
+	}
+	versionTag := BookVersionTag(book.ContentHash, 0, time.Time{})
+	switch e.libIndex.ClassifyBook(plan.plan, book.ID, versionTag) {
+	case libraryIndexNoText:
+		return LibrarySearchNoText
+	case libraryIndexNoMatch:
+		return LibrarySearchNoMatch
+	case libraryIndexCandidate:
+		return LibrarySearchCandidate
+	default:
+		return LibrarySearchUnindexed
+	}
+}
+
+// ClassifyBooksForLibrarySearch classifies a slice of books under a single
+// inverted-index read lock with zero heap allocations per book.
+func (e *Engine) ClassifyBooksForLibrarySearch(
+	plan *LibrarySearchPlan,
+	books []models.Book,
+	out []LibrarySearchDecision,
+) []LibrarySearchDecision {
+	out = slices.Grow(out[:0], len(books))[:len(books)]
+	if e == nil || e.libIndex == nil || plan == nil || plan.plan == nil {
+		for i := range out {
+			out[i] = LibrarySearchUnindexed
+		}
+		return out
+	}
+	p := plan.plan
+	idx := e.libIndex
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	stalePlan := p.conservativeAll || p.compactEpoch != idx.compactEpoch
+	var (
+		hashBuf [256]byte
+		hexBuf  [32]byte
+	)
+	for i := range books {
+		b := &books[i]
+		if b.ID == "" || strings.TrimSpace(b.ContentHash) == "" {
+			out[i] = LibrarySearchUnindexed
+			continue
+		}
+		rec, ok := idx.books[b.ID]
+		if !ok || !rec.complete {
+			out[i] = LibrarySearchUnindexed
+			continue
+		}
+		var sum [sha256.Size]byte
+		if len(b.ContentHash)+5 <= len(hashBuf) {
+			copy(hashBuf[:5], "hash:")
+			n := 5 + copy(hashBuf[5:], b.ContentHash)
+			sum = sha256.Sum256(hashBuf[:n])
+		} else {
+			h := sha256.New()
+			_, _ = h.Write([]byte("hash:"))
+			_, _ = io.WriteString(h, b.ContentHash)
+			h.Sum(sum[:0])
+		}
+		hex.Encode(hexBuf[:], sum[:16])
+		if rec.versionTag != string(hexBuf[:]) {
+			out[i] = LibrarySearchUnindexed
+			continue
+		}
+		if !rec.hasText {
+			out[i] = LibrarySearchNoText
+			continue
+		}
+		if stalePlan || rec.docID > p.maxDocID {
+			out[i] = LibrarySearchCandidate
+			continue
+		}
+		if !p.hasAnyCandidate || rec.docID == 0 {
+			out[i] = LibrarySearchNoMatch
+			continue
+		}
+		wordIdx := int(rec.docID >> 6)
+		if wordIdx < len(p.candidateBits) && (p.candidateBits[wordIdx]&(1<<(rec.docID&63))) != 0 {
+			out[i] = LibrarySearchCandidate
+		} else {
+			out[i] = LibrarySearchNoMatch
+		}
+	}
+	return out
+}
+
+// FlushLibrarySearchIndex atomically flushes pending inverted-index updates to disk.
+func (e *Engine) FlushLibrarySearchIndex() error {
+	if e == nil || e.libIndex == nil {
+		return nil
+	}
+	return e.libIndex.Flush()
+}
+
+// LibrarySearchIndexStats returns current statistics for the library inverted index.
+func (e *Engine) LibrarySearchIndexStats() LibrarySearchIndexStats {
+	if e == nil || e.libIndex == nil {
+		return LibrarySearchIndexStats{}
+	}
+	s := e.libIndex.Stats()
+	return LibrarySearchIndexStats{
+		IndexedBooks:         s.IndexedBooks,
+		ActiveBooks:          s.ActiveBooks,
+		NoTextBooks:          s.NoTextBooks,
+		IncompleteBooks:      s.IncompleteBooks,
+		Tombstones:           s.Tombstones,
+		TermCount:            s.TermCount,
+		PostingBytes:         s.PostingBytes,
+		EstimatedMemoryBytes: s.EstimatedMemoryBytes,
+		CorruptFallbackCount: s.CorruptFallbackCount,
+		DiskBytes:            s.DiskBytes,
+		Compactions:          s.Compactions,
+		Flushes:              s.Flushes,
+	}
+}
+
+// IndexBookForLibrarySearch indexes all sections/pages of a single book into the
+// persistent cross-book inverted index while reusing existing disk cache entries
+// (sec-N-search.json, pdf-pN-text.json, pdf-pN-search.json, mobi-index.bin).
+// If canceled or if any section fails to decode, the book is left unindexed so
+// library searches conservatively fall back to full scanning.
+func (e *Engine) IndexBookForLibrarySearch(
+	ctx context.Context,
+	book *models.Book,
+	openFile func() (*os.File, error),
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e == nil || e.libIndex == nil || book == nil {
+		return nil
+	}
+	contentHash := strings.TrimSpace(book.ContentHash)
+	if contentHash == "" {
+		return nil
+	}
+	versionTag := BookVersionTag(contentHash, 0, time.Time{})
+	if e.hasCompleteLibraryIndexBook(book.ID, versionTag) {
+		return nil
+	}
+
+	format := strings.ToLower(strings.TrimSpace(book.Format))
+	if format == "cbz" {
+		e.libIndex.UpsertBook(book.ID, versionTag, format, 0, newLibraryBookGramCollector())
+		return nil
+	}
+	switch format {
+	case "epub", "mobi", "azw3", "pdf":
+	default:
+		return ErrUnsupportedFormat
+	}
+
+	if openFile == nil {
+		return fmt.Errorf("missing book opener")
+	}
+	cacheKey := bookCacheKey(book.ID, contentHash, 0, time.Time{})
+
+	// Check if manifest.json is already cached without touching disk LRU or
+	// writing new render-cache files during background library indexing.
+	var (
+		totalSections int
+		hasManifest   bool
+	)
+	var cachedManifest BookManifest
+	if e.cache.readJSON(cacheKey, "manifest.json", &cachedManifest, false, func() bool {
+		return cachedManifest.BookID == book.ID && cachedManifest.ContentHash == contentHash &&
+			cachedManifest.Format == format && len(cachedManifest.Sections) > 0
+	}) {
+		totalSections = len(cachedManifest.Sections)
+		hasManifest = true
+	}
+
+	var (
+		openedFile *os.File
+		fileInfo   os.FileInfo
+	)
+	defer func() {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
+	}()
+	ensureFile := func() (*os.File, os.FileInfo, error) {
+		if openedFile != nil {
+			return openedFile, fileInfo, nil
+		}
+		f, openErr := openFile()
+		if openErr != nil {
+			return nil, nil, openErr
+		}
+		st, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return nil, nil, statErr
+		}
+		openedFile = f
+		fileInfo = st
+		return openedFile, fileInfo, nil
+	}
+
+	collector := newLibraryBookGramCollector()
+
+	if format == "pdf" {
+		if !hasManifest {
+			f, info, openErr := ensureFile()
+			if openErr != nil {
+				return openErr
+			}
+			err := e.pdf.withSearchDocument(withPDFBookID(ctx, book.ID), f, info.Size(), func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+				countRes, countErr := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
+					Document: doc.Document,
+				})
+				if countErr != nil {
+					return countErr
+				}
+				if countRes == nil || countRes.PageCount <= 0 {
+					return fmt.Errorf("pdf has no pages")
+				}
+				if countRes.PageCount > pdfMaxPages {
+					return fmt.Errorf("pdf page count %d exceeds limit %d", countRes.PageCount, pdfMaxPages)
+				}
+				totalSections = countRes.PageCount
+				for pageIdx := range totalSections {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if collector.Overflowed() {
+						return nil
+					}
+					plain, plainErr := extractPagePlainTextFromDoc(instance, doc, pageIdx)
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					if plainErr != nil {
+						return plainErr
+					}
+					collector.AddText(plain)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			e.libIndex.UpsertBook(book.ID, versionTag, format, totalSections, collector)
+			return nil
+		}
+
+		type missingPDFPage struct {
+			page           int
+			sawEmptyText   bool
+			sawEmptySearch bool
+		}
+		var missingPages []missingPDFPage
+		e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
+			for i := range totalSections {
+				if ctx.Err() != nil || collector.Overflowed() {
+					return
+				}
+				textFile := pdfTextCacheFilename(i)
+				var (
+					spans        []PlainBlock
+					hit          bool
+					sawEmptyText bool
+				)
+				if stInfo, ok := reader.statFile(textFile); ok {
+					if cachedSpans, ok := e.searchBlocks.get(cacheKey, textFile, stInfo); ok {
+						if plainBlocksHaveText(cachedSpans) {
+							spans = cachedSpans
+							hit = true
+						} else {
+							sawEmptyText = true
+						}
+					}
+				}
+				if !hit && !sawEmptyText {
+					var cached struct {
+						Page  int          `json:"page"`
+						Spans []PlainBlock `json:"spans"`
+					}
+					cached.Page = -1
+					if readInfo, ok := reader.readSearchJSONWithInfo(textFile, &cached); ok &&
+						cached.Page == i && cached.Spans != nil {
+						if plainBlocksHaveText(cached.Spans) {
+							e.searchBlocks.put(book.ID, cacheKey, textFile, readInfo, cached.Spans)
+							spans = cached.Spans
+							hit = true
+						} else {
+							sawEmptyText = true
+						}
+					}
+				}
+				if hit {
+					collector.AddPlainBlocks(spans)
+					continue
+				}
+				plain := pdfSearchText{Page: -1}
+				var sawEmptySearch bool
+				if reader.readSearchJSON(pdfSearchFilename(i), &plain) &&
+					plain.Page == i && plain.Text != nil {
+					if strings.TrimSpace(*plain.Text) != "" {
+						collector.AddText(*plain.Text)
+						if !sawEmptyText {
+							continue
+						}
+					} else {
+						sawEmptySearch = true
+					}
+				}
+				missingPages = append(missingPages, missingPDFPage{
+					page:           i,
+					sawEmptyText:   sawEmptyText,
+					sawEmptySearch: sawEmptySearch,
+				})
+			}
+		})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(missingPages) > 0 && !collector.Overflowed() {
+			f, info, openErr := ensureFile()
+			if openErr != nil {
+				return openErr
+			}
+			err := e.pdf.withSearchDocument(withPDFBookID(ctx, book.ID), f, info.Size(), func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
+				pageCount := -1
+				for _, mp := range missingPages {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if collector.Overflowed() {
+						return nil
+					}
+					plain, plainErr := extractPagePlainTextFromDoc(instance, doc, mp.page)
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					if plainErr != nil {
+						return plainErr
+					}
+					collector.AddText(plain)
+					if strings.TrimSpace(plain) == "" {
+						continue
+					}
+					if mp.sawEmptySearch {
+						plainCopy := plain
+						_ = e.cache.WriteJSON(cacheKey, pdfSearchFilename(mp.page), &pdfSearchText{
+							Page: mp.page,
+							Text: &plainCopy,
+						})
+						e.searchIndexes.purge(book.ID)
+						e.searchSummaries.purge(book.ID)
+					}
+					if mp.sawEmptyText {
+						if pageCount < 0 {
+							if countRes, countErr := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{
+								Document: doc.Document,
+							}); countErr == nil && countRes != nil {
+								pageCount = countRes.PageCount
+							}
+						}
+						var (
+							extracted  *RenderedPDFPageText
+							extractErr error
+						)
+						if pageCount >= 0 {
+							extracted, extractErr = extractPageTextFromDocWithCount(ctx, instance, doc, mp.page, pageCount)
+						} else {
+							extracted, extractErr = extractPageTextFromDoc(ctx, instance, doc, mp.page)
+						}
+						if ctx.Err() != nil {
+							return ctx.Err()
+						}
+						if extractErr != nil {
+							return extractErr
+						}
+						if extracted != nil && len(extracted.Spans) > 0 {
+							collector.AddPDFSpans(extracted.Spans)
+							textFile := pdfTextCacheFilename(mp.page)
+							if encoded, encErr := encodeCacheJSON(extracted); encErr == nil {
+								if e.cache.WriteBytes(cacheKey, textFile, encoded) == nil {
+									e.hot.put(book.ID, cacheKey, textFile, "", encoded)
+									e.validatedCache.purge(book.ID)
+									e.searchBlocks.purge(book.ID)
+								}
+							}
+						}
+						e.searchIndexes.purge(book.ID)
+						e.searchSummaries.purge(book.ID)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.libIndex.UpsertBook(book.ID, versionTag, format, totalSections, collector)
+		return nil
+	}
+
+	// Reflow formats (EPUB / MOBI / AZW3).
+	var (
+		openedEPUB *epubBook
+		openedMOBI *mobiSections
+		indexErr   error
+	)
+	ensureReflow := func() error {
+		f, info, openErr := ensureFile()
+		if openErr != nil {
+			return openErr
+		}
+		switch format {
+		case "epub":
+			if openedEPUB != nil {
+				return nil
+			}
+			if pkgCache := e.epubPackages.get(cacheKey, info); pkgCache != nil {
+				openedEPUB = pkgCache.asEPUBBook(f, info.Size())
+				return nil
+			}
+			var (
+				pkgCache *epubPackageCache
+				openErr  error
+			)
+			openedEPUB, pkgCache, openErr = openEPUBBookWithCache(f, info.Size(), cacheKey, book.ID, info)
+			if openErr != nil {
+				return openErr
+			}
+			e.epubPackages.put(pkgCache)
+			e.epubResources.put(pkgCache.index)
+			return nil
+		case "mobi", "azw3":
+			if openedMOBI != nil {
+				return nil
+			}
+			var readErr error
+			openedMOBI, readErr = e.mobiText.readWithCache(e.cache, cacheKey, book, f, info)
+			return readErr
+		default:
+			return ErrUnsupportedFormat
+		}
+	}
+
+	if !hasManifest {
+		if err := ensureReflow(); err != nil {
+			return err
+		}
+		switch format {
+		case "epub":
+			totalSections = len(openedEPUB.spinePaths)
+		case "mobi", "azw3":
+			if openedMOBI.isKF8 {
+				totalSections = len(openedMOBI.kf8Secs)
+			} else {
+				totalSections = len(openedMOBI.mobi6Sections)
+			}
+		}
+		if totalSections == 0 {
+			e.libIndex.UpsertBook(book.ID, versionTag, format, 0, collector)
+			return nil
+		}
+	}
+
+	e.cache.withBookReader(cacheKey, func(reader *diskCacheBookReader) {
+		for i := range totalSections {
+			if err := ctx.Err(); err != nil {
+				indexErr = err
+				return
+			}
+			if collector.Overflowed() {
+				return
+			}
+			textCacheFile := sectionSearchCacheFilename(i)
+			cacheFile := sectionCacheFilename(i)
+			var (
+				blocks        []PlainBlock
+				hit           bool
+				sawEmptyCache bool
+				prevTextInfo  os.FileInfo
+			)
+			if stInfo, ok := reader.statFile(textCacheFile); ok {
+				prevTextInfo = stInfo
+				if cached, ok := e.searchBlocks.get(cacheKey, textCacheFile, stInfo); ok {
+					if plainBlocksHaveText(cached) {
+						blocks = cached
+						hit = true
+					} else {
+						sawEmptyCache = true
+					}
+				}
+			}
+			if !hit && !sawEmptyCache {
+				if secInfo, ok := reader.readSearchJSONWithInfo(textCacheFile, &blocks); ok {
+					prevTextInfo = secInfo
+					if plainBlocksHaveText(blocks) {
+						e.searchBlocks.put(book.ID, cacheKey, textCacheFile, secInfo, blocks)
+						hit = true
+					} else {
+						blocks = nil
+						sawEmptyCache = true
+					}
+				}
+			}
+			if !hit && !sawEmptyCache {
+				if legInfo, ok := reader.statFile(cacheFile); ok {
+					if cached, ok := e.searchBlocks.get(cacheKey, cacheFile, legInfo); ok {
+						if plainBlocksHaveText(cached) {
+							blocks = cached
+							hit = true
+						} else {
+							sawEmptyCache = true
+						}
+					}
+				}
+			}
+			if !hit && !sawEmptyCache {
+				var cached struct {
+					Section struct {
+						Index      int `json:"index"`
+						BlockCount int `json:"block_count"`
+					} `json:"section"`
+					Blocks []PlainBlock `json:"blocks"`
+				}
+				cached.Section.Index = -1
+				cached.Section.BlockCount = -1
+				if legInfo, ok := reader.readSearchJSONWithInfo(cacheFile, &cached); ok &&
+					cached.Section.Index == i && cached.Blocks != nil && len(cached.Blocks) == cached.Section.BlockCount {
+					if plainBlocksHaveText(cached.Blocks) {
+						blocks = cached.Blocks
+						e.searchBlocks.put(book.ID, cacheKey, cacheFile, legInfo, blocks)
+						hit = true
+					} else {
+						sawEmptyCache = true
+					}
+				}
+			}
+			if !hit {
+				if err := ensureReflow(); err != nil {
+					indexErr = err
+					return
+				}
+				var (
+					rawHTML string
+					readErr error
+				)
+				switch format {
+				case "epub":
+					rawHTML, readErr = openedEPUB.readSectionHTML(i)
+				case "mobi", "azw3":
+					rawHTML, readErr = openedMOBI.sectionPlainHTML(i)
+				}
+				if readErr != nil {
+					indexErr = readErr
+					return
+				}
+				blocks, readErr = indexChapterText(rawHTML)
+				if readErr != nil {
+					indexErr = readErr
+					return
+				}
+				if sawEmptyCache && plainBlocksHaveText(blocks) {
+					if e.cache.WriteJSON(cacheKey, textCacheFile, blocks) == nil {
+						if newInfo, ok := reader.statFile(textCacheFile); ok &&
+							(prevTextInfo == nil || !os.SameFile(prevTextInfo, newInfo) || prevTextInfo.Size() != newInfo.Size()) {
+							e.searchBlocks.put(book.ID, cacheKey, textCacheFile, newInfo, blocks)
+						}
+					}
+					e.searchIndexes.purge(book.ID)
+					e.searchSummaries.purge(book.ID)
+				}
+			}
+			collector.AddPlainBlocks(blocks)
+		}
+	})
+	if indexErr != nil {
+		return indexErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.libIndex.UpsertBook(book.ID, versionTag, format, totalSections, collector)
+	return nil
 }

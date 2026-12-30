@@ -21,11 +21,12 @@ import (
 )
 
 const (
-	librarySearchBatchSize   = 64
-	librarySearchBookLimit   = 8
-	librarySearchMatchLimit  = 5
-	librarySearchBatchBudget = 750 * time.Millisecond
-	librarySearchBookTimeout = 20 * time.Second
+	librarySearchDBInitialPageSize = 64
+	librarySearchDBPageSize        = 256
+	librarySearchBookLimit         = 8
+	librarySearchMatchLimit        = 5
+	librarySearchBatchBudget       = 750 * time.Millisecond
+	librarySearchBookTimeout       = 20 * time.Second
 )
 
 type libraryMatch struct {
@@ -89,24 +90,84 @@ func (h *BooksHandler) SearchLibraryContent(c *gin.Context) {
 	}
 	startedAt := time.Now()
 	defer func() { telemetry.Observe("library_content_search", time.Since(startedAt), 1) }()
-	books, next, err := h.db.ListBooksByCursor(storage.PersonalLibrary, cursor, librarySearchBatchSize)
-	if err != nil {
-		response.InternalError(c, "获取书库失败")
-		return
-	}
-	page := librarySearchPage{Books: []libraryBookMatches{}, NextCursor: next}
+
+	plan := h.renderEngine.PrepareLibrarySearchPlan(query)
+	page := librarySearchPage{Books: []libraryBookMatches{}}
 	// Never interrupt a healthy book just because this batch is due to be sent.
 	deadline := time.Now().Add(librarySearchBatchBudget)
-	for i := range books {
+	dbCursor := cursor
+	dbPageSize := librarySearchDBInitialPageSize
+	lastScannedID := ""
+	var decisions []bookrender.LibrarySearchDecision
+
+	for {
 		if ctx.Err() != nil {
 			return
 		}
-		if i > 0 && (len(page.Books) == limit || time.Now().After(deadline)) {
-			page.NextCursor = books[i-1].ID
+		if page.Scanned > 0 && (len(page.Books) >= limit || time.Now().After(deadline)) {
+			page.NextCursor = lastScannedID
 			break
 		}
-		h.searchLibraryBook(ctx, &books[i], query, &page)
-		page.Scanned++
+		books, next, err := h.db.ListBooksByCursor(storage.PersonalLibrary, dbCursor, dbPageSize)
+		if err != nil {
+			response.InternalError(c, "获取书库失败")
+			return
+		}
+		if len(books) == 0 {
+			page.NextCursor = ""
+			break
+		}
+		decisions = h.renderEngine.ClassifyBooksForLibrarySearch(plan, books, decisions)
+
+		stoppedEarly := false
+		for i := range books {
+			if ctx.Err() != nil {
+				return
+			}
+			if page.Scanned > 0 && (len(page.Books) >= limit || time.Now().After(deadline)) {
+				page.NextCursor = lastScannedID
+				stoppedEarly = true
+				break
+			}
+
+			book := &books[i]
+			book.Format = normalizeBookFormat(book.Format, book.Filename)
+			if book.Format == "cbz" {
+				page.NoText++
+				page.Scanned++
+				lastScannedID = book.ID
+				continue
+			}
+
+			switch decisions[i] {
+			case bookrender.LibrarySearchNoText:
+				page.NoText++
+			case bookrender.LibrarySearchNoMatch:
+				// Inverted index guarantees this book cannot match the query.
+			default:
+				h.searchLibraryBook(ctx, book, query, &page)
+				if ctx.Err() != nil {
+					return
+				}
+			}
+			page.Scanned++
+			lastScannedID = book.ID
+		}
+		if stoppedEarly {
+			break
+		}
+		if next == "" {
+			page.NextCursor = ""
+			break
+		}
+		if len(page.Books) >= limit || time.Now().After(deadline) {
+			page.NextCursor = lastScannedID
+			break
+		}
+		dbCursor = next
+		if dbPageSize < librarySearchDBPageSize {
+			dbPageSize = min(dbPageSize*2, librarySearchDBPageSize)
+		}
 	}
 	if ctx.Err() == nil {
 		c.JSON(http.StatusOK, page)

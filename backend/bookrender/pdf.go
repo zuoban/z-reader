@@ -43,9 +43,32 @@ const (
 	pdfMaxMemoryPages        = 8192
 	pdfPoolSize              = 4
 	pdfMaxIdleDocs           = 3
+	pdfMaxIdleDocsPerBook    = 2
 	pdfIdleDocTTL            = 3 * time.Minute
 	pdfSearchBatchSize       = 16
 )
+
+type pdfBookIDContextKey struct{}
+
+// withPDFBookID tags ctx with bookID so parked idle PDFium sessions can be
+// evicted per-book via purgeBook without altering existing method signatures.
+func withPDFBookID(ctx context.Context, bookID string) context.Context {
+	if bookID == "" {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, pdfBookIDContextKey{}, bookID)
+}
+
+func pdfBookIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	bookID, _ := ctx.Value(pdfBookIDContextKey{}).(string)
+	return bookID
+}
 
 func isValidPDFDim(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
@@ -113,14 +136,30 @@ func pdfSameFileVersion(a, b os.FileInfo) bool {
 // pdfIdleSession pairs a single PDFium WASM instance with the document handle it
 // opened. Each session is exclusively leased by at most one goroutine at a time.
 type pdfIdleSession struct {
+	bookID    string
 	info      os.FileInfo
 	instance  pdfium.Pdfium
 	doc       *responses.OpenDocument
 	swappable *pdfSwappableReaderAt
 	timer     *time.Timer
+	opSeq     uint64
+}
+
+func sameIdleSessionOwner(a, b *pdfIdleSession) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a.bookID != "" && b.bookID != "" && a.bookID == b.bookID {
+		return true
+	}
+	if a.info != nil && b.info != nil && os.SameFile(a.info, b.info) {
+		return true
+	}
+	return false
 }
 
 type pdfRuntime struct {
+	initMu      sync.Mutex // serializes cold WASM pool init without blocking mu
 	mu          sync.Mutex
 	active      sync.WaitGroup
 	pool        pdfium.Pool
@@ -133,8 +172,14 @@ type pdfRuntime struct {
 	searchInFlight int               // goroutines inside withSearchDocument (waiting or active)
 	idleTTL        time.Duration
 	maxIdleDocs    int
+	maxIdlePerBook int
 	compCacheDir   string
 	diskCompCache  wazero.CompilationCache
+	initPoolFn     func(compCacheDir string) (pdfium.Pool, wazero.CompilationCache, error)
+
+	purgeSeq     uint64
+	allPurgedAt  uint64
+	bookPurgedAt map[string]uint64
 
 	openCount  atomic.Int64
 	reuseCount atomic.Int64
@@ -171,55 +216,117 @@ func newPDFRuntimeWithCacheDir(cacheDir string) *pdfRuntime {
 		compDir = filepath.Join(filepath.Clean(trimmed), "wazero-pdfium")
 	}
 	return &pdfRuntime{
-		searchSlots:  make(chan struct{}, pdfPoolSize-1),
-		idleTTL:      pdfIdleDocTTL,
-		maxIdleDocs:  pdfMaxIdleDocs,
-		compCacheDir: compDir,
+		searchSlots:    make(chan struct{}, pdfPoolSize-1),
+		idleTTL:        pdfIdleDocTTL,
+		maxIdleDocs:    pdfMaxIdleDocs,
+		maxIdlePerBook: pdfMaxIdleDocsPerBook,
+		compCacheDir:   compDir,
 	}
+}
+
+func initPDFiumPool(compCacheDir string) (pdfium.Pool, wazero.CompilationCache, error) {
+	compCache := pdfCompilationCache
+	var diskCompCache wazero.CompilationCache
+	if compCacheDir != "" {
+		if err := os.MkdirAll(compCacheDir, 0700); err == nil {
+			if diskCache, cacheErr := wazero.NewCompilationCacheWithDir(compCacheDir); cacheErr == nil {
+				diskCompCache = diskCache
+				compCache = diskCache
+			}
+		}
+	}
+	pool, err := webassembly.Init(webassembly.Config{
+		Context:      context.Background(),
+		MinIdle:      0,
+		MaxIdle:      pdfPoolSize,
+		MaxTotal:     pdfPoolSize,
+		ReuseWorkers: true,
+		FSConfig:     wazero.NewFSConfig(),
+		RuntimeConfig: wazero.NewRuntimeConfig().
+			WithCoreFeatures(wazeroapi.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
+			WithCloseOnContextDone(true).
+			WithMemoryLimitPages(pdfMaxMemoryPages).
+			WithCompilationCache(compCache),
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+	})
+	if err != nil {
+		if diskCompCache != nil {
+			_ = diskCompCache.Close(context.Background())
+		}
+		return nil, nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
+	}
+	return pool, diskCompCache, nil
 }
 
 func (p *pdfRuntime) borrowRawPool() (pdfium.Pool, func(), error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return nil, nil, fmt.Errorf("pdf renderer is closed")
 	}
-	if p.pool == nil {
-		compCache := pdfCompilationCache
-		if p.compCacheDir != "" {
-			if err := os.MkdirAll(p.compCacheDir, 0700); err == nil {
-				if diskCache, cacheErr := wazero.NewCompilationCacheWithDir(p.compCacheDir); cacheErr == nil {
-					p.diskCompCache = diskCache
-					compCache = diskCache
-				}
-			}
-		}
-		pool, err := webassembly.Init(webassembly.Config{
-			Context:      context.Background(),
-			MinIdle:      0,
-			MaxIdle:      pdfPoolSize,
-			MaxTotal:     pdfPoolSize,
-			ReuseWorkers: true,
-			FSConfig:     wazero.NewFSConfig(),
-			RuntimeConfig: wazero.NewRuntimeConfig().
-				WithCoreFeatures(wazeroapi.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
-				WithCloseOnContextDone(true).
-				WithMemoryLimitPages(pdfMaxMemoryPages).
-				WithCompilationCache(compCache),
-			Stdout: io.Discard,
-			Stderr: io.Discard,
-		})
-		if err != nil {
-			if p.diskCompCache != nil {
-				_ = p.diskCompCache.Close(context.Background())
-				p.diskCompCache = nil
-			}
-			return nil, nil, fmt.Errorf("init pdfium webassembly pool: %w", err)
-		}
-		p.pool = pool
+	if p.pool != nil {
+		pool := p.pool
+		p.active.Add(1)
+		p.mu.Unlock()
+		return pool, p.active.Done, nil
 	}
+	p.mu.Unlock()
+
+	p.initMu.Lock()
+	defer p.initMu.Unlock()
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, nil, fmt.Errorf("pdf renderer is closed")
+	}
+	if p.pool != nil {
+		pool := p.pool
+		p.active.Add(1)
+		p.mu.Unlock()
+		return pool, p.active.Done, nil
+	}
+	compCacheDir := p.compCacheDir
+	initFn := p.initPoolFn
+	p.mu.Unlock()
+
+	if initFn == nil {
+		initFn = initPDFiumPool
+	}
+	pool, diskCompCache, err := initFn(compCacheDir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		if pool != nil {
+			_ = pool.Close()
+		}
+		if diskCompCache != nil {
+			_ = diskCompCache.Close(context.Background())
+		}
+		return nil, nil, fmt.Errorf("pdf renderer is closed")
+	}
+	if p.pool != nil {
+		existing := p.pool
+		p.active.Add(1)
+		p.mu.Unlock()
+		if pool != nil {
+			_ = pool.Close()
+		}
+		if diskCompCache != nil {
+			_ = diskCompCache.Close(context.Background())
+		}
+		return existing, p.active.Done, nil
+	}
+	p.pool = pool
+	p.diskCompCache = diskCompCache
 	p.active.Add(1)
-	return p.pool, p.active.Done, nil
+	p.mu.Unlock()
+	return pool, p.active.Done, nil
 }
 
 // pdfManagedPool ensures direct pool callers cannot be starved by idle cached documents.
@@ -320,6 +427,15 @@ func closeSessionDocForReuse(sess *pdfIdleSession) pdfium.Pdfium {
 	return sess.instance
 }
 
+func (p *pdfRuntime) decActiveOpsLocked(n int) {
+	p.activeOps -= n
+	if p.activeOps <= 0 {
+		p.activeOps = 0
+		p.allPurgedAt = 0
+		clear(p.bookPurgedAt)
+	}
+}
+
 func (p *pdfRuntime) closeEvictedSessions(evicted []*pdfIdleSession) {
 	if len(evicted) == 0 {
 		return
@@ -328,7 +444,7 @@ func (p *pdfRuntime) closeEvictedSessions(evicted []*pdfIdleSession) {
 		closePDFSession(sess)
 	}
 	p.mu.Lock()
-	p.activeOps -= len(evicted)
+	p.decActiveOpsLocked(len(evicted))
 	p.mu.Unlock()
 }
 
@@ -364,7 +480,15 @@ func (p *pdfRuntime) purgeAll() {
 		return
 	}
 	p.mu.Lock()
-	if p.closed || len(p.idle) == 0 {
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.purgeSeq++
+	if p.activeOps > 0 {
+		p.allPurgedAt = p.purgeSeq
+	}
+	if len(p.idle) == 0 {
 		p.mu.Unlock()
 		return
 	}
@@ -375,6 +499,61 @@ func (p *pdfRuntime) purgeAll() {
 			sess.timer.Stop()
 			sess.timer = nil
 		}
+	}
+	p.activeOps += len(evicted)
+	p.active.Add(1)
+	p.mu.Unlock()
+
+	defer p.active.Done()
+	p.closeEvictedSessions(evicted)
+}
+
+// purgeBook evicts and closes idle cached PDF sessions belonging to bookID.
+// An empty bookID evicts all idle sessions.
+func (p *pdfRuntime) purgeBook(bookID string) {
+	if p == nil {
+		return
+	}
+	if bookID == "" {
+		p.purgeAll()
+		return
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.purgeSeq++
+	if p.activeOps > 0 {
+		if p.bookPurgedAt == nil {
+			p.bookPurgedAt = make(map[string]uint64)
+		}
+		p.bookPurgedAt[bookID] = p.purgeSeq
+	}
+	if len(p.idle) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	var evicted []*pdfIdleSession
+	kept := p.idle[:0]
+	for _, sess := range p.idle {
+		if sess.bookID == bookID {
+			if sess.timer != nil {
+				sess.timer.Stop()
+				sess.timer = nil
+			}
+			evicted = append(evicted, sess)
+		} else {
+			kept = append(kept, sess)
+		}
+	}
+	for i := len(kept); i < len(p.idle); i++ {
+		p.idle[i] = nil
+	}
+	p.idle = kept
+	if len(evicted) == 0 {
+		p.mu.Unlock()
+		return
 	}
 	p.activeOps += len(evicted)
 	p.active.Add(1)
@@ -484,9 +663,10 @@ func (p *pdfRuntime) acquireSession(
 	info os.FileInfo,
 	cacheable bool,
 	isSearch bool,
-) (*pdfIdleSession, pdfium.Pdfium, error) {
+) (*pdfIdleSession, pdfium.Pdfium, uint64, error) {
 	for {
 		p.mu.Lock()
+		opSeq := p.purgeSeq
 		hit, evicted, stale := p.checkoutSessionLocked(info, cacheable, isSearch)
 		p.activeOps += 1 + len(stale)
 		waiting := hit == nil && evicted == nil && len(p.idle) == 0
@@ -498,24 +678,24 @@ func (p *pdfRuntime) acquireSession(
 		p.closeEvictedSessions(stale)
 		if hit != nil {
 			p.reuseCount.Add(1)
-			return hit, hit.instance, nil
+			return hit, hit.instance, opSeq, nil
 		}
 		if evicted != nil {
 			if err := contextCancellationErr(ctx, opCtx); err != nil {
 				closePDFSession(evicted)
 				p.mu.Lock()
-				p.activeOps--
+				p.decActiveOpsLocked(1)
 				p.mu.Unlock()
-				return nil, nil, err
+				return nil, nil, 0, err
 			}
 			if inst := closeSessionDocForReuse(evicted); inst != nil {
-				return nil, inst, nil
+				return nil, inst, opSeq, nil
 			}
 			p.mu.Lock()
-			p.activeOps--
+			p.decActiveOpsLocked(1)
 			p.mu.Unlock()
 			if err := contextCancellationErr(ctx, opCtx); err != nil {
-				return nil, nil, err
+				return nil, nil, 0, err
 			}
 			continue
 		}
@@ -530,19 +710,19 @@ func (p *pdfRuntime) acquireSession(
 			if waiting {
 				p.poolWaiters--
 			}
-			p.activeOps--
+			p.decActiveOpsLocked(1)
 			p.mu.Unlock()
 			if ctxErr := contextCancellationErr(ctx, opCtx); ctxErr != nil {
-				return nil, nil, ctxErr
+				return nil, nil, 0, ctxErr
 			}
-			return nil, nil, fmt.Errorf("acquire pdfium instance: %w", acqErr)
+			return nil, nil, 0, fmt.Errorf("acquire pdfium instance: %w", acqErr)
 		}
 		if waiting {
 			p.mu.Lock()
 			p.poolWaiters--
 			p.mu.Unlock()
 		}
-		return nil, inst, nil
+		return nil, inst, opSeq, nil
 	}
 }
 
@@ -552,17 +732,55 @@ func (p *pdfRuntime) parkSession(sess *pdfIdleSession, isSearch bool) (bool, []*
 	if p.closed || p.maxIdleDocs <= 0 || p.idleTTL <= 0 || p.poolWaiters > 0 {
 		return false, nil
 	}
+	if p.allPurgedAt > sess.opSeq ||
+		(sess.bookID != "" && p.bookPurgedAt[sess.bookID] > sess.opSeq) {
+		return false, nil
+	}
 	// Concurrent multi-book searches thrash the bounded idle cache and consume
 	// workers needed by queued searches or interactive page renders.
 	if isSearch && p.searchInFlight > 1 {
 		return false, nil
 	}
+
+	maxPerBook := p.maxIdlePerBook
+	if maxPerBook <= 0 {
+		maxPerBook = pdfMaxIdleDocsPerBook
+	}
+	if maxPerBook > p.maxIdleDocs {
+		maxPerBook = p.maxIdleDocs
+	}
+	sameCount := 0
+	for _, existing := range p.idle {
+		if sameIdleSessionOwner(existing, sess) {
+			sameCount++
+		}
+	}
+	evictSame := max(0, sameCount-(maxPerBook-1))
+	remainingAfterSame := len(p.idle) - evictSame
+	evictGlobal := max(0, remainingAfterSame-(p.maxIdleDocs-1))
+	idleAfter := len(p.idle) - evictSame - evictGlobal + 1
+
 	// Never let idle caching consume the final worker slot in the pool.
-	idleAfter := min(len(p.idle), p.maxIdleDocs-1) + 1
-	if (p.activeOps-1)+idleAfter >= pdfPoolSize {
+	activeAfter := max(0, p.activeOps-1)
+	if activeAfter+idleAfter >= pdfPoolSize {
 		return false, nil
 	}
+
 	var evicted []*pdfIdleSession
+	for sameCount >= maxPerBook {
+		idx := -1
+		for i, existing := range p.idle {
+			if sameIdleSessionOwner(existing, sess) {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			break
+		}
+		evicted = append(evicted, popIdleAtLocked(&p.idle, idx))
+		sameCount--
+	}
 	for len(p.idle) >= p.maxIdleDocs {
 		evicted = append(evicted, popIdleAtLocked(&p.idle, 0))
 	}
@@ -570,7 +788,11 @@ func (p *pdfRuntime) parkSession(sess *pdfIdleSession, isSearch bool) (bool, []*
 		p.expireSession(sess)
 	})
 	p.idle = append(p.idle, sess)
-	p.activeOps += len(evicted) - 1
+	if len(evicted) == 0 {
+		p.decActiveOpsLocked(1)
+	} else {
+		p.activeOps += len(evicted) - 1
+	}
 	return true, evicted
 }
 
@@ -672,7 +894,7 @@ func (p *pdfRuntime) withDocumentMode(
 	}
 
 	info, cacheable := inspectPDFReader(r, size)
-	hit, instance, err := p.acquireSession(ctx, opCtx, pool, info, cacheable, isSearch)
+	hit, instance, opSeq, err := p.acquireSession(ctx, opCtx, pool, info, cacheable, isSearch)
 	if err != nil {
 		return err
 	}
@@ -730,7 +952,7 @@ func (p *pdfRuntime) withDocumentMode(
 			_ = instance.Close()
 		}
 		p.mu.Lock()
-		p.activeOps--
+		p.decActiveOpsLocked(1)
 		p.mu.Unlock()
 	}()
 
@@ -776,11 +998,17 @@ func (p *pdfRuntime) withDocumentMode(
 
 	if cacheable && doc != nil && swappable != nil && !killed.Load() && ctxErr == nil &&
 		(fnErr == nil || errors.Is(fnErr, ErrPageNotFound)) {
+		bookID := pdfBookIDFromContext(ctx)
+		if bookID == "" && hit != nil {
+			bookID = hit.bookID
+		}
 		sess := &pdfIdleSession{
+			bookID:    bookID,
 			info:      info,
 			instance:  instance,
 			doc:       doc,
 			swappable: swappable,
+			opSeq:     opSeq,
 		}
 		var evicted []*pdfIdleSession
 		parked, evicted = p.parkSession(sess, isSearch)
@@ -1016,6 +1244,7 @@ func (p *pdfRuntime) buildManifest(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = withPDFBookID(ctx, bookID)
 	var manifest *BookManifest
 	err := p.withDocument(ctx, r, size, func(instance pdfium.Pdfium, doc *responses.OpenDocument) error {
 		var buildErr error
@@ -1037,6 +1266,7 @@ func (p *pdfRuntime) buildManifestAndCover(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = withPDFBookID(ctx, bookID)
 	var (
 		manifest *BookManifest
 		cover    []byte

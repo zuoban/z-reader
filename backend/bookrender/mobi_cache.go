@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"z-reader/backend/models"
@@ -11,14 +12,17 @@ import (
 
 const (
 	maxMemoizedMOBIBytes   = 16 << 20
-	maxMemoizedMOBIEntries = 4
+	maxMemoizedMOBIEntries = 16
 )
 
 // Small LRU of recent decoded editions per engine. No file handles, decode dictionaries or rendered HTML.
 type mobiSectionMemo struct {
-	mu         sync.Mutex
-	entries    []*mobiMemoEntry
-	totalBytes int64
+	mu               sync.Mutex
+	entries          []*mobiMemoEntry
+	totalBytes       int64
+	diskIndexHits    atomic.Int64
+	diskIndexMisses  atomic.Int64
+	diskIndexCorrupt atomic.Int64
 }
 
 type mobiMemoEntry struct {
@@ -35,7 +39,13 @@ func (e *mobiMemoEntry) matches(book *models.Book, info os.FileInfo) bool {
 }
 
 func (m *mobiSectionMemo) read(book *models.Book, file *os.File, info os.FileInfo) (*mobiSections, error) {
-	sections, err := m.load(book, info, func() (*mobiSections, error) {
+	return m.readWithCache(nil, "", book, file, info)
+}
+
+func (m *mobiSectionMemo) readWithCache(
+	cache *diskCache, cacheKey string, book *models.Book, file *os.File, info os.FileInfo,
+) (*mobiSections, error) {
+	sections, err := m.loadWithCache(cache, cacheKey, book, info, func() (*mobiSections, error) {
 		container, err := openMOBIContainer(file, info.Size())
 		if err != nil {
 			return nil, err
@@ -83,6 +93,12 @@ func (m *mobiSectionMemo) evictOverflowLocked(keep *mobiMemoEntry) {
 func (m *mobiSectionMemo) load(
 	book *models.Book, info os.FileInfo, decode func() (*mobiSections, error),
 ) (*mobiSections, error) {
+	return m.loadWithCache(nil, "", book, info, decode)
+}
+
+func (m *mobiSectionMemo) loadWithCache(
+	cache *diskCache, cacheKey string, book *models.Book, info os.FileInfo, decode func() (*mobiSections, error),
+) (*mobiSections, error) {
 	m.mu.Lock()
 	var entry *mobiMemoEntry
 	for idx, existing := range m.entries {
@@ -104,18 +120,50 @@ func (m *mobiSectionMemo) load(
 	if entry.sections != nil {
 		return entry.sections, nil
 	}
-	sections, err := decode()
-	if err != nil {
-		m.mu.Lock()
-		m.removeEntryLocked(entry)
-		m.mu.Unlock()
-		return nil, err
+
+	var (
+		sections *mobiSections
+		fromDisk bool
+	)
+	useDisk := cache.enabled() && cacheKey != ""
+	if useDisk {
+		var sawDiskFile bool
+		_, ok := cache.readEntry(cacheKey, mobiIndexFilename, true, func(raw []byte) bool {
+			sawDiskFile = true
+			decoded, valid := decodeMOBIPagedIndex(raw, info.Size(), book.ContentHash)
+			if !valid {
+				return false
+			}
+			sections = decoded
+			return true
+		})
+		if ok && sections != nil {
+			fromDisk = true
+			m.diskIndexHits.Add(1)
+		} else if sawDiskFile {
+			m.diskIndexCorrupt.Add(1)
+		} else {
+			m.diskIndexMisses.Add(1)
+		}
+	}
+
+	if !fromDisk {
+		var err error
+		sections, err = decode()
+		if err != nil {
+			m.mu.Lock()
+			m.removeEntryLocked(entry)
+			m.mu.Unlock()
+			return nil, err
+		}
 	}
 
 	cached := sections.detachPagedSource()
 	size := cached.backingBytes()
+	stillTracked := false
 	m.mu.Lock()
 	if idx := slices.Index(m.entries, entry); idx >= 0 {
+		stillTracked = true
 		if size > maxMemoizedMOBIBytes {
 			m.removeEntryLocked(entry)
 		} else {
@@ -126,6 +174,12 @@ func (m *mobiSectionMemo) load(
 		}
 	}
 	m.mu.Unlock()
+
+	if !fromDisk && useDisk && stillTracked && cached.isKF8 && cached.paged != nil && size <= maxMemoizedMOBIBytes {
+		if encoded, ok := encodeMOBIPagedIndex(cached, info.Size(), book.ContentHash); ok {
+			_ = cache.WriteBytes(cacheKey, mobiIndexFilename, encoded)
+		}
+	}
 
 	// A detached entry is reachable only by requests already using it.
 	entry.sections = cached

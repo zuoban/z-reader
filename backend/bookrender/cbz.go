@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"image"
@@ -16,6 +18,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	_ "golang.org/x/image/webp"
@@ -37,6 +40,124 @@ type comicPage struct {
 type comicArchive struct {
 	pages []comicPage
 	info  *zip.File
+}
+
+// comicPageResult carries a single extracted CBZ page image and its validated
+// MIME type for singleflight coalescing across concurrent page requests.
+type comicPageResult struct {
+	data        []byte
+	contentType string
+}
+
+func normalizeComicCacheExt(ext string) string {
+	e := strings.ToLower(strings.TrimSpace(ext))
+	e = strings.TrimPrefix(e, ".")
+	switch e {
+	case "jpg", "jpeg":
+		return "jpg"
+	case "png":
+		return "png"
+	case "gif":
+		return "gif"
+	case "webp":
+		return "webp"
+	case "", "img":
+		return "img"
+	default:
+		return ""
+	}
+}
+
+// cbzPageCacheFilename builds a safe, normalized cache filename for a CBZ page.
+// width <= 0 represents the original page image (e.g. "cbz-p0.jpg" or "cbz-p0.img").
+// Returns "" if pageIdx < 0 or ext is not a supported image extension.
+func cbzPageCacheFilename(pageIdx, width int, ext string) string {
+	if pageIdx < 0 {
+		return ""
+	}
+	normExt := normalizeComicCacheExt(ext)
+	if normExt == "" {
+		return ""
+	}
+	var buf [40]byte
+	b := append(buf[:0], "cbz-p"...)
+	b = strconv.AppendInt(b, int64(pageIdx), 10)
+	if width > 0 {
+		b = append(b, "-w"...)
+		b = strconv.AppendInt(b, int64(width), 10)
+	}
+	b = append(b, '.')
+	b = append(b, normExt...)
+	return string(b)
+}
+
+// cbzPageCacheName maps a CBZ page index and MIME type to a safe cache filename.
+// An empty mime produces the format-agnostic name "cbz-p<index>.img".
+// Returns "" for negative indices or unsupported/unsafe MIME types.
+func cbzPageCacheName(index int, mime string) string {
+	if index < 0 {
+		return ""
+	}
+	var ext string
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "":
+		ext = "img"
+	case "image/jpeg":
+		ext = "jpg"
+	case "image/png":
+		ext = "png"
+	case "image/gif":
+		ext = "gif"
+	case "image/webp":
+		ext = "webp"
+	default:
+		return ""
+	}
+	return cbzPageCacheFilename(index, 0, ext)
+}
+
+// validCachedComicPageImage validates a cached CBZ page payload by inspecting
+// its magic bytes, structural trailer/length completeness, and image.DecodeConfig
+// format/pixel limits so corrupted disk cache files are rejected and rebuilt.
+func validCachedComicPageImage(data []byte) (string, bool) {
+	if len(data) == 0 || int64(len(data)) > maxResourceBytes {
+		return "", false
+	}
+	var wantKind string
+	switch {
+	case len(data) >= 4 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		trimmed := bytes.TrimRight(data, "\x00 \t\r\n")
+		if len(trimmed) < 4 || trimmed[len(trimmed)-2] != 0xff || trimmed[len(trimmed)-1] != 0xd9 {
+			return "", false
+		}
+		wantKind = "jpeg"
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		const pngEnd = "\x00\x00\x00\x00IEND\xaeB`\x82"
+		trimmed := bytes.TrimRight(data, "\x00")
+		if !bytes.HasSuffix(trimmed, []byte(pngEnd)) {
+			return "", false
+		}
+		wantKind = "png"
+	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
+		trimmed := bytes.TrimRight(data, "\x00")
+		if len(trimmed) < 14 || trimmed[len(trimmed)-1] != 0x3b {
+			return "", false
+		}
+		wantKind = "gif"
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		riffSize := uint64(binary.LittleEndian.Uint32(data[4:8]))
+		if riffSize < 4 || uint64(len(data)) < riffSize+8 {
+			return "", false
+		}
+		wantKind = "webp"
+	default:
+		return "", false
+	}
+
+	if _, err := decodeComicDimensions(wantKind, bytes.NewReader(data)); err != nil {
+		return "", false
+	}
+	return "image/" + wantKind, true
 }
 
 // Compare digit runs as integers without converting arbitrarily long names to int.
@@ -229,25 +350,85 @@ func CBZPreview(file *os.File) (title, author string, cover []byte, mime string,
 }
 
 func buildComicManifest(ctx context.Context, book *models.Book, file *os.File, info os.FileInfo) (*BookManifest, error) {
-	idx, err := defaultComicIndexCache.getOrLoad(ctx, file, info, book.ID)
+	return buildComicManifestWithCache(ctx, defaultComicIndexCache, book, file, info)
+}
+
+func buildComicManifestWithCache(
+	ctx context.Context, cache *comicIndexCache, book *models.Book, file *os.File, info os.FileInfo,
+) (*BookManifest, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cache == nil {
+		cache = defaultComicIndexCache
+	}
+	if info == nil {
+		var statErr error
+		info, statErr = file.Stat()
+		if statErr != nil {
+			return nil, statErr
+		}
+	}
+	idx, err := cache.getOrLoad(ctx, file, info, book.ID)
 	if err != nil {
 		return nil, err
 	}
 	sections := make([]ManifestSection, len(idx.pages))
 	br := bufio.NewReaderSize(nil, 4096)
-	for i, p := range idx.pages {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		cfg, err := inspectComicEntry(file, idx.fileSize, p, br)
-		if err != nil {
-			return nil, err
-		}
-		sections[i] = ManifestSection{
-			Index: i, ID: fmt.Sprintf("page-%d", i), Label: fmt.Sprintf("第 %d 页", i+1),
-			Weight: 1000, Linear: true, Width: float64(cfg.Width), Height: float64(cfg.Height),
+
+	// Inspect page headers in ascending archive offset order when pages are
+	// stored out of natural order so cold-open I/O stays sequential while
+	// preserving deterministic logical page order in sections.
+	monotonic := true
+	for i := 1; i < len(idx.pages); i++ {
+		if idx.pages[i].dataOffset < idx.pages[i-1].dataOffset {
+			monotonic = false
+			break
 		}
 	}
+
+	inspectPage := func(pageIdx int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cfg, err := inspectComicEntry(file, idx.fileSize, idx.pages[pageIdx], br)
+		if err != nil {
+			return err
+		}
+		sections[pageIdx] = ManifestSection{
+			Index: pageIdx, ID: fmt.Sprintf("page-%d", pageIdx), Label: fmt.Sprintf("第 %d 页", pageIdx+1),
+			Weight: 1000, Linear: true, Width: float64(cfg.Width), Height: float64(cfg.Height),
+		}
+		return nil
+	}
+
+	if monotonic {
+		for i := range idx.pages {
+			if err := inspectPage(i); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		order := make([]int, len(idx.pages))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortFunc(order, func(a, b int) int {
+			return cmp.Or(
+				cmp.Compare(idx.pages[a].dataOffset, idx.pages[b].dataOffset),
+				cmp.Compare(a, b),
+			)
+		})
+		for _, pageIdx := range order {
+			if err := inspectPage(pageIdx); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	weight := int64(len(sections)) * 1000
 	assignSectionFractions(sections, weight)
 	return &BookManifest{

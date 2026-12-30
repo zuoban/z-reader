@@ -65,6 +65,13 @@ func (h *BooksHandler) openBookUpload(c *gin.Context, book *models.Book) (*os.Fi
 	return file, info, true
 }
 
+type uploadOpenError struct {
+	err error
+}
+
+func (e uploadOpenError) Error() string { return e.err.Error() }
+func (e uploadOpenError) Unwrap() error { return e.err }
+
 func respondOpenUploadError(c *gin.Context, err error) {
 	if os.IsNotExist(err) {
 		response.NotFound(c, "文件不存在")
@@ -270,6 +277,32 @@ func (h *BooksHandler) GetResource(c *gin.Context) {
 		if checkIfNoneMatch(c, expectedETag) {
 			return
 		}
+		res, err := h.renderEngine.GetResourceWithOpener(c.Request.Context(), book, func() (*os.File, error) {
+			file, _, err := h.openUploadFile(book.Filename)
+			if err != nil {
+				return nil, uploadOpenError{err: err}
+			}
+			return file, nil
+		}, relPath)
+		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return
+			}
+			var openErr uploadOpenError
+			if errors.As(err, &openErr) {
+				respondOpenUploadError(c, openErr.err)
+				return
+			}
+			respondRenderError(c, err, "读取书籍资源失败")
+			return
+		}
+		if res.ETag != "" {
+			c.Header("ETag", res.ETag)
+		} else {
+			c.Header("ETag", expectedETag)
+		}
+		c.Data(http.StatusOK, res.ContentType, res.Data)
+		return
 	}
 
 	file, info, ok := h.openBookUpload(c, book)
@@ -373,7 +406,7 @@ func (h *BooksHandler) GetPDFPageImage(c *gin.Context) {
 	var imgBytes []byte
 	mime, etag := "image/png", expectedETag
 	if book.Format == "cbz" {
-		imgBytes, mime, err = bookrender.ComicPageImage(ctx, source, pageIdx)
+		imgBytes, mime, etag, err = h.renderEngine.GetComicPageImage(ctx, book, source, pageIdx)
 	} else {
 		imgBytes, etag, err = h.renderEngine.GetPDFPageImage(ctx, book, source, pageIdx, requestedWidth)
 		if err == nil {

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"z-reader/backend/models"
 )
 
 const (
@@ -396,10 +398,11 @@ type comicCacheEntry struct {
 }
 
 type comicIndexCall struct {
-	info os.FileInfo
-	done chan struct{}
-	idx  *comicIndex
-	err  error
+	info   os.FileInfo
+	bookID string
+	done   chan struct{}
+	idx    *comicIndex
+	err    error
 }
 
 // comicIndexCache is a bounded, concurrent-safe LRU cache of validated CBZ page directories.
@@ -408,10 +411,13 @@ type comicIndexCache struct {
 	maxEntries int
 	maxBytes   int64
 
-	mu         sync.Mutex
-	entries    []*comicCacheEntry
-	inflight   []*comicIndexCall
-	totalBytes int64
+	mu           sync.Mutex
+	entries      []*comicCacheEntry
+	inflight     []*comicIndexCall
+	totalBytes   int64
+	purgeSeq     uint64
+	allPurgedAt  uint64
+	bookPurgedAt map[string]uint64
 
 	loads atomic.Int64
 }
@@ -423,7 +429,11 @@ func newComicIndexCache(maxEntries int, maxBytes int64) *comicIndexCache {
 	}
 }
 
-var defaultComicIndexCache = newComicIndexCache(maxMemoizedComicArchives, maxMemoizedComicBytes)
+func newDefaultComicIndexCache() *comicIndexCache {
+	return newComicIndexCache(maxMemoizedComicArchives, maxMemoizedComicBytes)
+}
+
+var defaultComicIndexCache = newDefaultComicIndexCache()
 
 func (c *comicIndexCache) promoteLocked(i int) {
 	if i <= 0 || i >= len(c.entries) {
@@ -483,7 +493,7 @@ func (c *comicIndexCache) putLocked(idx *comicIndex, bookID string) {
 }
 
 func (c *comicIndexCache) get(info os.FileInfo) *comicIndex {
-	if info == nil {
+	if c == nil || info == nil {
 		return nil
 	}
 	c.mu.Lock()
@@ -500,6 +510,9 @@ func (c *comicIndexCache) get(info os.FileInfo) *comicIndex {
 func (c *comicIndexCache) getOrLoad(
 	ctx context.Context, file *os.File, info os.FileInfo, bookID string,
 ) (*comicIndex, error) {
+	if c == nil {
+		return buildComicIndex(ctx, file, info)
+	}
 	for {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
@@ -523,6 +536,9 @@ func (c *comicIndexCache) getOrLoad(
 		var waitCall *comicIndexCall
 		for _, inflight := range c.inflight {
 			if sameComicFileVersion(inflight.info, info) {
+				if bookID != "" && inflight.bookID == "" {
+					inflight.bookID = bookID
+				}
 				waitCall = inflight
 				break
 			}
@@ -549,9 +565,11 @@ func (c *comicIndexCache) getOrLoad(
 			return waitCall.idx, nil
 		}
 
+		startSeq := c.purgeSeq
 		call := &comicIndexCall{
-			info: info,
-			done: make(chan struct{}),
+			info:   info,
+			bookID: bookID,
+			done:   make(chan struct{}),
 		}
 		c.inflight = append(c.inflight, call)
 		c.mu.Unlock()
@@ -568,8 +586,15 @@ func (c *comicIndexCache) getOrLoad(
 				}
 				c.mu.Lock()
 				c.removeInflightLocked(call)
-				if err == nil && idx != nil {
-					c.putLocked(idx, bookID)
+				resolvedBookID := call.bookID
+				purged := c.allPurgedAt > startSeq ||
+					(resolvedBookID != "" && c.bookPurgedAt[resolvedBookID] > startSeq)
+				if err == nil && idx != nil && !purged {
+					c.putLocked(idx, resolvedBookID)
+				}
+				if len(c.inflight) == 0 {
+					c.allPurgedAt = 0
+					clear(c.bookPurgedAt)
 				}
 				c.mu.Unlock()
 				call.idx = idx
@@ -587,27 +612,69 @@ func (c *comicIndexCache) getOrLoad(
 func (c *comicIndexCache) pageImage(
 	ctx context.Context, source PDFPageSource, index int,
 ) ([]byte, string, error) {
+	return c.pageImageForBook(ctx, "", source, index)
+}
+
+// pageImageForBook reads a single CBZ page using this cache instance and tags
+// the cached directory entry with bookID for targeted purgeBook invalidation.
+func (c *comicIndexCache) pageImageForBook(
+	ctx context.Context, bookID string, source PDFPageSource, index int,
+) ([]byte, string, error) {
+	if c == nil {
+		c = defaultComicIndexCache
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+	}
+	if index < 0 {
+		return nil, "", ErrPageNotFound
+	}
 	file, info, err := source.openVerifiedInfo(ctx)
 	if err != nil {
 		return nil, "", err
 	}
 	defer file.Close()
 
-	idx, err := c.getOrLoad(ctx, file, info, "")
+	idx, err := c.getOrLoad(ctx, file, info, bookID)
 	if err != nil {
 		return nil, "", err
 	}
 	return idx.readPage(file, index)
 }
 
+func (c *comicIndexCache) buildManifest(
+	ctx context.Context, book *models.Book, file *os.File, info os.FileInfo,
+) (*BookManifest, error) {
+	return buildComicManifestWithCache(ctx, c, book, file, info)
+}
+
+func (c *comicIndexCache) purgeAll() {
+	c.purgeBook("")
+}
+
 func (c *comicIndexCache) purgeBook(bookID string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.purgeSeq++
 	if bookID == "" {
+		if len(c.inflight) > 0 {
+			c.allPurgedAt = c.purgeSeq
+		}
 		clear(c.entries)
 		c.entries = nil
 		c.totalBytes = 0
 		return
+	}
+	if len(c.inflight) > 0 {
+		if c.bookPurgedAt == nil {
+			c.bookPurgedAt = make(map[string]uint64)
+		}
+		c.bookPurgedAt[bookID] = c.purgeSeq
 	}
 	kept := c.entries[:0]
 	for _, entry := range c.entries {
@@ -622,6 +689,9 @@ func (c *comicIndexCache) purgeBook(bookID string) {
 }
 
 func (c *comicIndexCache) stats() (entries int, totalBytes int64) {
+	if c == nil {
+		return 0, 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries), c.totalBytes

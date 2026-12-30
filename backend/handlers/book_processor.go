@@ -408,7 +408,22 @@ func (h *BooksHandler) processBookPreview(job bookProcessingJob) {
 		}
 		return
 	}
-	h.completeBookPreview(job, book.Filename, *metadata, cover)
+	completed := h.completeBookPreview(job, book.Filename, *metadata, cover)
+	if completed != nil && h.renderEngine != nil &&
+		completed.ContentHash != "" && format != "cbz" &&
+		(h.processor == nil || !h.processor.isClosed()) && procCtx.Err() == nil {
+		indexedBook := *completed
+		indexedBook.Format = format
+		filename := indexedBook.Filename
+		if idxErr := h.renderEngine.IndexBookForLibrarySearch(procCtx, &indexedBook, func() (*os.File, error) {
+			f, _, openErr := h.openUploadFile(filename)
+			return f, openErr
+		}); idxErr == nil && procCtx.Err() == nil {
+			if existing, getErr := h.db.GetBookForUser(indexedBook.ID, indexedBook.UserID); getErr == nil && existing == nil {
+				_ = h.renderEngine.PurgeBook(indexedBook.ID)
+			}
+		}
+	}
 }
 
 func (h *BooksHandler) processorContext() context.Context {
@@ -453,7 +468,7 @@ func applyPreviewMetadata(book *models.Book, initialTitle string, metadata epubM
 	}
 }
 
-func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename string, metadata epubMetadata, cover bookCover) {
+func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename string, metadata epubMetadata, cover bookCover) *models.Book {
 	var previous bookCover
 	book, err := h.db.UpdateBook(job.bookID, job.userID, func(book *models.Book) bool {
 		if book.ProcessingState != models.BookProcessingPending || book.Filename != filename {
@@ -474,12 +489,19 @@ func (h *BooksHandler) completeBookPreview(job bookProcessingJob, filename strin
 		return true
 	})
 	h.cleanupCoverCommit(cover, previous, book, err)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		logger.Error("Failed to save processed book preview",
-			slog.String("book_id", job.bookID),
-			slog.Any("error", err),
-		)
+	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			logger.Error("Failed to save processed book preview",
+				slog.String("book_id", job.bookID),
+				slog.Any("error", err),
+			)
+		}
+		return nil
 	}
+	if book == nil || book.ProcessingState != models.BookProcessingReady || book.Filename != filename {
+		return nil
+	}
+	return book
 }
 
 func (h *BooksHandler) markBookProcessingFailed(job bookProcessingJob, processingErr error) {

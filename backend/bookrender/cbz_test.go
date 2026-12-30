@@ -949,3 +949,286 @@ func BenchmarkComicPageTurn(b *testing.B) {
 		}
 	}
 }
+
+func TestComicIndexCacheInstanceIsolationAndPurgeBook(t *testing.T) {
+	dir := t.TempDir()
+	imgA0 := testJPEGBytes(t, 12, 16, 101)
+	imgA1 := testPNGBytes(t, 14, 18, 77)
+	imgB0 := testPNGBytes(t, 20, 24, 33)
+
+	// Store page 10 before page 2 so archive byte offsets differ from natural page order.
+	pathA := writeTempCBZ(t, dir, "book-a.cbz", testComicWithMethod(t, zip.Deflate,
+		comicEntry{"vol2/page10.png", imgA1},
+		comicEntry{"vol2/page2.jpg", imgA0},
+	))
+	pathB := writeTempCBZ(t, dir, "book-b.cbz", testComicWithMethod(t, zip.Store,
+		comicEntry{"01.png", imgB0},
+	))
+
+	cache1 := newDefaultComicIndexCache()
+	cache2 := newDefaultComicIndexCache()
+
+	// Build manifest with cache1 (exercises offset-ordered cold-open scan and bookID tagging).
+	fileA, err := os.Open(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoA, err := fileA.Stat()
+	if err != nil {
+		_ = fileA.Close()
+		t.Fatal(err)
+	}
+	bookA := &models.Book{ID: "comic-a", Format: "cbz", Title: "Comic A", Author: "Author A"}
+	manifestA, err := cache1.buildManifest(t.Context(), bookA, fileA, infoA)
+	_ = fileA.Close()
+	if err != nil {
+		t.Fatalf("buildManifest(comic-a): %v", err)
+	}
+	if len(manifestA.Sections) != 2 ||
+		manifestA.Sections[0].Width != 12 || manifestA.Sections[0].Height != 16 ||
+		manifestA.Sections[1].Width != 14 || manifestA.Sections[1].Height != 18 {
+		t.Fatalf("unexpected offset-ordered manifest sections: %+v", manifestA.Sections)
+	}
+	if cache1.get(infoA) == nil {
+		t.Fatal("expected cache1 to hold comic-a index")
+	}
+	if cache2.get(infoA) != nil {
+		t.Fatal("cache2 must remain isolated from cache1")
+	}
+
+	// Populate comic-b in cache1 and comic-a in cache2 via pageImageForBook.
+	gotB, mimeB, err := cache1.pageImageForBook(t.Context(), "comic-b", comicSourceForPath(pathB), 0)
+	if err != nil || mimeB != "image/png" || !bytes.Equal(gotB, imgB0) {
+		t.Fatalf("cache1 pageImageForBook(comic-b): mime=%q err=%v", mimeB, err)
+	}
+	gotA, mimeA, err := cache2.pageImageForBook(t.Context(), "comic-a", comicSourceForPath(pathA), 0)
+	if err != nil || mimeA != "image/jpeg" || !bytes.Equal(gotA, imgA0) {
+		t.Fatalf("cache2 pageImageForBook(comic-a): mime=%q err=%v", mimeA, err)
+	}
+
+	// Purging comic-a in cache1 must spare comic-b in cache1 and comic-a in cache2.
+	cache1.purgeBook("comic-a")
+	if cache1.get(infoA) != nil {
+		t.Fatal("expected comic-a to be evicted from cache1")
+	}
+	if cache2.get(infoA) == nil {
+		t.Fatal("purging cache1 must not affect cache2")
+	}
+	loadsBeforeB := cache1.loads.Load()
+	if got, _, err := cache1.pageImageForBook(t.Context(), "comic-b", comicSourceForPath(pathB), 0); err != nil || !bytes.Equal(got, imgB0) {
+		t.Fatalf("comic-b read after purging comic-a failed: %v", err)
+	}
+	if cache1.loads.Load() != loadsBeforeB {
+		t.Fatal("expected comic-b to hit cache1 without reload after purging comic-a")
+	}
+
+	// purgeAll clears cache1 without touching cache2.
+	cache1.purgeAll()
+	if n, total := cache1.stats(); n != 0 || total != 0 {
+		t.Fatalf("cache1 not empty after purgeAll: entries=%d bytes=%d", n, total)
+	}
+	if cache2.get(infoA) == nil {
+		t.Fatal("cache1.purgeAll must not affect cache2")
+	}
+
+	// Negative page index fails fast without opening or loading.
+	var opens atomic.Int32
+	if _, _, err := cache1.pageImageForBook(t.Context(), "comic-a", PDFPageSource{
+		Open: func() (*os.File, error) {
+			opens.Add(1)
+			return os.Open(pathA)
+		},
+	}, -1); !errors.Is(err, ErrPageNotFound) {
+		t.Fatalf("expected ErrPageNotFound for negative page index, got %v", err)
+	}
+	if opens.Load() != 0 {
+		t.Fatalf("expected 0 opens for negative index, got %d", opens.Load())
+	}
+
+	// Canceled context fails cleanly in buildComicManifestWithCache.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	fileA2, err := os.Open(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fileA2.Close()
+	if _, err := buildComicManifestWithCache(canceledCtx, cache1, bookA, fileA2, infoA); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from buildComicManifestWithCache, got %v", err)
+	}
+}
+
+func TestCBZPageCacheFilenameAndValidation(t *testing.T) {
+	filenameCases := []struct {
+		pageIdx int
+		width   int
+		ext     string
+		want    string
+	}{
+		{0, 0, "jpg", "cbz-p0.jpg"},
+		{0, 0, "jpeg", "cbz-p0.jpg"},
+		{3, 0, ".PNG", "cbz-p3.png"},
+		{7, 0, "gif", "cbz-p7.gif"},
+		{9, 0, "webp", "cbz-p9.webp"},
+		{2, 0, "", "cbz-p2.img"},
+		{2, 0, "img", "cbz-p2.img"},
+		{5, 1200, "jpg", "cbz-p5-w1200.jpg"},
+		{-1, 0, "jpg", ""},
+		{0, 0, "../evil", ""},
+		{0, 0, "svg", ""},
+		{0, 0, "html", ""},
+	}
+	for _, tc := range filenameCases {
+		if got := cbzPageCacheFilename(tc.pageIdx, tc.width, tc.ext); got != tc.want {
+			t.Errorf("cbzPageCacheFilename(%d, %d, %q) = %q, want %q", tc.pageIdx, tc.width, tc.ext, got, tc.want)
+		}
+	}
+
+	nameCases := []struct {
+		index int
+		mime  string
+		want  string
+	}{
+		{0, "image/jpeg", "cbz-p0.jpg"},
+		{1, "image/png", "cbz-p1.png"},
+		{2, "image/gif", "cbz-p2.gif"},
+		{3, "image/webp", "cbz-p3.webp"},
+		{4, "", "cbz-p4.img"},
+		{-1, "image/jpeg", ""},
+		{0, "image/svg+xml", ""},
+		{0, "text/html", ""},
+		{0, "../evil", ""},
+	}
+	for _, tc := range nameCases {
+		if got := cbzPageCacheName(tc.index, tc.mime); got != tc.want {
+			t.Errorf("cbzPageCacheName(%d, %q) = %q, want %q", tc.index, tc.mime, got, tc.want)
+		}
+	}
+
+	// Valid images for all 4 formats.
+	validJPEG := testJPEGBytes(t, 16, 12, 7)
+	validJPEGPadded := append(bytes.Clone(validJPEG), 0x00, 0x00)
+	validPNG := testPNGBytes(t, 12, 10, 99)
+	var gifBuf bytes.Buffer
+	if err := gif.Encode(&gifBuf, image.NewGray(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	validGIF := gifBuf.Bytes()
+	validWebP, err := base64.StdEncoding.DecodeString("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		data     []byte
+		wantMIME string
+	}{
+		{"JPEG", validJPEG, "image/jpeg"},
+		{"JPEGWithTrailingNulls", validJPEGPadded, "image/jpeg"},
+		{"PNG", validPNG, "image/png"},
+		{"GIF", validGIF, "image/gif"},
+		{"WebP", validWebP, "image/webp"},
+	} {
+		gotMIME, ok := validCachedComicPageImage(tc.data)
+		if !ok || gotMIME != tc.wantMIME {
+			t.Errorf("validCachedComicPageImage(%s) = (%q, %v), want (%q, true)", tc.name, gotMIME, ok, tc.wantMIME)
+		}
+	}
+
+	// Corrupted, truncated, non-image, and oversized-dimension payloads must be rejected.
+	oversizedGIF := []byte("GIF89a\x00\x00\x00\x00\x00\x00\x00;")
+	binary.LittleEndian.PutUint16(oversizedGIF[6:], 65535)
+	binary.LittleEndian.PutUint16(oversizedGIF[8:], 1)
+
+	hugePixelGIF := []byte("GIF89a\x00\x00\x00\x00\x00\x00\x00;")
+	binary.LittleEndian.PutUint16(hugePixelGIF[6:], 10000)
+	binary.LittleEndian.PutUint16(hugePixelGIF[8:], 10000)
+
+	invalidCases := []struct {
+		name string
+		data []byte
+	}{
+		{"Empty", nil},
+		{"HTML", []byte("<html><body>xss</body></html>")},
+		{"SVG", []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)},
+		{"TruncatedPNGHeaderOnly", []byte("\x89PNG\r\n\x1a\n")},
+		{"TruncatedPNGMissingIEND", validPNG[:len(validPNG)-12]},
+		{"TruncatedJPEGMissingEOI", validJPEG[:len(validJPEG)-4]},
+		{"TruncatedGIFMissingTrailer", validGIF[:len(validGIF)-1]},
+		{"TruncatedWebPShortRIFF", validWebP[:len(validWebP)-2]},
+		{"OversizedGIFSide", oversizedGIF},
+		{"OversizedGIFPixels", hugePixelGIF},
+		{"MagicMismatchPNGPrefixJPEGData", append([]byte("\x89PNG\r\n\x1a\n"), validJPEG...)},
+	}
+	for _, tc := range invalidCases {
+		if mime, ok := validCachedComicPageImage(tc.data); ok {
+			t.Errorf("validCachedComicPageImage(%s) unexpectedly accepted payload as %q", tc.name, mime)
+		}
+	}
+}
+
+func TestCBZConcurrentPageReadsAndPurgeRace(t *testing.T) {
+	dir := t.TempDir()
+	const bookCount = 4
+	const pagesPerBook = 8
+	paths := make([]string, bookCount)
+	expected := make([][][]byte, bookCount)
+
+	for b := range bookCount {
+		expected[b] = make([][]byte, pagesPerBook)
+		entries := make([]comicEntry, pagesPerBook)
+		for p := range pagesPerBook {
+			img := testPNGBytes(t, 10+b, 10+p, uint8(b*31+p*7+1))
+			expected[b][p] = img
+			entries[p] = comicEntry{fmt.Sprintf("p%02d.png", p+1), img}
+		}
+		paths[b] = writeTempCBZ(t, dir, fmt.Sprintf("race-%d.cbz", b), testComicWithMethod(t, zip.Deflate, entries...))
+	}
+
+	cache := newDefaultComicIndexCache()
+	hot := newHotByteCache(defaultHotCacheMaxBytes)
+	hot.put("meta-book", "meta.v7.0123456789abcdef0123456789abcdef", "manifest.json", "application/json", []byte(`{"ok":true}`))
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 24)
+	for w := range 16 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for step := range 24 {
+				b := (worker + step) % bookCount
+				p := (worker*3 + step) % pagesPerBook
+				bookID := fmt.Sprintf("comic-%d", b)
+				got, mime, err := cache.pageImageForBook(t.Context(), bookID, comicSourceForPath(paths[b]), p)
+				if err != nil {
+					errCh <- fmt.Errorf("worker %d book %d page %d: %w", worker, b, p, err)
+					return
+				}
+				if mime != "image/png" || !bytes.Equal(got, expected[b][p]) {
+					errCh <- fmt.Errorf("worker %d book %d page %d: payload mismatch", worker, b, p)
+					return
+				}
+				cacheFile := cbzPageCacheName(p, mime)
+				hot.put(bookID, fmt.Sprintf("%s.v7.%032d", bookID, b), cacheFile, mime, got)
+				if step%8 == 7 {
+					cache.purgeBook(bookID)
+					hot.purge(bookID)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	// Unrelated text metadata must survive concurrent CBZ page traffic and purges.
+	if _, _, hit := hot.get("meta.v7.0123456789abcdef0123456789abcdef", "manifest.json"); !hit {
+		t.Fatal("expected textPool manifest to survive CBZ media traffic and purges")
+	}
+	if n, totalBytes := cache.stats(); n > maxMemoizedComicArchives || totalBytes > maxMemoizedComicBytes {
+		t.Fatalf("comic index cache exceeded bounds: entries=%d bytes=%d", n, totalBytes)
+	}
+}

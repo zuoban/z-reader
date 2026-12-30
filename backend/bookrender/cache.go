@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +27,42 @@ const (
 	staleTempFileAge                 = 10 * time.Minute
 	cacheRescanInterval              = 10 * time.Minute
 	cacheTouchInterval               = 10 * time.Minute
+
+	maxManifestDiskBytes      int64 = 16 * 1024 * 1024
+	maxSectionDiskBytes       int64 = 64 * 1024 * 1024
+	maxSectionSearchDiskBytes int64 = 32 * 1024 * 1024
+	maxPDFTextDiskBytes       int64 = 16 * 1024 * 1024
+	maxPDFImageDiskBytes      int64 = maxResourceBytes
+	maxCBZImageDiskBytes      int64 = maxResourceBytes
+	maxMOBIIndexDiskBytes     int64 = mobiIndexMaxFileBytes
+	maxSearchIndexDiskBytes   int64 = searchIndexHeaderSize + searchFilterBytes + searchIndexSlots*(1+searchFilterBytes)
 )
+
+func maxCacheFileBytes(filename string, cacheMax int64) int64 {
+	if cacheMax <= 0 {
+		return 0
+	}
+	limit := cacheMax
+	switch {
+	case filename == mobiIndexFilename:
+		limit = maxMOBIIndexDiskBytes
+	case filename == searchIndexFilename:
+		limit = maxSearchIndexDiskBytes
+	case filename == "manifest.json":
+		limit = maxManifestDiskBytes
+	case strings.HasPrefix(filename, "sec-") && strings.HasSuffix(filename, "-search.json"):
+		limit = maxSectionSearchDiskBytes
+	case strings.HasPrefix(filename, "sec-") && strings.HasSuffix(filename, ".json"):
+		limit = maxSectionDiskBytes
+	case strings.HasPrefix(filename, "pdf-p") && strings.HasSuffix(filename, ".png"):
+		limit = maxPDFImageDiskBytes
+	case strings.HasPrefix(filename, "pdf-p") && (strings.HasSuffix(filename, "-text.json") || strings.HasSuffix(filename, "-search.json")):
+		limit = maxPDFTextDiskBytes
+	case strings.HasPrefix(filename, "cbz-p"):
+		limit = maxCBZImageDiskBytes
+	}
+	return min(cacheMax, limit)
+}
 
 // SchemaVersion returns the current render cache schema version for HTTP ETag and cache key alignment.
 func SchemaVersion() string {
@@ -52,6 +86,13 @@ type diskCache struct {
 	stopCh       chan struct{}
 	closeOnce    sync.Once
 	wg           sync.WaitGroup
+
+	ledger    *diskCacheLedger
+	evictOpMu sync.Mutex
+
+	touchMu      sync.Mutex
+	touchCh      chan ledgerEntryKey
+	touchRunning bool
 }
 
 func newDiskCache(dir string, maxBytes int64) *diskCache {
@@ -62,6 +103,7 @@ func newDiskCache(dir string, maxBytes int64) *diskCache {
 		dir:      dir,
 		maxBytes: maxBytes,
 		stopCh:   make(chan struct{}),
+		ledger:   newDiskCacheLedger(),
 	}
 }
 
@@ -71,10 +113,13 @@ func (c *diskCache) Close() {
 	}
 	c.closeOnce.Do(func() {
 		c.evictMu.Lock()
+		c.touchMu.Lock()
 		close(c.stopCh)
+		c.touchMu.Unlock()
 		c.evictMu.Unlock()
 	})
 	c.wg.Wait()
+	c.flushLedger()
 	c.rootMu.Lock()
 	if c.root != nil {
 		_ = c.root.Close()
@@ -94,8 +139,9 @@ var (
 	cacheKeyPattern = regexp.MustCompile(`^([a-z0-9_-]{1,100}|~[0-9a-f]{32})\.(?:v6|` +
 		cacheSchemaVersion + `)\.[0-9a-f]{32}$`)
 	legacyCacheKey   = regexp.MustCompile(`^([\w-]+)(?:\.v[3-5]\.|-v[12]-)[a-f0-9]{16}$`)
-	cacheFilePattern = regexp.MustCompile(`^(?:manifest\.json|search-index\.bin|sec-\d+(?:-search)?\.json|` +
-		`pdf-p\d+(?:-(?:text|search)\.json|-w\d+\.png))$`)
+	cacheFilePattern = regexp.MustCompile(`^(?:manifest\.json|search-index\.bin|mobi-index\.bin|sec-\d+(?:-search)?\.json|` +
+		`pdf-p\d+(?:-(?:text|search)\.json|-w\d+\.png)|` +
+		`cbz-p\d+(?:-w\d+)?\.(?:jpg|jpeg|png|gif|webp|img))$`)
 	cacheTempPattern = regexp.MustCompile(`^\.tmp-(?:[0-9]{1,10}|[A-Z2-7]{26,})$`)
 )
 
@@ -257,24 +303,31 @@ func (c *diskCache) readFromDir(dir *os.Root, filename string, touch bool, valid
 }
 
 func (c *diskCache) readFromDirWithInfo(dir *os.Root, filename string, touch bool, valid func([]byte, os.FileInfo) bool) ([]byte, os.FileInfo, bool) {
+	data, opened, _, ok := c.readFromDirWithTouch(dir, filename, touch, valid)
+	return data, opened, ok
+}
+
+func (c *diskCache) readFromDirWithTouch(dir *os.Root, filename string, touch bool, valid func([]byte, os.FileInfo) bool) ([]byte, os.FileInfo, bool, bool) {
+	limit := maxCacheFileBytes(filename, c.maxBytes)
 	info, err := dir.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
-		info.Size() > c.maxBytes || info.Size() > math.MaxInt {
-		return nil, nil, false
+		info.Size() > limit || info.Size() > math.MaxInt {
+		return nil, nil, false, false
 	}
 	file, err := dir.Open(filename)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
-		return nil, nil, false
+	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() || opened.Size() > limit {
+		return nil, nil, false, false
 	}
 	data := make([]byte, info.Size())
 	if _, err := io.ReadFull(file, data); err != nil || (valid != nil && !valid(data, opened)) {
-		return nil, nil, false
+		return nil, nil, false, false
 	}
+	touched := false
 	if touch {
 		now := time.Now()
 		if now.Sub(opened.ModTime()) >= cacheTouchInterval {
@@ -282,12 +335,13 @@ func (c *diskCache) readFromDirWithInfo(dir *os.Root, filename string, touch boo
 				if err := dir.Chtimes(filename, now, now); err == nil {
 					if updated, statErr := dir.Lstat(filename); statErr == nil && os.SameFile(info, updated) {
 						opened = updated
+						touched = true
 					}
 				}
 			}
 		}
 	}
-	return data, opened, true
+	return data, opened, touched, true
 }
 
 func (c *diskCache) readEntry(bookKey, filename string, touch bool, valid func([]byte) bool) ([]byte, bool) {
@@ -306,14 +360,18 @@ func (c *diskCache) readEntryWithInfo(bookKey, filename string, touch bool, vali
 		return nil, nil, false
 	}
 	var (
-		data   []byte
-		opened os.FileInfo
-		ok     bool
+		data    []byte
+		opened  os.FileInfo
+		touched bool
+		ok      bool
 	)
 	_ = c.withEntryDir(bookKey, filename, false, func(dir *os.Root) error {
-		data, opened, ok = c.readFromDirWithInfo(dir, filename, touch, valid)
+		data, opened, touched, ok = c.readFromDirWithTouch(dir, filename, touch, valid)
 		return nil
 	})
+	if ok && touched && opened != nil {
+		c.recordTouch(bookKey, filename, opened)
+	}
 	telemetry.ObserveRenderCache(ok)
 	return data, opened, ok
 }
@@ -351,9 +409,10 @@ func (r *diskCacheBookReader) statFile(filename string) (os.FileInfo, bool) {
 	if r == nil || !cacheFilePattern.MatchString(filename) {
 		return nil, false
 	}
+	limit := maxCacheFileBytes(filename, r.cache.maxBytes)
 	info, err := r.dir.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 ||
-		info.Size() > r.cache.maxBytes || info.Size() > math.MaxInt {
+		info.Size() > limit || info.Size() > math.MaxInt {
 		return nil, false
 	}
 	return info, true
@@ -365,13 +424,14 @@ func (r *diskCacheBookReader) readSearchJSONWithInfo(filename string, dst any) (
 	if !ok {
 		return nil, false
 	}
+	limit := maxCacheFileBytes(filename, r.cache.maxBytes)
 	file, err := r.dir.Open(filename)
 	if err != nil {
 		return nil, false
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
+	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() || opened.Size() > limit {
 		return nil, false
 	}
 	data := make([]byte, info.Size())
@@ -390,10 +450,22 @@ func (r *diskCacheBookReader) readSearchJSON(filename string, dst any) bool {
 }
 
 func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
-	if !c.enabled() || len(data) == 0 || int64(len(data)) > c.maxBytes {
+	if !c.enabled() || len(data) == 0 {
 		return nil
 	}
+	if !cacheKeyPattern.MatchString(bookKey) || !cacheFilePattern.MatchString(filename) {
+		return fs.ErrInvalid
+	}
+	if int64(len(data)) > maxCacheFileBytes(filename, c.maxBytes) {
+		return nil
+	}
+	var (
+		writtenInfo os.FileInfo
+		statErr     error
+		mutated     bool
+	)
 	err := c.withEntryDir(bookKey, filename, true, func(dir *os.Root) error {
+		c.ensureLedgerLoaded()
 		tmpName := ".tmp-" + rand.Text()
 		tmp, err := dir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
@@ -402,16 +474,36 @@ func (c *diskCache) WriteBytes(bookKey, filename string, data []byte) error {
 		_, writeErr := tmp.Write(data)
 		err = errors.Join(writeErr, tmp.Close())
 		if err == nil {
-			err = dir.Rename(tmpName, filename)
+			if dirtyErr := c.beginDiskMutation(); dirtyErr != nil {
+				err = dirtyErr
+			} else {
+				mutated = true
+				err = dir.Rename(tmpName, filename)
+			}
 		}
 		if err != nil {
 			_ = dir.Remove(tmpName)
 			return err
 		}
+		writtenInfo, statErr = dir.Lstat(filename)
 		return nil
 	})
+	shouldPersist := false
+	if mutated {
+		if err == nil {
+			if statErr == nil && writtenInfo != nil && writtenInfo.Mode().IsRegular() {
+				shouldPersist = c.recordWriteEntry(bookKey, filename, writtenInfo)
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				c.markUntrackedMutation()
+			}
+		}
+		c.endDiskMutation()
+	}
 	if err != nil {
 		return err
+	}
+	if shouldPersist {
+		_ = c.persistLedger(false)
 	}
 	c.scheduleEviction(int64(len(data)))
 	return nil
@@ -463,11 +555,69 @@ func (c *diskCache) PurgeBooks(bookIDs []string) error {
 	for _, id := range bookIDs {
 		targets[cacheBookID(id)] = struct{}{}
 	}
-	err := c.borrowRoot(false, func(root *os.Root) error {
-		return walkCacheSet(root, targets, func(dir *os.Root, entry cachedFileEntry) error {
-			return dir.Remove(entry.name)
-		})
+
+	// Load clean ledger before setting the dirty marker so clean restarts keep fullScans == 0.
+	c.loadLedgerIfPresent()
+
+	var matchingKeys []string
+	scanErr := c.borrowRoot(false, func(root *os.Root) error {
+		books, err := fs.ReadDir(root.FS(), ".")
+		if err != nil {
+			return err
+		}
+		for _, book := range books {
+			if !book.IsDir() {
+				continue
+			}
+			key := book.Name()
+			bookID, ok := parseCacheBookKey(key)
+			if !ok {
+				continue
+			}
+			if _, want := targets[bookID]; want {
+				matchingKeys = append(matchingKeys, key)
+			}
+		}
+		return nil
 	})
+	if os.IsNotExist(scanErr) {
+		c.purgeLedgerBooks(targets)
+		return nil
+	}
+	if scanErr != nil {
+		c.purgeLedgerBooks(targets)
+		return scanErr
+	}
+	if len(matchingKeys) == 0 {
+		c.purgeLedgerBooks(targets)
+		return nil
+	}
+
+	mutated := c.beginDiskMutation() == nil
+	err := c.borrowRoot(false, func(root *os.Root) error {
+		var firstErr error
+		for _, key := range matchingKeys {
+			rmErr := visitBookCache(root, key, func(dir *os.Root, entry cachedFileEntry) error {
+				return dir.Remove(entry.name)
+			})
+			if rmErr == nil {
+				_ = root.Remove(key)
+			} else if !os.IsNotExist(rmErr) && firstErr == nil {
+				firstErr = rmErr
+			}
+		}
+		return firstErr
+	})
+	removed := c.purgeLedgerBooksInMemory(targets)
+	if err != nil && !os.IsNotExist(err) {
+		c.markUntrackedMutation()
+	}
+	if mutated {
+		c.endDiskMutation()
+	}
+	if removed > 0 || mutated {
+		_ = c.persistLedger(true)
+	}
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -615,56 +765,7 @@ func visitBookCache(root *os.Root, key string, visit func(*os.Root, cachedFileEn
 }
 
 func (c *diskCache) evictOnce() int64 {
-	if !c.enabled() || c.maxBytes <= 0 {
-		return 0
-	}
-	root, err := c.openRoot(false)
-	if err != nil {
-		return 0
-	}
-	defer root.Close()
-	var files []cachedFileEntry
-	var totalBytes int64
-	_ = walkCache(root, "", func(_ *os.Root, entry cachedFileEntry) error {
-		files = append(files, entry)
-		totalBytes += min(entry.info.Size(), math.MaxInt64-totalBytes)
-		return nil
-	})
-
-	if totalBytes <= c.maxBytes {
-		return totalBytes
-	}
-
-	// Evict oldest files down to 85% of maxBytes to avoid thrashing on every write.
-	targetBytes := c.maxBytes/100*85 + c.maxBytes%100*85/100
-	sort.Slice(files, func(left, right int) bool {
-		return files[left].info.ModTime().Before(files[right].info.ModTime())
-	})
-	selected := make(map[string][]cachedFileEntry)
-	for _, entry := range files {
-		if totalBytes <= targetBytes {
-			break
-		}
-		selected[entry.key] = append(selected[entry.key], entry)
-		totalBytes -= entry.info.Size()
-	}
-	for key, entries := range selected {
-		dir, err := openCacheDir(root, key)
-		if err != nil {
-			for _, entry := range entries {
-				totalBytes += entry.info.Size()
-			}
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.evictFromDir(dir) {
-				totalBytes += entry.info.Size()
-			}
-		}
-		_ = dir.Close()
-		_ = root.Remove(key)
-	}
-	return totalBytes
+	return c.evictIncremental()
 }
 
 func (entry cachedFileEntry) evict(root *os.Root) bool {

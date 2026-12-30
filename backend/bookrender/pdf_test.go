@@ -24,6 +24,7 @@ import (
 	"github.com/klippa-app/go-pdfium"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/responses"
+	"github.com/tetratelabs/wazero"
 
 	"z-reader/backend/models"
 	"z-reader/backend/telemetry"
@@ -2067,4 +2068,416 @@ func TestPDFRenderCoverAutoFormatJPEGAndPNG(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPDFPurgeBookIsolation(t *testing.T) {
+	pathA := buildTestMultiPagePDF(t, 2, "PurgeBookA")
+	pathB := buildTestMultiPagePDF(t, 2, "PurgeBookB")
+
+	rt := newPDFRuntime()
+	defer rt.Close()
+
+	extractBook := func(ctx context.Context, path string) {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.extractPageText(ctx, f, info.Size(), 0); err != nil {
+			t.Fatalf("extractPageText(%s): %v", path, err)
+		}
+	}
+
+	// Build manifest for book-a (auto-tags bookID) and extract text for book-b via withPDFBookID.
+	fA, err := os.Open(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoA, err := fA.Stat()
+	if err != nil {
+		_ = fA.Close()
+		t.Fatal(err)
+	}
+	if _, err := rt.buildManifest(t.Context(), fA, infoA.Size(), "book-a", "ha", "Book A", "Author A"); err != nil {
+		_ = fA.Close()
+		t.Fatalf("buildManifest(book-a): %v", err)
+	}
+	_ = fA.Close()
+
+	// Subsequent operation without explicit bookID preserves hit.bookID ("book-a").
+	extractBook(t.Context(), pathA)
+	extractBook(withPDFBookID(t.Context(), "book-b"), pathB)
+
+	if got := pdfIdleCount(rt); got != 2 {
+		t.Fatalf("idle count = %d, want 2", got)
+	}
+
+	// Deleting an unrelated book (e.g. an EPUB) must not evict any PDF sessions.
+	rt.purgeBook("unrelated-epub")
+	if got := pdfIdleCount(rt); got != 2 {
+		t.Fatalf("idle count after purging unrelated book = %d, want 2", got)
+	}
+
+	// Purging book-a evicts only book-a and preserves book-b's reusable session.
+	reusesBefore := rt.reuseCount.Load()
+	opensBefore := rt.openCount.Load()
+	rt.purgeBook("book-a")
+	if got := pdfIdleCount(rt); got != 1 {
+		t.Fatalf("idle count after purgeBook(book-a) = %d, want 1", got)
+	}
+
+	extractBook(withPDFBookID(t.Context(), "book-b"), pathB)
+	if got := rt.reuseCount.Load(); got != reusesBefore+1 {
+		t.Fatalf("expected book-b session reuse after purgeBook(book-a), reuseCount=%d want=%d", got, reusesBefore+1)
+	}
+	if got := rt.openCount.Load(); got != opensBefore {
+		t.Fatalf("book-b should not have reopened, openCount=%d want=%d", got, opensBefore)
+	}
+
+	extractBook(withPDFBookID(t.Context(), "book-a"), pathA)
+	if got := rt.openCount.Load(); got != opensBefore+1 {
+		t.Fatalf("expected book-a to reopen after purgeBook(book-a), openCount=%d want=%d", got, opensBefore+1)
+	}
+
+	// Empty bookID delegates to purgeAll.
+	rt.purgeBook("")
+	if got := pdfIdleCount(rt); got != 0 {
+		t.Fatalf("idle count after purgeBook(\"\") = %d, want 0", got)
+	}
+
+	// In-flight op started before purgeBook("book-a") must not park a zombie session on completion,
+	// while a concurrent in-flight op for book-b still parks normally.
+	inFlightA := make(chan struct{})
+	releaseA := make(chan struct{})
+	doneA := make(chan error, 1)
+	go func() {
+		f, err := os.Open(pathA)
+		if err != nil {
+			doneA <- err
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			doneA <- err
+			return
+		}
+		doneA <- rt.withDocument(withPDFBookID(t.Context(), "book-a"), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			close(inFlightA)
+			<-releaseA
+			return nil
+		})
+	}()
+
+	inFlightB := make(chan struct{})
+	releaseB := make(chan struct{})
+	doneB := make(chan error, 1)
+	go func() {
+		f, err := os.Open(pathB)
+		if err != nil {
+			doneB <- err
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			doneB <- err
+			return
+		}
+		doneB <- rt.withDocument(withPDFBookID(t.Context(), "book-b"), f, info.Size(), func(pdfium.Pdfium, *responses.OpenDocument) error {
+			close(inFlightB)
+			<-releaseB
+			return nil
+		})
+	}()
+
+	awaitPDFTest(t, inFlightA, "book-a in-flight")
+	awaitPDFTest(t, inFlightB, "book-b in-flight")
+	rt.purgeBook("book-a")
+	close(releaseA)
+	close(releaseB)
+	if err := awaitPDFTest(t, doneA, "book-a completion"); err != nil {
+		t.Fatalf("book-a op: %v", err)
+	}
+	if err := awaitPDFTest(t, doneB, "book-b completion"); err != nil {
+		t.Fatalf("book-b op: %v", err)
+	}
+	rt.mu.Lock()
+	idleCount := len(rt.idle)
+	var remainingBookID string
+	if idleCount == 1 {
+		remainingBookID = rt.idle[0].bookID
+	}
+	rt.mu.Unlock()
+	if idleCount != 1 || remainingBookID != "book-b" {
+		t.Fatalf("expected only book-b parked after in-flight purgeBook(book-a), got count=%d bookID=%q", idleCount, remainingBookID)
+	}
+}
+
+func TestPDFParkSessionPerBookLimit(t *testing.T) {
+	pathA := buildTestMultiPagePDF(t, 1, "LimitA")
+	pathB := buildTestMultiPagePDF(t, 1, "LimitB")
+	infoA, err := os.Stat(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoB, err := os.Stat(pathB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeFakeSession := func(bookID string, info os.FileInfo) (*pdfIdleSession, chan struct{}, *atomic.Int32) {
+		docClosed := make(chan struct{})
+		var instClosed atomic.Int32
+		return &pdfIdleSession{
+			bookID: bookID,
+			info:   info,
+			doc:    &responses.OpenDocument{},
+			instance: pdfTestOpenInstance{
+				docClosed: docClosed,
+				closeFn: func() error {
+					instClosed.Add(1)
+					return nil
+				},
+			},
+			swappable: newPDFSwappableReaderAt(nil),
+		}, docClosed, &instClosed
+	}
+
+	t.Run("third session for same book evicts oldest same-book session and spares other book", func(t *testing.T) {
+		rt := newPDFRuntime()
+		rt.idleTTL = 10 * time.Second
+		defer rt.Close()
+
+		sessB, _, closedB := makeFakeSession("book-b", infoB)
+		sessA1, docClosedA1, closedA1 := makeFakeSession("book-a", infoA)
+		sessA2, _, closedA2 := makeFakeSession("book-a", infoA)
+		sessA3, _, closedA3 := makeFakeSession("book-a", infoA)
+
+		park := func(s *pdfIdleSession) (bool, []*pdfIdleSession) {
+			rt.mu.Lock()
+			rt.activeOps++
+			rt.mu.Unlock()
+			parked, evicted := rt.parkSession(s, false)
+			rt.closeEvictedSessions(evicted)
+			return parked, evicted
+		}
+
+		if parked, evicted := park(sessB); !parked || len(evicted) != 0 {
+			t.Fatalf("park(book-b) = (%v, %d), want (true, 0)", parked, len(evicted))
+		}
+		if parked, evicted := park(sessA1); !parked || len(evicted) != 0 {
+			t.Fatalf("park(book-a #1) = (%v, %d), want (true, 0)", parked, len(evicted))
+		}
+		if parked, evicted := park(sessA2); !parked || len(evicted) != 0 {
+			t.Fatalf("park(book-a #2) = (%v, %d), want (true, 0)", parked, len(evicted))
+		}
+
+		// Parking a 3rd session for book-a must evict book-a #1 (not book-b!) and keep book-a <= 2.
+		parked, evicted := park(sessA3)
+		if !parked || len(evicted) != 1 || evicted[0] != sessA1 {
+			t.Fatalf("park(book-a #3) = (%v, %v), want eviction of sessA1", parked, evicted)
+		}
+		awaitPDFTest(t, docClosedA1, "sessA1 doc close")
+		if closedA1.Load() != 1 {
+			t.Fatalf("sessA1 close count = %d, want 1", closedA1.Load())
+		}
+		if closedB.Load() != 0 || closedA2.Load() != 0 || closedA3.Load() != 0 {
+			t.Fatalf("unexpected close on surviving sessions: B=%d A2=%d A3=%d",
+				closedB.Load(), closedA2.Load(), closedA3.Load())
+		}
+
+		rt.mu.Lock()
+		var countA, countB int
+		for _, s := range rt.idle {
+			switch s.bookID {
+			case "book-a":
+				countA++
+			case "book-b":
+				countB++
+			}
+		}
+		activeOps := rt.activeOps
+		rt.mu.Unlock()
+		if countA != 2 || countB != 1 || activeOps != 0 {
+			t.Fatalf("idle distribution = (A:%d, B:%d) activeOps=%d, want (2, 1) activeOps=0", countA, countB, activeOps)
+		}
+	})
+
+	t.Run("same file without bookID still enforces per-book cap of 2", func(t *testing.T) {
+		rt := newPDFRuntime()
+		rt.idleTTL = 10 * time.Second
+		defer rt.Close()
+
+		for range 3 {
+			s, _, _ := makeFakeSession("", infoA)
+			rt.mu.Lock()
+			rt.activeOps++
+			rt.mu.Unlock()
+			parked, evicted := rt.parkSession(s, false)
+			rt.closeEvictedSessions(evicted)
+			if !parked {
+				t.Fatal("expected session to park")
+			}
+		}
+		if got := pdfIdleCount(rt); got != pdfMaxIdleDocsPerBook {
+			t.Fatalf("idle count for single file = %d, want %d", got, pdfMaxIdleDocsPerBook)
+		}
+	})
+}
+
+type pdfTestClosablePool struct {
+	pdfium.Pool
+	closed atomic.Int32
+}
+
+func (p *pdfTestClosablePool) Close() error {
+	p.closed.Add(1)
+	return nil
+}
+
+func TestPDFBorrowRawPoolConcurrencyAndClose(t *testing.T) {
+	t.Run("cold init does not block purgeBook or status checks and coalesces callers", func(t *testing.T) {
+		rt := newPDFRuntime()
+		defer rt.Close()
+
+		var initCalls atomic.Int32
+		initStarted := make(chan struct{})
+		releaseInit := make(chan struct{})
+		fakePool := &pdfTestClosablePool{}
+
+		rt.initPoolFn = func(string) (pdfium.Pool, wazero.CompilationCache, error) {
+			if initCalls.Add(1) == 1 {
+				close(initStarted)
+			}
+			<-releaseInit
+			return fakePool, nil, nil
+		}
+
+		const callers = 6
+		type borrowRes struct {
+			pool pdfium.Pool
+			err  error
+		}
+		resCh := make(chan borrowRes, callers)
+		for range callers {
+			go func() {
+				pool, release, err := rt.borrowRawPool()
+				if err == nil {
+					release()
+				}
+				resCh <- borrowRes{pool: pool, err: err}
+			}()
+		}
+
+		awaitPDFTest(t, initStarted, "cold init start")
+
+		// While slow WASM initialization is blocked inside initMu, mu-protected
+		// operations (purgeBook, purgeAll, status checks) must not block.
+		nonBlockingDone := make(chan struct{})
+		go func() {
+			rt.purgeBook("book-x")
+			rt.purgeAll()
+			_ = pdfIdleCount(rt)
+			close(nonBlockingDone)
+		}()
+		select {
+		case <-nonBlockingDone:
+		case <-time.After(time.Second):
+			t.Fatal("purgeBook/status check blocked while borrowRawPool was initializing")
+		}
+
+		close(releaseInit)
+		for range callers {
+			res := awaitPDFTest(t, resCh, "borrowRawPool completion")
+			if res.err != nil {
+				t.Fatalf("borrowRawPool error: %v", res.err)
+			}
+			if res.pool != fakePool {
+				t.Fatalf("unexpected pool pointer returned")
+			}
+		}
+		if got := initCalls.Load(); got != 1 {
+			t.Fatalf("initPoolFn calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("Close during cold init does not block and closes late-initialized pool", func(t *testing.T) {
+		rt := newPDFRuntime()
+
+		var initCalls atomic.Int32
+		initStarted := make(chan struct{})
+		releaseInit := make(chan struct{})
+		fakePool := &pdfTestClosablePool{}
+
+		rt.initPoolFn = func(string) (pdfium.Pool, wazero.CompilationCache, error) {
+			if initCalls.Add(1) == 1 {
+				close(initStarted)
+			}
+			<-releaseInit
+			return fakePool, nil, nil
+		}
+
+		firstDone := make(chan error, 1)
+		secondDone := make(chan error, 1)
+		go func() {
+			_, release, err := rt.borrowRawPool()
+			if err == nil {
+				release()
+			}
+			firstDone <- err
+		}()
+		awaitPDFTest(t, initStarted, "cold init start before Close")
+
+		// Second caller queues behind initMu while first caller is initializing.
+		go func() {
+			_, release, err := rt.borrowRawPool()
+			if err == nil {
+				release()
+			}
+			secondDone <- err
+		}()
+
+		// Close must complete immediately without blocking on cold WASM init.
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- rt.Close()
+		}()
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close returned error: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Close blocked while borrowRawPool was initializing")
+		}
+
+		// Finish the in-flight init; pool must be closed and both callers must get closed error.
+		close(releaseInit)
+		if err := awaitPDFTest(t, firstDone, "first borrowRawPool after Close"); err == nil {
+			t.Fatal("expected closed error from first borrowRawPool")
+		}
+		if err := awaitPDFTest(t, secondDone, "second borrowRawPool after Close"); err == nil {
+			t.Fatal("expected closed error from second borrowRawPool")
+		}
+		if got := fakePool.closed.Load(); got != 1 {
+			t.Fatalf("late-initialized pool Close count = %d, want 1", got)
+		}
+		if got := initCalls.Load(); got != 1 {
+			t.Fatalf("expected no init after Close, initCalls = %d", got)
+		}
+
+		// Subsequent borrowRawPool after Close must fail immediately without invoking initPoolFn.
+		if _, _, err := rt.borrowRawPool(); err == nil {
+			t.Fatal("expected error from borrowRawPool after Close")
+		}
+		if got := initCalls.Load(); got != 1 {
+			t.Fatalf("initPoolFn called after Close: %d", got)
+		}
+	})
 }

@@ -1153,3 +1153,94 @@ func TestLargeAZW3KF8HuffCDICPagedAndCompactDeclineFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestMOBISectionMemoRetainsUpToMaxEntriesWithinByteBudget(t *testing.T) {
+	if maxMemoizedMOBIEntries != 16 {
+		t.Fatalf("maxMemoizedMOBIEntries = %d, want 16", maxMemoizedMOBIEntries)
+	}
+	dir := t.TempDir()
+	var memo mobiSectionMemo
+
+	openDummy := func(i int) (*models.Book, os.FileInfo) {
+		p := filepath.Join(dir, fmt.Sprintf("book-%d.azw3", i))
+		if err := os.WriteFile(p, []byte("stub"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &models.Book{ID: fmt.Sprintf("b-%d", i), Format: "azw3", ContentHash: fmt.Sprintf("h-%d", i)}, info
+	}
+
+	// Insert 16 compact paged editions (each ~64 KiB): all 16 must fit without eviction.
+	for i := range maxMemoizedMOBIEntries {
+		book, info := openDummy(i)
+		_, err := memo.load(book, info, func() (*mobiSections, error) {
+			return &mobiSections{
+				isKF8: true,
+				paged: &mobiPagedText{
+					pdbOffsets:     make([]int64, 1024),
+					textRecordEnds: make([]int, 1000),
+					totalTextBytes: 18 << 20,
+				},
+				kf8Secs: make([]kf8Section, 64),
+			}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	memo.mu.Lock()
+	count16 := len(memo.entries)
+	bytes16 := memo.totalBytes
+	memo.mu.Unlock()
+	if count16 != maxMemoizedMOBIEntries {
+		t.Fatalf("expected %d cached compact entries, got %d", maxMemoizedMOBIEntries, count16)
+	}
+	if bytes16 <= 0 || bytes16 > maxMemoizedMOBIBytes {
+		t.Fatalf("unexpected totalBytes=%d (cap=%d)", bytes16, maxMemoizedMOBIBytes)
+	}
+
+	// 17th entry must evict oldest while staying capped at maxMemoizedMOBIEntries.
+	book17, info17 := openDummy(maxMemoizedMOBIEntries)
+	if _, err := memo.load(book17, info17, func() (*mobiSections, error) {
+		return &mobiSections{
+			isKF8:   true,
+			paged:   &mobiPagedText{pdbOffsets: make([]int64, 128), textRecordEnds: make([]int, 64), totalTextBytes: 18 << 20},
+			kf8Secs: make([]kf8Section, 8),
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	memo.mu.Lock()
+	count17 := len(memo.entries)
+	bytes17 := memo.totalBytes
+	memo.mu.Unlock()
+	if count17 != maxMemoizedMOBIEntries {
+		t.Fatalf("expected entry count capped at %d after 17th insert, got %d", maxMemoizedMOBIEntries, count17)
+	}
+	if bytes17 > maxMemoizedMOBIBytes {
+		t.Fatalf("totalBytes %d exceeded budget %d", bytes17, maxMemoizedMOBIBytes)
+	}
+
+	// Large rawText editions still enforce the 16 MiB byte budget even when entries < 16.
+	var byteMemo mobiSectionMemo
+	for i := range 4 {
+		book, info := openDummy(100 + i)
+		if _, err := byteMemo.load(book, info, func() (*mobiSections, error) {
+			return &mobiSections{
+				rawText: make([]byte, 6<<20),
+			}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byteMemo.mu.Lock()
+	rawCount := len(byteMemo.entries)
+	rawBytes := byteMemo.totalBytes
+	byteMemo.mu.Unlock()
+	if rawCount > 2 || rawBytes > maxMemoizedMOBIBytes {
+		t.Fatalf("byte cap violated: entries=%d totalBytes=%d cap=%d", rawCount, rawBytes, maxMemoizedMOBIBytes)
+	}
+}

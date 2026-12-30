@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,8 +49,10 @@ var (
 	wsTLSSessionCache = tls.NewLRUClientSessionCache(16)
 
 	// Overridable only by tests; production dials TLS directly when sharedHTTPClient uses *http.Transport.
-	ttsWSDialOverride func(ctx context.Context, addr, host string) (net.Conn, error)
-	ttsWSForceEnable  bool
+	ttsWSDialOverride        func(ctx context.Context, addr, host string) (net.Conn, error)
+	ttsWSForceEnable         bool
+	ttsWSCircuitRecordInTest bool
+	ttsWSConnectTimeout      = wsConnectTimeout
 )
 
 type wsConn struct {
@@ -80,7 +83,7 @@ var (
 )
 
 func recordWSDialFailure() {
-	if ttsWSDialOverride != nil || ttsWSForceEnable {
+	if (ttsWSDialOverride != nil || ttsWSForceEnable) && !ttsWSCircuitRecordInTest {
 		return
 	}
 	if wsConsecutiveFailures.Add(1) >= 2 {
@@ -217,6 +220,30 @@ func newWSHexID() string {
 	return hex.EncodeToString(b[:])
 }
 
+func isWSTimeoutError(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func callerDialContextErr(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err == nil || !isWSTimeoutError(err) {
+		return nil
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Now().Before(deadline) {
+		return nil
+	}
+	// A raw connection deadline derived from ctx can fire slightly before Go's
+	// context timer publishes context.DeadlineExceeded.
+	return context.DeadlineExceeded
+}
+
 func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, poolKey string) (*wsConn, error) {
 	if !validTTSRegion(region) {
 		return nil, TTSHTTPError(errors.New("invalid speech provider region"))
@@ -224,7 +251,12 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 	host := fmt.Sprintf("%s.tts.speech.microsoft.com", region)
 	addr := net.JoinHostPort(host, "443")
 
-	dialCtx, cancel := context.WithTimeout(ctx, wsConnectTimeout)
+	connectTimeout := ttsWSConnectTimeout
+	if connectTimeout <= 0 {
+		connectTimeout = wsConnectTimeout
+	}
+	internalDeadline := time.Now().Add(connectTimeout)
+	dialCtx, cancel := context.WithDeadline(ctx, internalDeadline)
 	defer cancel()
 
 	var (
@@ -244,13 +276,25 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 		rawConn, err = dialer.DialContext(dialCtx, "tcp", addr)
 	}
 	if err != nil {
+		if ctxErr := callerDialContextErr(ctx, err); ctxErr != nil {
+			return nil, ctxErr
+		}
 		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
 
-	if deadline, ok := dialCtx.Deadline(); ok {
-		_ = rawConn.SetDeadline(deadline)
+	stopDialCancel := context.AfterFunc(ctx, func() {
+		_ = rawConn.Close()
+	})
+	defer stopDialCancel()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		_ = rawConn.Close()
+		return nil, ctxErr
 	}
+
+	// Enforce only the internal handshake deadline on rawConn; caller cancellation
+	// and caller deadlines close rawConn via stopDialCancel after ctx.Err() is set.
+	_ = rawConn.SetDeadline(internalDeadline)
 	var keyBytes [16]byte
 	_, _ = rand.Read(keyBytes[:])
 	wsKey := base64.StdEncoding.EncodeToString(keyBytes[:])
@@ -271,6 +315,10 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 
 	if _, err := rawConn.Write(reqBuf.Bytes()); err != nil {
 		_ = rawConn.Close()
+		if ctxErr := callerDialContextErr(ctx, err); ctxErr != nil {
+			return nil, ctxErr
+		}
+		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
 
@@ -279,15 +327,23 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 	resp, err := http.ReadResponse(br, reqDummy)
 	if err != nil {
 		_ = rawConn.Close()
+		if ctxErr := callerDialContextErr(ctx, err); ctxErr != nil {
+			return nil, ctxErr
+		}
+		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		drainResponseBody(resp.Body)
 		_ = resp.Body.Close()
 		_ = rawConn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			return nil, ttsProviderError(resp.StatusCode, resp.Header.Get("Retry-After"), true)
 		}
+		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: status %d", errWSFallback, resp.StatusCode)
 	}
 
@@ -295,9 +351,20 @@ func dialTTSWS(ctx context.Context, region string, authHeaders http.Header, pool
 	wantAccept := base64.StdEncoding.EncodeToString(sum[:])
 	if !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")), wantAccept) {
 		_ = rawConn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		recordWSDialFailure()
 		return nil, fmt.Errorf("%w: invalid accept header", errWSFallback)
 	}
 
+	if !stopDialCancel() {
+		_ = rawConn.Close()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, context.Canceled
+	}
 	_ = rawConn.SetDeadline(time.Time{})
 	recordWSDialSuccess()
 	return &wsConn{
@@ -600,16 +667,43 @@ func streamSynthesisWSAttempt(
 
 	if err := sendWSSynthesisMessages(conn, ssml, outputFormat); err != nil {
 		conn.close()
-		if usedPooled && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if usedPooled {
 			return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry, true)
 		}
 		return nil, fmt.Errorf("%w: %v", errWSFallback, err)
 	}
 
+	type pendingWSBoundary struct {
+		entry      TTSBoundary
+		isSentence bool
+	}
 	boundaries := &TTSBoundaries{}
+	var pendingBoundaries []pendingWSBoundary
 	var sniffBuf []byte
 	audioStarted := false
 	reusable := false
+	emitBoundary := func(entry TTSBoundary, isSentence bool) {
+		if onBoundary == nil {
+			return
+		}
+		if !audioStarted {
+			pendingBoundaries = append(pendingBoundaries, pendingWSBoundary{entry: entry, isSentence: isSentence})
+			return
+		}
+		onBoundary(entry, isSentence)
+	}
+	flushPendingBoundaries := func() {
+		if onBoundary == nil || len(pendingBoundaries) == 0 {
+			return
+		}
+		for _, item := range pendingBoundaries {
+			onBoundary(item.entry, item.isSentence)
+		}
+		pendingBoundaries = nil
+	}
 	defer func() {
 		if reusable && ctx.Err() == nil {
 			_ = conn.conn.SetDeadline(time.Time{})
@@ -649,8 +743,11 @@ func streamSynthesisWSAttempt(
 
 		switch opcode {
 		case wsOpClose:
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if !audioStarted {
-				if usedPooled && ctx.Err() == nil {
+				if usedPooled {
 					conn.close()
 					return streamSynthesisWSAttempt(ctx, provider, ssml, outputFormat, onAudio, onBoundary, isAuthRetry, true)
 				}
@@ -661,7 +758,7 @@ func streamSynthesisWSAttempt(
 			msgPath, body := parseWSPath(string(payload))
 			switch msgPath {
 			case "audio.metadata":
-				appendWSBoundaries(boundaries, body, onBoundary)
+				appendWSBoundaries(boundaries, body, emitBoundary)
 			case "turn.end":
 				reusable = true
 				if !audioStarted {
@@ -671,6 +768,7 @@ func streamSynthesisWSAttempt(
 					if err := validateTTSAudioPrefix(sniffBuf, outputFormat, true); err != nil {
 						return nil, err
 					}
+					flushPendingBoundaries()
 					if err := onAudio(sniffBuf); err != nil {
 						return nil, err
 					}
@@ -716,6 +814,7 @@ func streamSynthesisWSAttempt(
 				if err := validateTTSAudioPrefix(sniffBuf, outputFormat, false); err != nil {
 					return nil, err
 				}
+				flushPendingBoundaries()
 				if err := onAudio(sniffBuf); err != nil {
 					return nil, err
 				}

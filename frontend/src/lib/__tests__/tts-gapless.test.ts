@@ -10,6 +10,7 @@ import {
 } from '@/lib/tts/mse-gapless';
 import { TTSPreloadManager } from '@/lib/tts/preloader';
 import type { TTSAudioFetcher } from '@/lib/tts/fetcher';
+import { TTS_REQUEST_TIMEOUT_MS } from '@/lib/tts/types';
 import { BackendTTS } from '@/lib/tts';
 import { installTestAudio, TestAudio } from '@/test/tts-audio';
 import { deferred } from '@/test/deferred';
@@ -272,6 +273,61 @@ describe('TTSPreloadManager streaming concurrency', () => {
     second.resolve({ blob: new Blob(['b']) });
     await all;
   });
+
+  it('tracks active streams idempotently by token and recovers concurrency after clearActiveStreaming', async () => {
+    const first = deferred<{ blob: Blob; boundaryKey?: string; hasBoundaries?: boolean }>();
+    const second = deferred<{ blob: Blob; boundaryKey?: string; hasBoundaries?: boolean }>();
+    const third = deferred<{ blob: Blob; boundaryKey?: string; hasBoundaries?: boolean }>();
+    const fourth = deferred<{ blob: Blob; boundaryKey?: string; hasBoundaries?: boolean }>();
+    const fetcher = {
+      fetchWithControllerMeta: vi.fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockReturnValueOnce(third.promise)
+        .mockReturnValueOnce(fourth.promise),
+    } as unknown as TTSAudioFetcher;
+    const manager = new TTSPreloadManager(fetcher, vi.fn());
+
+    const tokenA = manager.beginActiveStreaming();
+    const tokenB = manager.beginActiveStreaming();
+    expect(manager.getActiveStreamingCount()).toBe(2);
+
+    const batch1 = manager.preloadMultiple(['<speak>p1</speak>', '<speak>p2</speak>']);
+    expect(fetcher.fetchWithControllerMeta).toHaveBeenCalledTimes(1);
+
+    // Ending tokenA twice must be idempotent and never release tokenB.
+    manager.endActiveStreaming(tokenA);
+    manager.endActiveStreaming(tokenA);
+    expect(manager.getActiveStreamingCount()).toBe(1);
+    expect(fetcher.fetchWithControllerMeta).toHaveBeenCalledTimes(1);
+
+    manager.endActiveStreaming(tokenB);
+    expect(manager.getActiveStreamingCount()).toBe(0);
+    expect(fetcher.fetchWithControllerMeta).toHaveBeenCalledTimes(2);
+    first.resolve({ blob: new Blob(['1']) });
+    second.resolve({ blob: new Blob(['2']) });
+    await batch1;
+
+    // clearActiveStreaming resets overlapping streams to 0 and ignores late release of old tokens.
+    const old1 = manager.beginActiveStreaming();
+    const old2 = manager.beginActiveStreaming();
+    expect(manager.getActiveStreamingCount()).toBe(2);
+    manager.clearActiveStreaming();
+    expect(manager.getActiveStreamingCount()).toBe(0);
+
+    const next = manager.beginActiveStreaming();
+    manager.endActiveStreaming(old1);
+    manager.endActiveStreaming(old2);
+    expect(manager.getActiveStreamingCount()).toBe(1);
+    manager.endActiveStreaming(next);
+    expect(manager.getActiveStreamingCount()).toBe(0);
+
+    const batch2 = manager.preloadMultiple(['<speak>p3</speak>', '<speak>p4</speak>']);
+    expect(fetcher.fetchWithControllerMeta).toHaveBeenCalledTimes(4);
+    third.resolve({ blob: new Blob(['3']) });
+    fourth.resolve({ blob: new Blob(['4']) });
+    await batch2;
+  });
 });
 
 describe('BackendTTS continuous MSE playback', () => {
@@ -435,6 +491,240 @@ describe('BackendTTS continuous MSE playback', () => {
     } finally {
       attachedPlayer.stop();
       attachedPlayer.clearPreload();
+    }
+  });
+
+  it('decouples appendGaplessChunk TTFB timeout from the active stream and triggers fallback recovery', async () => {
+    vi.useFakeTimers();
+    const frame1 = new Uint8Array([0xff, 0xfb, 0x90, 0x01]);
+    const frame2 = new Uint8Array([0xff, 0xfb, 0x90, 0x02]);
+    const frame3 = new Uint8Array([0xff, 0xfb, 0x90, 0x03]);
+    let chunk0Ctrl!: ReadableStreamDefaultController<Uint8Array>;
+    let chunk0Signal: AbortSignal | undefined;
+    let chunk1Signal: AbortSignal | undefined;
+
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? '');
+      if (body.includes('chunk-0')) {
+        chunk0Signal = init?.signal ?? undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            chunk0Ctrl = controller;
+            controller.enqueue(frame1);
+          },
+        });
+        return Promise.resolve(new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' },
+        }));
+      }
+      chunk1Signal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    }));
+
+    const failCb = vi.fn();
+    player.onGaplessAppendFailedCallback(failCb);
+
+    await player.speak('<speak>chunk-0</speak>', [
+      { name: '0', text: 'zero', sentenceIndex: 0, weight: 1 },
+    ], true, false, 12);
+    expect(player.canAppendGapless()).toBe(true);
+    const ms = FakeMediaSource.instances[0];
+
+    const appendPromise = player.appendGaplessChunk('<speak>chunk-1-timeout</speak>', [
+      { name: '0', text: 'one', sentenceIndex: 1, weight: 1 },
+    ], 12);
+
+    // Keep chunk 0 alive across the 65s TTFB window so chunk 0 never hits its 20s idle timeout.
+    for (let elapsed = 0; elapsed < TTS_REQUEST_TIMEOUT_MS - 15_000; elapsed += 15_000) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      chunk0Ctrl.enqueue(frame2);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    // Chunk 1 timed out: must NOT abort chunk 0, must finish gapless stream and notify recovery.
+    expect(await appendPromise).toBe(false);
+    expect(chunk1Signal?.aborted).toBe(true);
+    expect(chunk0Signal?.aborted).toBe(false);
+    expect(failCb).toHaveBeenCalledExactlyOnceWith('<speak>chunk-1-timeout</speak>', false);
+    expect(player.canAppendGapless()).toBe(false);
+
+    // Chunk 0 still receives its trailing frame and completes before endOfStream() fires.
+    chunk0Ctrl.enqueue(frame3);
+    chunk0Ctrl.close();
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(ms.sourceBuffer?.appended.at(-1)).toEqual(frame3);
+    expect(ms.endedCount).toBe(1);
+    expect(player.getState()).toBe('playing');
+  });
+
+  it('treats explicit stop() during pending appendGaplessChunk as cancellation without triggering failure recovery', async () => {
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+    let chunk1Signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? '');
+      if (body.includes('head-cancel')) {
+        return Promise.resolve(makeMP3Response(mp3));
+      }
+      chunk1Signal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    }));
+
+    const failCb = vi.fn();
+    player.onGaplessAppendFailedCallback(failCb);
+
+    await player.speak('<speak>head-cancel</speak>', [
+      { name: '0', text: 'head', sentenceIndex: 0, weight: 1 },
+    ], true, false, 12);
+
+    const pendingAppend = player.appendGaplessChunk('<speak>cancelled-append</speak>', [
+      { name: '0', text: 'next', sentenceIndex: 1, weight: 1 },
+    ], 12);
+    await vi.waitFor(() => expect(chunk1Signal).toBeDefined());
+
+    player.stop();
+    expect(await pendingAppend).toBe(false);
+    expect(chunk1Signal?.aborted).toBe(true);
+    expect(failCb).not.toHaveBeenCalled();
+  });
+
+  it('recovers preload concurrency to 2 after overlapping streams end via stop(), speak(), or stream error', async () => {
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+
+    const openStreamingResponse = () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(mp3);
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'audio/mpeg' },
+      });
+    };
+
+    const assertPreloadConcurrencyIsTwo = async (prefix: string) => {
+      const d1 = deferred<Response>();
+      const d2 = deferred<Response>();
+      let calls = 0;
+      vi.stubGlobal('fetch', vi.fn(() => {
+        calls += 1;
+        return calls === 1 ? d1.promise : d2.promise;
+      }));
+      const preloadPromise = player.preloadMultiple([
+        `<speak>${prefix}-a</speak>`,
+        `<speak>${prefix}-b</speak>`,
+      ]);
+      expect(calls).toBe(2);
+      d1.resolve(makeMP3Response(mp3, { 'X-TTS-Cache': 'hit' }));
+      d2.resolve(makeMP3Response(mp3, { 'X-TTS-Cache': 'hit' }));
+      await preloadPromise;
+      player.clearPreload();
+    };
+
+    // 1. Overlapping chunk-0 + chunk-1 streams interrupted by stop().
+    vi.stubGlobal('fetch', vi.fn(async () => openStreamingResponse()));
+    await player.speak('<speak>overlap-stop-0</speak>', undefined, true, false, 12);
+    expect(await player.appendGaplessChunk('<speak>overlap-stop-1</speak>', undefined, 12)).toBe(true);
+    player.stop();
+    await assertPreloadConcurrencyIsTwo('after-stop');
+
+    // 2. Overlapping chunk-0 + chunk-1 streams interrupted by speak() resetting the session.
+    vi.stubGlobal('fetch', vi.fn(async () => openStreamingResponse()));
+    await player.speak('<speak>overlap-speak-0</speak>', undefined, true, false, 12);
+    expect(await player.appendGaplessChunk('<speak>overlap-speak-1</speak>', undefined, 12)).toBe(true);
+    vi.stubGlobal('fetch', vi.fn(async () => makeMP3Response(mp3, { 'X-TTS-Cache': 'hit' })));
+    await player.speak('<speak>overlap-speak-reset</speak>', undefined, true, false, 12);
+    await assertPreloadConcurrencyIsTwo('after-speak');
+
+    // 3. Stream error in mse-gapless.ts (onChunkCompleted never fires) still releases stream token.
+    vi.stubGlobal('fetch', vi.fn(async () => makeMP3Response(mp3)));
+    await player.speak('<speak>err-head</speak>', undefined, true, false, 12);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const failCb = vi.fn();
+    player.onGaplessAppendFailedCallback(failCb);
+    const brokenStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error('mid-stream failure'));
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(brokenStream, {
+      status: 200,
+      headers: { 'Content-Type': 'audio/mpeg' },
+    })));
+    expect(await player.appendGaplessChunk('<speak>err-tail</speak>', undefined, 12)).toBe(true);
+    await vi.waitFor(() => expect(failCb).toHaveBeenCalledOnce());
+    await assertPreloadConcurrencyIsTwo('after-error');
+  });
+
+  it('sets audio.disableRemotePlayback when ManagedMediaSource is selected alongside non-MP3 MediaSource', async () => {
+    class UnsupportedMediaSource extends EventTarget {
+      static instances: UnsupportedMediaSource[] = [];
+      static isTypeSupported(mime: string): boolean {
+        void mime;
+        return false;
+      }
+      constructor() {
+        super();
+        UnsupportedMediaSource.instances.push(this);
+      }
+    }
+
+    class FakeManagedMediaSource extends UnsupportedMediaSource {
+      static managedInstances: FakeManagedMediaSource[] = [];
+      static override isTypeSupported(mime: string): boolean {
+        return mime === 'audio/mpeg';
+      }
+      readyState: ReadyState = 'closed';
+      sourceBuffer: FakeSourceBuffer | null = null;
+      endedCount = 0;
+
+      constructor() {
+        super();
+        FakeManagedMediaSource.managedInstances.push(this);
+        queueMicrotask(() => {
+          this.readyState = 'open';
+          this.dispatchEvent(new Event('sourceopen'));
+        });
+      }
+
+      addSourceBuffer(): SourceBuffer {
+        const sb = new FakeSourceBuffer();
+        this.sourceBuffer = sb;
+        return sb as unknown as SourceBuffer;
+      }
+
+      endOfStream(): void {
+        this.readyState = 'ended';
+        this.endedCount += 1;
+      }
+    }
+
+    vi.stubGlobal('MediaSource', UnsupportedMediaSource);
+    vi.stubGlobal('ManagedMediaSource', FakeManagedMediaSource);
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+    vi.stubGlobal('fetch', vi.fn(async () => makeMP3Response(mp3)));
+
+    const safariPlayer = new BackendTTS();
+    try {
+      await safariPlayer.speak('<speak>safari-managed</speak>', [
+        { name: '0', text: 'safari', sentenceIndex: 0, weight: 1 },
+      ], true, false, 12);
+      expect(FakeManagedMediaSource.managedInstances).toHaveLength(1);
+      const audio = TestAudio.instances.at(-1) as TestAudio & { disableRemotePlayback?: boolean };
+      expect(audio.disableRemotePlayback).toBe(true);
+    } finally {
+      safariPlayer.stop();
+      safariPlayer.clearPreload();
     }
   });
 });

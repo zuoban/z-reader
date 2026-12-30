@@ -238,3 +238,116 @@ func TestReadTTSBoundariesJSONStateLiveAndFinalized(t *testing.T) {
 		t.Fatal("expected wsTLSSessionCache to be initialized")
 	}
 }
+
+func TestOpenTTSAudioStreamNeverReturnsZeroBytesOnFinishingFlightRace(t *testing.T) {
+	firstFrame := []byte(testMP3Frame(5))
+	secondFrame := []byte(testMP3Frame(6))
+	want := append(append([]byte(nil), firstFrame...), secondFrame...)
+
+	runtime := installTTSTestRuntime(t, func(r *http.Request) (*http.Response, error) {
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = pw.Write(firstFrame)
+			time.Sleep(time.Millisecond)
+			_, _ = pw.Write(secondFrame)
+			_ = pw.Close()
+		}()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"audio/mpeg"}},
+			Body:       pr,
+		}, nil
+	})
+	runtime.config.Dir = t.TempDir()
+	runtime.config.MaxBytes = 1024 * 1024
+
+	readResult := func(res *TTSAudioResult) ([]byte, error) {
+		switch {
+		case res.File != nil:
+			defer res.File.Close()
+			return io.ReadAll(res.File)
+		case res.Reader != nil:
+			defer res.Reader.Close()
+			return io.ReadAll(res.Reader)
+		default:
+			return res.MemoryData, nil
+		}
+	}
+
+	const format = "audio-24khz-48kbitrate-mono-mp3"
+	for iter := range 25 {
+		ssml := "<speak>race-finish-" + string(rune('a'+(iter%26))) + string(rune('0'+(iter/26))) + "</speak>"
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for g := range 8 {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				if idx > 0 {
+					time.Sleep(time.Duration(idx%4) * 500 * time.Microsecond)
+				}
+				res, err := OpenTTSAudioFromSsmlContext(context.Background(), ssml, format, false, nil)
+				if err != nil {
+					errs <- err
+					return
+				}
+				got, err := readResult(res)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if !bytes.Equal(got, want) {
+					errs <- errors.New("received empty or mismatched audio across flight finish boundary")
+				}
+			}(g)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("iter %d: %v", iter, err)
+		}
+	}
+	runtime.waitDiskWrites()
+
+	// Even if a finished flight with nil file is still present in flights, a reader must
+	// not join it or return 0 bytes — it falls back to disk cache or a fresh flight.
+	const staleSSML = "<speak>stale-finished-flight</speak>"
+	key := ttsCacheKey(ActiveTTSProvider().Name(), staleSSML, format)
+	stale := &ttsStreamFlight{
+		key:        key,
+		runtime:    runtime,
+		cancel:     func() {},
+		written:    int64(len(want)),
+		ready:      true,
+		writerDone: true,
+		committed:  true,
+		file:       nil,
+	}
+	stale.cond = sync.NewCond(&stale.mu)
+	ttsStreams.mu.Lock()
+	if ttsStreams.flights == nil {
+		ttsStreams.flights = make(map[string]*ttsStreamFlight)
+	}
+	ttsStreams.flights[key] = stale
+	ttsStreams.mu.Unlock()
+	t.Cleanup(func() {
+		ttsStreams.mu.Lock()
+		if ttsStreams.flights[key] == stale {
+			delete(ttsStreams.flights, key)
+		}
+		ttsStreams.mu.Unlock()
+	})
+
+	res, err := OpenTTSAudioFromSsmlContext(context.Background(), staleSSML, format, false, nil)
+	if err != nil {
+		t.Fatalf("unexpected error with stale flight: %v", err)
+	}
+	got, err := readResult(res)
+	if err != nil {
+		t.Fatalf("failed reading audio after bypassing stale flight: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got %d bytes, want %d bytes", len(got), len(want))
+	}
+	runtime.waitDiskWrites()
+}

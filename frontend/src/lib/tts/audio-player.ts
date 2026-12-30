@@ -1,4 +1,5 @@
 import { reportClientMetric } from '@/lib/client-metrics';
+import { getMediaSourceConstructor } from '@/lib/tts-request';
 import { computeMarkBoundaries, findMarkIndexAtProgress } from './audio-cache';
 import { findMarkIndexAtTime, findSentenceStartTime } from './boundaries';
 import {
@@ -24,6 +25,23 @@ export interface AudioElementSnapshot {
   time?: number;
   duration?: number;
   readyState?: number;
+}
+
+interface GaplessSegmentCallbacks {
+  onChunkCompleted: (blob: Blob) => void;
+  onChunkSettled?: () => void;
+}
+
+function usesManagedMediaSource(mediaSource?: MediaSource | null): boolean {
+  const managed = (globalThis as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  if (mediaSource) {
+    if (typeof managed === 'function' && mediaSource instanceof managed) return true;
+    return typeof MediaSource === 'undefined' || !(mediaSource instanceof MediaSource);
+  }
+  const ctor = getMediaSourceConstructor();
+  if (!ctor) return false;
+  if (typeof managed !== 'undefined' && ctor === managed) return true;
+  return typeof MediaSource === 'undefined' || ctor !== MediaSource;
 }
 
 export interface TTSAudioPlayerHooks {
@@ -265,10 +283,11 @@ export class TTSAudioPlayer {
     abortStream?: () => void;
     requestId: number;
     onChunkCompleted: (blob: Blob) => void;
+    onChunkSettled?: () => void;
   }): Promise<number> {
     const {
       ssml, entry, marks, estimatedDuration, blob, reader, abortStream, requestId,
-      onChunkCompleted,
+      onChunkCompleted, onChunkSettled,
     } = options;
     this.closeGaplessSession();
     const segmentId = this.nextSegmentId++;
@@ -290,8 +309,8 @@ export class TTSAudioPlayer {
       bytesAppended: 0,
       streamAborter: null,
     };
-    const completedCallbacks = new Map<number, (b: Blob) => void>();
-    completedCallbacks.set(segmentId, onChunkCompleted);
+    const segmentCallbacks = new Map<number, GaplessSegmentCallbacks>();
+    segmentCallbacks.set(segmentId, { onChunkCompleted, onChunkSettled });
     let rejectInitial: ((err: unknown) => void) | null = null;
     const initialFailure = new Promise<never>((_resolve, reject) => {
       rejectInitial = reject;
@@ -325,9 +344,13 @@ export class TTSAudioPlayer {
           this.hooks.onGaplessReady?.();
         },
         onChunkCompleted: (seg, completedBlob) => {
-          const cb = completedCallbacks.get(seg.id);
-          completedCallbacks.delete(seg.id);
-          cb?.(completedBlob);
+          const cb = segmentCallbacks.get(seg.id);
+          cb?.onChunkCompleted(completedBlob);
+        },
+        onChunkSettled: (seg) => {
+          const cb = segmentCallbacks.get(seg.id);
+          segmentCallbacks.delete(seg.id);
+          cb?.onChunkSettled?.();
         },
       },
       (cutoffSec) => {
@@ -346,10 +369,15 @@ export class TTSAudioPlayer {
         }
       },
     );
+    const audio = this.getOrCreateAudio();
+    if (usesManagedMediaSource(session.mediaSource)) {
+      // Safari 17.1+ ManagedMediaSource requires disableRemotePlayback before attaching src.
+      (audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
+    }
     this.gaplessSession = session;
     this.gaplessSegments = [segment];
     this.activeSegmentIndex = 0;
-    this.registerGaplessCallback(session, completedCallbacks);
+    this.registerGaplessCallback(session, segmentCallbacks);
     void session.enqueueChunk({ segment, blob, reader, abortStream });
 
     try {
@@ -375,12 +403,12 @@ export class TTSAudioPlayer {
 
   private gaplessCompletedCallbacks = new WeakMap<
     TTSGaplessSession,
-    Map<number, (blob: Blob) => void>
+    Map<number, GaplessSegmentCallbacks>
   >();
 
   private registerGaplessCallback(
     session: TTSGaplessSession,
-    map: Map<number, (blob: Blob) => void>,
+    map: Map<number, GaplessSegmentCallbacks>,
   ): void {
     this.gaplessCompletedCallbacks.set(session, map);
   }
@@ -394,11 +422,14 @@ export class TTSAudioPlayer {
     reader?: ReadableStreamDefaultReader<Uint8Array>;
     abortStream?: () => void;
     onChunkCompleted: (blob: Blob) => void;
+    onChunkSettled?: () => void;
   }): number | null {
     const session = this.gaplessSession;
     if (!session || session.isClosed || session.isEnded) return null;
-    const { ssml, entry, marks, estimatedDuration, blob, reader, abortStream, onChunkCompleted } =
-      options;
+    const {
+      ssml, entry, marks, estimatedDuration, blob, reader, abortStream,
+      onChunkCompleted, onChunkSettled,
+    } = options;
     const segmentId = this.nextSegmentId++;
     const segment: GaplessChunkSegment = {
       id: segmentId,
@@ -419,7 +450,10 @@ export class TTSAudioPlayer {
       streamAborter: null,
     };
     this.gaplessSegments.push(segment);
-    this.gaplessCompletedCallbacks.get(session)?.set(segmentId, onChunkCompleted);
+    this.gaplessCompletedCallbacks.get(session)?.set(segmentId, {
+      onChunkCompleted,
+      onChunkSettled,
+    });
     void session.enqueueChunk({ segment, blob, reader, abortStream });
     return segmentId;
   }
@@ -433,7 +467,17 @@ export class TTSAudioPlayer {
     this.gaplessSession = null;
     this.gaplessSegments = [];
     this.activeSegmentIndex = -1;
-    session?.close();
+    if (session) {
+      session.close();
+      const pending = this.gaplessCompletedCallbacks.get(session);
+      if (pending) {
+        const callbacks = Array.from(pending.values());
+        pending.clear();
+        for (const cb of callbacks) {
+          cb.onChunkSettled?.();
+        }
+      }
+    }
   }
 
   private syncActiveGaplessSegment(timeSec: number): GaplessChunkSegment | null {
@@ -476,7 +520,7 @@ export class TTSAudioPlayer {
   ): Promise<void> {
     this.closeGaplessSession();
     const audio = this.getOrCreateAudio();
-    if (typeof MediaSource === 'undefined' || !(mediaSource instanceof MediaSource)) {
+    if (usesManagedMediaSource(mediaSource)) {
       // Safari 17.1+ ManagedMediaSource requires disableRemotePlayback on the media element.
       (audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
     }
@@ -678,7 +722,7 @@ export class TTSAudioPlayer {
   private getOrCreateAudio(): HTMLAudioElement {
     if (!this.audio) {
       this.audio = this.createAudio();
-      if (typeof MediaSource === 'undefined' && typeof (globalThis as { ManagedMediaSource?: unknown }).ManagedMediaSource !== 'undefined') {
+      if (usesManagedMediaSource()) {
         (this.audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
       }
       this.audio.preload = 'auto';

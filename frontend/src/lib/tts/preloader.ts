@@ -23,7 +23,8 @@ export class TTSPreloadManager {
   private preloadedQueue: PreloadedAudio[] = [];
   private maxPreloadCount = 6;
   private maxPreloadConcurrency = 2;
-  private activeStreamingCount = 0;
+  private activeStreamingIds = new Set<number>();
+  private nextStreamingId = 1;
   private activePreloadCount = 0;
   private pendingPreloadTasks: PreloadTask[] = [];
   private preloadAbortControllers: Map<string, AbortController> = new Map();
@@ -205,13 +206,37 @@ export class TTSPreloadManager {
     await Promise.allSettled(toPreload.map((ssml) => this.preload(ssml)));
   }
 
-  setActiveStreaming(active: boolean): void {
-    const prev = this.activeStreamingCount > 0;
-    this.activeStreamingCount = active
-      ? this.activeStreamingCount + 1
-      : Math.max(0, this.activeStreamingCount - 1);
-    if (prev && this.activeStreamingCount === 0) {
+  beginActiveStreaming(): number {
+    const id = this.nextStreamingId++;
+    this.activeStreamingIds.add(id);
+    return id;
+  }
+
+  endActiveStreaming(id: number): void {
+    const hadActive = this.activeStreamingIds.size > 0;
+    this.activeStreamingIds.delete(id);
+    if (hadActive && this.activeStreamingIds.size === 0) {
       this.pumpPreloadQueue();
+    }
+  }
+
+  clearActiveStreaming(): void {
+    const hadActive = this.activeStreamingIds.size > 0;
+    this.activeStreamingIds.clear();
+    if (hadActive) {
+      this.pumpPreloadQueue();
+    }
+  }
+
+  getActiveStreamingCount(): number {
+    return this.activeStreamingIds.size;
+  }
+
+  setActiveStreaming(active: boolean): void {
+    if (active) {
+      this.activeStreamingIds.add(0);
+    } else {
+      this.endActiveStreaming(0);
     }
   }
 
@@ -257,7 +282,7 @@ export class TTSPreloadManager {
   }
 
   private pumpPreloadQueue(): void {
-    const concurrency = this.activeStreamingCount > 0 ? 1 : this.maxPreloadConcurrency;
+    const concurrency = this.activeStreamingIds.size > 0 ? 1 : this.maxPreloadConcurrency;
     while (
       this.activePreloadCount < concurrency &&
       this.pendingPreloadTasks.length > 0

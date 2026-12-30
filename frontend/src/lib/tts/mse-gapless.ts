@@ -146,6 +146,7 @@ export interface GaplessSessionCallbacks {
   onError: (err: unknown, segment: GaplessChunkSegment | null) => void;
   onSegmentAppended: (segment: GaplessChunkSegment) => void;
   onChunkCompleted: (segment: GaplessChunkSegment, blob: Blob) => void;
+  onChunkSettled?: (segment: GaplessChunkSegment) => void;
 }
 
 export interface GaplessChunkInput {
@@ -230,7 +231,7 @@ export class TTSGaplessSession {
   }
 
   get isEnded(): boolean {
-    return this.ended;
+    return this.ended || this.endRequested;
   }
 
   private waitUpdateEnd(sb: SourceBuffer): Promise<void> {
@@ -279,6 +280,11 @@ export class TTSGaplessSession {
   }
 
   enqueueChunk(input: GaplessChunkInput): Promise<boolean> {
+    if (this.closed || this.endRequested) {
+      input.abortStream?.();
+      this.callbacks.onChunkSettled?.(input.segment);
+      return Promise.resolve(false);
+    }
     const task = this.queue.then(() => this.runAppend(input));
     this.queue = task.then(() => {}, () => {});
     return task;
@@ -286,8 +292,9 @@ export class TTSGaplessSession {
 
   private async runAppend(input: GaplessChunkInput): Promise<boolean> {
     const { segment, blob, reader, abortStream } = input;
-    if (this.closed || this.endRequested) {
+    if (this.closed || this.ended) {
       abortStream?.();
+      this.callbacks.onChunkSettled?.(segment);
       return false;
     }
     this.activeAbort = abortStream ?? null;
@@ -295,7 +302,7 @@ export class TTSGaplessSession {
     segment.appending = true;
     try {
       await this.openPromise;
-      if (this.closed || this.endRequested || this.mediaSource.readyState !== 'open') {
+      if (this.closed || this.ended || this.mediaSource.readyState !== 'open') {
         abortStream?.();
         return false;
       }
@@ -319,7 +326,7 @@ export class TTSGaplessSession {
 
       if (blob) {
         const raw = new Uint8Array(await blob.arrayBuffer());
-        if (this.closed || this.endRequested) return false;
+        if (this.closed || this.ended) return false;
         const payload = stripper ? stripper.push(raw) : raw;
         if (payload.byteLength > 0) {
           await this.appendBytesWithRetry(sb, payload);
@@ -335,7 +342,7 @@ export class TTSGaplessSession {
       if (!reader) return false;
       const STREAM_CHUNK_IDLE_TIMEOUT_MS = 20_000;
       for (;;) {
-        if (this.closed || this.endRequested) {
+        if (this.closed || this.ended) {
           abortStream?.();
           return false;
         }
@@ -354,7 +361,7 @@ export class TTSGaplessSession {
         const { done, value } = readResult;
         if (done) break;
         if (!value || !value.byteLength) continue;
-        if (this.closed || this.endRequested) {
+        if (this.closed || this.ended) {
           abortStream?.();
           return false;
         }
@@ -387,10 +394,12 @@ export class TTSGaplessSession {
       if (this.activeAbort === abortStream) {
         this.activeAbort = null;
       }
+      this.callbacks.onChunkSettled?.(segment);
     }
   }
 
   finish(): Promise<void> {
+    if (this.endRequested) return this.queue;
     this.endRequested = true;
     const task = this.queue.then(async () => {
       if (this.closed || this.ended) return;

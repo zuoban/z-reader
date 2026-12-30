@@ -89,6 +89,10 @@ func (f *ttsStreamFlight) snapshotLiveBoundariesJSON() ([]byte, bool) {
 }
 
 func (f *ttsStreamFlight) finishWriter(err error, committed bool) {
+	ttsStreams.mu.Lock()
+	if ttsStreams.flights[f.key] == f {
+		delete(ttsStreams.flights, f.key)
+	}
 	f.mu.Lock()
 	f.err = err
 	f.committed = committed
@@ -100,11 +104,6 @@ func (f *ttsStreamFlight) finishWriter(err error, committed bool) {
 	shouldClose := f.readers == 0
 	f.cond.Broadcast()
 	f.mu.Unlock()
-
-	ttsStreams.mu.Lock()
-	if ttsStreams.flights[f.key] == f {
-		delete(ttsStreams.flights, f.key)
-	}
 	ttsStreams.mu.Unlock()
 
 	if shouldClose {
@@ -131,23 +130,23 @@ func (f *ttsStreamFlight) detachReader(cancelIfEmpty bool) {
 	var shouldCancel bool
 	var shouldClose bool
 
+	ttsStreams.mu.Lock()
 	f.mu.Lock()
 	f.readers--
 	if f.readers <= 0 {
 		if !f.writerDone && cancelIfEmpty {
+			if ttsStreams.flights[f.key] == f {
+				delete(ttsStreams.flights, f.key)
+			}
 			shouldCancel = true
 		} else if f.writerDone {
 			shouldClose = true
 		}
 	}
 	f.mu.Unlock()
+	ttsStreams.mu.Unlock()
 
 	if shouldCancel {
-		ttsStreams.mu.Lock()
-		if ttsStreams.flights[f.key] == f {
-			delete(ttsStreams.flights, f.key)
-		}
-		ttsStreams.mu.Unlock()
 		f.cancel()
 	}
 	if shouldClose {
@@ -199,6 +198,9 @@ func (r *ttsStreamReader) Read(p []byte) (int, error) {
 			if streamErr != nil {
 				return 0, streamErr
 			}
+			if available > 0 {
+				return 0, TTSHTTPError(errors.New("tts stream file closed before read completed"))
+			}
 			return 0, io.EOF
 		}
 	}
@@ -238,6 +240,25 @@ func OpenTTSAudioFromTextContext(
 	return OpenTTSAudioFromSsmlContext(ctx, ssml, outputFormat, false, allowSynth)
 }
 
+func openDiskTTSCacheResult(runtime *ttsRuntimeState, key, etag string) (*TTSAudioResult, bool) {
+	file, info, ok := runtime.openDiskTTSCache(key)
+	if !ok {
+		return nil, false
+	}
+	runtime.metrics.recordCache(1, true)
+	runtime.metrics.recordResult(nil)
+	logger.Info("TTS cache hit", "source", "disk-stream", "key", key, "bytes", info.Size())
+	hasBounds := hasDiskTTSBoundaries(runtime.config, key)
+	return &TTSAudioResult{
+		ETag:          etag,
+		CacheKey:      key,
+		CacheStatus:   "hit",
+		HasBoundaries: hasBounds,
+		File:          file,
+		FileInfo:      info,
+	}, true
+}
+
 // OpenTTSAudioFromSsmlContext returns a zero-copy disk cache file when cached,
 // or streams audio chunks live from the upstream provider while persisting them atomically.
 func OpenTTSAudioFromSsmlContext(
@@ -259,19 +280,8 @@ func OpenTTSAudioFromSsmlContext(
 		// When disk cache is enabled, serve directly from the OS page cache without
 		// duplicating audio bytes in the Go heap.
 		if runtime.config.Dir != "" {
-			if file, info, ok := runtime.openDiskTTSCache(key); ok {
-				runtime.metrics.recordCache(1, true)
-				runtime.metrics.recordResult(nil)
-				logger.Info("TTS cache hit", "source", "disk-stream", "key", key, "bytes", info.Size())
-				hasBounds := hasDiskTTSBoundaries(runtime.config, key)
-				return &TTSAudioResult{
-					ETag:          etag,
-					CacheKey:      key,
-					CacheStatus:   "hit",
-					HasBoundaries: hasBounds,
-					File:          file,
-					FileInfo:      info,
-				}, nil
+			if res, ok := openDiskTTSCacheResult(runtime, key, etag); ok {
+				return res, nil
 			}
 			runtime.metrics.recordCache(1, false)
 		} else if data, ok := runtime.cache.getShared(key); ok {
@@ -296,22 +306,41 @@ func OpenTTSAudioFromSsmlContext(
 		cacheStatus = "refresh"
 	}
 
-	ttsStreams.mu.Lock()
-	if ttsStreams.flights == nil {
-		ttsStreams.flights = make(map[string]*ttsStreamFlight)
-	}
-	flight, joined := ttsStreams.flights[flightKey]
-	if joined {
-		flight.mu.Lock()
-		if flight.writerDone && flight.err != nil {
-			flight.mu.Unlock()
-			joined = false
-		} else {
-			flight.readers++
-			flight.mu.Unlock()
+	var (
+		flight        *ttsStreamFlight
+		joined        bool
+		recheckedDisk bool
+	)
+	for {
+		ttsStreams.mu.Lock()
+		if ttsStreams.flights == nil {
+			ttsStreams.flights = make(map[string]*ttsStreamFlight)
 		}
-	}
-	if !joined {
+		flight, joined = ttsStreams.flights[flightKey]
+		if joined {
+			flight.mu.Lock()
+			if flight.writerDone || flight.file == nil {
+				flight.mu.Unlock()
+				joined = false
+			} else {
+				flight.readers++
+				flight.mu.Unlock()
+			}
+		}
+		if joined {
+			ttsStreams.mu.Unlock()
+			break
+		}
+		// Re-check disk cache once before starting a new flight in case a concurrent
+		// flight just committed and finished between our initial lookup and the lock.
+		if !refresh && !recheckedDisk {
+			recheckedDisk = true
+			ttsStreams.mu.Unlock()
+			if res, ok := openDiskTTSCacheResult(runtime, key, etag); ok {
+				return res, nil
+			}
+			continue
+		}
 		// Enforce synthesis rate limiting strictly on cache misses that start upstream work.
 		if allowSynth != nil {
 			if allowed, retryAfter := allowSynth(); !allowed {
@@ -346,8 +375,7 @@ func OpenTTSAudioFromSsmlContext(
 			defer runtime.cacheUse.RUnlock()
 			runTTSStreamFlight(workCtx, flight, provider, key, ssml, outputFormat, persist, trackDisk)
 		}()
-	} else {
-		ttsStreams.mu.Unlock()
+		break
 	}
 
 	stopWake := context.AfterFunc(ctx, func() {

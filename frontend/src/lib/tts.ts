@@ -267,6 +267,27 @@ export class BackendTTS {
     this.gaplessAppendController = null;
   }
 
+  private createGaplessRequestController(): {
+    sessionSignal: AbortSignal;
+    controller: AbortController;
+    detach: () => void;
+  } {
+    const sessionController = this.gaplessAppendController ??= new AbortController();
+    const sessionSignal = sessionController.signal;
+    const controller = new AbortController();
+    if (sessionSignal.aborted) {
+      controller.abort(sessionSignal.reason);
+      return { sessionSignal, controller, detach: () => {} };
+    }
+    const onParentAbort = () => controller.abort(sessionSignal.reason);
+    sessionSignal.addEventListener('abort', onParentAbort, { once: true });
+    return {
+      sessionSignal,
+      controller,
+      detach: () => sessionSignal.removeEventListener('abort', onParentAbort),
+    };
+  }
+
   canAppendGapless(): boolean {
     return canUseMP3MediaSource() && this.player.hasGaplessSession();
   }
@@ -296,7 +317,6 @@ export class BackendTTS {
     const blob = cached?.blob ?? preloaded?.blob;
     const boundaryKey = cached?.boundaryKey ?? preloaded?.boundaryKey;
     const hasBoundaries = cached?.hasBoundaries ?? preloaded?.hasBoundaries ?? false;
-    const controller = this.gaplessAppendController ??= new AbortController();
 
     if (blob) {
       if (!isMP3Blob(blob)) return false;
@@ -320,11 +340,13 @@ export class BackendTTS {
       return true;
     }
 
+    const { sessionSignal, controller, detach } = this.createGaplessRequestController();
+    let handedOff = false;
     try {
       const promoteInFlight = this.preloader.hasInFlight(ssml);
       const fetched = await this.fetcher.fetchChunkSource(ssml, controller, false);
       if (promoteInFlight) this.preloader.cancelInFlight(ssml);
-      if (controller.signal.aborted || !this.canAppendGapless()) {
+      if (sessionSignal.aborted || controller.signal.aborted || !this.canAppendGapless()) {
         if (fetched.kind === 'reader') fetched.abort();
         return false;
       }
@@ -336,6 +358,16 @@ export class BackendTTS {
       };
       let segId: number | null = null;
       let streamSettled = false;
+      const streamId = fetched.kind === 'reader' ? this.preloader.beginActiveStreaming() : null;
+      const settleStream = () => {
+        if (streamSettled) return;
+        streamSettled = true;
+        detach();
+        if (streamId !== null) {
+          this.preloader.endActiveStreaming(streamId);
+        }
+        if (segId !== null) this.clearStreamBoundsTimer(segId);
+      };
       segId = this.player.appendGaplessChunk({
         ssml,
         entry: placeholder,
@@ -343,11 +375,15 @@ export class BackendTTS {
         estimatedDuration,
         blob: fetched.kind === 'blob' ? fetched.blob : undefined,
         reader: fetched.kind === 'reader' ? fetched.reader : undefined,
-        abortStream: fetched.kind === 'reader' ? fetched.abort : undefined,
+        abortStream: fetched.kind === 'reader'
+          ? () => {
+            fetched.abort();
+            settleStream();
+            controller.abort();
+          }
+          : undefined,
         onChunkCompleted: (completedBlob) => {
-          streamSettled = true;
-          this.preloader.setActiveStreaming(false);
-          if (segId !== null) this.clearStreamBoundsTimer(segId);
+          settleStream();
           if (fetched.kind === 'reader') fetched.finalize(completedBlob);
           const finalized: CachedAudio = {
             blob: completedBlob,
@@ -364,12 +400,16 @@ export class BackendTTS {
             );
           }
         },
+        onChunkSettled: settleStream,
       });
       if (segId === null) {
         if (fetched.kind === 'reader') fetched.abort();
+        settleStream();
         return false;
       }
-      if (fetched.kind === 'reader') this.preloader.setActiveStreaming(true);
+      if (fetched.kind === 'reader') {
+        handedOff = true;
+      }
       if (fetched.boundaryKey && fetched.hasBoundaries) {
         const liveCheck = fetched.kind === 'reader'
           ? () => !streamSettled && this.player.isGaplessActive()
@@ -380,13 +420,15 @@ export class BackendTTS {
       }
       return true;
     } catch (error) {
-      if (controller.signal.aborted) return false;
+      if (sessionSignal.aborted) return false;
       this.logMetric('gapless.append-failed', {
         message: error instanceof Error ? error.message : 'unknown',
       });
       this.player.finishGaplessStream();
       this.onGaplessAppendFailed?.(ssml, false);
       return false;
+    } finally {
+      if (!handedOff) detach();
     }
   }
 
@@ -407,7 +449,7 @@ export class BackendTTS {
     const waitController = new AbortController();
     this.playbackWaitController = waitController;
     this.fetcher.abortActive();
-    this.preloader.setActiveStreaming(false);
+    this.preloader.clearActiveStreaming();
     this.player.prepareSpeak();
     const speechMarks = marks?.length ? marks : [{ name: '0', text: getTextFromSSML(ssml) }];
     const useGapless = canUseMP3MediaSource();
@@ -433,6 +475,8 @@ export class BackendTTS {
         reader: ReadableStreamDefaultReader<Uint8Array>;
         abort: () => void;
         finalize: (b: Blob) => void;
+        controller: AbortController;
+        detach: () => void;
         boundaryKey?: string;
         hasBoundaries?: boolean;
       } | null = null;
@@ -447,17 +491,23 @@ export class BackendTTS {
         if (this.player.hasEndedRecently()) this.logMetric('buffer-miss');
         const start = performance.now();
         if (useGapless) {
-          const controller = this.gaplessAppendController ??= new AbortController();
-          const fetched = await this.fetcher.fetchChunkSource(ssml, controller, refreshAudio);
-          if (promoteInFlight) this.preloader.cancelInFlight(ssml);
-          this.preloader.recordSynthesisLatency(performance.now() - start);
-          boundaryKey = fetched.boundaryKey;
-          hasBoundaries = Boolean(fetched.hasBoundaries);
-          if (fetched.kind === 'blob') {
-            blob = fetched.blob;
-            if (fetched.source === 'client-cache') sourceLabel = 'cache';
-          } else {
-            readerSource = fetched;
+          const { controller, detach } = this.createGaplessRequestController();
+          let keepController = false;
+          try {
+            const fetched = await this.fetcher.fetchChunkSource(ssml, controller, refreshAudio);
+            if (promoteInFlight) this.preloader.cancelInFlight(ssml);
+            this.preloader.recordSynthesisLatency(performance.now() - start);
+            boundaryKey = fetched.boundaryKey;
+            hasBoundaries = Boolean(fetched.hasBoundaries);
+            if (fetched.kind === 'blob') {
+              blob = fetched.blob;
+              if (fetched.source === 'client-cache') sourceLabel = 'cache';
+            } else {
+              readerSource = { ...fetched, controller, detach };
+              keepController = true;
+            }
+          } finally {
+            if (!keepController) detach();
           }
         } else {
           const fetched = await this.fetcher.fetchActiveSource(ssml, refreshAudio);
@@ -474,6 +524,8 @@ export class BackendTTS {
       }
       if (requestId !== this.playbackRequestId) {
         readerSource?.abort();
+        readerSource?.detach();
+        readerSource?.controller.abort();
         throw new DOMException('Playback was cancelled', 'AbortError');
       }
       this.player.setMarks(speechMarks, estimatedDuration, cached?.startTimesSec);
@@ -490,46 +542,67 @@ export class BackendTTS {
         if (blob && !cached) this.preloader.setCached(ssml, entry);
         let streamSettled = false;
         let segId: number | null = null;
-        if (readerSource) this.preloader.setActiveStreaming(true);
         const activeReader = readerSource;
+        const streamId = activeReader ? this.preloader.beginActiveStreaming() : null;
+        const settleStream = () => {
+          if (streamSettled) return;
+          streamSettled = true;
+          activeReader?.detach();
+          if (streamId !== null) {
+            this.preloader.endActiveStreaming(streamId);
+          }
+          if (segId !== null) this.clearStreamBoundsTimer(segId);
+        };
         this.logMetric('speak.ready', {
           requestId,
           continuous: Boolean(isContinuous),
           source: sourceLabel,
           bytes: blob?.size ?? 0,
         });
-        segId = await this.player.playGaplessChunk({
-          ssml,
-          entry,
-          marks: speechMarks,
-          estimatedDuration,
-          blob,
-          reader: activeReader?.reader,
-          abortStream: activeReader?.abort,
-          requestId,
-          onChunkCompleted: (completedBlob) => {
-            streamSettled = true;
-            this.preloader.setActiveStreaming(false);
-            if (segId !== null) this.clearStreamBoundsTimer(segId);
-            if (activeReader) {
-              activeReader.finalize(completedBlob);
-              const finalized: CachedAudio = {
-                blob: completedBlob,
-                marks: speechMarks,
-                boundaryKey,
-                hasBoundaries,
-                startTimesSec: entry.startTimesSec,
-                boundariesComplete: entry.boundariesComplete,
-              };
-              this.preloader.setCached(ssml, finalized);
-              if (boundaryKey && hasBoundaries && segId !== null) {
-                void this.hydrateBoundaries(
-                  boundaryKey, speechMarks, finalized, requestId, () => false, segId,
-                );
+        try {
+          segId = await this.player.playGaplessChunk({
+            ssml,
+            entry,
+            marks: speechMarks,
+            estimatedDuration,
+            blob,
+            reader: activeReader?.reader,
+            abortStream: activeReader
+              ? () => {
+                activeReader.abort();
+                settleStream();
+                activeReader.controller.abort();
               }
-            }
-          },
-        });
+              : undefined,
+            requestId,
+            onChunkCompleted: (completedBlob) => {
+              settleStream();
+              if (activeReader) {
+                activeReader.finalize(completedBlob);
+                const finalized: CachedAudio = {
+                  blob: completedBlob,
+                  marks: speechMarks,
+                  boundaryKey,
+                  hasBoundaries,
+                  startTimesSec: entry.startTimesSec,
+                  boundariesComplete: entry.boundariesComplete,
+                };
+                this.preloader.setCached(ssml, finalized);
+                if (boundaryKey && hasBoundaries && segId !== null) {
+                  void this.hydrateBoundaries(
+                    boundaryKey, speechMarks, finalized, requestId, () => false, segId,
+                  );
+                }
+              }
+            },
+            onChunkSettled: settleStream,
+          });
+        } catch (err) {
+          activeReader?.abort();
+          settleStream();
+          activeReader?.controller.abort();
+          throw err;
+        }
         if (boundaryKey && hasBoundaries && segId !== null) {
           const liveCheck = activeReader
             ? () => !streamSettled && this.player.isGaplessActive()
@@ -599,11 +672,11 @@ export class BackendTTS {
     this.releaseAudioFocus = null;
     this.playbackWaitController?.abort();
     ++this.playbackRequestId;
-    if (!this.player.hasGaplessSession() || !this.player.hasCurrentAudio()) {
+    if (!this.player.isGaplessActive() || !this.player.hasCurrentAudio()) {
       this.clearStreamBoundsTimer();
       this.abortGaplessAppends();
       this.fetcher.abortActive();
-      this.preloader.setActiveStreaming(false);
+      this.preloader.clearActiveStreaming();
     }
     this.player.pause();
     this.setState('paused');
@@ -625,7 +698,7 @@ export class BackendTTS {
     this.playbackWaitController = null;
     ++this.playbackRequestId;
     this.fetcher.abortActive();
-    this.preloader.setActiveStreaming(false);
+    this.preloader.clearActiveStreaming();
     this.setState('stopped');
     this.player.stop();
   }

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { ACCESS_GENERATION_KEY, accessStorageKey } from '@/lib/library-access';
-import { useProgress, useShelfProgressSync } from '@/hooks/useProgress';
+import { replayProgress, useProgress } from '@/hooks/useProgress';
+import { useShelfProgressSync } from '@/hooks/useShelfProgressSync';
 import { ApiError, api } from '@/lib/api';
 import type { Progress } from '@/lib/api';
 
@@ -1431,5 +1432,69 @@ describe('useProgress', () => {
       await Promise.resolve();
     });
     expect(result.current.progress?.cfi).toBe('zr:v1:sec=1');
+  });
+
+  it('skips dynamic import in useShelfProgressSync when queue is empty and replays when populated', async () => {
+    const loadReplay = vi.fn(async () => ({ replayProgress }));
+    const refresh = vi.fn();
+    const queueKey = 'z-reader-offline-pending-sync-books';
+    const progressKey = 'z-reader-offline-progress:book-lazy';
+
+    const { result, rerender } = renderHook(
+      ({ auth }: { auth: boolean }) => useShelfProgressSync(auth, refresh, loadReplay),
+      { initialProps: { auth: true } },
+    );
+    await act(async () => {});
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }));
+    });
+    await act(async () => {});
+    expect(result.current).toEqual({ pending: 0, conflictId: undefined });
+    expect(loadReplay).not.toHaveBeenCalled();
+
+    // Queued item while unauthenticated or offline must NOT trigger dynamic import.
+    localStorage.setItem(queueKey, JSON.stringify(['book-lazy']));
+    localStorage.setItem(
+      progressKey,
+      JSON.stringify({ cfi: 'zr:v1:sec=3', percentage: 60, expected_updated_at: 'v1' }),
+    );
+    rerender({ auth: false });
+    await act(async () => {});
+    expect(result.current.pending).toBe(1);
+    expect(loadReplay).not.toHaveBeenCalled();
+
+    const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    rerender({ auth: true });
+    await act(async () => {});
+    expect(loadReplay).not.toHaveBeenCalled();
+
+    // Going online with queued items loads replayProgress lazily and retries transient loader errors.
+    loadReplay
+      .mockRejectedValueOnce(new Error('chunk load failed'))
+      .mockResolvedValueOnce({ replayProgress });
+    vi.mocked(api.saveProgress).mockResolvedValueOnce(
+      MOCK_PROGRESS({ book_id: 'book-lazy', cfi: 'zr:v1:sec=3', percentage: 60 }),
+    );
+    onlineSpy.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(loadReplay).toHaveBeenCalledTimes(1);
+    expect(result.current.pending).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(loadReplay).toHaveBeenCalledTimes(2);
+    expect(api.saveProgress).toHaveBeenCalledWith(
+      'book-lazy',
+      'zr:v1:sec=3',
+      60,
+      expect.objectContaining({ expectedUpdatedAt: 'v1' }),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(result.current).toEqual({ pending: 0, conflictId: undefined });
   });
 });

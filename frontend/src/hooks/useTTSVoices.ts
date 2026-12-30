@@ -10,6 +10,31 @@ import type { Voice } from '@/lib/tts';
 // The server can spend up to 30 seconds fetching voices before returning a fallback.
 const VOICE_LIST_TIMEOUT_MS = 35_000;
 
+function isSameVoiceList(a: Voice[], b: Voice[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.Name !== right.Name ||
+      left.ShortName !== right.ShortName ||
+      left.LocalName !== right.LocalName ||
+      left.Locale !== right.Locale ||
+      left.Gender !== right.Gender
+    ) {
+      return false;
+    }
+    const leftStyles = left.StyleList ?? [];
+    const rightStyles = right.StyleList ?? [];
+    if (leftStyles.length !== rightStyles.length) return false;
+    for (let j = 0; j < leftStyles.length; j += 1) {
+      if (leftStyles[j] !== rightStyles[j]) return false;
+    }
+  }
+  return true;
+}
+
 async function fetchVoices(signal: AbortSignal, generation: string | null): Promise<Voice[] | null> {
   if (generation !== getAccessGeneration()) return null;
   const { controller, timeoutId } = createAbortController(VOICE_LIST_TIMEOUT_MS);
@@ -70,7 +95,10 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
     const promise = retryTTSRequest(() => fetchVoices(signal, generation), { signal })
       .then(data => {
         if (data && isCurrent()) {
-          setVoices(mergeVoicesWithFallback(data, preferredVoiceRef.current));
+          setVoices((prev) => {
+            const next = mergeVoicesWithFallback(data, preferredVoiceRef.current);
+            return isSameVoiceList(prev, next) ? prev : next;
+          });
         }
       })
       .catch(() => {
@@ -106,7 +134,10 @@ export function useTTSVoices(preferredVoiceName: string, enabled = false) {
     preferredVoiceRef.current = preferredVoiceName;
     queueMicrotask(() => {
       if (!mountedRef.current || preferredVoiceRef.current !== preferredVoiceName) return;
-      setVoices((prev) => mergeVoicesWithFallback(prev, preferredVoiceName));
+      setVoices((prev) => {
+        const next = mergeVoicesWithFallback(prev, preferredVoiceName);
+        return isSameVoiceList(prev, next) ? prev : next;
+      });
     });
   }, [preferredVoiceName]);
 

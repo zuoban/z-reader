@@ -1159,5 +1159,10 @@
   "读取书籍资源失败": "Could not load book resources",
   "渲染页面失败": "Could not render page",
   "提取页面文本层失败": "Could not extract page text",
-  "搜索书籍内容失败": "Could not search book contents"
+  "搜索书籍内容失败": "Could not search book contents",
+  "快捷目录": "Quick contents",
+  "排版": "Type",
+  "快捷排版": "Quick typography",
+  "快捷搜索": "Quick search",
+  "快捷朗读": "Quick read aloud"
 }

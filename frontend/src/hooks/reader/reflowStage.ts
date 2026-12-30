@@ -4,7 +4,9 @@ import {
   type ParsedReflowLocator,
 } from '@/lib/reader-locator';
 import { clamp, normalizeBookmarkExcerpt } from '@/lib/reader-page';
-import { PRESET_STYLES, type ReaderTheme } from '@/hooks/useReaderTheme';
+import { PRESET_STYLES } from '@/lib/reader-theme-presets';
+import { buildReflowStylesheet } from '@/lib/reader-stylesheet';
+import type { ReaderTheme } from '@/hooks/useReaderThemeState';
 import { READER_CHROME_PRESETS, withOpacity } from '@/lib/reader-ui';
 import { t } from '@/locales';
 import type { BookManifest, RenderedSection } from '@/lib/types';
@@ -14,7 +16,7 @@ import { createPretextPagination } from './pretextPagination';
 import { createNativeScrollTables } from './nativeScrollTables';
 import { createPretextScrollLayout } from './pretextScrollLayout';
 import { scrollReaderViewport } from './scrollPaging';
-import { computeLocatorFromDomRange, resolveDomRangeFromLocator } from './ttsSentences';
+import { computeLocatorFromDomRange, resolveDomRangeFromLocator } from './domLocator';
 import type { ReaderZoomImage } from './types';
 
 type CodeBlocksModule = typeof import('./codeBlocks');
@@ -106,7 +108,7 @@ export interface ReflowSectionMountOptions {
 export interface ReflowStageCallbacks {
   manifest: BookManifest;
   theme: ReaderTheme;
-  stylesheet: string;
+  stylesheet?: string;
   bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
   getOnImageOpen: () => ((image: ReaderZoomImage) => void) | undefined;
   onInternalLink: (target: string) => void;
@@ -156,8 +158,10 @@ export class ReflowReaderStage {
   private paginationFontsChanged = false;
   private unbindControls: (() => void) | undefined;
   private unbindImages: (() => void) | undefined;
+  private scrollFrame: number | null = null;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
   private sectionTransitionTimer: number | null = null;
+  private lastRelocateSignature: string | null = null;
   private pendingSectionRequest: {
     from: number;
     to: number;
@@ -171,6 +175,12 @@ export class ReflowReaderStage {
   private prefersReducedMotion = false;
   private readonly handleReducedMotionChange = (event: MediaQueryListEvent): void => {
     this.prefersReducedMotion = event.matches;
+    if (event.matches) {
+      this.clearSectionTransition();
+      if (this.trackEl.style.transition !== 'none') {
+        this.trackEl.style.transition = 'none';
+      }
+    }
   };
 
   constructor(container: HTMLElement, callbacks: ReflowStageCallbacks) {
@@ -352,7 +362,23 @@ export class ReflowReaderStage {
       return;
     }
     this.programmaticScrollTop = null;
-    this.scheduleScrollRelocate();
+    if (this.scrollFrame !== null) return;
+    if (this.scrollTimer !== null) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = null;
+    }
+    const targetSection = this.currentSection;
+    this.scrollFrame = window.requestAnimationFrame(() => {
+      this.scrollFrame = null;
+      if (
+        this.destroyed ||
+        this.theme.flow !== 'scrolled' ||
+        this.currentSection !== targetSection
+      ) {
+        return;
+      }
+      this.scheduleScrollRelocate();
+    });
   };
 
   private setStageScrollTop(top: number): void {
@@ -377,9 +403,14 @@ export class ReflowReaderStage {
   };
 
   private cancelScrollRelocate(): void {
-    if (this.scrollTimer === null) return;
-    clearTimeout(this.scrollTimer);
-    this.scrollTimer = null;
+    if (this.scrollFrame !== null) {
+      window.cancelAnimationFrame(this.scrollFrame);
+      this.scrollFrame = null;
+    }
+    if (this.scrollTimer !== null) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = null;
+    }
   }
 
   private clearSectionTransition(): void {
@@ -433,13 +464,14 @@ export class ReflowReaderStage {
     return this.totalPages;
   }
 
-  applyTheme(theme: ReaderTheme, stylesheet: string, preservePosition = true): void {
+  applyTheme(theme: ReaderTheme, stylesheet?: string, preservePosition = true): void {
+    const resolvedStylesheet = stylesheet ?? buildReflowStylesheet(theme);
     const prevBlock = this.currentBlockIndex;
-    const anchor = preservePosition ? this.currentAnchor : undefined;
+    let anchor = preservePosition ? this.currentAnchor : undefined;
     const prevPage = this.pageIndex;
     const prevStride = this.stridePx;
     const flowChanged = this.theme.flow !== theme.flow;
-    const stylesheetChanged = this.themeStyleEl.textContent !== stylesheet;
+    const stylesheetChanged = this.themeStyleEl.textContent !== resolvedStylesheet;
     const fontSize = `${theme.fontSize}px`;
     const fontSizeChanged =
       this.chapterBody.style.getPropertyValue('--zr-reader-font-size') !== fontSize;
@@ -456,8 +488,12 @@ export class ReflowReaderStage {
       this.theme.punctuationSqueeze === theme.punctuationSqueeze;
     if (colorOnlyChange) {
       this.theme = theme;
+      if (!theme.animated) {
+        this.clearSectionTransition();
+        if (this.trackEl.style.transition !== 'none') this.trackEl.style.transition = 'none';
+      }
       this.updateLayoutCSS();
-      if (stylesheetChanged) this.themeStyleEl.textContent = stylesheet;
+      if (stylesheetChanged) this.themeStyleEl.textContent = resolvedStylesheet;
       return;
     }
     const preserveScrollOffset = preservePosition && this.currentSection &&
@@ -468,14 +504,52 @@ export class ReflowReaderStage {
       this.theme.pagePaddingX === theme.pagePaddingX &&
       this.theme.pagePaddingY === theme.pagePaddingY &&
       this.theme.gap === theme.gap;
-    const scrollAnchor = preserveScrollOffset && this.stageEl.scrollTop > 0
-      ? this.chapterBody.querySelector(`[data-zr-block="${prevBlock}"]`)
-      : null;
+    const scrollPending = this.scrollTimer !== null || this.scrollFrame !== null;
+    let scrollAnchor: Element | null = null;
+    if (preserveScrollOffset && this.stageEl.scrollTop > 0) {
+      if (scrollPending) {
+        const liveVisible = this.detectFirstVisibleBlock();
+        this.currentBlockIndex = liveVisible.blockIndex;
+        scrollAnchor = liveVisible.element ?? this.getBlockByID(liveVisible.blockIndex);
+      } else {
+        scrollAnchor = this.getBlockByID(prevBlock);
+      }
+    } else if (
+      preservePosition &&
+      this.currentSection &&
+      flowChanged &&
+      this.theme.flow === 'scrolled' &&
+      scrollPending
+    ) {
+      const liveVisible = this.detectFirstVisibleBlock();
+      this.currentBlockIndex = liveVisible.blockIndex;
+      if (liveVisible.element) {
+        const collapsed = document.createRange();
+        collapsed.selectNodeContents(liveVisible.element);
+        collapsed.collapse(true);
+        anchor = collapsed;
+      }
+    } else if (
+      preservePosition &&
+      this.currentSection &&
+      !flowChanged &&
+      theme.flow === 'paginated' &&
+      (!anchor || !this.chapterBody.contains(anchor.startContainer))
+    ) {
+      const visible = this.detectFirstVisibleBlock();
+      if (visible.element) {
+        anchor = this.getVisibleStart(visible.element, visible.bodyRect);
+      }
+    }
     const scrollAnchorTop = scrollAnchor?.getBoundingClientRect().top;
     const deferScrollRelocate = scrollFontChange &&
       (scrollAnchor !== null || !this.nativeScrollTables.hasActiveTables);
 
     this.theme = theme;
+    if (!theme.animated) {
+      this.clearSectionTransition();
+      if (this.trackEl.style.transition !== 'none') this.trackEl.style.transition = 'none';
+    }
     if (flowChanged) {
       this.cancelScrollRelocate();
       this.clearPendingSectionRequest();
@@ -485,27 +559,40 @@ export class ReflowReaderStage {
       this.setStageScrollTop(0);
     }
     const layoutChanged = !scrollFontChange && this.updateLayoutCSS();
-    if (stylesheetChanged) this.themeStyleEl.textContent = stylesheet;
+    if (stylesheetChanged) this.themeStyleEl.textContent = resolvedStylesheet;
     if (fontSizeChanged) this.chapterBody.style.setProperty('--zr-reader-font-size', fontSize);
 
     if (this.currentSection && (layoutChanged || stylesheetChanged || fontSizeChanged)) {
       if (!scrollFontChange) this.cancelScheduledRelayout();
+      this.lastRelocateSignature = null;
       this.pretextPagination?.clear();
       this.measurePagination();
-      if (this.pageIndex !== prevPage || this.stridePx !== prevStride) {
-        this.applyPageTransform(false);
-      }
       if (preserveScrollOffset) {
         if (scrollAnchor && scrollAnchorTop !== undefined) {
           const delta = scrollAnchor.getBoundingClientRect().top - scrollAnchorTop;
-          if (Math.abs(delta) >= 1) this.stageEl.scrollTop += delta;
+          if (Math.abs(delta) >= 1) {
+            this.setStageScrollTop(Math.max(0, this.stageEl.scrollTop + delta));
+          }
         }
-      } else if (anchor) {
-        this.scrollToAnchor(anchor, false, false, false);
+        this.redrawHighlight();
+        if (deferScrollRelocate) this.scheduleScrollRelocate();
+        else this.emitRelocate();
+      } else if (theme.flow === 'paginated') {
+        let cachedBodyRect: DOMRect | undefined;
+        if (anchor) {
+          const bodyRect = this.chapterBody.getBoundingClientRect();
+          const transformChanged = this.restorePageAnchor(anchor, bodyRect);
+          if (!transformChanged) cachedBodyRect = bodyRect;
+        } else if (this.pageIndex !== prevPage || this.stridePx !== prevStride || flowChanged) {
+          this.applyPageTransform(false);
+        }
+        this.redrawHighlight();
+        this.emitRelocate(anchor, cachedBodyRect);
+      } else {
+        if (anchor) this.scrollToAnchor(anchor, false, false, false);
+        this.redrawHighlight();
+        this.emitRelocate(anchor);
       }
-      this.redrawHighlight();
-      if (deferScrollRelocate) this.scheduleScrollRelocate();
-      else this.emitRelocate(preserveScrollOffset ? undefined : anchor);
       if (theme.flow === 'scrolled') {
         if (flowChanged) this.pretextScrollLayout?.attach();
         else this.pretextScrollLayout?.refresh();
@@ -780,18 +867,19 @@ export class ReflowReaderStage {
       this.applyPageTransform(false);
       return;
     }
-    this.restorePageAnchor(anchor);
+    const bodyRect = anchor ? this.chapterBody.getBoundingClientRect() : undefined;
+    const transformChanged = this.restorePageAnchor(anchor, bodyRect);
     this.redrawHighlight();
-    this.emitRelocate(anchor);
+    this.emitRelocate(anchor, transformChanged ? undefined : bodyRect);
   }
 
-  private restorePageAnchor(anchor: Range | undefined): void {
-    if (anchor) this.pageIndex = this.findPageForRange(anchor);
-    this.applyPageTransform(false);
+  private restorePageAnchor(anchor: Range | undefined, cachedBodyRect?: DOMRect): boolean {
+    if (anchor) this.pageIndex = this.findPageForRange(anchor, cachedBodyRect);
+    return this.applyPageTransform(false);
   }
 
-  private applyPageTransform(animated: boolean): void {
-    if (this.theme.flow !== 'paginated') return;
+  private applyPageTransform(animated: boolean): boolean {
+    if (this.theme.flow !== 'paginated') return false;
     const shouldAnimate = animated && this.theme.animated && !this.prefersReducedMotion;
     const transition = shouldAnimate
       ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
@@ -799,7 +887,9 @@ export class ReflowReaderStage {
     const offsetPx = (this.isRTL() ? this.pageIndex : -this.pageIndex) * this.stridePx;
     const transform = `translate3d(${offsetPx}px, 0px, 0px)`;
     if (this.trackEl.style.transition !== transition) this.trackEl.style.transition = transition;
-    if (this.trackEl.style.transform !== transform) this.trackEl.style.transform = transform;
+    const transformChanged = this.trackEl.style.transform !== transform;
+    if (transformChanged) this.trackEl.style.transform = transform;
+    return transformChanged;
   }
 
   private scheduleRelayout(contentChanged = false): void {
@@ -830,11 +920,17 @@ export class ReflowReaderStage {
 
   private relayoutPreservingAnchor(): void {
     this.measurePagination();
+    let cachedBodyRect: DOMRect | undefined;
     if (this.theme.flow === 'paginated') {
-      this.restorePageAnchor(this.currentAnchor);
+      const bodyRect = this.currentAnchor ? this.chapterBody.getBoundingClientRect() : undefined;
+      const transformChanged = this.restorePageAnchor(this.currentAnchor, bodyRect);
+      if (!transformChanged) cachedBodyRect = bodyRect;
     }
     this.redrawHighlight();
-    this.emitRelocate(this.theme.flow === 'paginated' ? this.currentAnchor : undefined);
+    this.emitRelocate(
+      this.theme.flow === 'paginated' ? this.currentAnchor : undefined,
+      cachedBodyRect,
+    );
   }
 
   setSection(section: RenderedSection, options: ReflowSectionMountOptions = {}): void {
@@ -863,13 +959,16 @@ export class ReflowReaderStage {
     }
     this.chapterBlocks = undefined;
     this.blocksByID = undefined;
-    this.frameEl.dataset.zrSectionTransition = 'enter';
-    const transitionTimer = window.setTimeout(() => {
-      if (this.sectionTransitionTimer !== transitionTimer) return;
-      this.sectionTransitionTimer = null;
-      if (!this.destroyed) delete this.frameEl.dataset.zrSectionTransition;
-    }, 280);
-    this.sectionTransitionTimer = transitionTimer;
+    this.lastRelocateSignature = null;
+    if (this.theme.animated && !this.prefersReducedMotion) {
+      this.frameEl.dataset.zrSectionTransition = 'enter';
+      const transitionTimer = window.setTimeout(() => {
+        if (this.sectionTransitionTimer !== transitionTimer) return;
+        this.sectionTransitionTimer = null;
+        if (!this.destroyed) delete this.frameEl.dataset.zrSectionTransition;
+      }, 280);
+      this.sectionTransitionTimer = transitionTimer;
+    }
     this.chapterBody.dataset.zrSection = String(section.index);
     this.chapterBody.innerHTML = section.html || '';
     this.nativeScrollTables.mount(section.block_count);
@@ -915,10 +1014,10 @@ export class ReflowReaderStage {
 
     let anchor: Range | undefined;
     if (options.locator) {
-      anchor = resolveDomRangeFromLocator(this.chapterBody, options.locator) ?? undefined;
+      anchor = this.resolveLocator(options.locator) ?? undefined;
       if (!anchor && options.locator.anchor && section.anchors?.[options.locator.anchor] !== undefined) {
         const blk = section.anchors[options.locator.anchor];
-        anchor = resolveDomRangeFromLocator(this.chapterBody, {
+        anchor = this.resolveLocator({
           kind: 'reflow',
           section: section.index,
           block: blk,
@@ -1028,12 +1127,16 @@ export class ReflowReaderStage {
     this.clearPendingSectionRequest();
     const isTTS = highlight === 'tts';
     let shouldReport = report;
+    let cachedBodyRect: DOMRect | undefined;
     if (this.theme.flow === 'paginated') {
-      const targetPage = this.findPageForRange(range);
+      const bodyRect = this.chapterBody.getBoundingClientRect();
+      const targetPage = this.findPageForRange(range, bodyRect);
       const pageChanged = targetPage !== this.pageIndex;
       if (pageChanged) {
         this.pageIndex = clamp(targetPage, 0, this.totalPages - 1);
         this.applyPageTransform(animated);
+      } else {
+        cachedBodyRect = bodyRect;
       }
       if (isTTS && !pageChanged) {
         shouldReport = false;
@@ -1079,7 +1182,7 @@ export class ReflowReaderStage {
       this.activeHighlightKind = isTTS ? 'tts' : 'search';
       this.redrawHighlight();
     }
-    if (shouldReport) this.emitRelocate(range);
+    if (shouldReport) this.emitRelocate(range, cachedBodyRect);
   }
 
   clearHighlight(): void {
@@ -1133,14 +1236,30 @@ export class ReflowReaderStage {
       }
       const rect = range.getBoundingClientRect();
       if (rect.width > 0 || rect.height > 0) return rect;
+      if (range.collapsed && range.startContainer.nodeType === Node.TEXT_NODE) {
+        const text = range.startContainer as Text;
+        const len = text.length;
+        if (len > 0) {
+          const probe = document.createRange();
+          const start = Math.min(range.startOffset, len - 1);
+          probe.setStart(text, start);
+          probe.setEnd(text, start + 1);
+          const probeRects = probe.getClientRects();
+          if (probeRects.length > 0 && (probeRects[0].width > 0 || probeRects[0].height > 0)) {
+            return probeRects[0];
+          }
+          const probeRect = probe.getBoundingClientRect();
+          if (probeRect.width > 0 || probeRect.height > 0) return probeRect;
+        }
+      }
     } catch {
       // ignore
     }
     return null;
   }
 
-  private findPageForElement(el: Element): number {
-    const bodyRect = this.chapterBody.getBoundingClientRect();
+  private findPageForElement(el: Element, cachedBodyRect?: DOMRect): number {
+    const bodyRect = cachedBodyRect ?? this.chapterBody.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return 0;
     const inlineOffset = this.isRTL() ? bodyRect.right - rect.right : rect.left - bodyRect.left;
@@ -1158,7 +1277,7 @@ export class ReflowReaderStage {
         range.startContainer.nodeType === Node.ELEMENT_NODE
           ? (range.startContainer as Element)
           : range.startContainer.parentElement;
-      return startEl ? this.findPageForElement(startEl) : 0;
+      return startEl ? this.findPageForElement(startEl, cachedBodyRect) : 0;
     }
     const bodyRect = cachedBodyRect ?? this.chapterBody.getBoundingClientRect();
     const inlineOffset = this.isRTL() ? bodyRect.right - rect.right : rect.left - bodyRect.left;
@@ -1173,8 +1292,7 @@ export class ReflowReaderStage {
     return this.chapterBlocks ??= this.chapterBody.querySelectorAll('[data-zr-block]');
   }
 
-  resolveLocator(locator: ParsedReflowLocator): Range | null {
-    if (locator.anchor) return resolveDomRangeFromLocator(this.chapterBody, locator);
+  private getBlocksByID(): Map<string, Element> {
     if (!this.blocksByID) {
       this.blocksByID = new Map();
       for (const element of this.getChapterBlocks()) {
@@ -1182,10 +1300,24 @@ export class ReflowReaderStage {
         if (!this.blocksByID.has(id)) this.blocksByID.set(id, element);
       }
     }
-    return resolveDomRangeFromLocator(this.chapterBody, locator, this.blocksByID);
+    return this.blocksByID;
   }
 
-  private detectFirstVisibleBlock(): { blockIndex: number; text: string; element: Element | null } {
+  private getBlockByID(blockIndex: number): Element | null {
+    return this.getBlocksByID().get(String(blockIndex)) ?? null;
+  }
+
+  resolveLocator(locator: ParsedReflowLocator): Range | null {
+    if (locator.anchor) return resolveDomRangeFromLocator(this.chapterBody, locator);
+    return resolveDomRangeFromLocator(this.chapterBody, locator, this.getBlocksByID());
+  }
+
+  private detectFirstVisibleBlock(cachedBodyRect?: DOMRect): {
+    blockIndex: number;
+    text: string;
+    element: Element | null;
+    bodyRect?: DOMRect;
+  } {
     const blocks = this.getChapterBlocks();
     if (blocks.length === 0) {
       return {
@@ -1195,28 +1327,33 @@ export class ReflowReaderStage {
       };
     }
 
-    const frameRect = this.frameEl.getBoundingClientRect();
-    const stageRect = this.stageEl.getBoundingClientRect();
-    const bodyRect = this.chapterBody.getBoundingClientRect();
-    const bodyLeft = bodyRect.left;
-    const bodyRight = bodyRect.right;
+    const isPaginated = this.theme.flow === 'paginated';
+    const frameRect = isPaginated ? this.frameEl.getBoundingClientRect() : undefined;
+    const stageRect = isPaginated ? undefined : this.stageEl.getBoundingClientRect();
+    const bodyRect = isPaginated
+      ? (cachedBodyRect ?? this.chapterBody.getBoundingClientRect())
+      : undefined;
+    const bodyLeft = bodyRect?.left ?? 0;
+    const bodyRight = bodyRect?.right ?? 0;
     const isRTL = this.isRTL();
-    const hasGeometry = frameRect.width > 0 && frameRect.height > 0;
+    const hasGeometry = isPaginated
+      ? Boolean(frameRect && frameRect.width > 0 && frameRect.height > 0)
+      : Boolean(stageRect && stageRect.width > 0 && stageRect.height > 0);
     const pageStart = this.pageIndex * this.stridePx;
     const pageEnd = pageStart + this.contentWidthPx;
 
     if (hasGeometry) {
-      const isPaginated = this.theme.flow === 'paginated';
       let lo = 0;
       let hi = blocks.length - 1;
       let candidate = -1;
       if (!isPaginated && blocks.length > 16) {
+        const stageTop = stageRect!.top;
         while (lo <= hi) {
           const mid = (lo + hi) >> 1;
           const midEl = blocks[mid];
           const wrapper = this.nativeScrollTables.getActiveWrapper(midEl);
           const rect = (wrapper ?? midEl).getBoundingClientRect();
-          if (rect.bottom <= stageRect.top + 8) {
+          if (rect.bottom <= stageTop + 8) {
             lo = mid + 1;
           } else {
             candidate = mid;
@@ -1251,6 +1388,8 @@ export class ReflowReaderStage {
       if (candidate >= 0) {
         let checkedWrapper: HTMLElement | null = null;
         let skipWrapper = false;
+        const stageTop = stageRect?.top ?? 0;
+        const stageBottom = stageRect?.bottom ?? 0;
         for (let i = candidate; i < blocks.length; i += 1) {
           const el = blocks[i];
           if (!isPaginated) {
@@ -1258,8 +1397,8 @@ export class ReflowReaderStage {
             if (wrapper !== checkedWrapper) {
               checkedWrapper = wrapper;
               const rect = wrapper?.getBoundingClientRect();
-              skipWrapper = Boolean(rect && (rect.bottom <= stageRect.top + 8 ||
-                rect.top >= stageRect.bottom - 8));
+              skipWrapper = Boolean(rect && (rect.bottom <= stageTop + 8 ||
+                rect.top >= stageBottom - 8));
             }
             if (skipWrapper) continue;
           }
@@ -1269,13 +1408,14 @@ export class ReflowReaderStage {
             ? rect.width > 0 && (isRTL
               ? bodyRight - rect.left > pageStart + 2 && bodyRight - rect.right < pageEnd - 2
               : rect.right - bodyLeft > pageStart + 2 && rect.left - bodyLeft < pageEnd - 2)
-            : rect.bottom > stageRect.top + 8 && rect.top < stageRect.bottom - 8;
+            : rect.bottom > stageTop + 8 && rect.top < stageBottom - 8;
           if (visible) {
             const idx = Number.parseInt(el.getAttribute('data-zr-block') ?? '0', 10);
             return {
               blockIndex: Number.isFinite(idx) ? idx : 0,
               text: el.textContent ?? '',
               element: el,
+              bodyRect,
             };
           }
         }
@@ -1288,6 +1428,7 @@ export class ReflowReaderStage {
       blockIndex: Number.isFinite(idx) ? idx : 0,
       text: first.textContent ?? '',
       element: first,
+      bodyRect,
     };
   }
 
@@ -1296,11 +1437,11 @@ export class ReflowReaderStage {
     return normalizeBookmarkExcerpt(visible.text);
   }
 
-  private getVisibleStart(element: Element): Range {
+  private getVisibleStart(element: Element, cachedBodyRect?: DOMRect): Range {
     const range = document.createRange();
     range.selectNodeContents(element);
     range.collapse(true);
-    const bodyRect = this.chapterBody.getBoundingClientRect();
+    const bodyRect = cachedBodyRect ?? this.chapterBody.getBoundingClientRect();
     if (this.findPageForRange(range, bodyRect) >= this.pageIndex) return range;
 
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -1339,12 +1480,12 @@ export class ReflowReaderStage {
     return clamp(this.stageEl.scrollTop / maxScroll, 0, 1);
   }
 
-  private emitRelocate(anchorRange?: Range): void {
+  private emitRelocate(anchorRange?: Range, cachedBodyRect?: DOMRect): void {
     if (!this.currentSection) return;
     this.cancelScrollRelocate();
     const secIdx = this.currentSection.index;
     const secMeta = this.manifest.sections[secIdx];
-    const visible = this.detectFirstVisibleBlock();
+    const visible = this.detectFirstVisibleBlock(cachedBodyRect);
     this.currentBlockIndex = visible.blockIndex;
 
     const intra = this.computeSectionFraction();
@@ -1355,7 +1496,7 @@ export class ReflowReaderStage {
 
     const range = anchorRange ?? (visible.element
       ? (this.theme.flow === 'paginated'
-        ? this.getVisibleStart(visible.element)
+        ? this.getVisibleStart(visible.element, visible.bodyRect)
         : (() => {
             const collapsed = document.createRange();
             collapsed.selectNodeContents(visible.element);
@@ -1368,26 +1509,33 @@ export class ReflowReaderStage {
     const cfi = this.currentAnchor?.startContainer.nodeType === Node.TEXT_NODE
       ? computeLocatorFromDomRange(secIdx, this.chapterBody, this.currentAnchor)
       : null;
+    const resolvedCfi = cfi?.replace(/&eblk=.*$/, '') ?? formatReflowPoint(secIdx, visible.blockIndex, 0);
     const pageLabel =
       this.theme.flow === 'paginated'
         ? t('本章 {0}/{1} 页', this.pageIndex + 1, this.totalPages)
         : t('第 {0}/{1} 章', secIdx + 1, this.manifest.sections.length);
+    const page = this.pageIndex + 1;
+    const pages = this.totalPages;
+    const signature = `${secIdx}|${visible.blockIndex}|${resolvedCfi}|${percentage}|${pageLabel}|${page}|${pages}`;
+    if (signature === this.lastRelocateSignature) return;
+    this.lastRelocateSignature = signature;
 
     this.callbacks.onRelocate({
       sectionIndex: secIdx,
       blockIndex: visible.blockIndex,
-      cfi: cfi?.replace(/&eblk=.*$/, '') ?? formatReflowPoint(secIdx, visible.blockIndex, 0),
+      cfi: resolvedCfi,
       percentage,
       pageLabel,
       excerpt: normalizeBookmarkExcerpt(visible.text),
-      page: this.pageIndex + 1,
-      pages: this.totalPages,
+      page,
+      pages,
       range,
     });
   }
 
   destroy(): void {
     this.destroyed = true;
+    this.lastRelocateSignature = null;
     this.pretextScrollLayout?.reset();
     this.pretextPagination?.reset();
     this.nativeScrollTables.disable();

@@ -2,9 +2,9 @@ import { fireEvent, render, screen } from '@/test/render';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ReaderAuthLoading,
-  ReaderErrorState,
   ReaderLoadingOverlay,
 } from '@/components/reader/ReaderStateViews';
+import { ReaderErrorState } from '@/components/reader/ReaderErrorState';
 import { PRESET_STYLES } from '@/hooks/useReaderTheme';
 
 const darkUiScheme = { ...PRESET_STYLES.dark, cardBg: '#1f1e1c' };

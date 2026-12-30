@@ -4,9 +4,12 @@ import {
   cacheName,
   clearDownloadCheckpoint,
   clearOfflineBooks,
+  copyPath,
   getDownloadCheckpoint,
   getOfflineBook,
+  hasOfflineSection,
   listDownloadCheckpoints,
+  listOfflineBooks,
   OFFLINE_BOOKS_CHANGED,
   publishCopy,
   removeOfflineBook,
@@ -14,6 +17,7 @@ import {
   stageCopy,
   updateOfflinePosition,
 } from '@/lib/offline-books';
+import * as offlineBooksIndex from '@/lib/offline-books-index';
 import { ACCESS_GENERATION_KEY } from '@/lib/library-access';
 import type { OfflineDownloadCheckpoint } from '@/lib/offline-books';
 
@@ -277,4 +281,48 @@ it('recovers from tight localStorage quota via compact checkpoint serialization 
   } finally {
     window.removeEventListener(OFFLINE_BOOKS_CHANGED, onChange);
   }
+});
+
+it('exposes lightweight synchronous index helpers from offline-books-index without Cache Storage', () => {
+  vi.stubGlobal('caches', undefined);
+  expect(getOfflineBook).toBe(offlineBooksIndex.getOfflineBook);
+  expect(listOfflineBooks).toBe(offlineBooksIndex.listOfflineBooks);
+  expect(updateOfflinePosition).toBe(offlineBooksIndex.updateOfflinePosition);
+  expect(copyPath).toBe(offlineBooksIndex.copyPath);
+  expect(hasOfflineSection).toBe(offlineBooksIndex.hasOfflineSection);
+  expect(OFFLINE_BOOKS_CHANGED).toBe(offlineBooksIndex.OFFLINE_BOOKS_CHANGED);
+
+  const olderToken = crypto.randomUUID();
+  const newerToken = crypto.randomUUID();
+  const older: offlineBooksIndex.OfflineBook = {
+    id: 'idx-1', token: olderToken, title: 'Older', author: 'A', format: 'epub',
+    paged: false, first: 1, last: 4, count: 6, bytes: 100, savedAt: 100,
+  };
+  const newer: offlineBooksIndex.OfflineBook = {
+    id: 'idx-2', token: newerToken, title: 'Newer', author: 'B', format: 'pdf',
+    paged: true, first: 0, last: 2, count: 3, bytes: 200, savedAt: 200,
+  };
+  localStorage.setItem(offlineBooksIndex.offlineBookIndexKey('idx-1'), JSON.stringify(older));
+  localStorage.setItem(offlineBooksIndex.offlineBookIndexKey('idx-2'), JSON.stringify(newer));
+  localStorage.setItem(
+    offlineBooksIndex.offlineBookIndexKey('invalid'),
+    JSON.stringify({ ...older, id: 'invalid', token: 'not-a-uuid' }),
+  );
+
+  expect(offlineBooksIndex.listOfflineBooks().map(item => item.id)).toEqual(['idx-2', 'idx-1']);
+  expect(offlineBooksIndex.getOfflineBook('invalid')).toBeUndefined();
+  expect(offlineBooksIndex.copyPath(olderToken, 'manifest')).toBe(`/_zr_read/${olderToken}/manifest`);
+  expect(offlineBooksIndex.hasOfflineSection(older, 0)).toBe(false);
+  expect(offlineBooksIndex.hasOfflineSection(older, 1)).toBe(true);
+  expect(offlineBooksIndex.hasOfflineSection(older, 4)).toBe(true);
+  expect(offlineBooksIndex.hasOfflineSection(older, 5)).toBe(false);
+
+  offlineBooksIndex.updateOfflinePosition('idx-1', {
+    book_id: 'idx-1', user_id: '', cfi: 'zr:v1:sec=2', percentage: 45, updated_at: 'v1',
+  });
+  expect(offlineBooksIndex.getOfflineBook('idx-1')?.progress).toEqual({
+    cfi: 'zr:v1:sec=2', percentage: 45, updated_at: 'v1',
+  });
+  offlineBooksIndex.updateOfflinePosition('idx-1', null);
+  expect(offlineBooksIndex.getOfflineBook('idx-1')?.progress).toBeUndefined();
 });

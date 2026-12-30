@@ -83,6 +83,82 @@ describe('ReaderViewport chrome reveal', () => {
   it('has no hot zone while the chrome is visible', () => {
     const { container } = renderViewport({ chromeVisible: true });
     expect(container.querySelector('[data-reader-chrome-hotzone="true"]')).toBeNull();
-    expect(screen.getByRole('button', { name: '上一页' })).toBeInTheDocument();
+    const prevButton = screen.getByRole('button', { name: '上一页' });
+    expect(prevButton).toBeInTheDocument();
+    expect(prevButton).toHaveClass('touch-manipulation', 'select-none');
+  });
+
+  it('applies touch-pan-y only for paginated touch reading', () => {
+    const touchPaginated = renderViewport({ isTouchReader: true, flow: 'paginated' });
+    expect(touchPaginated.frame).toHaveClass('touch-pan-y');
+    touchPaginated.unmount();
+
+    const touchScrolled = renderViewport({ isTouchReader: true, flow: 'scrolled' });
+    expect(touchScrolled.frame).not.toHaveClass('touch-pan-y');
+    touchScrolled.unmount();
+
+    const desktopPaginated = renderViewport({ isTouchReader: false, flow: 'paginated' });
+    expect(desktopPaginated.frame).not.toHaveClass('touch-pan-y');
+  });
+
+  it('does not turn the page or toggle chrome when tapping to clear an active text selection', () => {
+    const { frame, onToggleChrome, onPrev, onNext } = renderViewport({
+      isTouchReader: true,
+      flow: 'paginated',
+    });
+
+    let selectedText = '一段已选中的文字';
+    const getSelectionSpy = vi
+      .spyOn(window, 'getSelection')
+      .mockImplementation(() => ({ toString: () => selectedText }) as Selection);
+
+    try {
+      // Tap center to clear selection -> must not toggle chrome.
+      fireEvent.pointerDown(frame, { clientX: 500, clientY: 200 });
+      selectedText = '';
+      fireEvent.click(frame, { clientX: 500, clientY: 200 });
+      expect(onToggleChrome).not.toHaveBeenCalled();
+      expect(onPrev).not.toHaveBeenCalled();
+      expect(onNext).not.toHaveBeenCalled();
+
+      // Tap right paging zone to clear selection -> must not turn page.
+      selectedText = '另一段已选中的文字';
+      fireEvent.pointerDown(frame, { clientX: 900, clientY: 200 });
+      selectedText = '';
+      fireEvent.click(frame, { clientX: 900, clientY: 200 });
+      expect(onNext).not.toHaveBeenCalled();
+
+      // Subsequent normal tap with no selection turns the page cleanly.
+      fireEvent.pointerDown(frame, { clientX: 900, clientY: 200 });
+      fireEvent.click(frame, { clientX: 900, clientY: 200 });
+      expect(onNext).toHaveBeenCalledTimes(1);
+    } finally {
+      getSelectionSpy.mockRestore();
+    }
+  });
+
+  it('suppresses synthetic click page turns immediately after a handled swipe', () => {
+    const recent = renderViewport({
+      isTouchReader: true,
+      flow: 'paginated',
+      wasRecentSwipe: () => true,
+    });
+    fireEvent.click(recent.frame, { clientX: 900, clientY: 200 });
+    fireEvent.click(recent.frame, { clientX: 500, clientY: 200 });
+    expect(recent.onNext).not.toHaveBeenCalled();
+    expect(recent.onToggleChrome).not.toHaveBeenCalled();
+    recent.unmount();
+
+    const viaDataset = renderViewport({
+      isTouchReader: true,
+      flow: 'paginated',
+    });
+    viaDataset.container.dataset.readerLastSwipeAt = String(Date.now());
+    fireEvent.click(viaDataset.frame, { clientX: 900, clientY: 200 });
+    expect(viaDataset.onNext).not.toHaveBeenCalled();
+
+    viaDataset.container.dataset.readerLastSwipeAt = String(Date.now() - 500);
+    fireEvent.click(viaDataset.frame, { clientX: 900, clientY: 200 });
+    expect(viaDataset.onNext).toHaveBeenCalledTimes(1);
   });
 });

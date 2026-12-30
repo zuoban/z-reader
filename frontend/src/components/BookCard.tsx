@@ -1,5 +1,5 @@
 import { lazyComponent } from '@/lib/lazy-component';
-import { memo, useState, type CSSProperties } from 'react';
+import { memo, useState, type CSSProperties, type PointerEvent } from 'react';
 import { Check, Loader2, Star } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { api, ApiError, type Book, type ReparseMode } from '@/lib/api';
@@ -30,6 +30,7 @@ interface BookCardProps {
   bookCounts: Record<string, number>;
   onRead: (bookId: string) => void;
   onPrefetch?: (bookId: string) => void;
+  onPrefetchImmediate?: (bookId: string) => void;
   onDelete: (bookId: string) => void | Promise<void>;
   onUpdate: () => void;
   onStatusUpdate?: (updated: Book, readingChanged: boolean) => void;
@@ -167,6 +168,7 @@ export const BookCard = memo(function BookCard({
   bookCounts,
   onRead,
   onPrefetch,
+  onPrefetchImmediate,
   onDelete,
   onUpdate,
   onStatusUpdate,
@@ -251,6 +253,13 @@ export const BookCard = memo(function BookCard({
   function handlePrefetch() {
     if (isDeleting || selectionMode) return;
     onPrefetch?.(book.id);
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (isDeleting || selectionMode) return;
+    if (event.pointerType === 'touch' || event.button === 0) {
+      onPrefetchImmediate?.(book.id);
+    }
   }
 
   async function saveStatus(change: { reading_status: ReadingStatus | null } | { favorite: boolean }) {
@@ -350,6 +359,7 @@ export const BookCard = memo(function BookCard({
             type="button"
             disabled={isDeleting || (selectionMode && selectionDisabled)}
             onClick={activateCard}
+            onPointerDown={handlePointerDown}
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}
@@ -523,6 +533,7 @@ export const BookCard = memo(function BookCard({
             type="button"
             disabled={isDeleting || (selectionMode && selectionDisabled)}
             onClick={activateCard}
+            onPointerDown={handlePointerDown}
             onPointerEnter={handlePrefetch}
             onFocus={handlePrefetch}
             aria-label={cardAriaLabel}

@@ -7,8 +7,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAuthRetry } from "@/hooks/useAuthRetry";
 import { useProgress } from "@/hooks/useProgress";
 import { useReadingStats } from "@/hooks/useReadingStats";
-import { getOfflineBook } from "@/lib/offline-books";
-import { useReaderTheme } from "@/hooks/useReaderTheme";
+import { getOfflineBook } from "@/lib/offline-books-index";
+import { isConstrainedNetwork } from "@/lib/api";
+import { useReaderThemeState } from "@/hooks/useReaderThemeState";
 import { useReaderControls } from "@/hooks/useReaderControls";
 import { useReaderChrome } from "@/hooks/useReaderChrome";
 import { useReaderHistory } from "@/hooks/useReaderHistory";
@@ -18,15 +19,15 @@ import { useReaderImagePreview } from "@/hooks/useReaderImagePreview";
 import { useReaderSheets } from "@/hooks/useReaderSheets";
 import { useReaderTTSBridge } from "@/hooks/useReaderTTSBridge";
 import { useServerReader } from "@/hooks/useServerReader";
-import { ReaderJumpBackPill } from "@/components/reader/ReaderJumpBackPill";
-import { ReaderStatusBar } from "@/components/reader/ReaderStatusBar";
 import {
-  ReaderAuthLoading,
-  ReaderErrorState,
-} from "@/components/reader/ReaderStateViews";
+  ReaderStatusBar,
+  type ReaderStatusQuickAction,
+} from "@/components/reader/ReaderStatusBar";
+import { ReaderAuthLoading } from "@/components/reader/ReaderStateViews";
+import { ReaderErrorState } from "@/components/reader/ReaderErrorState";
+import { ReaderJumpBackPill } from "@/components/reader/ReaderJumpBackPill";
 import { ReaderToolbar } from "@/components/reader/ReaderToolbar";
 import { ReaderTTSControlTrigger } from "@/components/reader/ReaderTTSControlTrigger";
-import { ReaderTTSMiniPlayer } from "@/components/reader/ReaderTTSMiniPlayer";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
 import "../../styles/app-surfaces.css";
 import "../../styles/reader.css";
@@ -45,6 +46,13 @@ const PRESET_CYCLE: ReadonlyArray<{ key: ReaderThemePreset; label: string }> = [
   { key: "green", label: t('苔纸纸面') },
   { key: "dark", label: t('夜读纸面') },
 ];
+
+const ReaderTTSMiniPlayer = lazyComponent(
+  () =>
+    import("@/components/reader/ReaderTTSMiniPlayer").then(
+      (module) => module.ReaderTTSMiniPlayer,
+    ),
+);
 
 const ReaderSelectionActions = lazyComponent(
   () => import("@/components/reader/ReaderSelectionActions").then(
@@ -107,7 +115,8 @@ function markChromeHintSeen() {
 const HEADER_SAFE_AREA_PADDING_TOP = "env(safe-area-inset-top, 0px)";
 const READER_CONTENT_INSET_TOP =
   "calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height))";
-const STATUS_BAR_RESERVED_SPACE = "var(--status-bar-reserved)";
+const STATUS_BAR_RESERVED_SPACE =
+  "var(--reader-frame-bottom-space, var(--status-bar-reserved))";
 const STATUS_BAR_SAFE_AREA_PADDING_BOTTOM = "env(safe-area-inset-bottom, 0px)";
 
 export default function ReadPage() {
@@ -142,7 +151,7 @@ function Reader({ bookId }: { bookId: string }) {
     updateProgress,
     saveNow,
   } = useProgress({ bookId, remoteSyncEnabled: isAuthenticated });
-  const { theme, setTheme, getStylesheet, uiScheme } = useReaderTheme({
+  const { theme, setTheme, uiScheme } = useReaderThemeState({
     loadFontPack: false,
   });
 
@@ -292,7 +301,6 @@ function Reader({ bookId }: { bookId: string }) {
     emptyProgressConfirmed,
     progress,
     theme,
-    getStylesheet,
     updateProgress,
     bindReaderDocument: controls.bindReaderDocument,
     onImageOpen: imageZoom.handleImageOpen,
@@ -312,21 +320,64 @@ function Reader({ bookId }: { bookId: string }) {
     }
   }, [shouldLoadFontPack, theme.fontFamily]);
 
+  const showTTS = isAuthenticated && ttsProvider !== "disabled" && reader.isTtsSupported;
+  const sawHiddenHeaderRef = useRef(false);
+
   useEffect(() => {
-    if (isOffline || reader.loading) return;
+    if (!chrome.isHeaderVisible) {
+      sawHiddenHeaderRef.current = true;
+      return;
+    }
+    if (
+      !sawHiddenHeaderRef.current ||
+      isOffline ||
+      reader.loading ||
+      isConstrainedNetwork() ||
+      !showTTS
+    ) {
+      return;
+    }
+    void import("@/components/reader/ReaderTTSRuntime").catch(() => {});
+    void import("@/hooks/reader/ttsSentences").catch(() => {});
+  }, [chrome.isHeaderVisible, isOffline, reader.loading, showTTS]);
+
+  useEffect(() => {
+    if (
+      isOffline ||
+      reader.loading ||
+      isConstrainedNetwork() ||
+      sheets.hasSheetOpen ||
+      tts.ttsRequested
+    ) {
+      return;
+    }
     const prefetch = () => {
       void import("@/components/reader/ReaderTOCSheet").catch(() => {});
       void import("@/components/reader/ReaderBookmarksSheet").catch(() => {});
       if (openSearch) void import("@/components/reader/ReaderSearchSheet").catch(() => {});
       void import("@/components/ThemeSettings").catch(() => {});
     };
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(prefetch, { timeout: 1200 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const timer = window.setTimeout(prefetch, 300);
-    return () => window.clearTimeout(timer);
-  }, [isOffline, reader.loading, openSearch]);
+    let idleId: number | null = null;
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(prefetch, { timeout: 1500 });
+      } else {
+        prefetch();
+      }
+    }, 800);
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+    };
+  }, [
+    isOffline,
+    openSearch,
+    reader.loading,
+    sheets.hasSheetOpen,
+    tts.ttsRequested,
+  ]);
 
   const {
     bookmarks,
@@ -481,7 +532,6 @@ function Reader({ bookId }: { bookId: string }) {
     [scrollToCurrentChapter],
   );
 
-  const showTTS = isAuthenticated && ttsProvider !== "disabled" && reader.isTtsSupported;
   const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
   const miniPlayerActive = tts.ttsState !== "stopped";
   const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
@@ -532,6 +582,69 @@ function Reader({ bookId }: { bookId: string }) {
     [showTTS, miniPlayerActive, tts.ttsOpen, tts.ttsState, ttsLoading, uiScheme, tts.requestTTS, tts.toggleTTSPlayback],
   );
 
+  const mobileQuickActions = useMemo<ReadonlyArray<ReaderStatusQuickAction>>(() => {
+    if (reader.loading || reader.error) return [];
+    const actions: ReaderStatusQuickAction[] = [
+      {
+        id: "toc",
+        label: t('目录'),
+        ariaLabel: t('快捷目录'),
+        icon: "toc",
+        active: sheets.tocOpen,
+        hasPopup: "dialog",
+        onClick: () => sheets.setTocOpen(!sheets.tocOpen),
+      },
+      {
+        id: "typography",
+        label: t('排版'),
+        ariaLabel: t('快捷排版'),
+        icon: "typography",
+        active: sheets.themeSettingsOpen,
+        hasPopup: "dialog",
+        onClick: () => sheets.setThemeSettingsOpen(!sheets.themeSettingsOpen),
+      },
+    ];
+    if (openSearch) {
+      actions.push({
+        id: "search",
+        label: t('搜索'),
+        ariaLabel: t('快捷搜索'),
+        icon: "search",
+        active: sheets.showSearch,
+        hasPopup: "dialog",
+        onClick: openSearch,
+      });
+    }
+    if (showTTS) {
+      actions.push({
+        id: "tts",
+        label: t('朗读'),
+        ariaLabel: t('快捷朗读'),
+        icon: "tts",
+        active: tts.ttsOpen || tts.ttsState !== "stopped",
+        hasPopup: "dialog",
+        onIntent: () => {
+          if (isOffline || isConstrainedNetwork()) return;
+          void import("@/components/reader/ReaderTTSRuntime").catch(() => {});
+          void import("@/hooks/reader/ttsSentences").catch(() => {});
+        },
+        onClick: tts.requestTTS,
+      });
+    }
+    return actions;
+  }, [
+    isOffline,
+    openSearch,
+    reader.error,
+    reader.loading,
+    sheets,
+    showTTS,
+    tts.requestTTS,
+    tts.ttsOpen,
+    tts.ttsState,
+  ]);
+  const mobileQuickDockVisible = mobileQuickActions.length > 0;
+
   if (authLoading || (!isAuthenticated && !isOffline)) {
     return <ReaderAuthLoading uiScheme={uiScheme} />;
   }
@@ -569,6 +682,9 @@ function Reader({ bookId }: { bookId: string }) {
       id="main-content"
       ref={handlePageRef}
       tabIndex={-1}
+      data-mobile-quick-dock-open={
+        chrome.isHeaderVisible && mobileQuickDockVisible ? "true" : undefined
+      }
       className="fixed inset-0 overflow-hidden overscroll-none"
       style={{
         background: PRESET_STYLES[theme.preset].bg,
@@ -580,6 +696,7 @@ function Reader({ bookId }: { bookId: string }) {
             provider={ttsProvider}
             viewRef={viewRef}
             bookId={bookId}
+            chapterTitle={reader.currentChapter}
             expanded={tts.ttsOpen}
             onExpandedChange={tts.handleTTSExpandedChange}
             uiScheme={uiScheme}
@@ -755,14 +872,16 @@ function Reader({ bookId }: { bookId: string }) {
             chromeVisible={chrome.isHeaderVisible}
             onToggleChrome={handleToggleChrome}
             onRevealChrome={chrome.showHeader}
+            wasRecentSwipe={controls.wasRecentSwipe}
           />
 
-          {!reader.loading && !reader.error && !sheets.hasSheetOpen && (
+          {!reader.loading && !reader.error && !sheets.hasSheetOpen && jumpBackLocation && (
             <ReaderJumpBackPill
-              percentage={jumpBackLocation?.percentage ?? null}
+              percentage={jumpBackLocation.percentage}
               uiScheme={uiScheme}
               safeAreaPaddingBottom={STATUS_BAR_SAFE_AREA_PADDING_BOTTOM}
               isToolbarVisible={chrome.isHeaderVisible}
+              mobileQuickDockVisible={mobileQuickDockVisible}
               stackedAbovePlayer={showMiniPlayer}
               onReturn={handleReturnToPreviousLocation}
               onDismiss={handleDismissJumpBack}
@@ -775,6 +894,8 @@ function Reader({ bookId }: { bookId: string }) {
               isLoading={ttsLoading}
               uiScheme={uiScheme}
               safeAreaPaddingBottom={STATUS_BAR_SAFE_AREA_PADDING_BOTTOM}
+              isToolbarVisible={chrome.isHeaderVisible}
+              mobileQuickDockVisible={mobileQuickDockVisible}
               onTogglePlayback={tts.toggleTTSPlayback}
               onStop={tts.stopTTS}
               onExpand={tts.requestTTS}
@@ -794,6 +915,7 @@ function Reader({ bookId }: { bookId: string }) {
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
             getChapterAtFraction={reader.getChapterAtFraction}
             compactTrailingAction={statusBarTtsAction}
+            mobileQuickActions={mobileQuickActions}
           />
         </main>
       </div>

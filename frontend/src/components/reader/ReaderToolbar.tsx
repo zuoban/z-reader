@@ -2,31 +2,48 @@ import {
   memo,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { useMediaQuery } from "@mantine/hooks";
 import {
   ArrowLeft,
   Bookmark as BookmarkIcon,
   BookmarkCheck,
   BookmarkPlus,
-  History,
-  Keyboard as KeyboardIcon,
   List,
   Loader2,
-  Maximize,
-  Minimize,
   MoreHorizontal,
   Search,
 } from "lucide-react";
-import { t } from '@/locales';
 
-import type { ThemeColors } from "@/hooks/useReaderTheme";
+import { lazyComponent } from "@/lib/lazy-component";
 import { getReaderChromeThemeVars, handleRovingListKeyDown } from "@/lib/reader-ui";
 import { cn } from "@/lib/utils";
+import { t } from "@/locales";
+import type { ThemeColors } from "@/hooks/useReaderTheme";
+
+function loadToolbarMenu() {
+  return import("@/components/reader/ReaderToolbarMenu").then(
+    (module) => module.ReaderToolbarMenu,
+  );
+}
+
+const ReaderToolbarMenu = lazyComponent(loadToolbarMenu);
+
+function preloadToolbarMenu() {
+  if (
+    typeof navigator !== "undefined" &&
+    (!navigator.onLine ||
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData)
+  ) {
+    return;
+  }
+  void loadToolbarMenu().catch(() => {});
+}
 
 interface ReaderToolbarProps {
   visible: boolean;
@@ -89,8 +106,6 @@ export const ReaderToolbar = memo(function ReaderToolbar({
   searchOpen = false,
   onOpenSearch,
 }: ReaderToolbarProps) {
-  const isDesktop = useMediaQuery("(min-width: 64rem)");
-  const isSm = useMediaQuery("(min-width: 40rem)");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [prevVisible, setPrevVisible] = useState(visible);
   const anySheetOpen =
@@ -98,7 +113,14 @@ export const ReaderToolbar = memo(function ReaderToolbar({
   const [prevAnySheetOpen, setPrevAnySheetOpen] = useState(anySheetOpen);
   const actionsButtonRef = useRef<HTMLButtonElement>(null);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const anySheetOpenRef = useRef(anySheetOpen);
+  const visibleRef = useRef(visible);
   const actionsMenuId = useId();
+
+  useLayoutEffect(() => {
+    anySheetOpenRef.current = anySheetOpen;
+    visibleRef.current = visible;
+  }, [anySheetOpen, visible]);
 
   if (visible !== prevVisible) {
     setPrevVisible(visible);
@@ -114,20 +136,21 @@ export const ReaderToolbar = memo(function ReaderToolbar({
     }
   }
 
-  function closeActions(returnFocus = true) {
+  const closeActions = useCallback((returnFocus = true) => {
     setActionsOpen(false);
-    if (returnFocus) {
-      requestAnimationFrame(() => actionsButtonRef.current?.focus());
+    if (!returnFocus || !visibleRef.current || anySheetOpenRef.current) return;
+    const button = actionsButtonRef.current;
+    if (!button?.isConnected) return;
+    const active = document.activeElement;
+    if (
+      active === null ||
+      active === document.body ||
+      active === button ||
+      actionsMenuRef.current?.contains(active)
+    ) {
+      button.focus({ preventScroll: true });
     }
-  }
-
-  useEffect(() => {
-    if (!actionsOpen) return;
-
-    actionsMenuRef.current?.querySelector<HTMLButtonElement>(
-      "button:not(:disabled)"
-    )?.focus();
-  }, [actionsOpen, isDesktop]);
+  }, []);
 
   useEffect(() => {
     if (!actionsOpen) return;
@@ -156,7 +179,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [actionsOpen]);
+  }, [actionsOpen, closeActions]);
 
   function handleActionsKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     handleRovingListKeyDown(event, actionsMenuRef.current, {
@@ -164,41 +187,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({
     });
   }
 
-  const chromeBtnClass = "reader-chrome-btn";
+  const chromeBtnClass = "reader-chrome-btn touch-manipulation select-none";
   const author = bookAuthor.trim();
-
-  function renderMenuItem({
-    label,
-    icon,
-    onAction,
-    disabled,
-    busy,
-    pressed,
-  }: {
-    label: string;
-    icon: ReactNode;
-    onAction: () => void;
-    disabled?: boolean;
-    busy?: boolean;
-    pressed?: boolean;
-  }) {
-    return (
-      <button
-        className="reader-mobile-menu-item"
-        disabled={disabled}
-        aria-busy={busy || undefined}
-        aria-pressed={pressed}
-        onClick={() => {
-          closeActions(false);
-          onAction();
-        }}
-        type="button"
-      >
-        {icon}
-        <span>{label}</span>
-      </button>
-    );
-  }
 
   function renderToolbarButton({
     title,
@@ -256,7 +246,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
       data-reader-interactive="true"
       aria-hidden={!visible || undefined}
       inert={!visible || undefined}
-      className={`reader-chrome reader-chrome-surface pointer-events-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-[var(--duration-base)] ease-[var(--ease-out)] ${
+      className={`reader-chrome reader-chrome-surface pointer-events-none select-none border-b absolute inset-x-0 top-0 z-50 transition-[transform,opacity] duration-[var(--duration-base)] ease-[var(--ease-out)] ${
         visible
           ? "translate-y-0 opacity-100"
           : "-translate-y-[calc(100%+env(safe-area-inset-top,0px))] opacity-0"
@@ -278,7 +268,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             onClick={onBack}
             title={t('返回书库')}
             aria-label={t('返回书库')}
-            className="reader-chrome-icon reader-toolbar-edge"
+            className="reader-chrome-icon reader-toolbar-edge touch-manipulation select-none"
           >
             <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -305,7 +295,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               aria-label={t('书内搜索')}
               aria-expanded={searchOpen}
               aria-haspopup="dialog"
-              className="reader-chrome-icon reader-toolbar-edge hidden sm:flex"
+              className="reader-chrome-icon reader-toolbar-edge hidden touch-manipulation select-none sm:flex"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 onOpenSearch();
@@ -402,7 +392,9 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               aria-haspopup="dialog"
               aria-label={t('更多阅读操作')}
               aria-controls={actionsOpen ? actionsMenuId : undefined}
-              className="reader-chrome-icon reader-toolbar-edge"
+              className="reader-chrome-icon reader-toolbar-edge touch-manipulation select-none"
+              onPointerEnter={preloadToolbarMenu}
+              onFocus={preloadToolbarMenu}
               onClick={() => setActionsOpen((open) => !open)}
               title={t('更多阅读操作')}
               type="button"
@@ -416,7 +408,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               inert={!actionsOpen || undefined}
               aria-label={t('阅读操作')}
               className={cn(
-                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-5.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] scrollbar-none",
+                "reader-toolbar-menu absolute right-0 top-[calc(100%+0.5rem)] z-[60] max-h-[calc(100dvh-var(--reader-toolbar-height)-env(safe-area-inset-top,0px)-1rem)] w-52 max-w-[calc(100vw-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] overflow-y-auto overscroll-contain p-1 text-sm transition-[opacity,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] scrollbar-none",
                 actionsOpen
                   ? "visible translate-y-0 opacity-100"
                   : "pointer-events-none invisible -translate-y-1 opacity-0"
@@ -430,61 +422,25 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               onKeyDown={handleActionsKeyDown}
               role="dialog"
             >
-              {!isDesktop && (
-                <>
-                  {!isSm && onOpenSearch && renderMenuItem({
-                    label: t('书内搜索'),
-                    icon: <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />,
-                    onAction: onOpenSearch,
-                  })}
-                  {showBookmarks && (
-                    <>
-                      {renderMenuItem({
-                        label: t('书签'),
-                        icon: <BookmarkIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
-                        onAction: () => onBookmarksOpenChange(true),
-                      })}
-                      {renderMenuItem({
-                        label: isSavingBookmark ? t('添加中...') : t('添加书签'),
-                        disabled: !canCreateBookmark || isSavingBookmark,
-                        busy: isSavingBookmark,
-                        icon: isSavingBookmark ? (
-                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
-                        ) : isCurrentBookmarked ? (
-                          <BookmarkCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                        ) : (
-                          <BookmarkPlus className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                        ),
-                        onAction: onCreateBookmark,
-                      })}
-                    </>
-                  )}
-                  {mobileTtsControls}
-                  {(isFullscreenSupported || onOpenShortcuts) && (
-                    <div className="reader-toolbar-menu-divider" role="separator" />
-                  )}
-                </>
+              {actionsOpen && (
+                <ReaderToolbarMenu
+                  menuRef={actionsMenuRef}
+                  showBookmarks={showBookmarks}
+                  canCreateBookmark={canCreateBookmark}
+                  isSavingBookmark={isSavingBookmark}
+                  isCurrentBookmarked={isCurrentBookmarked}
+                  onBookmarksOpenChange={onBookmarksOpenChange}
+                  onCreateBookmark={onCreateBookmark}
+                  mobileTtsControls={mobileTtsControls}
+                  isFullscreenSupported={isFullscreenSupported}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={onToggleFullscreen}
+                  onOpenShortcuts={onOpenShortcuts}
+                  onOpenHistory={onOpenHistory}
+                  onOpenSearch={onOpenSearch}
+                  onCloseActions={closeActions}
+                />
               )}
-              {onOpenHistory && renderMenuItem({
-                label: t('阅读历史'),
-                icon: <History className="size-4" strokeWidth={1.5} aria-hidden="true" />,
-                onAction: onOpenHistory,
-              })}
-              {isFullscreenSupported && renderMenuItem({
-                label: isFullscreen ? t('退出全屏') : t('全屏'),
-                pressed: isFullscreen,
-                icon: isFullscreen ? (
-                  <Minimize className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                ) : (
-                  <Maximize className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                ),
-                onAction: onToggleFullscreen,
-              })}
-              {onOpenShortcuts && renderMenuItem({
-                label: t('快捷键'),
-                icon: <KeyboardIcon className="size-4" strokeWidth={1.5} aria-hidden="true" />,
-                onAction: onOpenShortcuts,
-              })}
             </div>
           </div>
         </div>

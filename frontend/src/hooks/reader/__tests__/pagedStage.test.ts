@@ -868,3 +868,181 @@ it('scrolls tall overflowing PDF pages before turning in paginated mode and turn
     stage.destroy();
   }
 });
+
+it('respects prefers-reduced-motion and theme.animated on paginated PDF page transitions', () => {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  let reduced = true;
+  const addEventListener = vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+    listeners.add(cb);
+  });
+  const removeEventListener = vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+    listeners.delete(cb);
+  });
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion') ? reduced : false,
+      media: query,
+      addEventListener,
+      removeEventListener,
+    })),
+  });
+
+  const multi = createMultiPageManifest(4, 'cbz');
+  let stage: PagedPDFStage | undefined;
+  try {
+    // 1. Reduced motion active: no data-zr-page-transition="enter" on pending swap or instant turns.
+    stage = new PagedPDFStage(document.createElement('div'), {
+      bookId: multi.book_id,
+      manifest: multi,
+      theme: { ...DEFAULT_READER_THEME, flow: 'paginated', animated: true },
+      bindReaderDocument: () => undefined,
+      fetchPageText: async () => null,
+      onRelocate: vi.fn(),
+    });
+    stage.goToPage(0);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!.dispatchEvent(new Event('load'));
+    expect(stage.next()).toBe(true);
+    const page1Slot = stage.host.querySelector<HTMLDivElement>('[data-page-index="1"]')!;
+    page1Slot.querySelector('img')!.dispatchEvent(new Event('load'));
+    expect(page1Slot.dataset.zrPageTransition).toBeUndefined();
+    expect(page1Slot.dataset.zrPageDirection).toBeUndefined();
+
+    // 2. Reduced motion disabled: forward/backward turns apply enter transition and direction.
+    reduced = false;
+    for (const listener of listeners) {
+      listener({ matches: false } as MediaQueryListEvent);
+    }
+    expect(stage.next()).toBe(true);
+    const page2Slot = stage.host.querySelector<HTMLDivElement>('[data-page-index="2"]')!;
+    page2Slot.querySelector('img')!.dispatchEvent(new Event('load'));
+    expect(page2Slot.dataset.zrPageTransition).toBe('enter');
+    expect(page2Slot.dataset.zrPageDirection).toBe('next');
+
+    // Enabling reduced motion mid-session immediately strips active transition attributes.
+    reduced = true;
+    for (const listener of listeners) {
+      listener({ matches: true } as MediaQueryListEvent);
+    }
+    expect(page2Slot.dataset.zrPageTransition).toBeUndefined();
+    expect(page2Slot.dataset.zrPageDirection).toBeUndefined();
+
+    // 3. theme.animated = false also suppresses page transitions even when reduced motion is off.
+    reduced = false;
+    for (const listener of listeners) {
+      listener({ matches: false } as MediaQueryListEvent);
+    }
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'paginated', animated: false });
+    expect(stage.prev()).toBe(true);
+    const backSlot = stage.host.querySelector<HTMLDivElement>('[data-page-index="1"]')!;
+    expect(backSlot.dataset.zrPageTransition).toBeUndefined();
+    expect(backSlot.dataset.zrPageDirection).toBeUndefined();
+
+    stage.destroy();
+    stage = undefined;
+    expect(removeEventListener).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+  } finally {
+    stage?.destroy();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: originalMatchMedia,
+    });
+  }
+});
+
+it('deduplicates unchanged onRelocate emissions and avoids redundant resize reflows in PagedPDFStage', async () => {
+  vi.useFakeTimers();
+  const multi = createMultiPageManifest(3, 'pdf');
+  let resolveText0!: (value: RenderedPDFPageText) => void;
+  const text0Promise = new Promise<RenderedPDFPageText>((resolve) => {
+    resolveText0 = resolve;
+  });
+  const fetchPageText = vi.fn((page: number) =>
+    page === 0
+      ? text0Promise
+      : Promise.resolve({
+          page,
+          width: 612,
+          height: 792,
+          spans: [{ text: `Page ${page + 1}`, index: 0, left: 0.1, top: 0.1, width: 0.5, height: 0.05 }],
+        }),
+  );
+  const onRelocate = vi.fn();
+  const stage = new PagedPDFStage(document.createElement('div'), {
+    bookId: multi.book_id,
+    manifest: multi,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText,
+    onRelocate,
+  });
+
+  try {
+    stage.goToPage(0);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="0"] img')!.dispatchEvent(new Event('load'));
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 0 }));
+
+    // Async text layer finishing for the already-reported page 0 must NOT emit a duplicate relocate.
+    resolveText0({
+      page: 0,
+      width: 612,
+      height: 792,
+      spans: [{ text: 'Page 1 text', index: 0, left: 0.1, top: 0.1, width: 0.5, height: 0.05 }],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stage.host.querySelector('[data-page-index="0"] .zr-pdf-text-span')?.textContent)
+      .toBe('Page 1 text');
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Same-page reuse jump must NOT emit a duplicate relocate.
+    await stage.goToReadyPage(0, { kind: 'paged', page: 0, block: 0 }, new AbortController().signal, true);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Real page turn emits synchronously once the target page loads.
+    expect(stage.next()).toBe(true);
+    stage.host.querySelector<HTMLImageElement>('[data-page-index="1"] img')!.dispatchEvent(new Event('load'));
+    expect(onRelocate).toHaveBeenCalledTimes(2);
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ pageIndex: 1 }));
+
+    // Switching flow triggers rebuildMode(), resetting deduplication and avoiding redundant no-op resize work.
+    stage.applyTheme({ ...DEFAULT_READER_THEME, flow: 'scrolled' });
+    const page1ScrolledImg = stage.host.querySelector<HTMLImageElement>('[data-page-index="1"] img')!;
+    page1ScrolledImg.dispatchEvent(new Event('load'));
+    expect(onRelocate).toHaveBeenCalledTimes(3);
+
+    // Multiple resize events with unchanged dimensions coalesce and do not re-render window.
+    const renderWindowSpy = vi.spyOn(stage as unknown as { renderWindow: () => void }, 'renderWindow');
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
+    expect(renderWindowSpy).not.toHaveBeenCalled();
+  } finally {
+    stage.destroy();
+    vi.useRealTimers();
+  }
+});
+
+it('positions the PDF zoom bar above --reader-frame-bottom-space so the mobile quick dock cannot occlude it', () => {
+  const container = document.createElement('div');
+  const stage = new PagedPDFStage(container, {
+    bookId: manifest.book_id,
+    manifest,
+    theme: { ...DEFAULT_READER_THEME, flow: 'paginated' },
+    bindReaderDocument: () => undefined,
+    fetchPageText: async () => null,
+    onRelocate: vi.fn(),
+  });
+
+  try {
+    const zoomBar = stage.host.querySelector<HTMLElement>('.zr-pdf-zoom-bar');
+    expect(zoomBar).not.toBeNull();
+    expect(zoomBar!.className).toContain(
+      'bottom-[calc(var(--reader-frame-bottom-space,var(--status-bar-reserved,2.75rem))+0.75rem)]',
+    );
+  } finally {
+    stage.destroy();
+  }
+});

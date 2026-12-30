@@ -98,5 +98,28 @@ describe("ReaderJumpBackPill", () => {
     expect(group.parentElement).toHaveStyle({
       bottom: "calc(3.25rem + 12px)",
     });
+    expect(group.parentElement).not.toHaveClass("reader-floating-above-mobile-dock");
+    expect(returnButton).toHaveClass("touch-manipulation", "select-none");
+  });
+
+  it("lifts cleanly above the mobile quick-action dock when toolbar is visible", () => {
+    render(
+      <ReaderJumpBackPill
+        percentage={50}
+        uiScheme={PRESET_STYLES.light}
+        safeAreaPaddingBottom="0px"
+        isToolbarVisible
+        mobileQuickDockVisible
+        onReturn={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    const group = screen.getByRole("group", { name: "返回原位" });
+    expect(group.parentElement).toHaveClass("reader-floating-above-mobile-dock");
+    expect(screen.getByRole("button", { name: "忽略返回原位" })).toHaveClass(
+      "touch-manipulation",
+      "select-none",
+    );
   });
 });

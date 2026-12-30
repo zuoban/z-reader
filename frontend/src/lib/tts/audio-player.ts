@@ -333,8 +333,13 @@ export class TTSAudioPlayer {
             return;
           }
           const idx = this.gaplessSegments.findIndex((item) => item.id === failedSeg.id);
-          if (idx > this.activeSegmentIndex && failedSeg.bytesAppended === 0) {
-            this.gaplessSegments.splice(idx, 1);
+          if (idx >= 0) {
+            const trimFrom = failedSeg.bytesAppended > 0
+              ? idx + 1
+              : Math.max(idx, this.activeSegmentIndex + 1);
+            if (trimFrom < this.gaplessSegments.length) {
+              this.gaplessSegments.splice(trimFrom);
+            }
           }
           void session.finish();
           this.hooks.onGaplessAppendFailed?.(failedSeg.ssml, failedSeg.bytesAppended > 0);

@@ -6,9 +6,9 @@ import '../styles/app-surfaces.css';
 import '../styles/shelf.css';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthRetry } from '@/hooks/useAuthRetry';
-import { useShelfProgressSync } from '@/hooks/useProgress';
+import { useShelfProgressSync } from '@/hooks/useShelfProgressSync';
 import { useReadingStatsSync } from '@/hooks/useReadingStats';
-import { getOfflineBook, listOfflineBooks } from '@/lib/offline-books';
+import { getOfflineBook, listOfflineBooks } from '@/lib/offline-books-index';
 import { useShelfData } from '@/hooks/useShelfData';
 import { useAppearance } from '@/hooks/useAppearance';
 import { AppScreen } from '@/components/AppShell';
@@ -32,7 +32,6 @@ import {
   ShelfEmptyLibraryState,
   ShelfLoadErrorState,
   ShelfOfflineState,
-  ShelfUploadFeedback,
 } from '@/components/shelf/ShelfStateViews';
 import { ShelfListControls, ShelfResumeButton, ShelfToolbar } from '@/components/shelf/ShelfToolbar';
 import {
@@ -43,7 +42,8 @@ import {
 } from '@/components/shelf/constants';
 import { useShelfFileDrop } from '@/components/shelf/useShelfFileDrop';
 import { useShelfSelection } from '@/components/shelf/useShelfSelection';
-import { api, prefetchReaderStage } from '@/lib/api';
+import { api, isConstrainedNetwork, prefetchReaderStage } from '@/lib/api';
+import { getAccessGeneration } from '@/lib/library-access';
 import { readShelfPosition } from '@/lib/shelf-position';
 import type { BookSort } from '@/lib/api';
 
@@ -62,6 +62,8 @@ const LibrarySearchDialog = lazyComponent(() => import('@/components/shelf/Libra
 
 const ReparseDialog = lazyComponent(() => import('@/components/shelf/ReparseDialog')
   .then((module) => module.ReparseDialog));
+const ShelfUploadFeedback = lazyComponent(() => import('@/components/shelf/ShelfUploadFeedback')
+  .then((module) => module.ShelfUploadFeedback));
 
 type ShelfViewMode = 'grid' | 'list';
 type ShelfParam = 'category' | 'sort' | 'q' | 'reading_status' | 'favorite' | 'series' | 'tag';
@@ -381,12 +383,18 @@ export default function ShelfPage() {
 
   const booksRef = useRef(books);
   const rememberPositionRef = useRef(rememberPosition);
+  const lastImmediateWarmRef = useRef<{
+    bookId: string;
+    generation: string | null;
+    online: boolean;
+    at: number;
+  } | null>(null);
   useEffect(() => {
     booksRef.current = books;
     rememberPositionRef.current = rememberPosition;
   }, [books, rememberPosition]);
 
-  const handleReadBook = useCallback(
+  const warmBookOpen = useCallback(
     (bookId: string) => {
       if (prefetchTimerRef.current !== null) {
         clearTimeout(prefetchTimerRef.current);
@@ -405,10 +413,40 @@ export default function ShelfPage() {
           book?.format ?? (offlineCopy ? (offlineCopy.paged ? 'pdf' : 'epub') : undefined)
         );
       }
+    },
+    [isAuthenticated, isOffline, router]
+  );
+
+  const handlePrefetchBookImmediate = useCallback(
+    (bookId: string) => {
+      warmBookOpen(bookId);
+      lastImmediateWarmRef.current = {
+        bookId,
+        generation: getAccessGeneration(),
+        online: isAuthenticated && !isOffline,
+        at: Date.now(),
+      };
+    },
+    [isAuthenticated, isOffline, warmBookOpen]
+  );
+
+  const handleReadBook = useCallback(
+    (bookId: string) => {
+      const recent = lastImmediateWarmRef.current;
+      lastImmediateWarmRef.current = null;
+      const alreadyWarmed =
+        recent !== null &&
+        recent.bookId === bookId &&
+        recent.generation === getAccessGeneration() &&
+        recent.online === (isAuthenticated && !isOffline) &&
+        Date.now() - recent.at < 1500;
+      if (!alreadyWarmed) {
+        warmBookOpen(bookId);
+      }
       rememberPositionRef.current(bookId);
       router.push(`/read/${bookId}`, { fromShelf: true });
     },
-    [isAuthenticated, isOffline, router]
+    [isAuthenticated, isOffline, router, warmBookOpen]
   );
 
   const handlePrefetchBook = useCallback(
@@ -419,7 +457,7 @@ export default function ShelfPage() {
       }
       prefetchTimerRef.current = setTimeout(() => {
         prefetchTimerRef.current = null;
-        if (isAuthenticated && !isOffline && navigator.onLine !== false) {
+        if (isAuthenticated && !isOffline && !isConstrainedNetwork()) {
           api.prefetchBookManifest(bookId);
           prefetchReaderStage(book?.format);
         }
@@ -440,6 +478,7 @@ export default function ShelfPage() {
         bookCounts={bookCounts.categories}
         onRead={handleReadBook}
         onPrefetch={handlePrefetchBook}
+        onPrefetchImmediate={handlePrefetchBookImmediate}
         onDelete={handleDelete}
         onUpdate={refreshBooks}
         onStatusUpdate={handleStatusUpdate}
@@ -459,6 +498,7 @@ export default function ShelfPage() {
       bookCounts.categories,
       handleReadBook,
       handlePrefetchBook,
+      handlePrefetchBookImmediate,
       handleDelete,
       refreshBooks,
       handleStatusUpdate,

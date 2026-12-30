@@ -122,23 +122,28 @@ function pageRange(root: HTMLElement, page: number, locator: ParsedPagedLocator)
   return range;
 }
 
-function paintRange(
-  fragment: DocumentFragment, origin: DOMRect, range: Range, mark: BookmarkMark, pdfImage: boolean,
+interface PaintedMarkBox {
+  mark: BookmarkMark;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function collectRangeBoxes(
+  boxes: PaintedMarkBox[], origin: DOMRect, range: Range, mark: BookmarkMark, pdfImage: boolean,
 ) {
   const slice = document.createRange();
   const underline = mark === 'underline';
   function draw(rect: DOMRect, left = rect.left, width = rect.width) {
     if (!width || !rect.height) return;
-    const box = document.createElement('span');
-    box.dataset.zrMark = mark;
-    box.style.position = 'absolute';
-    box.style.left = `${left - origin.left}px`;
-    box.style.top = `${(underline ? rect.bottom - 2 : rect.top) - origin.top}px`;
-    box.style.width = `${width}px`;
-    box.style.height = underline ? '2px' : `${rect.height}px`;
-    box.style.background = annotationStyles[mark].color;
-    if (!underline) box.style.opacity = '0.36';
-    fragment.append(box);
+    boxes.push({
+      mark,
+      left: left - origin.left,
+      top: (underline ? rect.bottom - 2 : rect.top) - origin.top,
+      width,
+      height: underline ? 2 : rect.height,
+    });
   }
   forSelectedText(range, (text, start, end) => {
     // The transparent PDF text uses browser fonts. Map their advances back to
@@ -163,6 +168,34 @@ function paintRange(
       draw(printed, printed.left + (rect.left - line.left) * scale, rect.width * scale);
     }
   });
+}
+
+function syncAnnotationLayer(layer: HTMLElement, boxes: PaintedMarkBox[]) {
+  for (let i = 0; i < boxes.length; i += 1) {
+    const box = boxes[i];
+    let el = layer.children[i] as HTMLElement | undefined;
+    if (!el) {
+      el = document.createElement('span');
+      el.style.position = 'absolute';
+      layer.append(el);
+    }
+    if (el.dataset.zrMark !== box.mark) {
+      el.dataset.zrMark = box.mark;
+      el.style.background = annotationStyles[box.mark].color;
+      el.style.opacity = box.mark === 'underline' ? '' : '0.36';
+    }
+    const left = `${box.left}px`;
+    const top = `${box.top}px`;
+    const width = `${box.width}px`;
+    const height = `${box.height}px`;
+    if (el.style.left !== left) el.style.left = left;
+    if (el.style.top !== top) el.style.top = top;
+    if (el.style.width !== width) el.style.width = width;
+    if (el.style.height !== height) el.style.height = height;
+  }
+  while (layer.children.length > boxes.length) {
+    layer.lastElementChild?.remove();
+  }
 }
 
 export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
@@ -195,30 +228,43 @@ export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
   const chapter = host.shadowRoot?.querySelector<HTMLElement>('.zr-chapter-body');
   const surface = chapter ?? host.querySelector<HTMLElement>('.zr-pdf-scroll');
   if (!surface) return;
-  const layers: HTMLElement[] = [];
+  const layers = new Map<HTMLElement, HTMLElement>();
   let pending: number | undefined;
+  let paintedSurfaceSize: string | null = null;
+  const measureSurfaceSize = () => {
+    const rect = surface.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0 ? `${rect.width}x${rect.height}` : null;
+  };
   const refresh = () => { pending ??= requestAnimationFrame(paint); };
   const mutations = new MutationObserver(refresh);
-  const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refresh) : null;
+  const resize = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => {
+        const currentSize = measureSurfaceSize();
+        if (currentSize !== null && currentSize === paintedSurfaceSize) return;
+        refresh();
+      })
+    : null;
 
   function clear() {
     mutations.disconnect();
-    for (const layer of layers) layer.remove();
-    layers.length = 0;
+    for (const layer of layers.values()) layer.remove();
+    layers.clear();
   }
 
   function paint() {
     pending = undefined;
-    clear();
+    mutations.disconnect();
+    paintedSurfaceSize = measureSurfaceSize();
     const roots = chapter ? [chapter] : host.querySelectorAll<HTMLElement>(
       '.zr-pdf-text-layer, .zr-pdf-reflow-text',
     );
+    const boxesByParent = new Map<HTMLElement, PaintedMarkBox[]>();
     for (const root of roots) {
       const parent = root.parentElement!;
       const index = Number(chapter ? chapter.dataset.zrSection : parent.dataset.pageIndex);
       const pdfImage = !chapter && root.classList.contains('zr-pdf-text-layer');
       let origin: DOMRect | undefined;
-      const fragment = document.createDocumentFragment();
+      const boxes: PaintedMarkBox[] = [];
       if (chapter) {
         const sectionEntries = reflowBySection.get(index);
         if (sectionEntries) {
@@ -226,7 +272,7 @@ export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
             const range = resolveDomRangeFromLocator(chapter, locator);
             if (!range || range.collapsed) continue;
             origin ??= parent.getBoundingClientRect();
-            paintRange(fragment, origin, range, mark, false);
+            collectRangeBoxes(boxes, origin, range, mark, false);
           }
         }
       } else {
@@ -236,19 +282,33 @@ export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
             const range = pageRange(root, index, locator);
             if (!range || range.collapsed) continue;
             origin ??= parent.getBoundingClientRect();
-            paintRange(fragment, origin, range, mark, pdfImage);
+            collectRangeBoxes(boxes, origin, range, mark, pdfImage);
           }
         }
       }
-      if (!fragment.firstChild) continue;
-      // A sibling of the source, independent of temporary search / TTS layers.
-      const layer = document.createElement('div');
-      layer.className = 'zr-annotation-layer';
-      layer.setAttribute('aria-hidden', 'true');
-      layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:3';
-      layer.append(fragment);
-      parent.append(layer);
-      layers.push(layer);
+      if (!boxes.length) continue;
+      const existing = boxesByParent.get(parent);
+      if (existing) existing.push(...boxes);
+      else boxesByParent.set(parent, boxes);
+    }
+    for (const [parent, layer] of layers) {
+      if (!boxesByParent.has(parent)) {
+        layer.remove();
+        layers.delete(parent);
+      }
+    }
+    for (const [parent, boxes] of boxesByParent) {
+      let layer = layers.get(parent);
+      if (!layer || layer.parentElement !== parent) {
+        // A sibling of the source, independent of temporary search / TTS layers.
+        layer = document.createElement('div');
+        layer.className = 'zr-annotation-layer';
+        layer.setAttribute('aria-hidden', 'true');
+        layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:3';
+        parent.append(layer);
+        layers.set(parent, layer);
+      }
+      syncAnnotationLayer(layer, boxes);
     }
     mutations.observe(surface!, {
       childList: true, subtree: true, attributeFilter: ['style', 'data-zr-pretext-pages'],

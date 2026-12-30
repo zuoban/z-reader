@@ -1,10 +1,14 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { TTSControls } from '@/components/TTSControls';
 import type { ThemeColors } from '@/hooks/useReaderTheme';
 import { useTTS } from '@/hooks/useTTS';
 import type { SpeechProvider } from '@/lib/auth-api';
 import type { TTSState } from '@/lib/tts';
 import type { ReaderViewHandle } from '@/lib/types';
+
+// Defer /api/voices briefly after opening controls so it never contends with
+// opening the panel or starting the first /api/ssml synthesis request.
+const VOICE_FETCH_DEFER_MS = 180;
 
 export interface ReaderTTSBridgeSummary {
   state: TTSState;
@@ -24,6 +28,7 @@ export interface ReaderTTSRuntimeProps {
   provider?: SpeechProvider;
   viewRef: React.RefObject<ReaderViewHandle | null>;
   bookId: string;
+  chapterTitle?: string;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   uiScheme: ThemeColors;
@@ -36,6 +41,7 @@ export function ReaderTTSRuntime({
   provider,
   viewRef,
   bookId,
+  chapterTitle,
   expanded,
   onExpandedChange,
   uiScheme,
@@ -43,6 +49,8 @@ export function ReaderTTSRuntime({
   onSyncSummary,
   actionsRef,
 }: ReaderTTSRuntimeProps) {
+  const [voicesEnabled, setVoicesEnabled] = useState(false);
+
   const {
     state,
     preparing,
@@ -54,6 +62,8 @@ export function ReaderTTSRuntime({
     prev,
     resume,
     pause,
+    warmFirstChunk,
+    clearPreparedChunk,
     voices,
     voicesLoading,
     voicesError,
@@ -68,8 +78,35 @@ export function ReaderTTSRuntime({
   } = useTTS({
     viewRef,
     bookId,
-    voicesEnabled: true,
+    chapterTitle,
+    voicesEnabled,
   });
+
+  useEffect(() => {
+    if (voicesEnabled || !expanded || preparing) return;
+    const timer = window.setTimeout(() => {
+      setVoicesEnabled(true);
+    }, VOICE_FETCH_DEFER_MS);
+    return () => window.clearTimeout(timer);
+  }, [expanded, preparing, voicesEnabled]);
+
+  useEffect(() => {
+    if (expanded && state === 'stopped') {
+      warmFirstChunk();
+      return;
+    }
+    if (!expanded && state === 'stopped') {
+      clearPreparedChunk();
+    }
+  }, [
+    clearPreparedChunk,
+    expanded,
+    settings.rate,
+    settings.style,
+    settings.voiceName,
+    state,
+    warmFirstChunk,
+  ]);
 
   useEffect(() => {
     actionsRef.current = {

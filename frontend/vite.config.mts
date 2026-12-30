@@ -74,7 +74,7 @@ export async function injectOfflineShell(outputDir: string) {
   const precache = JSON.stringify([...assets].sort());
   // A downloaded book must also reopen on a cold start, including lazy sheets and stages.
   // Exclude online-only shelf dialogs, TTS runtime, and font packs never loaded offline.
-  const OFFLINE_EXCLUDED_RE = /(?:^|\/)(?:@fontsource\/|reader-fonts-(?:editorial|classic)|ReadingStatsDialog|LibrarySearchDialog|ReparseDialog|CategoryManagerSheet|BookMetadataDialog|ReaderTTSRuntime|ReaderBookmarksSheet|ReaderSelectionActions|PrivacyDialog|OpdsDialog|UploadDialog)/;
+  const OFFLINE_EXCLUDED_RE = /(?:^|\/)(?:@fontsource\/|reader-fonts-(?:editorial|classic)|ReadingStatsDialog|LibrarySearchDialog|ReparseDialog|CategoryManagerSheet|BookMetadataDialog|ReaderTTSRuntime|ReaderBookmarksSheet|ReaderSelectionActions|PrivacyDialog|OpdsDialog|UploadDialog|ShelfUploadFeedback|book-mutations-api|book-upload)/;
   const shell = new Set(assets);
   for (const [key, chunk] of Object.entries(manifest)) {
     if (OFFLINE_EXCLUDED_RE.test(key)) continue;
@@ -158,8 +158,23 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'app-core',
-                test: /(?:[\\/]node_modules[\\/]clsx[\\/]|[\\/]src[\\/](?:components[\\/](?:ui[\\/]|AppShell\.tsx|ThemeProvider\.tsx)|hooks[\\/](?:useAuth\.ts|useAppearance\.ts)|lib[\\/](?:utils|toast|navigation|lazy-module|lazy-component|library-access|auth-api|theme-settings|reader-theme-presets|client-metrics|config)\.ts|locales[\\/]index\.ts|app[\\/]route-loaders\.ts))/,
+                test: /(?:[\\/]node_modules[\\/]clsx[\\/]|[\\/]src[\\/](?:components[\\/](?:ui[\\/]|AppShell\.tsx|ThemeProvider\.tsx)|hooks[\\/](?:useAuth\.ts|useAppearance\.ts)|lib[\\/](?:utils|toast|navigation|lazy-module|lazy-component|library-access|auth-api|offline-books-index|theme-settings|reader-theme-presets|client-metrics|config)\.ts|locales[\\/]index\.ts|app[\\/]route-loaders\.ts))/,
                 priority: 15,
+              },
+              {
+                name: 'library-api',
+                test: /[\\/]src[\\/]lib[\\/](?:api|reader-locator|reading-stats)\.ts/,
+                priority: 14,
+              },
+              {
+                name: 'shelf-core',
+                test: /[\\/]src[\\/](?:components[\\/]shelf[\\/]constants\.ts|lib[\\/]shelf-grid\.ts)/,
+                priority: 12,
+              },
+              {
+                name: 'reader-core',
+                test: /[\\/]src[\\/](?:components[\\/]reader[\\/]ReaderTTSControlTrigger\.tsx|hooks[\\/](?:useReaderChrome|useReaderThemeState|useServerReader)\.ts|hooks[\\/]reader[\\/](?:domLocator|scrollPaging)\.ts|lib[\\/](?:reader-annotations|reader-page|reader-ui)\.ts|lib[\\/]tts[\\/](?:audio-cache|reader-audio)\.ts)/,
+                priority: 12,
               },
             ],
           },

@@ -1,15 +1,23 @@
 import { Loader2, Pause, Play, Volume2 } from "lucide-react";
 import { t } from '@/locales';
+import { prepareReaderOutput } from "@/lib/tts/reader-audio";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TTSState } from "@/lib/tts";
 
 export type ReaderTTSSlot = "desktop-toolbar" | "mobile-menu" | "status-bar";
 
-// Fetch only the lazy controls on intent. Opening the panel starts output and provider warmup.
+// Fetch only the lazy controls on intent; pointer down also warms the local audio sink
+// without starting playback or sending any text over the network.
 function preloadControls() {
   if (!navigator.onLine || (navigator as Navigator & { connection?: { saveData?: boolean } })
     .connection?.saveData) return;
   void import('./ReaderTTSRuntime').catch(() => {});
+  void import('@/hooks/reader/ttsSentences').catch(() => {});
+}
+
+function handleIntentPointerDown() {
+  preloadControls();
+  prepareReaderOutput();
 }
 
 interface ReaderTTSControlTriggerProps {
@@ -52,6 +60,7 @@ export function ReaderTTSControlTrigger({
     "aria-expanded": expanded,
     "aria-haspopup": "dialog" as const,
     onPointerEnter: preloadControls,
+    onPointerDown: handleIntentPointerDown,
     onFocus: preloadControls,
     onClick,
   };

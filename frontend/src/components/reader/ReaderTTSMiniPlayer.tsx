@@ -1,9 +1,10 @@
 import { ChevronUp, Square } from "lucide-react";
-import { t } from '@/locales';
 
 import { ReaderTTSControlTrigger } from "@/components/reader/ReaderTTSControlTrigger";
-import type { ThemeColors } from "@/hooks/useReaderTheme";
 import { getReaderStatusThemeVars } from "@/lib/reader-ui";
+import { cn } from "@/lib/utils";
+import { t } from "@/locales";
+import type { ThemeColors } from "@/hooks/useReaderTheme";
 import type { TTSState } from "@/lib/tts";
 
 interface ReaderTTSMiniPlayerProps {
@@ -11,6 +12,8 @@ interface ReaderTTSMiniPlayerProps {
   isLoading?: boolean;
   uiScheme: ThemeColors;
   safeAreaPaddingBottom: string;
+  isToolbarVisible?: boolean;
+  mobileQuickDockVisible?: boolean;
   onTogglePlayback: () => void;
   onStop: () => void;
   onExpand: () => void;
@@ -25,6 +28,8 @@ export function ReaderTTSMiniPlayer({
   isLoading = false,
   uiScheme,
   safeAreaPaddingBottom,
+  isToolbarVisible = false,
+  mobileQuickDockVisible = false,
   onTogglePlayback,
   onStop,
   onExpand,
@@ -35,7 +40,10 @@ export function ReaderTTSMiniPlayer({
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 z-40 flex justify-center pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]"
+      className={cn(
+        "reader-floating-slot pointer-events-none fixed inset-x-0 z-40 flex justify-center pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]",
+        isToolbarVisible && mobileQuickDockVisible && "reader-floating-above-mobile-dock",
+      )}
       style={{ bottom: `calc(3.5rem + ${safeAreaPaddingBottom})` }}
     >
       <div
@@ -44,12 +52,12 @@ export function ReaderTTSMiniPlayer({
         data-reader-interactive="true"
         data-reader-tts-mini="true"
         data-state={state}
-        className="reader-tts-mini pointer-events-auto"
+        className="reader-tts-mini pointer-events-auto touch-manipulation select-none"
         style={getReaderStatusThemeVars(uiScheme)}
       >
         <span className="reader-tts-mini-label" aria-live="polite">
           <span aria-hidden="true" className="reader-tts-mini-dot" data-state={state} />
-          {label}
+          <span className="truncate">{label}</span>
         </span>
         <ReaderTTSControlTrigger
           slot="status-bar"
@@ -63,7 +71,7 @@ export function ReaderTTSMiniPlayer({
         <button
           type="button"
           data-reader-interactive="true"
-          className="reader-status-action"
+          className="reader-status-action touch-manipulation select-none"
           title={t('停止朗读')}
           aria-label={t('停止朗读')}
           onClick={onStop}
@@ -73,7 +81,7 @@ export function ReaderTTSMiniPlayer({
         <button
           type="button"
           data-reader-interactive="true"
-          className="reader-status-action"
+          className="reader-status-action touch-manipulation select-none"
           title={t('展开朗读控制')}
           aria-label={t('展开朗读控制')}
           aria-haspopup="dialog"

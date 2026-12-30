@@ -249,6 +249,51 @@ describe('TTSGaplessSession', () => {
     expect(completed).toHaveLength(3);
     expect(ms.endedCount).toBe(1);
   });
+
+  it('aborts subsequent queued chunks instead of appending them onto a truncated errored chunk', async () => {
+    const onError = vi.fn();
+    const settled: number[] = [];
+    const session = new TTSGaplessSession(
+      () => 0,
+      {
+        onError,
+        onSegmentAppended: vi.fn(),
+        onChunkCompleted: vi.fn(),
+        onChunkSettled: (seg) => settled.push(seg.id),
+      },
+      vi.fn(),
+    );
+
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+    let pulls = 0;
+    const failingStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) {
+          controller.enqueue(mp3);
+        } else {
+          controller.error(new Error('mid-stream cut'));
+        }
+      },
+    });
+    const chunk0 = makeSegment(1, '<speak>partial-0</speak>');
+    const chunk1 = makeSegment(2, '<speak>queued-1</speak>');
+    const abortChunk1 = vi.fn();
+
+    const p0 = session.enqueueChunk({ segment: chunk0, reader: failingStream.getReader() });
+    const p1 = session.enqueueChunk({ segment: chunk1, blob: new Blob([mp3]), abortStream: abortChunk1 });
+    await session.finish();
+
+    expect(await p0).toBe(false);
+    expect(await p1).toBe(false);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(chunk0.bytesAppended).toBe(mp3.byteLength);
+    expect(chunk1.bytesAppended).toBe(0);
+    expect(abortChunk1).toHaveBeenCalledOnce();
+    expect(settled).toEqual([1, 2]);
+    expect(FakeMediaSource.instances[0].sourceBuffer?.appended).toHaveLength(1);
+    expect(FakeMediaSource.instances[0].endedCount).toBe(1);
+  });
 });
 
 describe('TTSPreloadManager streaming concurrency', () => {

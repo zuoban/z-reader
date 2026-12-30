@@ -372,4 +372,87 @@ test.describe('background TTS', () => {
       }, before, { timeout: 2000 });
     } finally { release(); }
   });
+
+  test('warms controls on panel open without sending text or auto-playing until explicit start', async ({
+    page,
+  }) => {
+    await installBrowserStubs(page, { authenticated: true, readerChrome: 'visible' });
+    await mockReaderHappyPath(page);
+    await observeSpeech(page);
+    await page.addInitScript(() => {
+      const state = window as typeof window & { ttsPlayCalls: number };
+      state.ttsPlayCalls = 0;
+      const originalPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (...args) {
+        state.ttsPlayCalls += 1;
+        return originalPlay.apply(this, args);
+      };
+    });
+
+    let voiceRequests = 0;
+    let warmupRequests = 0;
+    let ssmlRequests = 0;
+    let ttsStreamRequests = 0;
+    const ssmlPayloads: string[] = [];
+    await page.route('**/api/voices', route => {
+      voiceRequests += 1;
+      return route.fulfill({ json: [] });
+    });
+    await page.route('**/api/tts/warmup', route => {
+      warmupRequests += 1;
+      return route.fulfill({ status: 204, body: '' });
+    });
+    await page.route('**/api/ssml', route => {
+      ssmlRequests += 1;
+      const body = route.request().postDataJSON() as { ssml?: string } | null;
+      ssmlPayloads.push(body?.ssml ?? '');
+      return route.fulfill({ status: 200, contentType: 'audio/wav', body: testWave(2) });
+    });
+    await page.route(/\/api\/tts(?:\?|$)/, route => {
+      ttsStreamRequests += 1;
+      return route.fulfill({ status: 500, body: 'unexpected /api/tts request' });
+    });
+
+    await gotoStable(page, '/read/book-1');
+    await expect(page.getByRole('heading', { name: 'E2E Sample Book' })).toBeVisible();
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible();
+
+    const trigger = page.getByRole('button', { name: '朗读控制', exact: true }).first();
+    await trigger.hover();
+    await trigger.focus();
+    await trigger.click();
+
+    const panel = page.getByRole('dialog', { name: '朗读控制' });
+    const startBtn = panel.getByTitle('开始', { exact: true });
+    await expect(panel).toBeVisible();
+    await expect(startBtn).toBeEnabled();
+    // Wait until the deferred /api/voices fetch settles so any unintended eager synthesis would appear.
+    await expect.poll(() => voiceRequests).toBeGreaterThanOrEqual(1);
+
+    expect(warmupRequests).toBeGreaterThanOrEqual(1);
+    expect(ssmlRequests).toBe(0);
+    expect(ttsStreamRequests).toBe(0);
+    expect(await page.evaluate(() => {
+      const state = window as typeof window & {
+        ttsPlayCalls: number;
+        ttsAudios: HTMLAudioElement[];
+      };
+      return {
+        playCalls: state.ttsPlayCalls,
+        allIdle: state.ttsAudios.every(audio => audio.paused && !audio.currentSrc && !audio.src),
+      };
+    })).toEqual({ playCalls: 0, allIdle: true });
+
+    await startBtn.click();
+    await expect.poll(() => ssmlRequests).toBeGreaterThanOrEqual(1);
+    expect(ssmlPayloads[0]).toContain('Hello Z Reader');
+    await page.waitForFunction(() => {
+      const state = window as typeof window & {
+        ttsPlayCalls: number;
+        ttsAudios: HTMLAudioElement[];
+      };
+      const audio = state.ttsAudios[0];
+      return state.ttsPlayCalls >= 1 && Boolean(audio && !audio.paused && audio.currentTime > 0);
+    }, undefined, { timeout: 5000 });
+  });
 });

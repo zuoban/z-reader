@@ -1,4 +1,4 @@
-import { READER_TABLE_FONT_SCALE, READER_TABLE_MARGIN_EM } from '@/hooks/useReaderTheme';
+import { READER_TABLE_FONT_SCALE, READER_TABLE_MARGIN_EM } from '@/lib/reader-stylesheet';
 import { getPretextBlockParent, pretextEnabled } from './pretextMetrics';
 
 const TABLE_CONTAINER = 'zr-scroll-table';

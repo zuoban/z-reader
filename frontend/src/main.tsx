@@ -5,8 +5,12 @@ import AppLayout from './app/layout';
 import { loadHome, loadLogin, loadReader, loadShelf } from './app/route-loaders';
 import { lazyModule } from './lib/lazy-module';
 import { trackReaderRoute } from './lib/client-metrics';
+import { warmAuthCheck } from './hooks/useAuth';
 
 const demo = import.meta.env.MODE === 'demo';
+if (typeof window !== 'undefined' && /^\/(?:shelf|read\/[^/]+)\/?$/i.test(window.location.pathname)) {
+  warmAuthCheck();
+}
 const Router = demo ? HashRouter : BrowserRouter;
 const Home = lazyModule(loadHome);
 const Login = lazyModule(loadLogin);

@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { deferred } from '@/test/deferred';
-import { api, ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse, prefetchReaderStage } from '@/lib/api';
+import {
+  api,
+  ApiError,
+  AUTH_EXPIRED_EVENT,
+  handleAuthResponse,
+  isConstrainedNetwork,
+  prefetchReaderStage,
+} from '@/lib/api';
 import {
   ACCESS_GENERATION_KEY, getAccessGeneration, getOfflineLibrary, recentSearchesKey, setAccessGeneration,
 } from '@/lib/library-access';
@@ -526,6 +533,238 @@ describe('server-render reader APIs', () => {
       fetch.mockClear();
       api.prefetchReader('cap-259', { ...readBook, id: 'cap-259' });
       expect(fetch.mock.calls.some(([url]) => String(url).includes('/sections/'))).toBe(false);
+    } finally {
+      if (previous === null) localStorage.removeItem(ACCESS_GENERATION_KEY);
+      else setAccessGeneration(previous);
+    }
+  });
+
+  it('suppresses speculative prefetch on constrained networks while keeping explicit open prefetch and optional PDF text warming', async () => {
+    const epubBook: Book = {
+      id: 'net-epub',
+      user_id: 'u',
+      format: 'epub',
+      content_hash: 'h-epub-1',
+      title: 'Net EPUB',
+      author: '',
+      filename: 'net.epub',
+      created_at: '',
+      size: 100,
+    };
+    const pdfBook: Book = {
+      id: 'net-pdf',
+      user_id: 'u',
+      format: 'pdf',
+      content_hash: 'h-pdf-1',
+      title: 'Net PDF',
+      author: '',
+      filename: 'net.pdf',
+      created_at: '',
+      last_read_at: '2026-06-01T00:00:00Z',
+      size: 200,
+    };
+    const unreadPdfBook: Book = {
+      ...pdfBook,
+      id: 'net-pdf-unread',
+      last_read_at: undefined,
+    };
+    const cbzBook: Book = {
+      ...pdfBook,
+      id: 'net-cbz',
+      format: 'cbz',
+      last_read_at: undefined,
+    };
+    const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      void _init;
+      const url = String(input);
+      if (url.endsWith('/manifest')) return Response.json(sampleManifest);
+      if (url.includes('/sections/')) return Response.json({ index: 0, html: '<p>ch0</p>', css: '' });
+      if (url.includes('/pages/')) return Response.json({ page: 3, width: 612, height: 792, spans: [] });
+      return Response.json({ book_id: 'net', cfi: '', percentage: 0, updated_at: '' });
+    });
+    globalThis.fetch = fetchMock;
+
+    const originalConnDesc = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    const setConnection = (value: { saveData?: boolean; effectiveType?: string } | undefined) => {
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value,
+      });
+    };
+    try {
+      // Unconstrained network
+      setConnection({ saveData: false, effectiveType: '4g' });
+      expect(isConstrainedNetwork()).toBe(false);
+
+      // Versioned PDF with paged locator warms page text once and deduplicates subsequent read
+      api.prefetchReader(pdfBook.id, pdfBook, { cfi: 'zr:v1:page=3' });
+      expect(fetchMock.mock.calls.map(([u]) => u)).toContain('/api/books/net-pdf/pages/3/text');
+      await expect(api.getBookPDFPageText(pdfBook.id, 3, undefined, 'h-pdf-1')).resolves.toMatchObject({ page: 3 });
+      expect(fetchMock.mock.calls.filter(([u]) => u === '/api/books/net-pdf/pages/3/text')).toHaveLength(1);
+
+      // Unread PDF warms page 0 text; already-read PDF without locator does not guess page 0; CBZ never warms page text
+      fetchMock.mockClear();
+      api.prefetchReader(unreadPdfBook.id, unreadPdfBook);
+      api.prefetchReader(pdfBook.id, pdfBook, null);
+      api.prefetchReader(cbzBook.id, cbzBook);
+      expect(fetchMock.mock.calls.map(([u]) => u)).toContain('/api/books/net-pdf-unread/pages/0/text');
+      expect(fetchMock.mock.calls.map(([u]) => u)).not.toContain('/api/books/net-pdf/pages/0/text');
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/net-cbz/pages/'))).toBe(false);
+
+      // saveData=true and effectiveType in ['slow-2g', '2g'] suppress speculative prefetch
+      for (const conn of [
+        { saveData: true, effectiveType: '4g' },
+        { saveData: false, effectiveType: 'slow-2g' },
+        { saveData: false, effectiveType: '2g' },
+      ]) {
+        setConnection(conn);
+        expect(isConstrainedNetwork()).toBe(true);
+        fetchMock.mockClear();
+
+        api.prefetchBookManifest('spec-manifest', { speculative: true });
+        api.prefetchReader('spec-reader', { ...epubBook, id: 'spec-reader' }, undefined, { speculative: true });
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+
+      // Explicit open (speculative omitted/false) still prefetches manifest + progress + reflow section,
+      // skips PDF text warming, and NEVER sends POST to /api/progress
+      setConnection({ saveData: true, effectiveType: '2g' });
+      fetchMock.mockClear();
+      api.prefetchReader(epubBook.id, epubBook);
+      api.prefetchReader('pdf-constrained', { ...pdfBook, id: 'pdf-constrained' }, { cfi: 'zr:v1:page=2' });
+      const urls = fetchMock.mock.calls.map(([u]) => String(u));
+      expect(urls).toContain('/api/books/net-epub/manifest');
+      expect(urls).toContain('/api/progress/net-epub');
+      expect(urls).toContain('/api/books/net-epub/sections/0');
+      expect(urls).not.toContain('/api/books/pdf-constrained/pages/2/text');
+      expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(false);
+
+      // Offline skips even explicit prefetchBookManifest
+      const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      try {
+        expect(isConstrainedNetwork()).toBe(true);
+        fetchMock.mockClear();
+        api.prefetchBookManifest('offline-manifest');
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        onlineSpy.mockRestore();
+      }
+    } finally {
+      if (originalConnDesc) {
+        Object.defineProperty(navigator, 'connection', originalConnDesc);
+      } else {
+        Reflect.deleteProperty(navigator, 'connection');
+      }
+    }
+  });
+
+  it('invalidates manifest, opening progress, sections, PDF text, and remembered locators on content_hash and accessGeneration changes', async () => {
+    const id = 'hash-invalidation';
+    const bookV1: Book = {
+      id,
+      user_id: 'u',
+      format: 'epub',
+      content_hash: 'hash-v1',
+      title: 'Hash Book',
+      author: '',
+      filename: 'hash.epub',
+      created_at: '',
+      last_read_at: '2026-06-01T00:00:00Z',
+      size: 100,
+    };
+    const bookV2: Book = { ...bookV1, content_hash: 'hash-v2' };
+
+    let manifestCall = 0;
+    let progressCall = 0;
+    const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      void _init;
+      const url = String(input);
+      if (url.startsWith('/api/books?')) {
+        return Response.json({
+          books: [bookV1],
+          progress: {
+            [id]: {
+              book_id: id,
+              user_id: 'u',
+              cfi: 'zr:v1:sec=3&blk=0&off=0',
+              percentage: 50,
+              updated_at: '2026-06-01T00:00:00Z',
+            },
+          },
+        });
+      }
+      if (url.endsWith('/manifest')) {
+        manifestCall += 1;
+        return Response.json({
+          ...sampleManifest,
+          book_id: id,
+          content_hash: manifestCall === 1 ? 'hash-v1' : 'hash-v2',
+          title: `Manifest ${manifestCall}`,
+        });
+      }
+      if (url.startsWith('/api/progress/')) {
+        progressCall += 1;
+        return Response.json({
+          book_id: id,
+          user_id: 'u',
+          cfi: `zr:v1:sec=${progressCall}`,
+          percentage: progressCall * 10,
+          updated_at: `2026-06-0${progressCall}T00:00:00Z`,
+        });
+      }
+      if (url.includes('/sections/')) {
+        return Response.json({ index: 3, html: '<p>sec</p>', css: '' });
+      }
+      return Response.json({});
+    });
+    globalThis.fetch = fetchMock;
+
+    // 1. Shelf loads bookV1 with remembered locator sec=3; prefetchReader warms v1 caches
+    await api.listBooksPage();
+    api.prefetchReader(id, bookV1);
+    expect(fetchMock.mock.calls.map(([u]) => u)).toContain(`/api/books/${id}/sections/3`);
+
+    // 2. Book content_hash updates to hash-v2 -> stale v1 manifest, openingProgress, and locator are invalidated
+    fetchMock.mockClear();
+    api.prefetchReader(id, bookV2);
+    const urlsV2 = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urlsV2).toContain(`/api/books/${id}/manifest`);
+    expect(urlsV2).toContain(`/api/progress/${id}`);
+    // Remembered locator belonged to hash-v1, so hash-v2 must NOT guess sec=3 or sec=0
+    expect(urlsV2.some((u) => u.includes('/sections/'))).toBe(false);
+    await expect(api.getBookManifest(id, undefined, 'hash-v2')).resolves.toMatchObject({
+      content_hash: 'hash-v2',
+      title: 'Manifest 2',
+    });
+    await expect(api.getProgress(id, undefined, 'open')).resolves.toMatchObject({
+      cfi: 'zr:v1:sec=2',
+    });
+
+    // 3. Access generation change invalidates manifestPrefetchCache, openingProgress, and PDF page text cache
+    const previous = getAccessGeneration();
+    try {
+      const pdfId = 'pdf-gen';
+      const pdfFetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith('/manifest')) return Response.json({ ...sampleManifest, book_id: pdfId });
+        if (url.includes('/pages/')) return Response.json({ page: 1, width: 612, height: 792, spans: [] });
+        return Response.json({ book_id: pdfId, cfi: 'zr:v1:page=1', percentage: 10, updated_at: '' });
+      });
+      globalThis.fetch = pdfFetch;
+      api.prefetchReader(
+        pdfId,
+        { ...bookV1, id: pdfId, format: 'pdf', content_hash: 'pdf-h1' },
+        { cfi: 'zr:v1:page=1' },
+      );
+      await api.getBookPDFPageText(pdfId, 1, undefined, 'pdf-h1');
+      expect(pdfFetch).toHaveBeenCalledTimes(3);
+
+      setAccessGeneration('rotated-session-gen');
+      await api.getBookManifest(pdfId);
+      await api.getProgress(pdfId, undefined, 'open');
+      await api.getBookPDFPageText(pdfId, 1, undefined, 'pdf-h1');
+      // All 3 caches must miss after access generation changed
+      expect(pdfFetch).toHaveBeenCalledTimes(6);
     } finally {
       if (previous === null) localStorage.removeItem(ACCESS_GENERATION_KEY);
       else setAccessGeneration(previous);
@@ -1294,6 +1533,11 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     xhr.dispatchEvent(new Event('load'));
   }
 
+  async function flushUploadImport() {
+    await vi.dynamicImportSettled();
+    await Promise.resolve();
+  }
+
   it('reports payload bytes and carries Retry-After seconds or HTTP dates through XHR', async () => {
     vi.useFakeTimers();
     const now = new Date('2026-01-01T00:00:00Z');
@@ -1306,6 +1550,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     ] as const) {
       const progress = vi.fn();
       const upload = api.uploadBook(file, undefined, progress);
+      await flushUploadImport();
       const xhr = requests.at(-1)!;
       vi.spyOn(xhr, 'getResponseHeader').mockImplementation(key => key === 'Retry-After' ? header : null);
       xhr.upload.dispatchEvent(new ProgressEvent('progress', { loaded: 50, total: 100 }));
@@ -1323,6 +1568,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const requests = interceptUploads();
     const controller = new AbortController();
     const upload = api.uploadBook(new File(['file'], 'book.pdf'), controller.signal);
+    await flushUploadImport();
     const [xhr] = requests;
     xhr.upload.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1344,6 +1590,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const file = new File(['file'], 'book.pdf');
     const controller = new AbortController();
     const upload = api.uploadBook(file, controller.signal);
+    await flushUploadImport();
     const reason = new Error('left the shelf');
     controller.abort(reason);
     respond(requests[0], 201, sampleBook);
@@ -1361,9 +1608,11 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const requests = interceptUploads();
     const file = new File(['file'], 'book.pdf');
     const timedOut = api.uploadBook(file);
+    await flushUploadImport();
     requests[0].dispatchEvent(new Event('timeout'));
     await expect(timedOut).rejects.toThrow('上传请求超时');
     const aborted = api.uploadBook(file);
+    await flushUploadImport();
     requests[1].dispatchEvent(new Event('abort'));
     await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
     vi.mocked(XMLHttpRequest.prototype.send).mockImplementation(() => { throw new Error('send failed'); });
@@ -1375,6 +1624,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const requests = interceptUploads();
     for (const status of [0, 600, 204, 205, 304]) {
       const upload = api.uploadBook(new File(['file'], 'book.pdf'));
+      await flushUploadImport();
       respond(requests.at(-1)!, status, sampleBook);
       if (status === 0 || status === 600) {
         await expect(upload).rejects.toThrow('上传响应无效');
@@ -1392,13 +1642,16 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
       { ...sampleBook, size: -1 }, { id: 'book', filename: 'book.pdf' },
     ]) {
       const upload = api.uploadBook(file);
+      await flushUploadImport();
       respond(requests.at(-1)!, 201, book);
       await expect(upload).rejects.toMatchObject({ status: 201, message: expect.stringContaining('缺少书籍') });
       const conflict = api.uploadBook(file);
+      await flushUploadImport();
       respond(requests.at(-1)!, 409, { book });
       await expect(conflict).rejects.toMatchObject({ status: 409 });
     }
     const invalid = api.uploadBook(file);
+    await flushUploadImport();
     const xhr = requests.at(-1)!;
     Object.defineProperties(xhr, { status: { value: 200 }, responseText: { value: '<html>' } });
     xhr.dispatchEvent(new Event('load'));
@@ -1410,6 +1663,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     for (const status of [201, 409]) {
       const controller = new AbortController();
       const upload = api.uploadBook(new File(['file'], 'book.pdf'), controller.signal);
+      await flushUploadImport();
       respond(requests.at(-1)!, status, status === 409 ? { book: sampleBook } : sampleBook);
       controller.abort();
       await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
@@ -1420,6 +1674,7 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     vi.useFakeTimers();
     const requests = interceptUploads();
     const upload = api.uploadBook(new File(['file'], 'large.pdf'));
+    await flushUploadImport();
     const [xhr] = requests;
     for (const loaded of [1, 2, 3]) {
       await vi.advanceTimersByTimeAsync(40_000);
@@ -1438,12 +1693,14 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const requests = interceptUploads();
     const file = new File(['abc'], 'book.epub');
     const stalled = expect(api.uploadBook(file)).rejects.toThrow('上传已停滞');
+    await flushUploadImport();
     requests[0].upload.dispatchEvent(new ProgressEvent('progress', { loaded: 1 }));
     await vi.advanceTimersByTimeAsync(50_000);
     requests[0].upload.dispatchEvent(new ProgressEvent('progress', { loaded: 1 }));
     await vi.advanceTimersByTimeAsync(10_000);
     await stalled;
     const noResponse = expect(api.uploadBook(file)).rejects.toThrow('服务器未及时确认');
+    await flushUploadImport();
     requests[1].upload.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(120_000);
     await noResponse;
@@ -1457,10 +1714,12 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const file = new File(['file'], 'book.epub');
     const controller = new AbortController();
     const upload = api.uploadBook(file, controller.signal);
+    await flushUploadImport();
     controller.abort();
     await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
     await expect(api.uploadBook(file, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     const lost = api.uploadBook(file);
+    await flushUploadImport();
     requests[1].dispatchEvent(new Event('error'));
     await expect(lost).rejects.toThrow('上传连接中断');
     await vi.runAllTimersAsync();
@@ -1471,15 +1730,19 @@ describe('api.uploadBook, api.uploadCover, and api.fetchCover', () => {
     const requests = interceptUploads();
     const file = new File(['file'], 'book.epub');
     const duplicate = api.uploadBook(file);
+    await flushUploadImport();
     respond(requests[0], 409, { book: sampleBook });
     await expect(duplicate).resolves.toEqual({ book: sampleBook, duplicate: true });
     const conflict = api.uploadBook(file);
+    await flushUploadImport();
     respond(requests[1], 409, { error: 'Conflict without book', book: { id: 123 } });
     await expect(conflict).rejects.toMatchObject({ status: 409, message: 'Conflict without book' });
     const empty = api.uploadBook(file);
+    await flushUploadImport();
     respond(requests[2], 200);
     await expect(empty).rejects.toThrow('上传成功但响应为空');
     const unauthorized = api.uploadBook(file);
+    await flushUploadImport();
     const generation = getAccessGeneration();
     respond(requests[3], 401, { error: 'expired' });
     await expect(unauthorized).rejects.toMatchObject({ status: 401, message: 'expired' });
@@ -1715,6 +1978,291 @@ describe('api progress options and bookmarks CRUD', () => {
       name: 'ApiError',
       status: 404,
       message: 'bookmark not found',
+    });
+  });
+});
+
+describe('lazy book mutation session isolation', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.doUnmock('@/lib/book-mutations-api');
+    vi.doUnmock('@/lib/book-upload');
+    vi.restoreAllMocks();
+  });
+
+  const lazyMutationCases: ReadonlyArray<
+    readonly [string, (client: typeof api) => Promise<unknown>]
+  > = [
+    ['deleteBook', (client) => client.deleteBook('book-1')],
+    ['deleteBooks', (client) => client.deleteBooks(['book-1', 'book-2'])],
+    ['updateBook', (client) => client.updateBook('book-1', { title: 'Edited' })],
+    ['renameBookCategory', (client) => client.renameBookCategory('Old', 'New')],
+    ['updateBooksCategory', (client) => client.updateBooksCategory(['book-1'], 'Fiction')],
+    ['reparseBook', (client) => client.reparseBook('book-1', 'auto')],
+    ['batchReparseBooks', (client) => client.batchReparseBooks(['book-1'], 'auto')],
+    ['getReparseJob', (client) => client.getReparseJob('job-1')],
+    ['cancelReparseJob', (client) => client.cancelReparseJob('job-1')],
+    ['uploadBook', (client) => client.uploadBook(new File(['epub'], 'book.epub'))],
+    ['uploadCover', (client) => client.uploadCover('book-1', new Blob(['png']), 'cover.png')],
+    ['deleteBookCover', (client) => client.deleteBookCover('book-1')],
+  ];
+
+  it('rejects lazy mutations when access rotates from initial null generation before dynamic import resolves', async () => {
+    const fetchSpy = vi.fn();
+    const xhrSendSpy = vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {});
+    globalThis.fetch = fetchSpy;
+    localStorage.removeItem(ACCESS_GENERATION_KEY);
+
+    const pending = lazyMutationCases.map(([, invoke]) => invoke(api));
+    setAccessGeneration('session-after-login');
+
+    const errors = await Promise.all(pending.map((call) => call.catch((err: unknown) => err)));
+    for (const err of errors) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ name: 'ApiError', status: 401 });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(xhrSendSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not invalidate the new session manifest cache when stale reparseBook or getCurrentReparseJob settles after rotation', async () => {
+    const manifestB: BookManifest = {
+      book_id: 'shared-book',
+      format: 'epub',
+      mode: 'reflow',
+      title: 'Session B Book',
+      author: 'Author B',
+      total_weight: 100,
+      toc: [],
+      sections: [],
+    };
+    const reparseStarted = deferred<void>();
+    const currentJobStarted = deferred<void>();
+    const staleReparse = deferred<Response>();
+    const staleCurrentJob = deferred<Response>();
+    let manifestCalls = 0;
+
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/reparse?mode=')) {
+        reparseStarted.resolve();
+        return staleReparse.promise;
+      }
+      if (url === '/api/books/batch/reparse') {
+        currentJobStarted.resolve();
+        return staleCurrentJob.promise;
+      }
+      if (url.endsWith('/manifest')) {
+        manifestCalls += 1;
+        return Promise.resolve(Response.json(manifestB));
+      }
+      return Promise.resolve(Response.json({}));
+    });
+
+    setAccessGeneration('session-a');
+    const pendingReparse = api.reparseBook('shared-book', 'auto');
+    const pendingCurrentJob = api.getCurrentReparseJob();
+    await Promise.all([reparseStarted.promise, currentJobStarted.promise]);
+
+    setAccessGeneration('session-b');
+    api.prefetchBookManifest('shared-book');
+    expect(manifestCalls).toBe(1);
+
+    const reparseResult = expect(pendingReparse).rejects.toThrow('network error from session-a');
+    const currentJobResult = expect(pendingCurrentJob).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+    });
+
+    staleReparse.reject(new Error('network error from session-a'));
+    staleCurrentJob.resolve(Response.json({
+      id: 'job-a',
+      mode: 'auto',
+      status: 'running',
+      ids: ['shared-book'],
+      updated_ids: ['shared-book'],
+      failed_ids: [],
+    }));
+
+    await Promise.all([reparseResult, currentJobResult]);
+
+    // Session B's prefetched manifest must remain intact (no second manifest fetch)
+    await expect(api.getBookManifest('shared-book')).resolves.toEqual(manifestB);
+    expect(manifestCalls).toBe(1);
+  });
+
+  it('rejects direct book-mutations-api calls with a stale generation without calling fetch or invalidating cache', async () => {
+    const fetchSpy = vi.fn();
+    const invalidateSpy = vi.fn();
+    globalThis.fetch = fetchSpy;
+    const mutations = await import('@/lib/book-mutations-api');
+
+    setAccessGeneration('session-b');
+    const staleCalls: Promise<unknown>[] = [
+      mutations.renameBookCategory('Old', 'New', null),
+      mutations.updateBook('book-1', { title: 'T' }, invalidateSpy, 'session-a'),
+      mutations.deleteBook('book-1', invalidateSpy, 'session-a'),
+      mutations.deleteBooks(['book-1'], invalidateSpy, 'session-a'),
+      mutations.updateBooksCategory(['book-1'], 'Cat', 'session-a'),
+      mutations.reparseBook('book-1', 'missing', invalidateSpy, 'session-a'),
+      mutations.batchReparseBooks(['book-1'], 'missing', invalidateSpy, 'session-a'),
+      mutations.getReparseJob('job-1', undefined, invalidateSpy, 'session-a'),
+      mutations.cancelReparseJob('job-1', invalidateSpy, 'session-a'),
+      mutations.uploadCover('book-1', new Blob(['png']), 'cover.png', 'session-a'),
+      mutations.deleteBookCover('book-1', 'session-a'),
+    ];
+
+    const staleErrors = await Promise.all(
+      staleCalls.map((call) => call.catch((err: unknown) => err)),
+    );
+    for (const err of staleErrors) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ name: 'ApiError', status: 401 });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  describe('with deferred dynamic chunk imports', () => {
+    it.each(lazyMutationCases)(
+      'rejects %s with 401 ApiError and never issues a request when access generation rotates while book-mutations-api import is pending',
+      async (_name, invokeMutation) => {
+        const importStarted = deferred<void>();
+        const importGate = deferred<void>();
+        const postBookFileSpy = vi.fn();
+        const fetchSpy = vi.fn();
+        const xhrSendSpy = vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {});
+        globalThis.fetch = fetchSpy;
+
+        vi.resetModules();
+        vi.doMock('@/lib/book-upload', () => ({ postBookFile: postBookFileSpy }));
+        vi.doMock('@/lib/book-mutations-api', async (importOriginal) => {
+          importStarted.resolve();
+          await importGate.promise;
+          return importOriginal<typeof import('@/lib/book-mutations-api')>();
+        });
+
+        try {
+          const [{ api: freshApi, ApiError: FreshApiError }, { setAccessGeneration: setFreshGeneration }] =
+            await Promise.all([
+              import('@/lib/api'),
+              import('@/lib/library-access'),
+            ]);
+
+          setFreshGeneration('session-a');
+          const pending = invokeMutation(freshApi);
+          await importStarted.promise;
+          expect(fetchSpy).not.toHaveBeenCalled();
+          expect(postBookFileSpy).not.toHaveBeenCalled();
+          expect(xhrSendSpy).not.toHaveBeenCalled();
+
+          setFreshGeneration('session-b');
+          importGate.resolve();
+
+          const error = await pending.catch((err: unknown) => err);
+          expect(error).toBeInstanceOf(FreshApiError);
+          expect(error).toMatchObject({ name: 'ApiError', status: 401 });
+          expect(fetchSpy).not.toHaveBeenCalled();
+          expect(postBookFileSpy).not.toHaveBeenCalled();
+          expect(xhrSendSpy).not.toHaveBeenCalled();
+        } finally {
+          importGate.resolve();
+          vi.doUnmock('@/lib/book-mutations-api');
+          vi.doUnmock('@/lib/book-upload');
+          vi.resetModules();
+        }
+      },
+    );
+
+    it('rejects uploadBook with 401 ApiError when access rotates while book-upload import is pending', async () => {
+      const uploadChunkStarted = deferred<void>();
+      const uploadChunkGate = deferred<void>();
+      const postBookFileSpy = vi.fn();
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+
+      vi.resetModules();
+      vi.doMock('@/lib/book-upload', async () => {
+        uploadChunkStarted.resolve();
+        await uploadChunkGate.promise;
+        return { postBookFile: postBookFileSpy };
+      });
+
+      try {
+        const [{ api: freshApi, ApiError: FreshApiError }, { setAccessGeneration: setFreshGeneration }] =
+          await Promise.all([
+            import('@/lib/api'),
+            import('@/lib/library-access'),
+          ]);
+
+        localStorage.removeItem(ACCESS_GENERATION_KEY);
+        const pending = freshApi.uploadBook(new File(['epub'], 'book.epub'));
+        await uploadChunkStarted.promise;
+
+        setFreshGeneration('session-b');
+        uploadChunkGate.resolve();
+
+        const error = await pending.catch((err: unknown) => err);
+        expect(error).toBeInstanceOf(FreshApiError);
+        expect(error).toMatchObject({ name: 'ApiError', status: 401 });
+        expect(postBookFileSpy).not.toHaveBeenCalled();
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        uploadChunkGate.resolve();
+        vi.doUnmock('@/lib/book-upload');
+        vi.resetModules();
+      }
+    });
+
+    it('aborts uploadBook and getReparseJob before or while book-mutations-api import is pending', async () => {
+      const importStarted = deferred<void>();
+      const importGate = deferred<void>();
+      const postBookFileSpy = vi.fn();
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+
+      vi.resetModules();
+      vi.doMock('@/lib/book-upload', () => ({ postBookFile: postBookFileSpy }));
+      vi.doMock('@/lib/book-mutations-api', async (importOriginal) => {
+        importStarted.resolve();
+        await importGate.promise;
+        return importOriginal<typeof import('@/lib/book-mutations-api')>();
+      });
+
+      try {
+        const { api: freshApi } = await import('@/lib/api');
+
+        const alreadyAborted = new AbortController();
+        alreadyAborted.abort(new DOMException('Pre-aborted', 'AbortError'));
+        await expect(
+          freshApi.getReparseJob('job-pre', alreadyAborted.signal),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        await expect(
+          freshApi.uploadBook(new File(['epub'], 'pre.epub'), alreadyAborted.signal),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+
+        const midAbortJob = new AbortController();
+        const midAbortUpload = new AbortController();
+        const pendingJob = freshApi.getReparseJob('job-mid', midAbortJob.signal);
+        const pendingUpload = freshApi.uploadBook(new File(['epub'], 'mid.epub'), midAbortUpload.signal);
+        const jobResult = expect(pendingJob).rejects.toMatchObject({ name: 'AbortError' });
+        const uploadResult = expect(pendingUpload).rejects.toMatchObject({ name: 'AbortError' });
+        await importStarted.promise;
+
+        midAbortJob.abort(new DOMException('Job aborted', 'AbortError'));
+        midAbortUpload.abort(new DOMException('Upload aborted', 'AbortError'));
+        importGate.resolve();
+
+        await Promise.all([jobResult, uploadResult]);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(postBookFileSpy).not.toHaveBeenCalled();
+      } finally {
+        importGate.resolve();
+        vi.doUnmock('@/lib/book-mutations-api');
+        vi.doUnmock('@/lib/book-upload');
+        vi.resetModules();
+      }
     });
   });
 });

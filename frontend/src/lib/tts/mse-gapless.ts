@@ -172,6 +172,7 @@ export class TTSGaplessSession {
   private closed = false;
   private endRequested = false;
   private ended = false;
+  private abortedOnError = false;
   private hasAppendedAny = false;
   private activeAbort: (() => void) | null = null;
 
@@ -280,7 +281,7 @@ export class TTSGaplessSession {
   }
 
   enqueueChunk(input: GaplessChunkInput): Promise<boolean> {
-    if (this.closed || this.endRequested) {
+    if (this.closed || this.endRequested || this.abortedOnError) {
       input.abortStream?.();
       this.callbacks.onChunkSettled?.(input.segment);
       return Promise.resolve(false);
@@ -292,7 +293,7 @@ export class TTSGaplessSession {
 
   private async runAppend(input: GaplessChunkInput): Promise<boolean> {
     const { segment, blob, reader, abortStream } = input;
-    if (this.closed || this.ended) {
+    if (this.closed || this.ended || this.abortedOnError) {
       abortStream?.();
       this.callbacks.onChunkSettled?.(segment);
       return false;
@@ -383,6 +384,7 @@ export class TTSGaplessSession {
       this.callbacks.onSegmentAppended(segment);
       return segment.bytesAppended > 0;
     } catch (err) {
+      this.abortedOnError = true;
       abortStream?.();
       if (!this.closed) {
         this.callbacks.onError(err, segment);

@@ -425,4 +425,159 @@ describe('useReaderTTSBridge + useReaderSheets coordination', () => {
     fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
     expect(resume).toHaveBeenCalledTimes(2);
   });
+
+  it('never sends book text or starts audio playback on hover, pointerDown, or panel open', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    const getTTSSentences = vi.fn(async function* () {
+      yield {
+        text: '私密正文第一句，不应在未点击开始前发送到服务端。',
+        ssml: '<speak>私密正文第一句，不应在未点击开始前发送到服务端。</speak>',
+        cfi: 'cfi-privacy-0',
+        sectionIndex: 0,
+        words: [],
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function PrivacyWarmupHarness() {
+      const [overlayContainer, setOverlayContainer] = useState<HTMLDivElement | null>(null);
+      const viewRef = useRef<ReaderViewHandle | null>({
+        getTTSSentences,
+        lastLocation: { cfi: 'cfi-privacy-0' },
+        renderer: { getContents: vi.fn(() => []) },
+      } as unknown as ReaderViewHandle);
+      const [ttsOpen, setTtsOpen] = useState(false);
+      const bridge = useReaderTTSBridge({
+        hideHeader: vi.fn(),
+        ttsOpen,
+        onTtsOpenChange: setTtsOpen,
+      });
+
+      return (
+        <div ref={setOverlayContainer}>
+          <ReaderTTSControlTrigger
+            slot="desktop-toolbar"
+            expanded={bridge.ttsOpen}
+            state={bridge.ttsState}
+            uiScheme={uiScheme}
+            onClick={bridge.requestTTS}
+          />
+          {bridge.ttsRequested && (
+            <ReaderTTSRuntime
+              viewRef={viewRef}
+              bookId="privacy-book"
+              expanded={bridge.ttsOpen}
+              onExpandedChange={bridge.handleTTSExpandedChange}
+              uiScheme={uiScheme}
+              overlayContainer={overlayContainer}
+              onSyncSummary={bridge.handleSyncSummary}
+              actionsRef={bridge.actionsRef}
+            />
+          )}
+        </div>
+      );
+    }
+
+    try {
+      render(<PrivacyWarmupHarness />);
+      const trigger = screen.getByRole('button', { name: '朗读控制' });
+
+      // Hover, focus, and pointerDown must stay strictly local (zero network text, zero playback).
+      fireEvent.pointerEnter(trigger);
+      fireEvent.focus(trigger);
+      fireEvent.pointerDown(trigger);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(playSpy).not.toHaveBeenCalled();
+
+      // Clicking the trigger fires zero-text POST /api/tts/warmup immediately and opens the panel,
+      // preparing only the local first chunk without calling /api/ssml, /api/tts, or /api/voices yet.
+      fireEvent.click(trigger);
+
+      await waitFor(() => {
+        expect(screen.getByTitle('开始')).toBeVisible();
+      });
+      await waitFor(() => {
+        expect(getTTSSentences).toHaveBeenCalledWith('cfi-privacy-0');
+      });
+
+      const urls = fetchMock.mock.calls.map(([url]) => String(url));
+      expect(urls).toEqual(['/api/tts/warmup']);
+      expect(fetchMock.mock.calls[0][1]).toMatchObject({
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+      });
+      expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
+      expect(urls.some((url) => url.includes('/api/ssml') || url.includes('/api/tts?'))).toBe(false);
+      expect(playSpy).not.toHaveBeenCalled();
+
+      // Closing and reopening within cooldown does not spam /api/tts/warmup.
+      fireEvent.click(screen.getByRole('button', { name: '关闭朗读控制' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      fireEvent.click(trigger);
+      await waitFor(() => {
+        expect(screen.getByTitle('开始')).toBeVisible();
+      });
+      const warmupCalls = fetchMock.mock.calls.filter(([url]) => String(url) === '/api/tts/warmup');
+      expect(warmupCalls).toHaveLength(1);
+    } finally {
+      playSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('skips /api/tts/warmup while offline and retries after cooldown when back online', () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(100_000);
+    const onLineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    vi.stubGlobal('fetch', fetchMock);
+
+    function WarmupGuardHarness() {
+      const [ttsOpen, setTtsOpen] = useState(false);
+      const bridge = useReaderTTSBridge({
+        hideHeader: vi.fn(),
+        ttsOpen,
+        onTtsOpenChange: setTtsOpen,
+      });
+      return (
+        <button type="button" onClick={bridge.requestTTS}>
+          request-tts
+        </button>
+      );
+    }
+
+    try {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      render(<WarmupGuardHarness />);
+      const button = screen.getByRole('button', { name: 'request-tts' });
+
+      fireEvent.click(button);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+      fireEvent.click(button);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Within 30s cooldown: skipped.
+      nowSpy.mockReturnValue(110_000);
+      fireEvent.click(button);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // After 30s cooldown: warms up again.
+      nowSpy.mockReturnValue(131_000);
+      fireEvent.click(button);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+      if (onLineDescriptor) {
+        Object.defineProperty(navigator, 'onLine', onLineDescriptor);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
 });

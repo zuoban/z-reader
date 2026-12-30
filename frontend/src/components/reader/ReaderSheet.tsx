@@ -109,6 +109,10 @@ export function ReaderSheet({
   }, [open, closeOnEscape, onClose]);
 
   const panelThemeVars = getReaderPanelThemeVars(uiScheme);
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   return (
     <DrawerRoot
@@ -119,7 +123,7 @@ export function ReaderSheet({
       returnFocus={false}
       closeOnEscape={false}
       portalProps={{ target: overlayContainer ?? undefined }}
-      transitionProps={{ transition: 'fade', duration: 160, exitDuration: 0 }}
+      transitionProps={{ transition: 'fade', duration: reducedMotion ? 0 : 80, exitDuration: 0 }}
       classNames={{
         inner: 'reader-sheet-inset',
         content: 'reader-panel reader-sheet',

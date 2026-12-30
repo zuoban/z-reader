@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { ApiError, api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { ACCESS_GENERATION_KEY, accessStorageKey, getAccessGeneration } from '@/lib/library-access';
 import { offlineProgressKey, offlineProgressQueueKey, readOfflineQueue } from '@/lib/offline-progress-storage';
-import { getOfflineBook, updateOfflinePosition } from '@/lib/offline-books';
+import { getOfflineBook, updateOfflinePosition } from '@/lib/offline-books-index';
 import type { Progress } from '@/lib/api';
 
 type ProgressSnapshot = {
@@ -157,7 +157,7 @@ interface ReplayReader {
   setSyncStatus: (status: ProgressSyncStatus) => void;
 }
 
-async function replayProgress(
+export async function replayProgress(
   generation: string | null, canSync: () => boolean, reader?: ReplayReader, onlyBookId?: string,
   onSaved?: () => void, onConflict?: (id: string) => void,
 ) {
@@ -236,57 +236,6 @@ async function replayProgress(
     }
   }
   return retry;
-}
-
-export function useShelfProgressSync(authenticated: boolean, refresh: () => void) {
-  const [generation] = useState(getAccessGeneration);
-  const key = offlineProgressQueueKey(generation);
-  const [pending, setPending] = useState(() => readOfflineQueue(key).length);
-  const [conflictId, setConflictId] = useState<string>();
-  useEffect(() => {
-    let active = true;
-    let running = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let delay = INITIAL_RETRY_DELAY;
-    const current = () => active && generation === getAccessGeneration();
-    const canSync = () => current() && authenticated && !isBrowserOffline();
-    async function flush() {
-      if (!current() || running) return;
-      clearTimeout(timer);
-      const count = readOfflineQueue(key).length;
-      setPending(count);
-      if (!count || !canSync()) return;
-      running = true;
-      let changed = false;
-      let conflict: string | undefined;
-      const retry = await replayProgress(generation, canSync, undefined, undefined,
-        () => { changed = true; }, id => { conflict ??= id; });
-      running = false;
-      if (!current()) return;
-      const remaining = readOfflineQueue(key);
-      setPending(remaining.length);
-      setConflictId(conflict);
-      if (changed) refresh();
-      if (retry && remaining.length && canSync()) {
-        timer = setTimeout(flush, delay);
-        delay = Math.min(delay * 2, MAX_RETRY_DELAY);
-      }
-    }
-    const visible = () => { if (document.visibilityState === 'visible') void flush(); };
-    const storage = (event: StorageEvent) => { if (event.key === key) void flush(); };
-    window.addEventListener('storage', storage);
-    window.addEventListener('online', flush);
-    document.addEventListener('visibilitychange', visible);
-    queueMicrotask(flush);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      window.removeEventListener('storage', storage);
-      window.removeEventListener('online', flush);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [authenticated, generation, key, refresh]);
-  return { pending, conflictId };
 }
 
 export function useProgress({

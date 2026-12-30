@@ -646,4 +646,78 @@ test.describe('responsive reading and shelf controls', () => {
     await expect(sheet).toBeHidden();
     await expect(settings).toBeFocused();
   });
+
+  test('mobile quick bar opens sheets via real clicks and avoids occlusion across portrait and landscape', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installBrowserStubs(page, {
+      authenticated: true,
+      preset: 'light',
+      readerChrome: 'visible',
+    });
+    await mockReaderHappyPath(page);
+    await page.route('**/api/voices', (route) => route.fulfill({ json: [] }));
+    await page.route('**/api/tts/warmup', (route) => route.fulfill({ status: 204, body: '' }));
+    await gotoStable(page, '/read/book-1');
+    await expect(page.locator('[data-zr-reader="reflow"] .zr-chapter-body').first()).toBeVisible();
+
+    const header = page.locator('header.reader-chrome');
+    const frame = page.locator('.reader-page-frame');
+    const statusShell = page.locator('.reader-status-bar-shell');
+    const quickBar = page.locator('[data-reader-mobile-quick-bar="true"]');
+    await expect(quickBar).toBeVisible();
+
+    const assertNoOcclusion = async () => {
+      const headerBox = (await header.boundingBox())!;
+      const frameBox = (await frame.boundingBox())!;
+      const statusBox = (await statusShell.boundingBox())!;
+      expect(frameBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
+      expect(frameBox.y + frameBox.height).toBeLessThanOrEqual(statusBox.y + 1);
+      return frameBox;
+    };
+
+    const portraitFrame = await assertNoOcclusion();
+    expect(portraitFrame.height).toBeGreaterThan(500);
+
+    const actions: Array<{
+      buttonName: string;
+      dialogLocator: () => ReturnType<typeof page.locator>;
+    }> = [
+      { buttonName: '快捷目录', dialogLocator: () => page.getByRole('dialog', { name: '目录', exact: true }) },
+      {
+        buttonName: '快捷排版',
+        dialogLocator: () => page.getByRole('dialog').filter({
+          has: page.getByRole('heading', { name: '阅读偏好' }),
+        }),
+      },
+      { buttonName: '快捷搜索', dialogLocator: () => page.getByRole('dialog', { name: '书内搜索', exact: true }) },
+      { buttonName: '快捷朗读', dialogLocator: () => page.getByRole('dialog', { name: '朗读控制', exact: true }) },
+    ];
+
+    for (const { buttonName, dialogLocator } of actions) {
+      const btn = quickBar.getByRole('button', { name: buttonName, exact: true });
+      await expect(btn).toBeInViewport({ ratio: 1 });
+      const box = (await btn.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+
+      await btn.click();
+      const dialog = dialogLocator();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
+
+    // Compact landscape hides the bottom quick bar to keep reading height unobstructed.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(quickBar).toBeHidden();
+    const landscapeFrame = await assertNoOcclusion();
+    expect(landscapeFrame.height).toBeGreaterThanOrEqual(200);
+
+    // Returning to portrait restores the quick bar without occluding the page frame.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(quickBar).toBeVisible();
+    await assertNoOcclusion();
+  });
 });

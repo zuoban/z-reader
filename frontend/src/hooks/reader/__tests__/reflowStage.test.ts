@@ -485,4 +485,293 @@ describe('ReflowReaderStage layout', () => {
     vi.advanceTimersByTime(100);
     expect(onRelocate).toHaveBeenCalledTimes(1);
   });
+
+  it('suppresses section enter animations and page transform transitions under prefers-reduced-motion or animated=false', () => {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    let reduced = true;
+    const addEventListener = vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      listeners.add(cb);
+    });
+    const removeEventListener = vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(cb);
+    });
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes('prefers-reduced-motion') ? reduced : false,
+        media: query,
+        addEventListener,
+        removeEventListener,
+      })),
+    });
+
+    const container = document.createElement('div');
+    let reducedStage: ReflowReaderStage | undefined;
+    try {
+      // 1. Starts with prefers-reduced-motion: reduce
+      reducedStage = new ReflowReaderStage(container, {
+        manifest,
+        theme: { ...DEFAULT_READER_THEME, animated: true },
+        stylesheet,
+        bindReaderDocument: () => undefined,
+        getOnImageOpen: () => undefined,
+        onInternalLink: vi.fn(),
+        onRequestSection: vi.fn(),
+        onRelocate: vi.fn(),
+      });
+      vi.spyOn(reducedStage.host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 720, 800));
+      vi.spyOn(reducedStage.chapterBody, 'scrollWidth', 'get').mockReturnValue(2200);
+      const frame = reducedStage.shadow.querySelector<HTMLElement>('.zr-frame')!;
+      const track = reducedStage.shadow.querySelector<HTMLElement>('.zr-track')!;
+
+      reducedStage.setSection(section);
+      expect(frame.dataset.zrSectionTransition).toBeUndefined();
+      expect(reducedStage.next()).toBe(true);
+      expect(track.style.transition).toBe('none');
+
+      // 2. Toggling reduced motion off enables animations; toggling back on clears active transitions immediately.
+      reduced = false;
+      for (const listener of listeners) {
+        listener({ matches: false } as MediaQueryListEvent);
+      }
+      reducedStage.setSection({ ...section, index: 1 });
+      expect(frame.dataset.zrSectionTransition).toBe('enter');
+      expect(reducedStage.next()).toBe(true);
+      expect(track.style.transition).toContain('transform 200ms');
+
+      reduced = true;
+      for (const listener of listeners) {
+        listener({ matches: true } as MediaQueryListEvent);
+      }
+      expect(frame.dataset.zrSectionTransition).toBeUndefined();
+      expect(track.style.transition).toBe('none');
+
+      // 3. theme.animated = false also suppresses section transition and page transform transitions.
+      reduced = false;
+      for (const listener of listeners) {
+        listener({ matches: false } as MediaQueryListEvent);
+      }
+      reducedStage.applyTheme({ ...DEFAULT_READER_THEME, animated: false }, stylesheet);
+      reducedStage.setSection(section);
+      expect(frame.dataset.zrSectionTransition).toBeUndefined();
+      expect(reducedStage.next()).toBe(true);
+      expect(track.style.transition).toBe('none');
+
+      reducedStage.destroy();
+      reducedStage = undefined;
+      expect(removeEventListener).toHaveBeenCalledTimes(1);
+      expect(listeners.size).toBe(0);
+    } finally {
+      reducedStage?.destroy();
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it('deduplicates unchanged onRelocate emissions, coalesces scroll events, and avoids double bodyRect reads on page turns', () => {
+    const twoPageSection: RenderedSection = {
+      ...section,
+      html: '<p data-zr-block="0">Page one text</p><p data-zr-block="1">Page two text</p><img alt="">',
+      block_count: 2,
+    };
+    const frame = stage.shadow.querySelector<HTMLElement>('.zr-frame')!;
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 680, 728));
+    vi.spyOn(stage.chapterBody, 'scrollWidth', 'get').mockReturnValue(2200);
+    stage.setSection(twoPageSection);
+    expect(stage.pageCount).toBeGreaterThan(1);
+
+    const stride = stage['stridePx'];
+    const [p0, p1] = Array.from(stage.chapterBody.querySelectorAll<HTMLElement>('[data-zr-block]'));
+    vi.spyOn(p0, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 24));
+    vi.spyOn(p1, 'getBoundingClientRect').mockReturnValue(new DOMRect(stride, 0, 600, 24));
+    onRelocate.mockClear();
+
+    const bodyRectSpy = vi.spyOn(stage.chapterBody, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 680, 728));
+
+    // Real page turn emits synchronously once and reads chapterBody rect only once.
+    expect(stage.next()).toBe(true);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+    expect(onRelocate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2, pages: stage.pageCount, blockIndex: 1 }),
+    );
+    expect(bodyRectSpy).toHaveBeenCalledTimes(1);
+
+    // Media load relayout with unchanged geometry suppresses duplicate onRelocate.
+    stage.chapterBody.querySelector('img')!.dispatchEvent(new Event('load'));
+    vi.advanceTimersToNextFrame();
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Real backward page turn emits synchronously again.
+    expect(stage.prev()).toBe(true);
+    expect(onRelocate).toHaveBeenCalledTimes(2);
+    expect(onRelocate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pages: stage.pageCount, blockIndex: 0 }),
+    );
+
+    // High-frequency scroll events coalesce via rAF + trailing settle and deduplicate unchanged position.
+    const scrollTheme = { ...DEFAULT_READER_THEME, flow: 'scrolled' as const };
+    stage.applyTheme(scrollTheme, stylesheet, false);
+    const scrollEl = stage.shadow.querySelector<HTMLElement>('.zr-stage')!;
+    vi.spyOn(scrollEl, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(scrollEl, 'scrollHeight', 'get').mockReturnValue(2400);
+    onRelocate.mockClear();
+
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    for (let i = 1; i <= 6; i += 1) {
+      scrollEl.scrollTop = i * 40;
+      scrollEl.dispatchEvent(new Event('scroll'));
+    }
+    // Coalesced inside the pending animation frame without creating a timer per scroll event.
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    vi.advanceTimersToNextFrame();
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+    expect(onRelocate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(80);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+
+    // Another scroll event settling at the exact same position is suppressed.
+    scrollEl.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersByTime(80);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves anchor on font-size change in a 600-block scrolled chapter right after an unsettled scroll', () => {
+    const count = 600;
+    const longHtml = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">第 ${index} 段正文内容</p>`).join('');
+    const scrollTheme = { ...DEFAULT_READER_THEME, flow: 'scrolled' as const };
+    stage.applyTheme(scrollTheme, stylesheet, false);
+    stage.setSection({ ...section, html: longHtml, block_count: count, char_count: count * 10 });
+
+    const scrollEl = stage.shadow.querySelector<HTMLElement>('.zr-stage')!;
+    const blockHeight = () =>
+      stage.chapterBody.style.getPropertyValue('--zr-reader-font-size') === '24px' ? 60 : 40;
+    vi.spyOn(scrollEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 720, 600));
+    vi.spyOn(scrollEl, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(scrollEl, 'scrollHeight', 'get').mockImplementation(() => count * blockHeight());
+
+    const paragraphs = Array.from(stage.chapterBody.querySelectorAll<HTMLElement>('[data-zr-block]'));
+    for (let i = 0; i < paragraphs.length; i += 1) {
+      vi.spyOn(paragraphs[i], 'getBoundingClientRect').mockImplementation(() => {
+        const h = blockHeight();
+        return new DOMRect(0, i * h - scrollEl.scrollTop, 680, h);
+      });
+    }
+
+    onRelocate.mockClear();
+    const querySpy = vi.spyOn(stage.chapterBody, 'querySelector');
+
+    // User scrolls down to paragraph 320 (top = 4px; paragraph 319 bottom = 4px <= 8px threshold)
+    // and changes font size before scroll settles.
+    scrollEl.scrollTop = 320 * 40 - 4;
+    scrollEl.dispatchEvent(new Event('scroll'));
+
+    stage.applyTheme({ ...scrollTheme, fontSize: 24 }, stylesheet);
+
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(scrollEl.scrollTop).toBe(320 * 60 - 4);
+    expect(paragraphs[320].getBoundingClientRect().top).toBe(4);
+    vi.advanceTimersByTime(80);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ blockIndex: 320 }));
+
+    // A subsequent font-size change after settling reuses O(1) blocksByID lookup without querySelector.
+    onRelocate.mockClear();
+    stage.applyTheme({ ...scrollTheme, fontSize: 17 }, stylesheet);
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(scrollEl.scrollTop).toBe(320 * 40 - 4);
+    expect(paragraphs[320].getBoundingClientRect().top).toBe(4);
+    vi.advanceTimersByTime(80);
+    expect(onRelocate).toHaveBeenCalledTimes(1);
+    expect(onRelocate).toHaveBeenLastCalledWith(expect.objectContaining({ blockIndex: 320 }));
+  });
+
+  it('preserves exact text range anchor across font-size changes in a 600-block paginated chapter without double relayout', () => {
+    const count = 600;
+    const longHtml = Array.from({ length: count }, (_, index) =>
+      `<p data-zr-block="${index}">第 ${index} 段用于分页锚点恢复测试的正文内容。</p>`).join('');
+    const frame = stage.shadow.querySelector<HTMLElement>('.zr-frame')!;
+    const stride = () => stage['stridePx'];
+    const gap = () => stage['stridePx'] - stage['contentWidthPx'];
+    const blocksPerPage = () =>
+      stage.chapterBody.style.getPropertyValue('--zr-reader-font-size') === '24px' ? 40 : 60;
+    const totalPages = () => Math.ceil(count / blocksPerPage());
+
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 680, 728));
+    vi.spyOn(stage.chapterBody, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 680, 728));
+    const scrollWidthSpy = vi.spyOn(stage.chapterBody, 'scrollWidth', 'get')
+      .mockImplementation(() => totalPages() * stride() - gap());
+
+    stage.setSection({ ...section, html: longHtml, block_count: count, char_count: count * 20 });
+
+    const paragraphs = Array.from(stage.chapterBody.querySelectorAll<HTMLElement>('[data-zr-block]'));
+    for (let i = 0; i < paragraphs.length; i += 1) {
+      vi.spyOn(paragraphs[i], 'getBoundingClientRect').mockImplementation(() => {
+        const page = Math.floor(i / blocksPerPage());
+        return new DOMRect(page * stride(), (i % blocksPerPage()) * 12, 600, 12);
+      });
+    }
+
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      'getClientRects',
+    );
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        if (this.collapsed) return [] as unknown as DOMRectList;
+        const container = this.startContainer.nodeType === Node.ELEMENT_NODE
+          ? (this.startContainer as Element)
+          : this.startContainer.parentElement;
+        const blockEl = container?.closest('[data-zr-block]');
+        if (!blockEl) return [] as unknown as DOMRectList;
+        const idx = Number(blockEl.getAttribute('data-zr-block'));
+        const page = Math.floor(idx / blocksPerPage());
+        return [new DOMRect(page * stride() + 12, 40, 16, 16)] as unknown as DOMRectList;
+      },
+    });
+
+    try {
+      // Jump to an exact text range inside block 200 (page 4 of 10 at 17px).
+      const targetRange = stage.resolveLocator({
+        kind: 'reflow',
+        section: 0,
+        block: 200,
+        offset: 6,
+        endOffset: 10,
+      })!;
+      stage.scrollToAnchor(targetRange, false, false, true);
+      expect(stage.currentPage).toBe(4);
+      expect(stage.pageCount).toBe(10);
+
+      onRelocate.mockClear();
+      scrollWidthSpy.mockClear();
+
+      // Increasing font size to 24px moves block 200 from page 4 (index 3) to page 6 (index 5 of 15).
+      stage.applyTheme({ ...DEFAULT_READER_THEME, fontSize: 24 }, stylesheet);
+
+      expect(stage.pageCount).toBe(15);
+      expect(stage.currentPage).toBe(6);
+      expect(onRelocate).toHaveBeenCalledTimes(1);
+      expect(onRelocate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 6, pages: 15, blockIndex: 200 }),
+      );
+      expect(scrollWidthSpy).toHaveBeenCalledTimes(1);
+
+      // No redundant double relayout on the next frame.
+      vi.advanceTimersToNextFrame();
+      expect(scrollWidthSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalGetClientRects) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalGetClientRects);
+      } else {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects');
+      }
+    }
+  });
 });

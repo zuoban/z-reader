@@ -897,4 +897,257 @@ describe('useServerReader', () => {
     expect(textSpy).toHaveBeenCalledWith('pdf-1', 1, expect.any(AbortSignal));
     unmount();
   });
+
+  it('prefetches only [currentIndex + 1] on initial open and scales to +1/+2 and -1/-2 on fast directional turns', async () => {
+    const sevenChapterManifest: BookManifest = {
+      ...REFLOW_MANIFEST,
+      book_id: 'epub-pred',
+      content_hash: 'pred-hash',
+      total_weight: 700,
+      toc: Array.from({ length: 7 }, (_, i) => ({
+        label: `第${i + 1}章`,
+        href: `zr:v1:sec=${i}`,
+        section: i,
+      })),
+      sections: Array.from({ length: 7 }, (_, i) => ({
+        index: i,
+        id: `ch${i}`,
+        label: `第${i + 1}章`,
+        weight: 100,
+        linear: true,
+        start_frac: i / 7,
+        end_frac: (i + 1) / 7,
+      })),
+    };
+    const makeSection = (idx: number): RenderedSection => ({
+      index: idx,
+      css: '',
+      html: `<h1 data-zr-block="0">第${idx + 1}章</h1><p data-zr-block="1">正文 ${idx}</p>`,
+      block_count: 2,
+      char_count: 16,
+    });
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(sevenChapterManifest);
+    const sectionSpy = vi.spyOn(api, 'getBookSection').mockImplementation(
+      async (_id, idx) => makeSection(idx),
+    );
+    const updateProgress = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+
+    const { result, unmount } = renderHook(() =>
+      useServerReader({
+        bookId: 'epub-pred',
+        containerRef,
+        viewRef,
+        isAuthenticated: true,
+        progressLoading: false,
+        progress: { cfi: 'zr:v1:sec=2&blk=0&off=0', percentage: 30 },
+        theme: DEFAULT_READER_THEME,
+        getStylesheet: () => '',
+        updateProgress,
+        bindReaderDocument: () => () => {},
+      }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+    // Initial open at sec=2 prefetches ONLY sec=3 (never sec=1 or sec=0)
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-pred', 3, expect.any(AbortSignal), 'pred-hash'));
+    expect(sectionSpy.mock.calls.map(([, idx]) => idx)).toEqual([2, 3]);
+    expect(updateProgress).not.toHaveBeenCalled();
+
+    // 1st forward turn via next() (sec=2 -> sec=3): normal forward prefetches sec=4 only (not sec=5)
+    await act(async () => {
+      await viewRef.current!.next!();
+    });
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-pred', 4, expect.any(AbortSignal), 'pred-hash'));
+    expect(sectionSpy.mock.calls.some(([, idx]) => idx === 5)).toBe(false);
+
+    // 2nd consecutive forward turn via next() within 12s (sec=3 -> sec=4): fast forward prefetches +1 & +2 (sec=5 and sec=6)
+    await act(async () => {
+      await viewRef.current!.next!();
+    });
+    await waitFor(() => {
+      const requested = sectionSpy.mock.calls.map(([, idx]) => idx);
+      expect(requested).toContain(5);
+      expect(requested).toContain(6);
+    });
+
+    // Two consecutive backward turns via prev() within 12s trigger fast backward (-1, -2 -> sec=1 and sec=0)
+    sectionSpy.mockClear();
+    await act(async () => {
+      await viewRef.current!.prev!();
+    });
+    await waitFor(() => expect(result.current.currentCFI).toMatch(/^zr:v1:sec=3/));
+    await act(async () => {
+      await viewRef.current!.prev!();
+    });
+    await waitFor(() => expect(result.current.currentCFI).toMatch(/^zr:v1:sec=2/));
+    await waitFor(() => {
+      const requested = sectionSpy.mock.calls.map(([, idx]) => idx);
+      expect(requested).toContain(1);
+      expect(requested).toContain(0);
+    });
+    unmount();
+  });
+
+  it('does not treat remote progress restore as a user turn and preserves remote cross-device progress', async () => {
+    const fiveChapterManifest: BookManifest = {
+      ...REFLOW_MANIFEST,
+      book_id: 'epub-remote',
+      content_hash: 'remote-hash',
+      total_weight: 500,
+      toc: Array.from({ length: 5 }, (_, i) => ({
+        label: `第${i + 1}章`,
+        href: `zr:v1:sec=${i}`,
+        section: i,
+      })),
+      sections: Array.from({ length: 5 }, (_, i) => ({
+        index: i,
+        id: `r${i}`,
+        label: `第${i + 1}章`,
+        weight: 100,
+        linear: true,
+        start_frac: i / 5,
+        end_frac: (i + 1) / 5,
+      })),
+    };
+    const makeSection = (idx: number): RenderedSection => ({
+      index: idx,
+      css: '',
+      html: `<h1 data-zr-block="0">第${idx + 1}章</h1><p data-zr-block="1">远端 ${idx}</p>`,
+      block_count: 2,
+      char_count: 12,
+    });
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(fiveChapterManifest);
+    const sectionSpy = vi.spyOn(api, 'getBookSection').mockImplementation(
+      async (_id, idx) => makeSection(idx),
+    );
+    const updateProgress = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+
+    const { result, rerender, unmount } = renderHook(
+      ({ progress }: { progress: { cfi?: string; percentage: number; updated_at?: string; remote?: boolean } | null }) =>
+        useServerReader({
+          bookId: 'epub-remote',
+          containerRef,
+          viewRef,
+          isAuthenticated: true,
+          progressLoading: false,
+          progress,
+          theme: DEFAULT_READER_THEME,
+          getStylesheet: () => '',
+          updateProgress,
+          bindReaderDocument: () => () => {},
+        }),
+      { initialProps: { progress: null as { cfi?: string; percentage: number; updated_at?: string; remote?: boolean } | null } },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-remote', 1, expect.any(AbortSignal), 'remote-hash'));
+    sectionSpy.mockClear();
+
+    // Remote restore jumps to sec=3 -> must NOT record a user turn, so ONLY sec=4 is prefetched (not sec=2)
+    rerender({
+      progress: {
+        cfi: 'zr:v1:sec=3&blk=0&off=0',
+        percentage: 65,
+        updated_at: '2026-06-05T12:00:00Z',
+        remote: true,
+      },
+    });
+    await waitFor(() => expect(result.current.currentCFI).toMatch(/^zr:v1:sec=3/));
+    await waitFor(() => expect(sectionSpy).toHaveBeenCalledWith('epub-remote', 4, expect.any(AbortSignal), 'remote-hash'));
+    expect(sectionSpy.mock.calls.map(([, idx]) => idx)).toEqual([3, 4]);
+    expect(updateProgress).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('suppresses speculative section prefetch on saveData or 2g networks and never overwrites cross-device progress on remote restore', async () => {
+    const fourChapterManifest: BookManifest = {
+      ...REFLOW_MANIFEST,
+      book_id: 'epub-constrained',
+      content_hash: 'c-hash',
+      total_weight: 400,
+      toc: Array.from({ length: 4 }, (_, i) => ({
+        label: `第${i + 1}章`,
+        href: `zr:v1:sec=${i}`,
+        section: i,
+      })),
+      sections: Array.from({ length: 4 }, (_, i) => ({
+        index: i,
+        id: `c${i}`,
+        label: `第${i + 1}章`,
+        weight: 100,
+        linear: true,
+        start_frac: i / 4,
+        end_frac: (i + 1) / 4,
+      })),
+    };
+    const makeSection = (idx: number): RenderedSection => ({
+      index: idx,
+      css: '',
+      html: `<h1 data-zr-block="0">第${idx + 1}章</h1><p data-zr-block="1">内容 ${idx}</p>`,
+      block_count: 2,
+      char_count: 12,
+    });
+    const originalConnDesc = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: true, effectiveType: '2g' },
+    });
+    vi.spyOn(api, 'getBookManifest').mockResolvedValue(fourChapterManifest);
+    const sectionSpy = vi.spyOn(api, 'getBookSection').mockImplementation(
+      async (_id, idx) => makeSection(idx),
+    );
+    const updateProgress = vi.fn();
+    const containerRef = { current: container };
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+
+    try {
+      const { result, rerender, unmount } = renderHook(
+        ({ progress }: { progress: { cfi?: string; percentage: number; updated_at?: string; remote?: boolean } | null }) =>
+          useServerReader({
+            bookId: 'epub-constrained',
+            containerRef,
+            viewRef,
+            isAuthenticated: true,
+            progressLoading: false,
+            progress,
+            theme: DEFAULT_READER_THEME,
+            getStylesheet: () => '',
+            updateProgress,
+            bindReaderDocument: () => () => {},
+          }),
+        { initialProps: { progress: null as { cfi?: string; percentage: number; updated_at?: string; remote?: boolean } | null } },
+      );
+
+      await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 4000 });
+      // Allow two rAFs to flush
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Only active section 0 fetched; speculative section 1 is suppressed on saveData/2g
+      expect(sectionSpy.mock.calls.map(([, idx]) => idx)).toEqual([0]);
+
+      // Remote progress restores to section 2 without overwriting remote progress or prefetching speculatively
+      rerender({
+        progress: {
+          cfi: 'zr:v1:sec=2&blk=0&off=0',
+          percentage: 55,
+          updated_at: '2026-06-05T12:00:00Z',
+          remote: true,
+        },
+      });
+      await waitFor(() => expect(result.current.currentCFI).toMatch(/^zr:v1:sec=2/));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      expect(sectionSpy.mock.calls.map(([, idx]) => idx)).toEqual([0, 2]);
+      expect(updateProgress).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      if (originalConnDesc) {
+        Object.defineProperty(navigator, 'connection', originalConnDesc);
+      } else {
+        Reflect.deleteProperty(navigator, 'connection');
+      }
+    }
+  });
 });

@@ -18,6 +18,7 @@ function installMediaSession(
   setActionHandler: ReturnType<
     typeof vi.fn<(action: MediaSessionAction, handler: MediaSessionActionHandler | null) => void>
   > = vi.fn(),
+  setPositionState?: ReturnType<typeof vi.fn<(state?: MediaPositionState) => void>>,
 ) {
   class MockMediaMetadata {
     constructor(public value: MediaMetadataInit) {}
@@ -27,6 +28,7 @@ function installMediaSession(
     metadata: null as MockMediaMetadata | null,
     playbackState: 'none' as MediaSessionPlaybackState,
     setActionHandler,
+    ...(setPositionState ? { setPositionState } : {}),
   };
   Object.defineProperty(navigator, 'mediaSession', {
     configurable: true,
@@ -279,5 +281,140 @@ describe('useTTSMediaSession', () => {
       ['seekforward', null],
     ]);
     expect(session.playbackState).toBe('none');
+  });
+
+  it('updates setPositionState with valid finite bounds, deduplicates, tolerates errors, and clears on stop/unmount', () => {
+    const setPositionState = vi.fn<(state?: MediaPositionState) => void>();
+    installMediaSession(vi.fn(), setPositionState);
+    const options = createOptions({
+      book: { metadata: { title: 'Book', author: 'Author' } },
+    } as ReaderViewHandle);
+
+    const { rerender, unmount } = renderHook(
+      ({ state, positionState }: {
+        state: TTSState;
+        positionState?: { duration: number; position: number; playbackRate?: number } | null;
+      }) => useTTSMediaSession({ ...options, state, currentMark: null, positionState }),
+      {
+        initialProps: {
+          state: 'playing' as TTSState,
+          positionState: { duration: 40, position: 12, playbackRate: 1.25 } as {
+            duration: number;
+            position: number;
+            playbackRate?: number;
+          } | null,
+        },
+      },
+    );
+
+    expect(setPositionState).toHaveBeenCalledExactlyOnceWith({
+      duration: 40,
+      position: 12,
+      playbackRate: 1.25,
+    });
+
+    // Identical positionState does not re-invoke setPositionState.
+    rerender({ state: 'playing', positionState: { duration: 40, position: 12, playbackRate: 1.25 } });
+    expect(setPositionState).toHaveBeenCalledTimes(1);
+
+    // Invalid bounds (NaN, Infinity, duration <= 0, position < 0 or > duration, rate <= 0) are ignored.
+    for (const invalid of [
+      { duration: Number.NaN, position: 1, playbackRate: 1 },
+      { duration: Number.POSITIVE_INFINITY, position: 1, playbackRate: 1 },
+      { duration: 0, position: 0, playbackRate: 1 },
+      { duration: -10, position: 0, playbackRate: 1 },
+      { duration: 10, position: -1, playbackRate: 1 },
+      { duration: 10, position: 12, playbackRate: 1 },
+      { duration: 10, position: 5, playbackRate: 0 },
+    ]) {
+      rerender({ state: 'playing', positionState: invalid });
+    }
+    expect(setPositionState).toHaveBeenCalledTimes(1);
+
+    // Throwing setPositionState is safely swallowed.
+    setPositionState.mockImplementationOnce(() => {
+      throw new TypeError('unsupported positionState');
+    });
+    expect(() => rerender({
+      state: 'playing',
+      positionState: { duration: 40, position: 15, playbackRate: 1 },
+    })).not.toThrow();
+
+    // Transitioning to stopped clears positionState once.
+    setPositionState.mockClear();
+    rerender({ state: 'stopped', positionState: { duration: 40, position: 15, playbackRate: 1 } });
+    expect(setPositionState).toHaveBeenCalledExactlyOnceWith();
+
+    // Unmount clears an active positionState.
+    setPositionState.mockClear();
+    rerender({ state: 'playing', positionState: { duration: 20, position: 5, playbackRate: 1 } });
+    expect(setPositionState).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(setPositionState).toHaveBeenLastCalledWith();
+  });
+
+  it('includes chapter metadata without reallocating MediaMetadata on word updates and wires seekbackward/seekforward', () => {
+    const { session } = installMediaSession();
+    const view = {
+      book: { metadata: { title: 'Book', author: 'Author' } },
+      lastLocation: { cfi: 'cfi-0', tocItem: { label: '第一章 初遇', href: 'ch1' } },
+    } as ReaderViewHandle;
+    const options = createOptions(view);
+    const secondPause = vi.fn();
+
+    const { rerender } = renderHook(
+      ({ mark, chapterTitle, onPause }: {
+        mark: TTSMark | null;
+        chapterTitle?: string;
+        onPause: () => void;
+      }) => useTTSMediaSession({
+        ...options,
+        onPause,
+        state: 'playing',
+        currentMark: mark,
+        chapterTitle,
+      }),
+      {
+        initialProps: {
+          mark: { name: '0', text: 'word-1' } as TTSMark | null,
+          chapterTitle: undefined as string | undefined,
+          onPause: options.onPause,
+        },
+      },
+    );
+
+    const firstMeta = session.metadata;
+    expect(firstMeta?.value).toEqual({
+      title: 'Book',
+      artist: 'Author',
+      album: '第一章 初遇',
+      artwork: EXPECTED_ARTWORK,
+    });
+
+    // Word updates & onPause reference updates do not reallocate MediaMetadata or re-register handlers.
+    rerender({ mark: { name: '1', text: 'word-2' }, chapterTitle: undefined, onPause: secondPause });
+    expect(session.metadata).toBe(firstMeta);
+    expect(session.setActionHandler).toHaveBeenCalledTimes(7);
+
+    // Chapter change updates album metadata once.
+    rerender({ mark: { name: '2', text: 'word-3' }, chapterTitle: '第二章 启程', onPause: secondPause });
+    expect(session.metadata).not.toBe(firstMeta);
+    expect(session.metadata?.value).toMatchObject({
+      title: 'Book',
+      artist: 'Author',
+      album: '第二章 启程',
+    });
+
+    const handlers = new Map(
+      session.setActionHandler.mock.calls.map(([action, handler]) => [action, handler]),
+    );
+    act(() => {
+      handlers.get('pause')?.({ action: 'pause' });
+      handlers.get('seekbackward')?.({ action: 'seekbackward' });
+      handlers.get('seekforward')?.({ action: 'seekforward' });
+    });
+    expect(secondPause).toHaveBeenCalledOnce();
+    expect(options.prevRef.current).toHaveBeenCalledOnce();
+    expect(options.nextRef.current).toHaveBeenCalledOnce();
   });
 });

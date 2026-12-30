@@ -350,6 +350,24 @@ describe('useReaderBookmarks', () => {
     expect(result.current.bookmarks).toEqual([bookmark('first'), edited]);
   });
 
+  it('keeps the same bookmarks array reference when a late list response adds no new items', async () => {
+    const pending = deferred<Bookmark[]>();
+    vi.mocked(api.listBookmarks).mockReturnValueOnce(pending.promise);
+    const data = {
+      cfi: 'zr:v1:page=0&blk=0&off=0&eblk=0&eoff=1', quote: '字',
+      mark: 'blue' as const, percentage: 0, chapter: '序', note: '',
+    };
+    const created = { ...bookmark('first'), ...data, id: 'selection' };
+    vi.mocked(api.createBookmark).mockResolvedValue(created);
+    const { result } = renderHook(() => useReaderBookmarks({
+      ...options, bookId: 'first', isAuthenticated: true,
+    }));
+    await act(async () => { await result.current.handleCreateAnnotation(data); });
+    const afterSaveRef = result.current.bookmarks;
+    await act(async () => { pending.resolve([]); });
+    expect(result.current.bookmarks).toBe(afterSaveRef);
+  });
+
   it('deduplicates rapid bookmark creation clicks before React re-renders', async () => {
     const firstSave = deferred<Bookmark>();
     const create = vi.mocked(api.createBookmark).mockReturnValueOnce(firstSave.promise);

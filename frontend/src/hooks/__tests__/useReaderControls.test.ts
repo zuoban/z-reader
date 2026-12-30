@@ -716,4 +716,84 @@ describe('reader controls', () => {
     fireEvent.touchEnd(content, { touches: [], changedTouches: [touch(7, 100)] });
     expect(onNext).toHaveBeenCalledTimes(2);
   });
+
+  it('ignores OS edge-back swipes within 16px of viewport edges and diagonal swipes', () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+
+    try {
+      const { onPrev, onNext } = renderControls();
+
+      // Left viewport edge (<= 16px) -> leave to OS back swipe.
+      fireEvent.touchStart(page, { touches: [touch(1, 10, 120)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(1, 150, 120)] });
+      expect(onPrev).not.toHaveBeenCalled();
+
+      // Right viewport edge (>= 374px) -> leave to OS back swipe.
+      fireEvent.touchStart(page, { touches: [touch(2, 380, 120)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(2, 230, 120)] });
+      expect(onNext).not.toHaveBeenCalled();
+
+      // Diagonal swipe (|deltaX|=80, |deltaY|=70 -> 80 <= 70 * 1.2) -> ignored.
+      fireEvent.touchStart(page, { touches: [touch(3, 220, 100)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(3, 140, 170)] });
+      expect(onNext).not.toHaveBeenCalled();
+
+      // Clear horizontal swipe in middle of viewport -> turns page.
+      fireEvent.touchStart(page, { touches: [touch(4, 260, 100)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(4, 140, 120)] });
+      expect(onNext).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalWidth) {
+        Object.defineProperty(window, 'innerWidth', originalWidth);
+      } else {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+      }
+    }
+  });
+
+  it('ignores swipes when text selection is active on touchstart or touchend and marks recent swipes for click suppression', () => {
+    vi.useFakeTimers();
+    let selectedText = '已选文字';
+    const getSelectionSpy = vi
+      .spyOn(window, 'getSelection')
+      .mockImplementation(() => ({ toString: () => selectedText }) as Selection);
+
+    try {
+      const { result, onNext, onPrev } = renderControls();
+
+      // Active selection at touchstart (cleared before touchend) -> ignored.
+      fireEvent.touchStart(page, { touches: [touch(1, 240, 100)] });
+      selectedText = '';
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(1, 100, 100)] });
+      expect(onNext).not.toHaveBeenCalled();
+      expect(result.current.wasRecentSwipe()).toBe(false);
+
+      // Selection created before touchend -> ignored.
+      fireEvent.touchStart(page, { touches: [touch(2, 240, 100)] });
+      selectedText = '拖拽选中';
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(2, 100, 100)] });
+      expect(onNext).not.toHaveBeenCalled();
+      expect(onPrev).not.toHaveBeenCalled();
+
+      // Multi-touch at touchstart -> ignored.
+      selectedText = '';
+      fireEvent.touchStart(page, { touches: [touch(3, 240, 100), touch(4, 180, 100)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(3, 100, 100)] });
+      expect(onNext).not.toHaveBeenCalled();
+
+      // Clean horizontal swipe records timestamp and reports wasRecentSwipe() within window.
+      fireEvent.touchStart(page, { touches: [touch(5, 260, 100)] });
+      fireEvent.touchEnd(page, { touches: [], changedTouches: [touch(5, 120, 105)] });
+      expect(onNext).toHaveBeenCalledTimes(1);
+      expect(result.current.wasRecentSwipe()).toBe(true);
+      expect(Number(page.dataset.readerLastSwipeAt)).toBeGreaterThan(0);
+
+      vi.advanceTimersByTime(400);
+      expect(result.current.wasRecentSwipe()).toBe(false);
+    } finally {
+      getSelectionSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

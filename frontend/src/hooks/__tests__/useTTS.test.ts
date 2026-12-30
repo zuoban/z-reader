@@ -4,6 +4,7 @@ import { useTTS } from '@/hooks/useTTS';
 import { backendTTS } from '@/lib/tts';
 import { deferred } from '@/test/deferred';
 import { audioResponse, flushMediaEvents, installTestAudio, TestAudio } from '@/test/tts-audio';
+import type { TTSMark } from '@/lib/tts';
 import type { ReaderViewHandle, TTSSentence } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
@@ -1040,5 +1041,607 @@ describe('continuous TTS session', () => {
       onStateChange: null, onMarkChange: null, onEnd: null, onDecodeError: null,
       onTimeUpdate: null, onPreloadTrigger: null,
     });
+  });
+
+  it('prepares the first chunk locally without network/playback, reuses it on start, and invalidates on CFI or synthesis changes', async () => {
+    const disposed = vi.fn();
+    const getTTSSentences = vi.fn((fromCFI?: string) => ({
+      [Symbol.asyncIterator]() {
+        let index = 0;
+        return {
+          async next(): Promise<IteratorResult<TTSSentence>> {
+            if (index >= 4) return { done: true, value: undefined };
+            const current = index++;
+            const text = `起点${fromCFI ?? 'none'}第${current}句。`;
+            return {
+              done: false,
+              value: { text, ssml: `<speak>${text}</speak>`, cfi: `cfi-${current}`, sectionIndex: 0, words: [] },
+            };
+          },
+          async return(): Promise<IteratorResult<TTSSentence>> {
+            disposed();
+            return { done: true, value: undefined };
+          },
+        };
+      },
+    }));
+    const view = {
+      getTTSSentences,
+      lastLocation: { cfi: 'cfi-a' },
+      renderer: { getContents: vi.fn(() => []), scrollToAnchor: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    const viewRef = { current: view };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'warm-book' }));
+
+    // Local warm: zero /api/ssml network requests, zero audio playback.
+    const audioCountBefore = TestAudio.instances.length;
+    const playCallsBefore = TestAudio.instances.reduce((sum, item) => sum + item.playCalls, 0);
+    await act(async () => {
+      result.current.warmFirstChunk();
+      await flushMediaEvents();
+    });
+    expect(getTTSSentences).toHaveBeenCalledTimes(1);
+    expect(getTTSSentences).toHaveBeenLastCalledWith('cfi-a');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(TestAudio.instances).toHaveLength(audioCountBefore);
+    expect(TestAudio.instances.reduce((sum, item) => sum + item.playCalls, 0)).toBe(playCallsBefore);
+    expect(result.current.state).toBe('stopped');
+
+    // Local playback rate stays in canonical synthesisKey, so warm chunk remains reusable.
+    await act(async () => {
+      result.current.updateSettings({ rate: 25 });
+      await flushMediaEvents();
+    });
+    await act(() => result.current.start());
+    expect(getTTSSentences).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toBe('playing');
+    expect(TestAudio.instances.at(-1)?.playbackRate).toBe(1.25);
+    await act(() => result.current.stop());
+
+    // CFI change invalidates prepared chunk and disposes the stale source.
+    getTTSSentences.mockClear();
+    disposed.mockClear();
+    await act(async () => {
+      result.current.warmFirstChunk();
+      await flushMediaEvents();
+    });
+    expect(getTTSSentences).toHaveBeenCalledTimes(1);
+    view.lastLocation = { cfi: 'cfi-b' };
+    await act(() => result.current.start());
+    expect(disposed).toHaveBeenCalled();
+    expect(getTTSSentences).toHaveBeenCalledTimes(2);
+    expect(getTTSSentences).toHaveBeenLastCalledWith('cfi-b');
+    await act(() => result.current.stop());
+
+    // Voice, style, and remote rate (>100) changes each invalidate the prepared chunk.
+    for (const change of [
+      { voiceName: 'zh-CN-YunxiNeural' },
+      { style: 'chat' },
+      { rate: 150 },
+    ] as const) {
+      getTTSSentences.mockClear();
+      disposed.mockClear();
+      await act(async () => {
+        result.current.warmFirstChunk();
+        await flushMediaEvents();
+      });
+      expect(getTTSSentences).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        result.current.updateSettings(change);
+        await flushMediaEvents();
+      });
+      expect(disposed).toHaveBeenCalledTimes(1);
+      await act(() => result.current.start());
+      expect(getTTSSentences).toHaveBeenCalledTimes(2);
+      await act(() => result.current.stop());
+    }
+  });
+
+  it('retries a partially played chunk after mid-stream gapless failure without dropping or duplicating sentences', async () => {
+    let onFail: ((ssml: string, hadPartialBytes: boolean) => void) | null = null;
+    const origFailReg = backendTTS.onGaplessAppendFailedCallback.bind(backendTTS);
+    const failSpy = vi.spyOn(backendTTS, 'onGaplessAppendFailedCallback').mockImplementation((cb) => {
+      onFail = cb;
+      origFailReg(cb);
+    });
+    const view = createView();
+    view.getTTSSentences = vi.fn(async function* () {
+      const items = [
+        '第一句已完成内容。',
+        '第二句中断恢复内容。',
+        '第三句尚未朗读内容。',
+        '第四句后续大段内容，' + '足够放入下一音频分片。'.repeat(16),
+      ];
+      for (let i = 0; i < items.length; i += 1) {
+        yield {
+          text: items[i],
+          ssml: `<speak>${items[i]}</speak>`,
+          cfi: `cfi-${i}`,
+          sectionIndex: 0,
+          words: [],
+        };
+      }
+    });
+
+    try {
+      const viewRef = { current: view };
+      const { result } = renderHook(() => useTTS({ viewRef, bookId: 'lossless-gapless' }));
+      await act(() => result.current.start());
+
+      const requests = () => vi.mocked(fetch).mock.calls
+        .filter(([url]) => String(url) === '/api/ssml')
+        .map(([, init]) => JSON.parse(String(init?.body)) as { ssml: string });
+      const initialChunkSsml = requests()[0].ssml;
+      expect(initialChunkSsml).toContain('第一句已完成内容');
+      expect(initialChunkSsml).toContain('第二句中断恢复内容');
+      expect(initialChunkSsml).toContain('第三句尚未朗读内容');
+
+      // Advance playback into sentence 1 (sentence 0 already completed), then fail chunk 0 mid-stream.
+      const audio = TestAudio.instances.at(-1)!;
+      await act(async () => {
+        audio.tick(audio.duration * 0.5);
+        await flushMediaEvents();
+      });
+      expect(result.current.currentMark?.sentenceIndex).toBe(1);
+
+      const callsBeforeRetry = requests().length;
+      await act(async () => {
+        onFail?.(initialChunkSsml, true);
+        audio.finish();
+        await flushMediaEvents();
+      });
+
+      await waitFor(() => expect(requests().length).toBeGreaterThan(callsBeforeRetry));
+      const retryReq = requests()[callsBeforeRetry];
+      // Must NOT re-read completed sentence 0, and must NOT drop sentences 1 & 2.
+      expect(retryReq.ssml).not.toContain('第一句已完成内容');
+      expect(retryReq.ssml).toContain('第二句中断恢复内容');
+      expect(retryReq.ssml).toContain('第三句尚未朗读内容');
+      expect(result.current.state).toBe('playing');
+
+      // After the retried tail finishes, advance cleanly to sentence 3 without duplicating sentence 2.
+      await act(async () => {
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(result.current.currentMark?.cfi).toBe('cfi-3'));
+    } finally {
+      failSpy.mockRestore();
+    }
+  });
+
+  it('retries mid-chunk decode failures from the current sentence instead of re-reading earlier sentences', async () => {
+    const view = createView();
+    view.getTTSSentences = vi.fn(async function* () {
+      for (const [i, text] of ['甲句已完成。', '乙句已完成。', '丙句解码失败。'].entries()) {
+        yield { text, ssml: `<speak>${text}</speak>`, cfi: `cfi-${i}`, sectionIndex: 0, words: [] };
+      }
+    });
+    const viewRef = { current: view };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'lossless-decode' }));
+    await act(() => result.current.start());
+
+    const audio = TestAudio.instances.at(-1)!;
+    await act(async () => {
+      audio.tick(audio.duration * 0.85);
+      await flushMediaEvents();
+    });
+    expect(result.current.currentMark?.sentenceIndex).toBe(2);
+
+    await act(async () => {
+      audio.error = { code: 3 } as MediaError;
+      audio.onerror?.();
+      await flushMediaEvents();
+    });
+    expect(result.current.resumePromptVisible).toBe(true);
+
+    await act(() => result.current.resume());
+    const ssmlRequests = vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url) === '/api/ssml')
+      .map(([, init]) => JSON.parse(String(init?.body)) as { ssml: string; refresh_audio?: boolean });
+    const refreshReq = ssmlRequests.find((req) => req.refresh_audio);
+    expect(refreshReq).toBeDefined();
+    expect(refreshReq?.ssml).not.toContain('甲句已完成');
+    expect(refreshReq?.ssml).not.toContain('乙句已完成');
+    expect(refreshReq?.ssml).toContain('丙句解码失败');
+    expect(result.current.state).toBe('playing');
+  });
+
+  it('updates Media Session positionState and recovers cleanly across background/lock-screen events without duplicate retries', async () => {
+    const setPositionState = vi.fn();
+    Object.defineProperty(navigator, 'mediaSession', {
+      configurable: true,
+      value: {
+        metadata: null,
+        playbackState: 'none',
+        setActionHandler: vi.fn((action, handler) => actions.set(action, handler)),
+        setPositionState,
+      },
+    });
+    const view = createView();
+    const viewRef = { current: view };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'bg-resume', chapterTitle: '第一章' }));
+
+    await act(() => result.current.start());
+    const audio = TestAudio.instances.at(-1)!;
+    await act(async () => {
+      audio.tick(4);
+      await flushMediaEvents();
+    });
+    expect(setPositionState).toHaveBeenCalledWith({
+      duration: 30,
+      position: 4,
+      playbackRate: 1,
+    });
+
+    // While hidden, playback advances and updates Media Session positionState;
+    // returning to visible syncs React currentMark without double-playing.
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      audio.finish();
+      await flushMediaEvents();
+    });
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem('z-reader-tts-session:bg-resume')!).cfi).toBe('cfi-1'),
+    );
+    const playCallsBeforeForeground = audio.playCalls;
+    await act(async () => {
+      audio.tick(6);
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushMediaEvents();
+    });
+    expect(result.current.currentMark?.cfi).toBe('cfi-1');
+    expect(audio.playCalls).toBe(playCallsBeforeForeground);
+
+    // If OS pauses playback in background and auto-resume is blocked by NotAllowedError,
+    // follow-up focus/pageshow events must NOT spam play(), while a user tap resumes from the exact offset.
+    await act(async () => {
+      audio.pause();
+      await flushMediaEvents();
+    });
+    audio.playError = new DOMException('User gesture required', 'NotAllowedError');
+    const playsBeforeWake = audio.playCalls;
+    await act(async () => {
+      window.dispatchEvent(new Event('pageshow'));
+      await flushMediaEvents();
+    });
+    expect(result.current.resumePromptVisible).toBe(true);
+    expect(audio.playCalls).toBe(playsBeforeWake + 1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('resume'));
+      await flushMediaEvents();
+    });
+    expect(audio.playCalls).toBe(playsBeforeWake + 1);
+
+    audio.playError = null;
+    await act(async () => {
+      document.dispatchEvent(new Event('pointerup'));
+      await flushMediaEvents();
+    });
+    expect(result.current.state).toBe('playing');
+    expect(result.current.resumePromptVisible).toBe(false);
+    expect(audio.currentTime).toBe(6);
+
+    // Stopping clears Media Session positionState.
+    setPositionState.mockClear();
+    await act(() => result.current.stop());
+    expect(setPositionState).toHaveBeenCalledWith();
+  });
+
+  function createGroupedView(groups: Array<Array<{ text: string; cfi: string }>>) {
+    const getTTSSentences = vi.fn(() => ({
+      [Symbol.asyncIterator]() {
+        let groupIdx = 0;
+        let itemIdx = 0;
+        const toSentence = (item: { text: string; cfi: string }): TTSSentence => ({
+          text: item.text,
+          ssml: `<speak>${item.text}</speak>`,
+          cfi: item.cfi,
+          sectionIndex: 0,
+          words: [],
+        });
+        return {
+          async next(): Promise<IteratorResult<TTSSentence>> {
+            while (groupIdx < groups.length && itemIdx >= groups[groupIdx].length) {
+              groupIdx += 1;
+              itemIdx = 0;
+            }
+            if (groupIdx >= groups.length) return { done: true, value: undefined };
+            const item = groups[groupIdx][itemIdx++];
+            return { done: false, value: toSentence(item) };
+          },
+          nextAvailable(): IteratorResult<TTSSentence> | undefined {
+            if (groupIdx >= groups.length || itemIdx >= groups[groupIdx].length) {
+              return undefined;
+            }
+            const item = groups[groupIdx][itemIdx++];
+            return { done: false, value: toSentence(item) };
+          },
+        };
+      },
+    }));
+    return {
+      getTTSSentences,
+      lastLocation: { cfi: 'cfi-start' },
+      renderer: { getContents: vi.fn(() => []), next: vi.fn(), scrollToAnchor: vi.fn() },
+    } as unknown as ReaderViewHandle;
+  }
+
+  function spyGaplessHooks() {
+    let gaplessEnabled = true;
+    let onFail: ((ssml: string, hadPartialBytes: boolean) => void) | null = null;
+    let onSegmentChange: ((ssml: string, marks: TTSMark[]) => void) | null = null;
+    let onMarkChange: ((mark: TTSMark, index: number) => void) | null = null;
+    const origFailReg = backendTTS.onGaplessAppendFailedCallback.bind(backendTTS);
+    const origSegReg = backendTTS.onSegmentChangeCallback.bind(backendTTS);
+    const origMarkReg = backendTTS.onMarkChangeCallback.bind(backendTTS);
+    const spies: Array<{ mockRestore: () => void }> = [
+      vi.spyOn(backendTTS, 'onGaplessAppendFailedCallback').mockImplementation((cb) => {
+        onFail = cb;
+        origFailReg(cb);
+      }),
+      vi.spyOn(backendTTS, 'onSegmentChangeCallback').mockImplementation((cb) => {
+        onSegmentChange = cb;
+        origSegReg(cb);
+      }),
+      vi.spyOn(backendTTS, 'onMarkChangeCallback').mockImplementation((cb) => {
+        onMarkChange = cb;
+        origMarkReg(cb);
+      }),
+      vi.spyOn(backendTTS, 'canAppendGapless').mockImplementation(() => gaplessEnabled),
+    ];
+    const appendSpy = vi.spyOn(backendTTS, 'appendGaplessChunk').mockResolvedValue(true);
+    const finishSpy = vi.spyOn(backendTTS, 'finishGapless').mockImplementation(() => {});
+    const preloadSpy = vi.spyOn(backendTTS, 'preloadMultiple');
+    const speakSpy = vi.spyOn(backendTTS, 'speak');
+    spies.push(appendSpy, finishSpy, preloadSpy, speakSpy);
+    return {
+      setGaplessEnabled: (enabled: boolean) => { gaplessEnabled = enabled; },
+      emitFail: (ssml: string, hadPartialBytes: boolean) => onFail?.(ssml, hadPartialBytes),
+      emitSegmentChange: (ssml: string, marks: TTSMark[]) => onSegmentChange?.(ssml, marks),
+      emitMarkChange: (mark: TTSMark, index: number) => onMarkChange?.(mark, index),
+      appendSpy,
+      finishSpy,
+      preloadSpy,
+      speakSpy,
+      restore: () => spies.forEach(spy => spy.mockRestore()),
+    };
+  }
+
+  it('keeps pending gapless retry chunk C intact when entering B, blocks D ahead of C, and retries C before D', async () => {
+    const groups = [
+      [{ text: '甲段开头内容。', cfi: 'cfi-a0' }],
+      [{ text: '乙段短句内容。', cfi: 'cfi-b0' }],
+      [
+        { text: '丙段第一句已完成。', cfi: 'cfi-c0' },
+        { text: '丙段第二句待续读。', cfi: 'cfi-c1' },
+        { text: '丙段第三句末尾。', cfi: 'cfi-c2' },
+      ],
+      [{ text: '丁段后续章节。', cfi: 'cfi-d0' }],
+    ];
+    const harness = spyGaplessHooks();
+    try {
+      const viewRef = { current: createGroupedView(groups) };
+      const { result } = renderHook(() => useTTS({ viewRef, bookId: 'gapless-order-1' }));
+      await act(() => result.current.start());
+
+      await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(2));
+      const [chunkBSsml, chunkBMarks] = harness.appendSpy.mock.calls[0] as [string, TTSMark[]];
+      const [chunkCSsml] = harness.appendSpy.mock.calls[1] as [string, TTSMark[]];
+      expect(chunkBSsml).toContain('乙段短句内容');
+      expect(chunkCSsml).toContain('丙段第一句已完成');
+      expect(chunkCSsml).toContain('丙段第三句末尾');
+      await waitFor(() =>
+        expect(harness.preloadSpy.mock.calls.flatMap(([list]) => list)).toEqual(
+          expect.arrayContaining([expect.stringContaining('丁段后续章节')]),
+        ),
+      );
+
+      // C fails mid-append with partial bytes while A is still playing and B is queued.
+      harness.finishSpy.mockClear();
+      harness.preloadSpy.mockClear();
+      await act(async () => {
+        harness.emitFail(chunkCSsml, true);
+        harness.emitSegmentChange(chunkBSsml, chunkBMarks);
+        harness.emitMarkChange(chunkBMarks[0], 0);
+        await flushMediaEvents();
+      });
+
+      // Entering B must NOT wipe retry chunk C, must NOT append D ahead of C,
+      // must NOT duplicate C into pendingRef, and must NOT call finishGapless().
+      expect(harness.appendSpy).toHaveBeenCalledTimes(2);
+      expect(harness.finishSpy).not.toHaveBeenCalled();
+      expect(
+        harness.preloadSpy.mock.calls.flatMap(([list]) => list).some(s => s === chunkCSsml),
+      ).toBe(false);
+
+      // When playback ends after B, C is retried in full, then D follows cleanly.
+      harness.setGaplessEnabled(false);
+      const audio = TestAudio.instances.at(-1)!;
+      const speaksBeforeRetry = harness.speakSpy.mock.calls.length;
+      await act(async () => {
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(harness.speakSpy).toHaveBeenCalledTimes(speaksBeforeRetry + 1));
+      const retriedC = harness.speakSpy.mock.calls[speaksBeforeRetry][0];
+      expect(retriedC).toContain('丙段第一句已完成');
+      expect(retriedC).toContain('丙段第二句待续读');
+      expect(retriedC).toContain('丙段第三句末尾');
+      expect(retriedC).not.toContain('丁段后续章节');
+
+      await act(async () => {
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(harness.speakSpy).toHaveBeenCalledTimes(speaksBeforeRetry + 2));
+      expect(harness.speakSpy.mock.calls[speaksBeforeRetry + 1][0]).toContain('丁段后续章节');
+
+      await act(async () => {
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(result.current.state).toBe('stopped'));
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it('does not duplicate retry chunk C when pendingRef is empty and resumes partial C mid-chunk before appending D', async () => {
+    const baseGroups = [
+      [{ text: '甲段开头内容。', cfi: 'cfi-a0' }],
+      [{ text: '乙段短句内容。', cfi: 'cfi-b0' }],
+      [
+        { text: '丙段第一句已完成。', cfi: 'cfi-c0' },
+        { text: '丙段第二句待续读。', cfi: 'cfi-c1' },
+        { text: '丙段第三句末尾。', cfi: 'cfi-c2' },
+      ],
+    ];
+    const harness = spyGaplessHooks();
+    try {
+      // Part 1: with pendingRef empty (end of book after C), entering B must NOT
+      // re-fetch C into pendingRef or call finishGapless() while C is pending retry.
+      const emptyPendingRef = { current: createGroupedView(baseGroups) };
+      const first = renderHook(() => useTTS({ viewRef: emptyPendingRef, bookId: 'gapless-empty' }));
+      await act(() => first.result.current.start());
+      await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(2));
+      const [bSsml1, bMarks1] = harness.appendSpy.mock.calls[0] as [string, TTSMark[]];
+      const [cSsml1] = harness.appendSpy.mock.calls[1] as [string, TTSMark[]];
+
+      harness.preloadSpy.mockClear();
+      harness.finishSpy.mockClear();
+      await act(async () => {
+        harness.emitFail(cSsml1, true);
+        harness.emitSegmentChange(bSsml1, bMarks1);
+        await flushMediaEvents();
+      });
+      expect(harness.appendSpy).toHaveBeenCalledTimes(2);
+      expect(harness.preloadSpy).not.toHaveBeenCalled();
+      expect(harness.finishSpy).not.toHaveBeenCalled();
+      first.unmount();
+
+      // Part 2: playback enters B, then enters partial C up to mark C1 (C0 completed),
+      // then ends -> retries only C1+C2 without replaying C0, and appends D to the new session.
+      harness.appendSpy.mockClear();
+      harness.finishSpy.mockClear();
+      harness.preloadSpy.mockClear();
+      harness.speakSpy.mockClear();
+      const fullRef = {
+        current: createGroupedView([...baseGroups, [{ text: '丁段后续章节。', cfi: 'cfi-d0' }]]),
+      };
+      const second = renderHook(() => useTTS({ viewRef: fullRef, bookId: 'gapless-mid-c' }));
+      await act(() => second.result.current.start());
+      await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(2));
+      const [bSsml2, bMarks2] = harness.appendSpy.mock.calls[0] as [string, TTSMark[]];
+      const [cSsml2, cMarks2] = harness.appendSpy.mock.calls[1] as [string, TTSMark[]];
+      await waitFor(() =>
+        expect(harness.preloadSpy.mock.calls.flatMap(([list]) => list)).toEqual(
+          expect.arrayContaining([expect.stringContaining('丁段后续章节')]),
+        ),
+      );
+
+      await act(async () => {
+        harness.emitFail(cSsml2, true);
+        harness.emitSegmentChange(bSsml2, bMarks2);
+        harness.emitMarkChange(bMarks2[0], 0);
+        await flushMediaEvents();
+      });
+      expect(harness.appendSpy).toHaveBeenCalledTimes(2);
+
+      // Playback crosses into partial C and completes C0 (mark advances to C1).
+      await act(async () => {
+        harness.emitSegmentChange(cSsml2, cMarks2);
+        harness.emitMarkChange(cMarks2[1], 1);
+        await flushMediaEvents();
+      });
+      expect(second.result.current.currentMark?.cfi).toBe('cfi-c1');
+
+      const audio = TestAudio.instances.at(-1)!;
+      const speaksBeforeRetry = harness.speakSpy.mock.calls.length;
+      await act(async () => {
+        audio.finish();
+        await flushMediaEvents();
+      });
+      await waitFor(() => expect(harness.speakSpy).toHaveBeenCalledTimes(speaksBeforeRetry + 1));
+      const retriedTail = harness.speakSpy.mock.calls[speaksBeforeRetry][0];
+      expect(retriedTail).not.toContain('丙段第一句已完成');
+      expect(retriedTail).toContain('丙段第二句待续读');
+      expect(retriedTail).toContain('丙段第三句末尾');
+
+      // Because advance() cleared appendedChunksRef and gaplessRetryChunkRef,
+      // D is now cleanly appended onto the fresh gapless session after C's tail.
+      await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(3));
+      expect(harness.appendSpy.mock.calls[2][0]).toContain('丁段后续章节');
+      second.unmount();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it('preserves retry chunk C ahead of D in strict B -> C -> D order on cascading failure of B', async () => {
+    const groups = [
+      [{ text: '甲段开头内容。', cfi: 'cfi-a0' }],
+      [{ text: '乙段短句内容。', cfi: 'cfi-b0' }],
+      [{ text: '丙段中间内容。', cfi: 'cfi-c0' }],
+      [{ text: '丁段后续章节。', cfi: 'cfi-d0' }],
+    ];
+
+    for (const enterBBeforeFail of [false, true]) {
+      const harness = spyGaplessHooks();
+      try {
+        const viewRef = { current: createGroupedView(groups) };
+        const { result, unmount } = renderHook(() =>
+          useTTS({ viewRef, bookId: `gapless-cascade-${String(enterBBeforeFail)}` }),
+        );
+        await act(() => result.current.start());
+        await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(2));
+        const [chunkBSsml, chunkBMarks] = harness.appendSpy.mock.calls[0] as [string, TTSMark[]];
+        const [chunkCSsml] = harness.appendSpy.mock.calls[1] as [string, TTSMark[]];
+        await waitFor(() =>
+          expect(harness.preloadSpy.mock.calls.flatMap(([list]) => list)).toEqual(
+            expect.arrayContaining([expect.stringContaining('丁段后续章节')]),
+          ),
+        );
+
+        await act(async () => {
+          harness.emitFail(chunkCSsml, true);
+          if (enterBBeforeFail) {
+            harness.emitSegmentChange(chunkBSsml, chunkBMarks);
+            harness.emitMarkChange(chunkBMarks[0], 0);
+          }
+          harness.emitFail(chunkBSsml, true);
+          await flushMediaEvents();
+        });
+
+        harness.setGaplessEnabled(false);
+        const audio = TestAudio.instances.at(-1)!;
+        const spokenAfterA: string[] = [];
+        for (let step = 0; step < 3; step += 1) {
+          const prevCount = harness.speakSpy.mock.calls.length;
+          await act(async () => {
+            audio.finish();
+            await flushMediaEvents();
+          });
+          await waitFor(() => expect(harness.speakSpy).toHaveBeenCalledTimes(prevCount + 1));
+          spokenAfterA.push(harness.speakSpy.mock.calls[prevCount][0]);
+        }
+        expect(spokenAfterA[0]).toContain('乙段短句内容');
+        expect(spokenAfterA[1]).toContain('丙段中间内容');
+        expect(spokenAfterA[2]).toContain('丁段后续章节');
+
+        await act(async () => {
+          audio.finish();
+          await flushMediaEvents();
+        });
+        await waitFor(() => expect(result.current.state).toBe('stopped'));
+        unmount();
+      } finally {
+        harness.restore();
+      }
+    }
   });
 });

@@ -1,8 +1,17 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   ArrowRight,
   BookOpen,
-  Check,
   CheckSquare,
   ChevronDown,
   LayoutGrid,
@@ -10,24 +19,48 @@ import {
   ListFilter,
   Settings2,
   SlidersHorizontal,
-  Star,
 } from 'lucide-react';
-import { getFallbackCoverPalette, READING_STATUSES } from './constants';
-import { useLazyShelfMenu } from './loadShelfMenu';
+import { getFallbackCoverPalette } from './constants';
 import { useShelfActionMenu } from './useShelfActionMenu';
 import { Badge, Button, Segmented, SegmentedItem } from '@/components/ui';
 import { useCoverUrl } from '@/hooks/useCoverUrl';
 import { cn } from '@/lib/utils';
 import { locale, t } from '@/locales';
 import type { Book, BookSort, ReadingStatus, ResumeBook } from '@/lib/api';
+import type { ShelfSortMenuProps } from './ShelfSortMenu';
 
-const SORT_OPTIONS: ReadonlyArray<{ value: BookSort; label: string }> = [
-  { value: 'recent_read', label: t('最近阅读') },
-  { value: 'recent_added', label: t('最近添加') },
-  { value: 'title', label: t('按书名') },
-  { value: 'author', label: t('按作者') },
-  { value: 'series', label: t('系列顺序') },
-];
+const SORT_LABELS: Record<BookSort, string> = {
+  recent_read: t('最近阅读'),
+  recent_added: t('最近添加'),
+  title: t('按书名'),
+  author: t('按作者'),
+  series: t('系列顺序'),
+};
+
+type SortMenuComponent = ComponentType<ShelfSortMenuProps>;
+
+let cachedSortMenu: SortMenuComponent | null = null;
+let sortMenuPromise: Promise<SortMenuComponent> | null = null;
+
+function loadShelfSortMenu(): Promise<SortMenuComponent> {
+  if (cachedSortMenu) return Promise.resolve(cachedSortMenu);
+  if (!sortMenuPromise) {
+    sortMenuPromise = import('./ShelfSortMenu')
+      .then((mod) => {
+        cachedSortMenu = mod.ShelfSortMenu;
+        return cachedSortMenu;
+      })
+      .catch((err) => {
+        sortMenuPromise = null;
+        throw err;
+      });
+  }
+  return sortMenuPromise;
+}
+
+function preloadShelfSortMenu(): void {
+  void loadShelfSortMenu().catch(() => {});
+}
 
 export interface ShelfResumeButtonProps {
   resumeBook: ResumeBook;
@@ -240,16 +273,75 @@ export function ShelfListControls({
   onOpenCategoryManager,
   onToggleSelectionMode,
 }: ShelfListControlsProps) {
-  const {
-    MenuComponent: SortMenu,
-    opened: sortMenuOpened,
-    setOpened: setSortMenuOpened,
-    triggerRef: sortTriggerRef,
-    openLazyMenu: openSortMenu,
-    handleLazyKeyDown: handleSortKeyDown,
-    preloadShelfMenu: preloadSortMenu,
-  } = useLazyShelfMenu();
-  const activeSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label ?? t('最近阅读');
+  const [SortMenuView, setSortMenuView] = useState<SortMenuComponent | null>(null);
+  const [sortMenuOpened, setSortMenuOpened] = useState(false);
+  const sortTriggerRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const ensureSortMenuLoaded = useCallback(() => {
+    if (SortMenuView) return;
+    if (cachedSortMenu) {
+      setSortMenuView(() => cachedSortMenu);
+      return;
+    }
+    void loadShelfSortMenu()
+      .then((loaded) => {
+        if (mountedRef.current) setSortMenuView(() => loaded);
+      })
+      .catch(() => {
+        if (mountedRef.current) setSortMenuOpened(false);
+      });
+  }, [SortMenuView]);
+
+  const openSortMenu = useCallback(() => {
+    setSortMenuOpened(true);
+    ensureSortMenuLoaded();
+  }, [ensureSortMenuLoaded]);
+
+  const handleSortKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        openSortMenu();
+      }
+    },
+    [openSortMenu],
+  );
+
+  useEffect(() => {
+    if (SortMenuView || !sortMenuOpened) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setSortMenuOpened(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && sortTriggerRef.current?.contains(target)) return;
+      setSortMenuOpened(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [SortMenuView, sortMenuOpened]);
+
+  useEffect(() => {
+    if (!SortMenuView || !sortMenuOpened) return;
+    if (document.activeElement === document.body) {
+      sortTriggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [SortMenuView, sortMenuOpened]);
+
+  const activeSortLabel = SORT_LABELS[sort] ?? t('最近阅读');
 
   const sortContent = (
     <>
@@ -268,57 +360,6 @@ export function ShelfListControls({
     </>
   );
 
-  const sortTrigger = SortMenu ? (
-    <SortMenu.Target>
-      <Button
-        ref={sortTriggerRef}
-        size="sm"
-        disabled={disabled}
-        aria-label={t('书库排序：{0}', activeSortLabel)}
-        title={t('书库排序与筛选')}
-        aria-description={t('可按阅读状态和收藏筛选')}
-        className="shelf-toolbar-btn"
-        onKeyDown={(event) => {
-          if (!disabled && !sortMenuOpened) handleSortKeyDown(event);
-        }}
-      >
-        {sortContent}
-      </Button>
-    </SortMenu.Target>
-  ) : (
-    <Button
-      ref={sortTriggerRef}
-      size="sm"
-      disabled={disabled}
-      aria-label={t('书库排序：{0}', activeSortLabel)}
-      aria-haspopup="menu"
-      aria-expanded={false}
-      title={t('书库排序与筛选')}
-      aria-description={t('可按阅读状态和收藏筛选')}
-      className="shelf-toolbar-btn"
-      onPointerEnter={preloadSortMenu}
-      onFocus={preloadSortMenu}
-      onClick={() => {
-        if (!disabled) openSortMenu();
-      }}
-      onKeyDown={(event) => {
-        if (!disabled) handleSortKeyDown(event);
-      }}
-    >
-      {sortContent}
-    </Button>
-  );
-
-  const menuProps = {
-    position: 'bottom-end' as const,
-    offset: 6,
-    radius: 'lg' as const,
-    shadow: 'md' as const,
-    zIndex: 60,
-    withinPortal: true,
-    classNames: { item: 'shelf-settings-item' },
-  };
-
   return (
     <div className="shelf-list-controls flex-wrap">
       <div className="flex min-w-0 basis-full gap-2 empty:hidden sm:flex-1 sm:basis-60">
@@ -334,67 +375,44 @@ export function ShelfListControls({
       )}
 
       <div className="shelf-list-actions">
-        {SortMenu ? (
-          <SortMenu
+        {SortMenuView ? (
+          <SortMenuView
             opened={sortMenuOpened}
-            onChange={setSortMenuOpened}
-            width={176}
-            middlewares={{ flip: { fallbackStrategy: 'bestFit', padding: 8 }, size: { padding: 8 } }}
-            {...menuProps}
-          >
-            {sortTrigger}
-            <SortMenu.Dropdown className="paper-menu custom-scrollbar max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl p-1.5">
-              <SortMenu.Label>{t('排序')}</SortMenu.Label>
-              {SORT_OPTIONS.map(({ value, label }) => {
-                const isSelected = sort === value;
-                return (
-                  <SortMenu.Item
-                    key={value}
-                    aria-current={isSelected ? 'true' : undefined}
-                    onClick={() => onSortChange(value)}
-                    rightSection={
-                      isSelected ? (
-                        <Check className="size-3.5 text-primary" strokeWidth={2.2} aria-hidden="true" />
-                      ) : null
-                    }
-                    className={cn(isSelected && 'bg-accent text-accent-foreground')}
-                  >
-                    {label}
-                  </SortMenu.Item>
-                );
-              })}
-              <SortMenu.Divider />
-              <SortMenu.Label>{t('阅读状态')}</SortMenu.Label>
-              {[{ value: null, label: t('全部状态') }, ...READING_STATUSES].map(({ value, label }) => {
-                const selected = (readingStatus ?? null) === value;
-                return (
-                  <SortMenu.RadioItem
-                    key={value ?? 'all'}
-                    value={value ?? 'all'}
-                    checked={selected}
-                    closeMenuOnClick
-                    onChange={() => onReadingStatusChange(value)}
-                    checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
-                    className={cn(selected && 'bg-accent text-accent-foreground')}
-                  >
-                    {label}
-                  </SortMenu.RadioItem>
-                );
-              })}
-              <SortMenu.Divider />
-              <SortMenu.CheckboxItem
-                checked={favorite}
-                closeMenuOnClick
-                onChange={onFavoriteChange}
-                checkIcon={<Check strokeWidth={2.2} aria-hidden="true" />}
-                rightSection={<Star fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />}
-              >
-                {t('只看收藏')}
-              </SortMenu.CheckboxItem>
-            </SortMenu.Dropdown>
-          </SortMenu>
+            onOpenedChange={setSortMenuOpened}
+            triggerRef={sortTriggerRef}
+            sort={sort}
+            readingStatus={readingStatus}
+            favorite={favorite}
+            disabled={disabled}
+            activeSortLabel={activeSortLabel}
+            sortContent={sortContent}
+            onSortChange={onSortChange}
+            onReadingStatusChange={onReadingStatusChange}
+            onFavoriteChange={onFavoriteChange}
+            onLazyKeyDown={handleSortKeyDown}
+          />
         ) : (
-          sortTrigger
+          <Button
+            ref={sortTriggerRef}
+            size="sm"
+            disabled={disabled}
+            aria-label={t('书库排序：{0}', activeSortLabel)}
+            aria-haspopup="menu"
+            aria-expanded={false}
+            title={t('书库排序与筛选')}
+            aria-description={t('可按阅读状态和收藏筛选')}
+            className="shelf-toolbar-btn"
+            onPointerEnter={preloadShelfSortMenu}
+            onFocus={preloadShelfSortMenu}
+            onClick={() => {
+              if (!disabled) openSortMenu();
+            }}
+            onKeyDown={(event) => {
+              if (!disabled) handleSortKeyDown(event);
+            }}
+          >
+            {sortContent}
+          </Button>
         )}
 
         <Segmented role="group" aria-label={t('视图切换')} className="shelf-view-toggle">

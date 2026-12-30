@@ -1,12 +1,13 @@
-import { t } from '@/locales';
-import type { MouseEvent, RefObject } from "react";
-import { lazyComponent } from '@/lib/lazy-component';
+import { useRef, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { ReaderResumePrompt } from "@/components/reader/ReaderResumePrompt";
+
 import { ReaderLoadingOverlay } from "@/components/reader/ReaderStateViews";
+import { lazyComponent } from "@/lib/lazy-component";
+import { getReaderChromeThemeVars } from "@/lib/reader-ui";
+import { cn } from "@/lib/utils";
+import { t } from "@/locales";
 import type { useReaderImagePreview } from "@/hooks/useReaderImagePreview";
 import type { ThemeColors } from "@/hooks/useReaderTheme";
-import { getReaderChromeThemeVars } from "@/lib/reader-ui";
 
 /** Elements inside the reading surface that own their own click behavior. */
 const CHROME_TAP_IGNORE_SELECTOR = [
@@ -31,15 +32,35 @@ const CHROME_TAP_IGNORE_SELECTOR = [
 /** Horizontal share of the surface (centered) where a tap toggles the chrome. */
 const CHROME_TAP_CENTER_START = 0.25;
 const CHROME_TAP_CENTER_END = 0.75;
+const SWIPE_CLICK_SUPPRESS_MS = 350;
 
 function hasTextSelection(target: Element): boolean {
   const root = target.getRootNode();
-  const selection =
-    root instanceof ShadowRoot && "getSelection" in root
-      ? (root as unknown as { getSelection(): Selection | null }).getSelection()
-      : window.getSelection();
-  return (selection?.toString().length ?? 0) > 0;
+  if (root instanceof ShadowRoot && "getSelection" in root) {
+    const shadowSelection = (
+      root as unknown as { getSelection(): Selection | null }
+    ).getSelection();
+    if ((shadowSelection?.toString().length ?? 0) > 0) return true;
+  }
+  return (window.getSelection()?.toString().length ?? 0) > 0;
 }
+
+function hasRecentSwipeTimestamp(element: Element): boolean {
+  const host = element.closest<HTMLElement>("[data-reader-last-swipe-at]");
+  const raw = host?.dataset.readerLastSwipeAt;
+  if (!raw) return false;
+  const timestamp = Number(raw);
+  if (!Number.isFinite(timestamp)) return false;
+  const elapsed = Date.now() - timestamp;
+  return elapsed >= 0 && elapsed <= SWIPE_CLICK_SUPPRESS_MS;
+}
+
+const ReaderResumePrompt = lazyComponent(
+  () =>
+    import("@/components/reader/ReaderResumePrompt").then(
+      (module) => module.ReaderResumePrompt,
+    ),
+);
 
 const ReaderShortcutsDialog = lazyComponent(
   () =>
@@ -80,6 +101,7 @@ interface ReaderViewportProps {
   chromeVisible?: boolean;
   onToggleChrome?: () => void;
   onRevealChrome?: () => void;
+  wasRecentSwipe?: () => boolean;
 }
 
 export function ReaderViewport({
@@ -107,14 +129,27 @@ export function ReaderViewport({
   chromeVisible = true,
   onToggleChrome,
   onRevealChrome,
+  wasRecentSwipe,
 }: ReaderViewportProps) {
+  const hadSelectionOnPointerDownRef = useRef(false);
   const showDesktopEdgeNav =
     !loading && !isTouchReader && flow === "paginated" && Boolean(onPrev) && Boolean(onNext);
   const edgeNavThemeVars = getReaderChromeThemeVars(uiScheme);
 
+  function handleSurfacePointerDown(event: PointerEvent<HTMLDivElement>) {
+    const target = event.nativeEvent.composedPath()[0];
+    hadSelectionOnPointerDownRef.current =
+      target instanceof Element
+        ? hasTextSelection(target)
+        : (window.getSelection()?.toString().length ?? 0) > 0;
+  }
+
   function handleSurfaceClick(event: MouseEvent<HTMLDivElement>) {
-    if (loading || event.defaultPrevented) return;
+    const hadSelectionOnPointerDown = hadSelectionOnPointerDownRef.current;
+    hadSelectionOnPointerDownRef.current = false;
+    if (loading || event.defaultPrevented || hadSelectionOnPointerDown) return;
     if (imageZoom.zoomedImage) return;
+    if (wasRecentSwipe?.() || hasRecentSwipeTimestamp(event.currentTarget)) return;
     const target = event.nativeEvent.composedPath()[0];
     if (!(target instanceof Element)) return;
     if (target.closest(CHROME_TAP_IGNORE_SELECTOR) || hasTextSelection(target)) return;
@@ -159,8 +194,12 @@ export function ReaderViewport({
         }}
       >
         <div
-          className="reader-page-frame h-full w-full overflow-hidden"
+          className={cn(
+            "reader-page-frame h-full w-full overflow-hidden",
+            isTouchReader && flow === "paginated" && "touch-pan-y",
+          )}
           style={{ background: "transparent" }}
+          onPointerDown={handleSurfacePointerDown}
           onClick={handleSurfaceClick}
         >
           <div
@@ -177,7 +216,7 @@ export function ReaderViewport({
                 onClick={onPrev}
                 aria-label={t('上一页')}
                 title={t('上一页 (←)')}
-                className="reader-edge-nav-btn"
+                className="reader-edge-nav-btn touch-manipulation select-none"
               >
                 <ChevronLeft className="size-5" strokeWidth={1.6} aria-hidden="true" />
               </button>
@@ -189,7 +228,7 @@ export function ReaderViewport({
                 onClick={onNext}
                 aria-label={t('下一页')}
                 title={t('下一页 (→)')}
-                className="reader-edge-nav-btn"
+                className="reader-edge-nav-btn touch-manipulation select-none"
               >
                 <ChevronRight className="size-5" strokeWidth={1.6} aria-hidden="true" />
               </button>

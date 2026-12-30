@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { clearAuthCache, useAuth } from '@/hooks/useAuth';
+import { clearAuthCache, useAuth, warmAuthCheck } from '@/hooks/useAuth';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
 import {
   ACCESS_GENERATION_KEY,
@@ -302,5 +302,29 @@ describe('useAuth', () => {
 
     await flushAuthCheck();
     expect(authApi.verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses a warmed boot verify promise without issuing a duplicate request', async () => {
+    let resolveVerify!: (val: { valid: boolean; password_required: boolean; tts_provider: 'custom' }) => void;
+    vi.mocked(authApi.verify).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveVerify = resolve; }),
+    );
+
+    warmAuthCheck();
+    warmAuthCheck();
+    expect(authApi.verify).toHaveBeenCalledTimes(1);
+
+    const { result } = renderHook(() => useAuth());
+    expect(result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      resolveVerify({ valid: true, password_required: false, tts_provider: 'custom' });
+      await vi.runOnlyPendingTimersAsync();
+    });
+
+    expect(authApi.verify).toHaveBeenCalledTimes(1);
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.passwordRequired).toBe(false);
+    expect(result.current.ttsProvider).toBe('custom');
   });
 });

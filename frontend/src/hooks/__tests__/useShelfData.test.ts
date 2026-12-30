@@ -1135,6 +1135,28 @@ describe('useShelfData', () => {
     expect(removeOfflineBook).toHaveBeenCalledWith('book-1');
   });
 
+  it('completes delete even if lazy offline book cleanup throws synchronously', async () => {
+    const book = mockBook();
+    vi.mocked(api.listBooksPage).mockResolvedValue({ books: [book] });
+    vi.mocked(api.listProgress).mockResolvedValue([]);
+    vi.mocked(removeOfflineBook).mockImplementationOnce(() => {
+      throw new Error('storage blocked');
+    });
+
+    const { result } = renderHook(() => useShelfData(true));
+    await waitFor(() => {
+      expect(result.current.isLoadingBooks).toBe(false);
+    });
+
+    await act(async () => {
+      await result.current.handleDelete('book-1');
+    });
+
+    expect(result.current.books).toHaveLength(0);
+    expect(toast.success).toHaveBeenCalledWith('图书已删除');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it('handles batch delete success', async () => {
     const books = [
       mockBook({ id: 'book-1', title: 'One' }),

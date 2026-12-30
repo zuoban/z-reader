@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from '@/lib/toast';
 import { api, ApiError } from '@/lib/api';
+import { onAccessRotate } from '@/lib/auth-api';
 import { reportClientMetric } from '@/lib/client-metrics';
-import { copyPath, getOfflineBook, hasOfflineSection, readOfflinePart } from '@/lib/offline-books';
+import { getAccessGeneration } from '@/lib/library-access';
+import { copyPath, getOfflineBook, hasOfflineSection, type OfflineBook } from '@/lib/offline-books-index';
 import { isAbortLikeError } from '@/lib/config';
 import { LRUCache } from '@/lib/tts/audio-cache';
 import {
@@ -23,14 +25,41 @@ import type {
   TTSSentenceSource,
 } from '@/lib/types';
 import type { PagedPDFStage } from './reader/pagedStage';
+import { createPredictivePrefetcher, type ReadingDirection } from './reader/predictivePrefetch';
 import type { ReflowReaderStage, ReflowSectionMountOptions } from './reader/reflowStage';
 import { MAX_BOOK_SEARCH_RESULTS } from './reader/search-constants';
 import {
   computeLocatorFromDomRange,
-  hasAllowedTTSAncestors,
-  iterateSectionTTSSentences,
   resolveDomRangeFromLocator,
-} from './reader/ttsSentences';
+} from './reader/domLocator';
+type TTSSentencesModule = typeof import('./reader/ttsSentences');
+let cachedTTSSentences: TTSSentencesModule | null = null;
+let ttsSentencesPromise: Promise<TTSSentencesModule> | null = null;
+
+function loadTTSSentences(): Promise<TTSSentencesModule> {
+  if (cachedTTSSentences) return Promise.resolve(cachedTTSSentences);
+  if (!ttsSentencesPromise) {
+    ttsSentencesPromise = import('./reader/ttsSentences')
+      .then((mod) => {
+        cachedTTSSentences = mod;
+        return mod;
+      })
+      .catch((err) => {
+        ttsSentencesPromise = null;
+        throw err;
+      });
+  }
+  return ttsSentencesPromise;
+}
+
+async function readOfflinePartLazy<T extends BookManifest | RenderedSection | RenderedPDFPageText>(
+  book: OfflineBook,
+  part: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const { readOfflinePart } = await import('@/lib/offline-books');
+  return readOfflinePart<T>(book, part, signal);
+}
 import type {
   BookSearchCallbacks,
   BookSearchExcerpt,
@@ -66,7 +95,7 @@ export interface UseServerReaderOptions {
     remote?: boolean;
   } | null;
   theme: ReaderTheme;
-  getStylesheet: () => string;
+  getStylesheet?: () => string;
   updateProgress: (cfi: string, percentage: number) => void;
   bindReaderDocument: (target: ReaderBindTarget) => (() => void) | undefined;
   onImageOpen?: (image: ReaderZoomImage) => void;
@@ -267,6 +296,8 @@ export function useServerReader({
   const sectionInFlightRef = useRef<Map<number, Promise<RenderedSection>>>(new Map());
   const pdfTextCacheRef = useRef(new LRUCache<RenderedPDFPageText, number>(MAX_CACHED_PDF_TEXTS));
   const pdfTextInFlightRef = useRef(new Map<number, Promise<RenderedPDFPageText | null>>());
+  const predictivePrefetchRef = useRef(createPredictivePrefetcher());
+  const cacheGenerationRef = useRef<string | null>(getAccessGeneration());
   const navGenerationRef = useRef(0);
   const mountEpochRef = useRef(0);
 
@@ -358,16 +389,35 @@ export function useServerReader({
 
     manifestRef.current = null;
     viewRef.current = null;
+    predictivePrefetchRef.current.reset();
     sectionCacheRef.current.clear();
     sectionInFlightRef.current.clear();
     pdfTextCacheRef.current.clear();
     pdfTextInFlightRef.current.clear();
   }, [viewRef]);
 
+  useEffect(() => onAccessRotate(() => {
+    cacheGenerationRef.current = getAccessGeneration();
+    predictivePrefetchRef.current.cancelAll();
+    sectionCacheRef.current.clear();
+    sectionInFlightRef.current.clear();
+    pdfTextCacheRef.current.clear();
+    pdfTextInFlightRef.current.clear();
+  }), []);
+
   const fetchSection = useCallback(
     async (index: number, signal?: AbortSignal): Promise<RenderedSection> => {
       if (signal?.aborted) {
         throw toAbortError(signal);
+      }
+      const generation = getAccessGeneration();
+      if (cacheGenerationRef.current !== generation) {
+        cacheGenerationRef.current = generation;
+        predictivePrefetchRef.current.cancelAll();
+        sectionCacheRef.current.clear();
+        sectionInFlightRef.current.clear();
+        pdfTextCacheRef.current.clear();
+        pdfTextInFlightRef.current.clear();
       }
       const cached = sectionCacheRef.current.get(index);
       if (cached) return cached;
@@ -376,14 +426,19 @@ export function useServerReader({
       if (inFlight) return raceSignal(inFlight, signal);
 
       const epoch = mountEpochRef.current;
+      const hash = manifestRef.current?.content_hash;
       const sharedSignal = controllerRef.current?.signal ?? signal;
       const copy = localCopy();
       if (copy && !hasOfflineSection(copy, index)) throw new Error(t('此章节未保存到本机'));
       const pending = (copy
-        ? readOfflinePart<RenderedSection>(copy, `sections/${index}`, sharedSignal)
-        : api.getBookSection(bookId, index, sharedSignal, manifestRef.current?.content_hash))
+        ? readOfflinePartLazy<RenderedSection>(copy, `sections/${index}`, sharedSignal)
+        : api.getBookSection(bookId, index, sharedSignal, hash))
         .then((section) => {
-          if (epoch === mountEpochRef.current) {
+          if (
+            epoch === mountEpochRef.current &&
+            manifestRef.current?.content_hash === hash &&
+            getAccessGeneration() === generation
+          ) {
             sectionCacheRef.current.set(index, section);
           }
           return section;
@@ -399,16 +454,26 @@ export function useServerReader({
     [bookId, localCopy],
   );
 
-  const prefetchAdjacentSections = useCallback(
-    (currentIndex: number, totalSections: number) => {
-      const targets = [currentIndex + 1, currentIndex - 1].filter(
-        (idx) => idx >= 0 && idx < totalSections && !sectionCacheRef.current.has(idx),
-      );
-      for (const idx of targets) {
-        void fetchSection(idx, controllerRef.current?.signal).catch(() => {});
-      }
+  const schedulePredictivePrefetch = useCallback(
+    (currentIndex: number) => {
+      const manifest = manifestRef.current;
+      if (!manifest || manifest.mode !== 'reflow') return;
+      const copy = localCopy();
+      predictivePrefetchRef.current.schedule({
+        manifest,
+        currentIndex,
+        mountEpoch: mountEpochRef.current,
+        offline: offlineRef.current,
+        isCached: (idx) => sectionCacheRef.current.has(idx),
+        hasOfflineCopySection: copy ? (idx) => hasOfflineSection(copy, idx) : undefined,
+        prefetchSection: (idx, speculativeSignal) => fetchSection(idx, speculativeSignal),
+        getCurrentState: () => ({
+          mountEpoch: mountEpochRef.current,
+          contentHash: manifestRef.current?.content_hash,
+        }),
+      });
     },
-    [fetchSection],
+    [fetchSection, localCopy],
   );
 
   const fetchPDFPageText = useCallback(
@@ -421,7 +486,7 @@ export function useServerReader({
       const copy = localCopy();
       const hash = manifestRef.current?.content_hash;
       const request = (copy
-        ? readOfflinePart<RenderedPDFPageText>(copy, `pages/${pageIndex}`, controllerRef.current?.signal)
+        ? readOfflinePartLazy<RenderedPDFPageText>(copy, `pages/${pageIndex}`, controllerRef.current?.signal)
         : hash
           ? api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal, hash)
           : api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal))
@@ -448,6 +513,7 @@ export function useServerReader({
       sectionIndex: number,
       opts: ReflowSectionMountOptions = {},
       signal?: AbortSignal,
+      navMeta: { userInitiated?: boolean; direction?: ReadingDirection } = {},
     ): Promise<void> => {
       const manifest = manifestRef.current;
       const stage = reflowStageRef.current;
@@ -471,10 +537,19 @@ export function useServerReader({
           throw new Error(t('找不到匹配位置'));
         }
       }
+      const previousIndex = stage.sectionIndex;
+      if (navMeta.userInitiated !== false) {
+        const turnDirection =
+          navMeta.direction ??
+          (clamped > previousIndex ? 1 : clamped < previousIndex ? -1 : undefined);
+        if (turnDirection !== undefined) {
+          predictivePrefetchRef.current.recordTurn(turnDirection);
+        }
+      }
       stage.setSection(section, opts);
-      prefetchAdjacentSections(clamped, manifest.sections.length);
+      schedulePredictivePrefetch(clamped);
     },
-    [fetchSection, prefetchAdjacentSections],
+    [fetchSection, schedulePredictivePrefetch],
   );
 
   const buildReaderHandle = useCallback(
@@ -485,12 +560,13 @@ export function useServerReader({
           if (signal) throw new Error(t('阅读器尚未就绪'));
           return;
         }
-        if (signal !== restoringRef.current?.signal || !signal) beginNavigation();
+        const isRemoteRestore = Boolean(signal && signal === restoringRef.current?.signal);
+        if (!isRemoteRestore) beginNavigation();
         if (typeof target === 'number') {
           if (manifest.mode === 'paged') {
             pagedStageRef.current?.goToPage(target);
           } else {
-            await navigateReflowSection(target, {}, signal);
+            await navigateReflowSection(target, {}, signal, { userInitiated: !isRemoteRestore });
           }
           return;
         }
@@ -533,12 +609,12 @@ export function useServerReader({
           await navigateReflowSection(parsed.section, {
             locator: parsed,
             highlight: isRange,
-          }, signal);
+          }, signal, { userInitiated: !isRemoteRestore });
           return;
         }
 
         if (parsed.kind === 'legacy-cfi') {
-          await navigateReflowSection(parsed.section, {}, signal);
+          await navigateReflowSection(parsed.section, {}, signal, { userInitiated: !isRemoteRestore });
         }
       };
 
@@ -556,7 +632,7 @@ export function useServerReader({
           return;
         }
         const { index, intraFraction } = findSectionForFraction(manifest, clamped);
-        await navigateReflowSection(index, { intraFraction });
+        await navigateReflowSection(index, { intraFraction }, undefined, { userInitiated: true });
       };
 
       const prev = async (): Promise<void> => {
@@ -564,7 +640,14 @@ export function useServerReader({
         if (manifest.mode === 'paged') {
           pagedStageRef.current?.prev();
         } else {
-          reflowStageRef.current?.prev();
+          const stage = reflowStageRef.current;
+          if (!stage) return;
+          const beforeNavGen = navGenerationRef.current;
+          const moved = stage.prev();
+          if (moved && navGenerationRef.current === beforeNavGen) {
+            predictivePrefetchRef.current.recordTurn(-1);
+            schedulePredictivePrefetch(stage.sectionIndex);
+          }
         }
       };
 
@@ -573,7 +656,14 @@ export function useServerReader({
         if (manifest.mode === 'paged') {
           pagedStageRef.current?.next();
         } else {
-          reflowStageRef.current?.next();
+          const stage = reflowStageRef.current;
+          if (!stage) return;
+          const beforeNavGen = navGenerationRef.current;
+          const moved = stage.next();
+          if (moved && navGenerationRef.current === beforeNavGen) {
+            predictivePrefetchRef.current.recordTurn(1);
+            schedulePredictivePrefetch(stage.sectionIndex);
+          }
         }
       };
 
@@ -592,9 +682,11 @@ export function useServerReader({
             let sentences: IterableIterator<TTSSentence> | undefined;
             let closed = false;
             const end = { done: true as const, value: undefined };
-            const openSection = (root: ParentNode) =>
-              iterateSectionTTSSentences(index, root, parsed?.kind === 'reflow' ? parsed : null);
+            const openSection = (root: ParentNode, mod: TTSSentencesModule) =>
+              mod.iterateSectionTTSSentences(index, root, parsed?.kind === 'reflow' ? parsed : null);
             const nextAvailable = (): IteratorResult<TTSSentence> | undefined => {
+              if (!cachedTTSSentences) return undefined;
+              const mod = cachedTTSSentences;
               while (!closed && index < manifest.sections.length) {
                 if (!manifest.sections[index].linear) {
                   index += 1;
@@ -605,9 +697,9 @@ export function useServerReader({
                   const cached = sectionCacheRef.current.get(index);
                   // Keep a detached snapshot for playback while the visible reader moves.
                   if (cached) {
-                    sentences = openSection(parseDetachedSection(cached.html));
+                    sentences = openSection(parseDetachedSection(cached.html), mod);
                   } else if (stage?.sectionIndex === index) {
-                    sentences = openSection(stage.chapterBody.cloneNode(true) as HTMLElement);
+                    sentences = openSection(stage.chapterBody.cloneNode(true) as HTMLElement, mod);
                   } else {
                     return undefined;
                   }
@@ -622,12 +714,13 @@ export function useServerReader({
             return {
               nextAvailable,
               async next(): Promise<IteratorResult<TTSSentence>> {
+                const mod = cachedTTSSentences ?? await loadTTSSentences();
                 while (!closed) {
                   const sentence = nextAvailable();
                   if (sentence) return sentence;
                   // Keep the cursor on this section if loading it fails.
                   const section = await fetchSection(index, controllerRef.current?.signal);
-                  if (!closed) sentences = openSection(parseDetachedSection(section.html));
+                  if (!closed) sentences = openSection(parseDetachedSection(section.html), mod);
                 }
                 return end;
               },
@@ -645,6 +738,7 @@ export function useServerReader({
         if (manifest.mode !== 'reflow') return null;
         const parsed = parseReaderLocator(cfi);
         if (parsed?.kind !== 'reflow') return null;
+        const { hasAllowedTTSAncestors, iterateSectionTTSSentences } = await loadTTSSentences();
 
         const clampedStart = clamp(parsed.section, 0, Math.max(0, manifest.sections.length - 1));
         for (let idx = clampedStart; idx >= 0; idx -= 1) {
@@ -763,7 +857,7 @@ export function useServerReader({
 
       return handle;
     },
-    [beginNavigation, cleanupReader, fetchSection, navigateReflowSection, viewRef],
+    [beginNavigation, cleanupReader, fetchSection, navigateReflowSection, schedulePredictivePrefetch, viewRef],
   );
 
   const initReader = useCallback(
@@ -787,7 +881,7 @@ export function useServerReader({
         const predictedStagePromise = predictedMode ? loadReaderStage(predictedMode) : undefined;
         void predictedStagePromise?.catch(() => {});
 
-        const manifest = copy ? await readOfflinePart<BookManifest>(copy, 'manifest', signal)
+        const manifest = copy ? await readOfflinePartLazy<BookManifest>(copy, 'manifest', signal)
           : await api.getBookManifest(bookId, signal);
         if (signal.aborted || !containerRef.current) return;
 
@@ -1043,7 +1137,7 @@ export function useServerReader({
           const stage = new ReflowStage(containerRef.current, {
             manifest,
             theme: themeRef.current,
-            stylesheet: getStylesheetRef.current(),
+            stylesheet: getStylesheetRef.current?.(),
             bindReaderDocument: (target) => bindReaderDocumentRef.current(target),
             getOnImageOpen: () => onImageOpenRef.current,
             onInternalLink: (target) => {
@@ -1060,7 +1154,7 @@ export function useServerReader({
             },
             onRequestSection: (nextIndex, opts) => {
               beginNavigation();
-              void navigateReflowSection(nextIndex, opts).catch((navErr) => {
+              void navigateReflowSection(nextIndex, opts, undefined, { userInitiated: true }).catch((navErr) => {
                 if (!isAbortLikeError(navErr)) {
                   toast.error(localCopy() ? t('此章节未保存到本机，请联网阅读') : t('章节加载失败，请重试'));
                 }
@@ -1099,7 +1193,7 @@ export function useServerReader({
             window.requestAnimationFrame(() => {
               if (!signal.aborted && reflowStageRef.current === stage &&
                   navGenerationRef.current === navGeneration) {
-                prefetchAdjacentSections(initialSection, manifest.sections.length);
+                schedulePredictivePrefetch(initialSection);
               }
             });
           });
@@ -1164,14 +1258,14 @@ export function useServerReader({
       fetchSection,
       localCopy,
       navigateReflowSection,
-      prefetchAdjacentSections,
+      schedulePredictivePrefetch,
       viewRef,
     ],
   );
 
   useEffect(() => {
     if (!readerReady) return;
-    reflowStageRef.current?.applyTheme(theme, getStylesheet());
+    reflowStageRef.current?.applyTheme(theme, getStylesheet?.());
     pagedStageRef.current?.applyTheme(theme);
   }, [getStylesheet, readerReady, theme]);
 
@@ -1239,7 +1333,7 @@ export function useServerReader({
     const restore = async () => {
       if (manifest.mode === 'reflow') {
         const { index, opts } = reflowStart(manifest, progress.cfi, progress.percentage);
-        await navigateReflowSection(index, opts, signal);
+        await navigateReflowSection(index, opts, signal, { userInitiated: false });
       } else {
         await handle.goTo?.(progress.cfi!, signal);
       }

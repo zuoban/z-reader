@@ -108,7 +108,7 @@ describe('ReaderToolbar', () => {
     expect(desktop.queryByRole('button', { name: '离线' })).not.toBeInTheDocument();
   });
 
-  it('closes the mobile actions menu and makes the header inert when hidden', () => {
+  it('closes the mobile actions menu and makes the header inert when hidden', async () => {
     const props = {
       ...baseToolbarProps,
       isFullscreen: true,
@@ -117,7 +117,7 @@ describe('ReaderToolbar', () => {
     const { container, rerender } = render(<ReaderToolbar {...props} />);
     fireEvent.click(screen.getByTitle('更多阅读操作'));
     const actions = screen.getByRole('dialog', { name: '阅读操作' });
-    expect(within(actions).getByRole('button', { name: '退出全屏' }))
+    expect(await within(actions).findByRole('button', { name: '退出全屏' }))
       .toHaveAttribute('aria-pressed', 'true');
 
     rerender(<ReaderToolbar {...props} visible={false} />);
@@ -145,7 +145,7 @@ describe('ReaderToolbar', () => {
 
     fireEvent.click(screen.getByTitle('更多阅读操作'));
     const mobileActions = screen.getByRole('dialog', { name: '阅读操作' });
-    const bookmarksButton = within(mobileActions).getByRole('button', { name: '书签' });
+    const bookmarksButton = await within(mobileActions).findByRole('button', { name: '书签' });
     const addBookmarkButton = within(mobileActions).getByRole('button', { name: '添加书签' });
 
     await waitFor(() => expect(bookmarksButton).toHaveFocus());
@@ -232,7 +232,7 @@ describe('ReaderToolbar', () => {
     expect(moreButton).not.toHaveFocus();
   });
 
-  it('exposes in-book search directly on wider viewports and inside overflow on narrow screens', () => {
+  it('exposes in-book search directly on wider viewports and inside overflow on narrow screens', async () => {
     const onOpenSearch = vi.fn();
     const props = { ...baseToolbarProps, searchOpen: false, onOpenSearch };
     const { rerender } = render(<ReaderToolbar {...props} />);
@@ -244,7 +244,7 @@ describe('ReaderToolbar', () => {
 
     fireEvent.click(screen.getByTitle('更多阅读操作'));
     const actions = screen.getByRole('dialog', { name: '阅读操作' });
-    expect(within(actions).getByRole('button', { name: '书内搜索' })).toBeInTheDocument();
+    expect(await within(actions).findByRole('button', { name: '书内搜索' })).toBeInTheDocument();
     fireEvent.click(search);
     expect(onOpenSearch).toHaveBeenCalledOnce();
 
@@ -371,5 +371,148 @@ describe('ReaderToolbar', () => {
     expect(stoppedBtn).toHaveAttribute('title', '朗读控制');
     expect(stoppedBtn).not.toHaveAttribute('data-reader-tts-active');
     expect(container.querySelectorAll('.reader-tts-live-dot')).toHaveLength(0);
+  });
+
+  it('mounts lazy overflow menu items on demand with full keyboard navigation, Escape focus return, and no nested buttons', async () => {
+    const onOpenHistory = vi.fn();
+    const onOpenShortcuts = vi.fn();
+    const onOpenSearch = vi.fn();
+    const { container } = render(
+      <ReaderToolbar
+        {...baseToolbarProps}
+        onOpenHistory={onOpenHistory}
+        onOpenShortcuts={onOpenShortcuts}
+        onOpenSearch={onOpenSearch}
+      />,
+    );
+
+    const moreButton = screen.getByRole('button', { name: '更多阅读操作' });
+    expect(moreButton).toHaveClass('touch-manipulation', 'select-none');
+    expect(container.querySelector('.reader-toolbar-menu button')).toBeNull();
+
+    fireEvent.pointerEnter(moreButton);
+    fireEvent.focus(moreButton);
+    expect(screen.queryByRole('dialog', { name: '阅读操作' })).not.toBeInTheDocument();
+
+    fireEvent.click(moreButton);
+    const menu = screen.getByRole('dialog', { name: '阅读操作' });
+    const searchItem = await within(menu).findByRole('button', { name: '书内搜索' });
+    const historyItem = within(menu).getByRole('button', { name: '阅读历史' });
+    const fullscreenItem = within(menu).getByRole('button', { name: '全屏' });
+    const shortcutsItem = within(menu).getByRole('button', { name: '快捷键' });
+
+    const menuButtons = within(menu).getAllByRole('button');
+    expect(menuButtons.map((button) => button.textContent)).toEqual([
+      '书内搜索',
+      '书签',
+      '添加书签',
+      '阅读历史',
+      '全屏',
+      '快捷键',
+    ]);
+    expect(container.querySelector('button button')).toBeNull();
+
+    await waitFor(() => expect(searchItem).toHaveFocus());
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(shortcutsItem).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(fullscreenItem).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(historyItem).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Home' });
+    expect(searchItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '阅读操作' })).not.toBeInTheDocument();
+    await waitFor(() => expect(moreButton).toHaveFocus());
+  });
+
+  it('omits compact overflow entries on desktop viewports via local matchMedia hook', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === '(min-width: 64rem)' || query === '(min-width: 40rem)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      render(
+        <ReaderToolbar
+          {...baseToolbarProps}
+          onOpenSearch={vi.fn()}
+          onOpenHistory={vi.fn()}
+          onOpenShortcuts={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '更多阅读操作' }));
+      const menu = screen.getByRole('dialog', { name: '阅读操作' });
+      const historyItem = await within(menu).findByRole('button', { name: '阅读历史' });
+      await waitFor(() => expect(historyItem).toHaveFocus());
+      expect(within(menu).queryByRole('button', { name: '书签' })).not.toBeInTheDocument();
+      expect(within(menu).queryByRole('button', { name: '书内搜索' })).not.toBeInTheDocument();
+      expect(within(menu).getByRole('button', { name: '全屏' })).toBeInTheDocument();
+      expect(within(menu).getByRole('button', { name: '快捷键' })).toBeInTheDocument();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('returns focus synchronously on Escape without stealing focus from an immediately clicked sheet trigger', async () => {
+    const onThemeSettingsOpenChange = vi.fn();
+    const props = {
+      ...baseToolbarProps,
+      onThemeSettingsOpenChange,
+      themeSettingsOpen: false,
+    };
+
+    const { rerender } = render(<ReaderToolbar {...props} />);
+    const moreButton = screen.getByRole('button', { name: '更多阅读操作' });
+    const aaButton = screen.getByRole('button', { name: '字号与排版' });
+
+    fireEvent.click(moreButton);
+    const menu = screen.getByRole('dialog', { name: '阅读操作' });
+    const bookmarksItem = await within(menu).findByRole('button', { name: '书签' });
+    await waitFor(() => expect(bookmarksItem).toHaveFocus());
+
+    // Pressing Escape restores focus synchronously to the overflow trigger (no rAF race).
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(moreButton).toHaveFocus();
+
+    // Immediately clicking 字号与排版 and opening the theme sheet must keep focus on 字号与排版
+    // even after animation frames flush.
+    fireEvent.click(aaButton);
+    expect(onThemeSettingsOpenChange).toHaveBeenCalledWith(true);
+    expect(aaButton).toHaveFocus();
+    rerender(<ReaderToolbar {...props} themeSettingsOpen />);
+
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    expect(aaButton).toHaveFocus();
+    expect(moreButton).not.toHaveFocus();
+
+    // Closing an open overflow menu with Escape when focus already moved to another control
+    // must not steal focus away from that control.
+    rerender(<ReaderToolbar {...props} themeSettingsOpen={false} />);
+    fireEvent.click(moreButton);
+    const reopenedMenu = screen.getByRole('dialog', { name: '阅读操作' });
+    await waitFor(() =>
+      expect(within(reopenedMenu).getByRole('button', { name: '书签' })).toHaveFocus(),
+    );
+
+    aaButton.focus();
+    fireEvent.keyDown(reopenedMenu, { key: 'Escape' });
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(screen.queryByRole('dialog', { name: '阅读操作' })).not.toBeInTheDocument();
+    expect(aaButton).toHaveFocus();
+    expect(moreButton).not.toHaveFocus();
   });
 });

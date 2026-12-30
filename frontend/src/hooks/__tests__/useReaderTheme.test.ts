@@ -306,4 +306,38 @@ describe('reader font stylesheets', () => {
     const { result } = renderHook(() => useReaderTheme({ loadFontPack: false }));
     expect(result.current.theme.fontFamily).toBeDefined();
   });
+
+  it('emits complete syntax tokens for all presets and respects optional typography flags', () => {
+    const expectedKw: Record<string, string> = {
+      light: '#1f2937',
+      sepia: '#9e3324',
+      green: '#9c3430',
+      dark: '#f3f5f8',
+    };
+    for (const [preset, kwColor] of Object.entries(expectedKw)) {
+      localStorage.setItem(
+        'z-reader-theme',
+        JSON.stringify({
+          preset,
+          flow: preset === 'green' ? 'scrolled' : 'paginated',
+          chineseIndent: false,
+          punctuationSqueeze: false,
+        }),
+      );
+      const { result, unmount } = renderHook(() => useReaderTheme({ loadFontPack: false }));
+      const css = result.current.getStylesheet();
+      expect(css).toContain(`.zr-tok-kw { color: ${kwColor}; }`);
+      expect(css).toContain('.zr-tok-cmt { color:');
+      expect(css).toContain('font-style: italic;');
+      expect(css).toContain('.zr-tok-meta { color:');
+      expect(css).not.toContain('text-indent: 2em !important;');
+      expect(css).not.toContain('text-spacing: trim-adjacent !important;');
+      if (preset === 'green') {
+        expect(css).toContain('@media (max-width: 640px)');
+      } else {
+        expect(css).not.toContain('@media (max-width: 640px)');
+      }
+      unmount();
+    }
+  });
 });

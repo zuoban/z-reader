@@ -47,7 +47,7 @@ export function ReaderResumePrompt({
       aria-live="polite"
       className="pointer-events-none absolute inset-x-0 z-40 flex justify-center pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]"
       style={{
-        bottom: "calc(var(--status-bar-reserved) + 0.75rem)",
+        bottom: "calc(var(--reader-frame-bottom-space, var(--status-bar-reserved)) + 0.75rem)",
       }}
     >
       <div

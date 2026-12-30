@@ -530,7 +530,7 @@ function SelectionEditor({
     if (!viewport) {
       return above || editing
         ? { top: 'calc(env(safe-area-inset-top, 0px) + var(--reader-toolbar-height) + 0.5rem)' }
-        : { bottom: 'calc(var(--status-bar-reserved) + 0.75rem)' };
+        : { bottom: 'calc(var(--reader-frame-bottom-space, var(--status-bar-reserved)) + 0.75rem)' };
     }
     const topOffset = Math.max(0, Math.round(viewport.offsetTop));
     const vvHeight = Math.max(120, Math.round(viewport.height));
@@ -560,7 +560,7 @@ function SelectionEditor({
       bottom:
         keyboardInset > 0
           ? `calc(${keyboardInset}px + 0.75rem)`
-          : 'calc(var(--status-bar-reserved) + 0.75rem)',
+          : 'calc(var(--reader-frame-bottom-space, var(--status-bar-reserved)) + 0.75rem)',
       maxHeight: `${Math.max(120, Math.floor(vvHeight * 0.75))}px`,
     };
   })();

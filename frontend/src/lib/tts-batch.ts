@@ -383,9 +383,13 @@ export class TTSSpeechBuffer {
   }
 
   async chunk(
-    startIndex: number, targetSeconds: number, settings: TTSSettings,
+    startIndex: number,
+    targetSeconds: number,
+    settings: TTSSettings,
+    maxEndIndex?: number,
   ): Promise<TTSAudioChunk | null> {
-    const result = this.reading.then(() => this.readChunk(startIndex, targetSeconds, settings));
+    const result = this.reading.then(() =>
+      this.readChunk(startIndex, targetSeconds, settings, maxEndIndex));
     this.reading = result.catch(() => {});
     return result;
   }
@@ -427,9 +431,13 @@ export class TTSSpeechBuffer {
   }
 
   private async readChunk(
-    startIndex: number, targetSeconds: number, settings: TTSSettings,
+    startIndex: number,
+    targetSeconds: number,
+    settings: TTSSettings,
+    maxEndIndex?: number,
   ): Promise<TTSAudioChunk | null> {
     if (!Number.isFinite(targetSeconds) || targetSeconds <= 0) return null;
+    if (maxEndIndex !== undefined && startIndex > maxEndIndex) return null;
     if (!await this.ensure(startIndex, targetSeconds, settings)) return null;
     const keepFrom = Math.max(this.baseIndex, startIndex - 256);
     this.sentences.splice(0, keepFrom - this.baseIndex);
@@ -439,7 +447,7 @@ export class TTSSpeechBuffer {
     let allPlain = true;
     let estimatedSeconds = 0;
     let bytes = ENVELOPE_BYTES + encoder.encode(settings.voiceName + (settings.style || '')).length * 6;
-    for (let index = startIndex; ; index += 1) {
+    for (let index = startIndex; maxEndIndex === undefined || index <= maxEndIndex; index += 1) {
       if (!await this.ensure(index, targetSeconds, settings, batch.length > 0)) break;
       const entry = this.sentences[index - this.baseIndex];
       const addPause = batch.length > 0 && batch.at(-1)!.sourceIndex !== entry.sourceIndex;

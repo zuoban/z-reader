@@ -42,11 +42,16 @@ export function useTTSForegroundResume({
     };
 
     const handleWindowFocus = () => {
+      if (document.visibilityState !== 'visible') return;
       attemptResumeAfterInterruption();
     };
     const handleFreeze = () => {
+      if (stateRef.current === 'playing') {
+        shouldResumeOnForegroundRef.current = true;
+      }
       recordTTSDiagnostic('page-freeze', { state: stateRef.current });
       saveSession?.();
+      void releaseWakeLock();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);

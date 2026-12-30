@@ -6,14 +6,11 @@ import { api, ApiError } from '@/lib/api';
 import { locale, t } from '@/locales';
 import type { Book, BookLibrarySummary, BookPage, BookSort, Progress, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
-import { removeOfflineBook } from '@/lib/offline-books';
 import { joinShelfPages, rememberShelfPosition, takeShelfSnapshot } from '@/lib/shelf-position';
 import type { ShelfAnchor } from '@/lib/shelf-position';
 
-const BOOK_PAGE_SIZE = 50;
 const MAX_CONCURRENT_UPLOADS = 3;
 const MAX_UPLOAD_ATTEMPTS = 3;
-const BOOK_PROCESSING_POLL_MS = 1500;
 
 interface ActiveFile {
   index: number;
@@ -162,6 +159,18 @@ async function uploadBatch(
   }
   return { added, duplicates, unconfirmed, failures: failures.filter(Boolean) };
 }
+
+async function cleanupOfflineBooks(ids: Iterable<string>): Promise<void> {
+  try {
+    const { removeOfflineBook } = await import('@/lib/offline-books');
+    for (const id of ids) void removeOfflineBook(id);
+  } catch {
+    // Offline cleanup is best-effort after server deletion.
+  }
+}
+
+const BOOK_PAGE_SIZE = 50;
+const BOOK_PROCESSING_POLL_MS = 1500;
 
 function areBooksEqual(a: Book, b: Book): boolean {
   if (a === b) return true;
@@ -770,11 +779,11 @@ export function useShelfData(
     setDeletingId(id);
     try {
       await api.deleteBook(id);
-      void removeOfflineBook(id);
       setBooks((prev) => prev.filter((book) => book.id !== id));
       omitProgressIds([id]);
       void loadLibrarySummary();
       toast.success(t('图书已删除'));
+      await cleanupOfflineBooks([id]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('删除失败'));
     } finally {
@@ -791,11 +800,11 @@ export function useShelfData(
       const result = await api.deleteBooks(uniqueIds);
       const deletedIds = result.deleted_ids ?? uniqueIds;
       const deletedSet = new Set(deletedIds);
-      for (const id of deletedSet) void removeOfflineBook(id);
       setBooks((prev) => prev.filter((book) => !deletedSet.has(book.id)));
       omitProgressIds(deletedSet);
       void loadLibrarySummary();
       toast.success(t('已删除 {0} 本图书', deletedIds.length));
+      await cleanupOfflineBooks(deletedSet);
       return { successCount: deletedIds.length, failedCount: 0 };
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('删除失败'));

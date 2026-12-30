@@ -1,31 +1,34 @@
 import { accessStorageKey, getAccessGeneration } from '@/lib/library-access';
+import {
+  clearOfflineBooks,
+  copyPath,
+  getOfflineBook,
+  hasOfflineSection,
+  listOfflineBooks,
+  OFFLINE_BOOK_TOKEN_RE,
+  OFFLINE_BOOKS_CHANGED,
+  offlineBookIndexKey,
+  updateOfflinePosition,
+} from '@/lib/offline-books-index';
 import { t } from '@/locales';
-import type { Progress } from '@/lib/api';
+import type { OfflineBook } from '@/lib/offline-books-index';
 import type { BookManifest, RenderedPDFPageText, RenderedSection } from '@/lib/types';
 
+export {
+  clearOfflineBooks,
+  copyPath,
+  getOfflineBook,
+  hasOfflineSection,
+  listOfflineBooks,
+  OFFLINE_BOOKS_CHANGED,
+  updateOfflinePosition,
+};
+export type { OfflineBook };
+
 const COPY_PREFIX = 'z-reader-copy-v1-';
-const INDEX = 'z-reader-offline-book:';
 const STAGING = 'z-reader-downloading:';
 const CHECKPOINT = 'z-reader-download-checkpoint:';
-const TOKEN_RE = /^[a-f0-9-]{36}$/;
-export const OFFLINE_BOOKS_CHANGED = 'z-reader-offline-books-changed';
 export const DOWNLOAD_CHECKPOINT_STORAGE_PREFIX = CHECKPOINT;
-
-export interface OfflineBook {
-  id: string;
-  token: string;
-  title: string;
-  author: string;
-  format: string;
-  hash?: string;
-  paged: boolean;
-  first: number;
-  last: number;
-  count: number;
-  bytes: number;
-  savedAt: number;
-  progress?: Pick<Progress, 'cfi' | 'percentage' | 'updated_at'>;
-}
 
 export type OfflineDownloadCheckpointStatus = 'downloading' | 'paused' | 'failed';
 
@@ -54,10 +57,6 @@ export interface OfflineDownloadCheckpoint {
   error?: string;
 }
 
-function indexKey(id: string) {
-  return accessStorageKey(INDEX + id, getAccessGeneration());
-}
-
 function checkpointKey(id: string) {
   return accessStorageKey(CHECKPOINT + id, getAccessGeneration());
 }
@@ -74,7 +73,7 @@ function isValidCheckpoint(value: unknown, id: string): value is OfflineDownload
   if (
     cp.id !== id ||
     typeof cp.token !== 'string' ||
-    !TOKEN_RE.test(cp.token) ||
+    !OFFLINE_BOOK_TOKEN_RE.test(cp.token) ||
     typeof cp.title !== 'string' ||
     typeof cp.author !== 'string' ||
     typeof cp.format !== 'string' ||
@@ -104,33 +103,6 @@ function isValidCheckpoint(value: unknown, id: string): value is OfflineDownload
     ) &&
     cp.savedMedia.every(item => typeof item === 'string' && item.length > 0)
   );
-}
-
-export function getOfflineBook(id: string): OfflineBook | undefined {
-  try {
-    const raw = localStorage.getItem(indexKey(id));
-    if (!raw) return;
-    const book: OfflineBook = JSON.parse(raw);
-    if (book.id === id && TOKEN_RE.test(book.token)) return book;
-  } catch {
-    // Restricted storage must not block online reading.
-  }
-}
-
-export function listOfflineBooks() {
-  const prefix = indexKey('');
-  const books: OfflineBook[] = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key?.startsWith(prefix)) continue;
-      const book = getOfflineBook(key.slice(prefix.length));
-      if (book) books.push(book);
-    }
-  } catch {
-    return [];
-  }
-  return books.sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export function getDownloadCheckpoint(id: string): OfflineDownloadCheckpoint | undefined {
@@ -323,32 +295,8 @@ export async function clearDownloadCheckpointForGeneration(
   }
 }
 
-export function updateOfflinePosition(id: string, progress: Progress | null) {
-  const book = getOfflineBook(id);
-  if (!book) return;
-  if (progress?.cfi) {
-    const { cfi, percentage, updated_at } = progress;
-    book.progress = { cfi, percentage, updated_at };
-  } else {
-    delete book.progress;
-  }
-  try {
-    localStorage.setItem(indexKey(id), JSON.stringify(book));
-  } catch {
-    // An online save is still valid when the local copy cannot be refreshed.
-  }
-}
-
 export function cacheName(token: string) {
   return COPY_PREFIX + token;
-}
-
-export function copyPath(token: string, path: string) {
-  return `/_zr_read/${token}/${path}`;
-}
-
-export function hasOfflineSection(book: OfflineBook, index: number) {
-  return index >= book.first && index <= book.last;
 }
 
 export async function readOfflinePart<T extends BookManifest | RenderedSection | RenderedPDFPageText>(
@@ -405,7 +353,7 @@ export function releaseStage(id: string, token: string) {
 export function publishCopy(book: OfflineBook) {
   const previous = getOfflineBook(book.id);
   const checkpoint = getDownloadCheckpoint(book.id);
-  localStorage.setItem(indexKey(book.id), JSON.stringify(book));
+  localStorage.setItem(offlineBookIndexKey(book.id), JSON.stringify(book));
   const cKey = checkpointKey(book.id);
   if (localStorage.getItem(cKey) !== null) {
     localStorage.removeItem(cKey);
@@ -427,7 +375,7 @@ export async function removeOfflineBook(id: string) {
     const hadCheckpoint = localStorage.getItem(cKey) !== null;
     if (staging) localStorage.removeItem(sKey);
     if (hadCheckpoint) localStorage.removeItem(cKey);
-    if (book) localStorage.removeItem(indexKey(id));
+    if (book) localStorage.removeItem(offlineBookIndexKey(id));
     if (book || staging || hadCheckpoint) changed();
     const toDiscard = new Set<string>();
     if (staging) toDiscard.add(staging);
@@ -436,26 +384,5 @@ export async function removeOfflineBook(id: string) {
     for (const stale of toDiscard) await discardCopy(stale);
   } catch {
     // The browser may have revoked storage access during a server-side deletion.
-  }
-}
-
-export function clearOfflineBooks() {
-  try {
-    const prefix = indexKey('');
-    const staging = stagingKey('');
-    const checkpoint = checkpointKey('');
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith(staging) || key?.startsWith(checkpoint)) {
-        localStorage.removeItem(key);
-      }
-    }
-    changed();
-  } catch {
-    // The generation still rotates even if storage is blocked.
-  }
-  if (typeof caches !== 'undefined') {
-    void caches.keys().then(names => Promise.all(names.filter(name => name.startsWith(COPY_PREFIX))
-      .map(name => caches.delete(name)))).catch(() => {});
   }
 }

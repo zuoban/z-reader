@@ -10,7 +10,7 @@ import {
   setAccessGeneration,
 } from '@/lib/library-access';
 import { transitionOfflineProgress } from '@/lib/offline-progress-storage';
-import { clearOfflineBooks } from '@/lib/offline-books';
+import { clearOfflineBooks } from '@/lib/offline-books-index';
 import { setClientMetricsEnabled } from '@/lib/client-metrics';
 import { t, translateError } from '@/locales';
 

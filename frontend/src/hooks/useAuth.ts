@@ -1,7 +1,7 @@
 import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
-import type { SpeechProvider } from '@/lib/auth-api';
+import type { AccessStatus, SpeechProvider } from '@/lib/auth-api';
 import {
   ACCESS_GENERATION_KEY,
   clearRecentSearches,
@@ -21,9 +21,34 @@ interface CachedAuthState {
 }
 
 let cachedAuthState: CachedAuthState | null = null;
+let pendingWarmVerify: { generation: string | null; promise: Promise<AccessStatus> } | null = null;
 
 export function clearAuthCache(): void {
   cachedAuthState = null;
+  pendingWarmVerify = null;
+}
+
+export function warmAuthCheck(): void {
+  if (typeof window === 'undefined' || navigator.onLine === false) return;
+  if (getValidCachedAuth() || pendingWarmVerify) return;
+  const generation = getAccessGeneration();
+  const promise = authApi.verify();
+  const entry = { generation, promise };
+  pendingWarmVerify = entry;
+  void promise.then(
+    (res) => {
+      if (pendingWarmVerify !== entry || generation !== getAccessGeneration()) return;
+      cachedAuthState = {
+        generation,
+        passwordRequired: res.password_required,
+        ttsProvider: res.tts_provider,
+        verifiedAt: Date.now(),
+      };
+    },
+    () => {
+      // Handled when useAuth consumes pendingWarmVerify.
+    },
+  );
 }
 
 function getValidCachedAuth(): CachedAuthState | null {
@@ -60,7 +85,15 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
     const seq = ++checkSeqRef.current;
     const generation = getAccessGeneration();
     try {
-      const res = await authApi.verify();
+      let res: AccessStatus;
+      if (pendingWarmVerify && pendingWarmVerify.generation === generation) {
+        const warm = pendingWarmVerify;
+        pendingWarmVerify = null;
+        res = await warm.promise;
+      } else {
+        pendingWarmVerify = null;
+        res = await authApi.verify();
+      }
       if (seq !== checkSeqRef.current || generation !== getAccessGeneration()) {
         return 'unauthenticated';
       }
@@ -129,6 +162,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   }, [router, redirectOnExpire]);
 
   async function login(password: string) {
+    pendingWarmVerify = null;
     const res = await authApi.login(password);
     notifyAuthCacheReset();
     const nextPasswordRequired = res?.password_required ?? true;

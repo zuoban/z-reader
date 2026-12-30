@@ -47,8 +47,32 @@ describe('ReaderTTSMiniPlayer', () => {
   it('offers resume while paused', () => {
     const { onTogglePlayback } = renderPlayer('paused');
 
-    expect(screen.getByRole('group', { name: '朗读迷你播放器' })).toHaveTextContent('朗读已暂停');
+    const group = screen.getByRole('group', { name: '朗读迷你播放器' });
+    expect(group).toHaveTextContent('朗读已暂停');
+    expect(group).toHaveClass('touch-manipulation', 'select-none');
     fireEvent.click(screen.getByRole('button', { name: '继续朗读' }));
     expect(onTogglePlayback).toHaveBeenCalledTimes(1);
+  });
+
+  it('lifts above the mobile quick-action dock when toolbar and quick dock are visible', () => {
+    render(
+      <ReaderTTSMiniPlayer
+        state="playing"
+        uiScheme={PRESET_STYLES.light}
+        safeAreaPaddingBottom="0px"
+        isToolbarVisible
+        mobileQuickDockVisible
+        onTogglePlayback={vi.fn()}
+        onStop={vi.fn()}
+        onExpand={vi.fn()}
+      />,
+    );
+
+    const group = screen.getByRole('group', { name: '朗读迷你播放器' });
+    expect(group.parentElement).toHaveClass('reader-floating-above-mobile-dock');
+    expect(screen.getByRole('button', { name: '停止朗读' })).toHaveClass(
+      'touch-manipulation',
+      'select-none',
+    );
   });
 });

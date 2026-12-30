@@ -5,6 +5,8 @@ import type {
   ReaderTTSBridgeSummary,
 } from "@/components/reader/ReaderTTSRuntime";
 
+const TTS_WARMUP_COOLDOWN_MS = 30_000;
+
 interface UseReaderTTSBridgeOptions {
   hideHeader: () => void;
   ttsOpen: boolean;
@@ -34,6 +36,7 @@ export function useReaderTTSBridge({
   const [summary, setSummary] = useState<ReaderTTSBridgeSummary | null>(null);
   const summaryRef = useRef<ReaderTTSBridgeSummary | null>(null);
   const actionsRef = useRef<ReaderTTSBridgeActions | null>(null);
+  const lastWarmupAtRef = useRef<number | null>(null);
 
   const handleSyncSummary = useCallback(
     (next: ReaderTTSBridgeSummary | null) => {
@@ -71,29 +74,42 @@ export function useReaderTTSBridge({
     prevTtsOpenRef.current = ttsOpen;
   }, [ttsOpen]);
 
+  const triggerTTSWarmup = useCallback(() => {
+    if (typeof fetch !== "function") return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (summaryRef.current?.state === "playing") return;
+    const now = Date.now();
+    if (
+      lastWarmupAtRef.current !== null &&
+      now - lastWarmupAtRef.current < TTS_WARMUP_COOLDOWN_MS
+    ) {
+      return;
+    }
+    lastWarmupAtRef.current = now;
+    void fetch("/api/tts/warmup", {
+      method: "POST",
+      credentials: "same-origin",
+      redirect: "error",
+    }).catch(() => {});
+  }, []);
+
   const requestTTS = useCallback(() => {
     prepareReaderOutput();
+    triggerTTSWarmup();
     setTTSRequested(true);
     onTtsOpenChange(true);
-  }, [onTtsOpenChange]);
-
-  useEffect(() => {
-    if (!ttsRequested) return;
-    void fetch('/api/tts/warmup', {
-      method: 'POST',
-      credentials: 'same-origin',
-      redirect: 'error',
-    }).catch(() => {});
-  }, [ttsRequested]);
+  }, [onTtsOpenChange, triggerTTSWarmup]);
 
   const handleTTSExpandedChange = useCallback(
     (expanded: boolean) => {
       if (expanded) {
+        prepareReaderOutput();
+        triggerTTSWarmup();
         setTTSRequested(true);
       }
       onTtsOpenChange(expanded);
     },
-    [onTtsOpenChange],
+    [onTtsOpenChange, triggerTTSWarmup],
   );
 
   useEffect(() => {

@@ -7,7 +7,8 @@ import type { AuthStatus } from '@/hooks/useAuth';
 import type { ReparseState } from '@/hooks/useReparseJob';
 import type { Book } from '@/lib/api';
 import * as apiModule from '@/lib/api';
-import * as offlineBooks from '@/lib/offline-books';
+import { ACCESS_GENERATION_KEY, setAccessGeneration } from '@/lib/library-access';
+import * as offlineBooks from '@/lib/offline-books-index';
 import Shelf from '@/app/shelf/page';
 
 function ShelfPage({ path = '/shelf' }: { path?: string }) {
@@ -119,6 +120,7 @@ vi.mock('@/components/BookCard', () => ({
     book,
     onRead,
     onPrefetch,
+    onPrefetchImmediate,
     onDelete,
     selectionMode,
     selected,
@@ -128,6 +130,7 @@ vi.mock('@/components/BookCard', () => ({
     book: Book;
     onRead: (bookId: string) => void;
     onPrefetch: (bookId: string) => void;
+    onPrefetchImmediate?: (bookId: string) => void;
     onDelete: (bookId: string) => void | Promise<void>;
     selectionMode?: boolean;
     selected?: boolean;
@@ -145,7 +148,12 @@ vi.mock('@/components/BookCard', () => ({
     return (
       <div data-testid={`mock-book-card-${book.id}`} data-layout={layout}>
         <span>{book.title}</span>
-        <button type="button" onClick={() => onRead(book.id)} onMouseEnter={() => onPrefetch(book.id)}>
+        <button
+          type="button"
+          onPointerDown={() => onPrefetchImmediate?.(book.id)}
+          onClick={() => onRead(book.id)}
+          onMouseEnter={() => onPrefetch(book.id)}
+        >
           {`阅读 ${book.id}`}
         </button>
         <button type="button" onClick={() => setDialogOpen(true)}>
@@ -738,6 +746,29 @@ describe('ShelfPage', () => {
       getSpy.mockRestore();
       prefetchReaderSpy.mockRestore();
       prefetchStageSpy.mockRestore();
+    }
+  });
+
+  it('deduplicates immediate pointerDown prefetch and click open within the same access generation', () => {
+    const prefetchReaderSpy = vi.spyOn(apiModule.api, 'prefetchReader').mockImplementation(() => {});
+    try {
+      render(<ShelfPage />);
+      const button = screen.getByRole('button', { name: '阅读 book-1' });
+
+      fireEvent.pointerDown(button);
+      fireEvent.click(button);
+      expect(prefetchReaderSpy).toHaveBeenCalledTimes(1);
+      expect(prefetchReaderSpy).toHaveBeenCalledWith('book-1', sampleBook);
+      expect(mockPush).toHaveBeenCalledWith('/read/book-1', { fromShelf: true });
+
+      // Access generation change between pointerDown and click must re-warm safely.
+      fireEvent.pointerDown(button);
+      setAccessGeneration('gen-rotated');
+      fireEvent.click(button);
+      expect(prefetchReaderSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      window.localStorage.removeItem(ACCESS_GENERATION_KEY);
+      prefetchReaderSpy.mockRestore();
     }
   });
 });

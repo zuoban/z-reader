@@ -600,4 +600,92 @@ describe('BookCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消选择《红楼梦》' }));
     expect(onSelectionToggle).toHaveBeenCalledWith(book.id);
   });
+
+  it.each(['grid', 'list'] as const)(
+    'fires onPrefetchImmediate on primary or touch pointerDown and keeps hover/focus onPrefetch in %s',
+    (layout) => {
+      const onPrefetch = vi.fn();
+      const onPrefetchImmediate = vi.fn();
+      const { rerender } = render(
+        <BookCard
+          book={book}
+          index={0}
+          categories={[]}
+          bookCounts={{}}
+          layout={layout}
+          onRead={vi.fn()}
+          onPrefetch={onPrefetch}
+          onPrefetchImmediate={onPrefetchImmediate}
+          onDelete={vi.fn()}
+          onUpdate={vi.fn()}
+          isDeleting={false}
+          formatSize={() => '100 B'}
+        />,
+      );
+
+      const button = screen.getByRole('button', { name: '阅读《红楼梦》' });
+
+      // Existing hover/focus prefetch stays intact
+      fireEvent.pointerEnter(button);
+      fireEvent.focus(button);
+      expect(onPrefetch).toHaveBeenCalledTimes(2);
+      expect(onPrefetch).toHaveBeenCalledWith('book-1');
+
+      // Primary mouse button and touch trigger immediate prefetch
+      fireEvent.pointerDown(button, { button: 0, pointerType: 'mouse' });
+      fireEvent.pointerDown(button, { button: -1, pointerType: 'touch' });
+      expect(onPrefetchImmediate).toHaveBeenCalledTimes(2);
+      expect(onPrefetchImmediate).toHaveBeenCalledWith('book-1');
+
+      // Right/middle mouse clicks do not trigger immediate prefetch
+      fireEvent.pointerDown(button, { button: 2, pointerType: 'mouse' });
+      fireEvent.pointerDown(button, { button: 1, pointerType: 'mouse' });
+      expect(onPrefetchImmediate).toHaveBeenCalledTimes(2);
+
+      // Suppressed in selectionMode
+      rerender(
+        <BookCard
+          book={book}
+          index={0}
+          categories={[]}
+          bookCounts={{}}
+          layout={layout}
+          onRead={vi.fn()}
+          onPrefetch={onPrefetch}
+          onPrefetchImmediate={onPrefetchImmediate}
+          onDelete={vi.fn()}
+          onUpdate={vi.fn()}
+          isDeleting={false}
+          selectionMode
+          formatSize={() => '100 B'}
+        />,
+      );
+      const selectBtn = screen.getByRole('button', { name: '选择《红楼梦》' });
+      fireEvent.pointerDown(selectBtn, { button: 0, pointerType: 'mouse' });
+      expect(onPrefetchImmediate).toHaveBeenCalledTimes(2);
+
+      // Suppressed while deleting
+      rerender(
+        <BookCard
+          book={book}
+          index={0}
+          categories={[]}
+          bookCounts={{}}
+          layout={layout}
+          onRead={vi.fn()}
+          onPrefetch={onPrefetch}
+          onPrefetchImmediate={onPrefetchImmediate}
+          onDelete={vi.fn()}
+          onUpdate={vi.fn()}
+          isDeleting
+          formatSize={() => '100 B'}
+        />,
+      );
+      fireEvent.pointerDown(screen.getByRole('button', { name: '阅读《红楼梦》' }), {
+        button: 0,
+        pointerType: 'mouse',
+      });
+      expect(onPrefetchImmediate).toHaveBeenCalledTimes(2);
+    },
+  );
 });

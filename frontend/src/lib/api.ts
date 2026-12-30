@@ -1,4 +1,3 @@
-import { postBookFile } from '@/lib/book-upload';
 import {
   DEFAULT_TIMEOUT,
   isAbortLikeError,
@@ -26,11 +25,35 @@ import type {
 export { ApiError, AUTH_EXPIRED_EVENT, handleAuthResponse };
 export { PERSONAL_LIBRARY } from '@/lib/library-access';
 
-// Keep encoded UUID status paths below 4 KiB, leaving room for HTTP headers.
 const BOOK_STATUS_BATCH_SIZE = 100;
-const MAX_SEARCH_EVENT_CHARS = 4 * 1024 * 1024;
 const MANIFEST_PREFETCH_TTL_MS = 30_000;
 const MAX_MANIFEST_PREFETCH_CACHE = 24;
+
+interface NavigatorConnectionLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+type NavigatorWithConnection = Navigator & {
+  connection?: NavigatorConnectionLike;
+  mozConnection?: NavigatorConnectionLike;
+  webkitConnection?: NavigatorConnectionLike;
+};
+
+export interface PrefetchOptions {
+  speculative?: boolean;
+  contentHash?: string;
+}
+
+export function isConstrainedNetwork(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (navigator.onLine === false) return true;
+  const nav = navigator as NavigatorWithConnection;
+  const connection = nav.connection ?? nav.mozConnection ?? nav.webkitConnection;
+  if (!connection) return false;
+  if (connection.saveData === true) return true;
+  return connection.effectiveType === 'slow-2g' || connection.effectiveType === '2g';
+}
 
 interface Prefetch<T> {
   generation: string | null;
@@ -38,30 +61,82 @@ interface Prefetch<T> {
   promise: Promise<T>;
 }
 
-const manifestPrefetchCache = new Map<string, Prefetch<BookManifest>>();
-let openingProgress: (Prefetch<Progress> & { id: string }) | undefined;
+interface ManifestPrefetch extends Prefetch<BookManifest> {
+  hash?: string;
+}
+
+const manifestPrefetchCache = new Map<string, ManifestPrefetch>();
+let openingProgress: (Prefetch<Progress> & { id: string; hash?: string }) | undefined;
 interface RecentSection extends Prefetch<RenderedSection> {
   id: string;
   hash: string;
   shareable: boolean;
 }
 const recentSections = new Map<string, RecentSection>();
+interface RecentPDFPageText extends Prefetch<RenderedPDFPageText> {
+  id: string;
+  hash: string;
+  shareable: boolean;
+}
+const recentPDFPageTexts = new Map<string, RecentPDFPageText>();
 const MAX_RECENT_SECTIONS = 4;
+const MAX_RECENT_PDF_TEXTS = 4;
 const MAX_SECTION_CHARS = 512 * 1024;
 const MAX_KNOWN_PROGRESS_LOCATORS = 256;
 const REFLOW_FORMAT_RE = /^(epub|mobi|azw3)$/i;
+const PDF_FORMAT_RE = /^pdf$/i;
 const PAGED_FORMAT_RE = /^(pdf|cbz)$/i;
 const ignore = () => {};
 
-const knownProgressLocators = new Map<string, { generation: string | null; cfi: string }>();
+const knownProgressLocators = new Map<
+  string,
+  { generation: string | null; cfi: string; hash?: string }
+>();
+const knownBookHashes = new Map<string, { generation: string | null; hash: string }>();
 
-function rememberProgressLocator(id: string, cfi: string | undefined, generation: string | null) {
+function rememberProgressLocator(
+  id: string,
+  cfi: string | undefined,
+  generation: string | null,
+  hash?: string,
+) {
   knownProgressLocators.delete(id);
   if (!cfi) return;
   if (knownProgressLocators.size >= MAX_KNOWN_PROGRESS_LOCATORS) {
     knownProgressLocators.delete(knownProgressLocators.keys().next().value!);
   }
-  knownProgressLocators.set(id, { generation, cfi });
+  knownProgressLocators.set(id, { generation, cfi, hash });
+}
+
+function syncBookContentHash(
+  id: string,
+  hash: string | undefined,
+  generation: string | null,
+  options: { preserveManifest?: ManifestPrefetch } = {},
+) {
+  if (!id || !hash) return;
+  const previous = knownBookHashes.get(id);
+  if (previous && previous.generation === generation && previous.hash !== hash) {
+    const cachedManifest = manifestPrefetchCache.get(id);
+    if (cachedManifest && cachedManifest !== options.preserveManifest) {
+      manifestPrefetchCache.delete(id);
+    }
+    knownProgressLocators.delete(id);
+    if (openingProgress?.id === id && (!openingProgress.hash || openingProgress.hash !== hash)) {
+      openingProgress = undefined;
+    }
+    for (const [key, section] of recentSections) {
+      if (section.id === id && section.hash !== hash) recentSections.delete(key);
+    }
+    for (const [key, pageText] of recentPDFPageTexts) {
+      if (pageText.id === id && pageText.hash !== hash) recentPDFPageTexts.delete(key);
+    }
+  }
+  knownBookHashes.delete(id);
+  if (knownBookHashes.size >= MAX_KNOWN_PROGRESS_LOCATORS) {
+    knownBookHashes.delete(knownBookHashes.keys().next().value!);
+  }
+  knownBookHashes.set(id, { generation, hash });
 }
 
 function stageFormatFromLocator(locator: string | undefined): string | undefined {
@@ -85,6 +160,20 @@ function predictReflowSection(
   return !book.last_read_at ? 0 : undefined;
 }
 
+function predictPDFPage(
+  id: string,
+  book: Book | undefined,
+  locator: string | undefined,
+): number | undefined {
+  if (book?.id !== id || !book.content_hash || !PDF_FORMAT_RE.test(book.format)) {
+    return undefined;
+  }
+  const parsed = parseReaderLocator(locator);
+  if (parsed?.kind === 'paged') return parsed.page;
+  if (parsed?.kind === 'legacy-cfi') return parsed.section;
+  return !book.last_read_at ? 0 : undefined;
+}
+
 export function prefetchReaderStage(format?: string | null): void {
   if (!format) return;
   if (PAGED_FORMAT_RE.test(format)) {
@@ -97,17 +186,23 @@ export function prefetchReaderStage(format?: string | null): void {
 function invalidateBook(id: string) {
   manifestPrefetchCache.delete(id);
   knownProgressLocators.delete(id);
+  knownBookHashes.delete(id);
   if (openingProgress?.id === id) openingProgress = undefined;
   for (const [key, section] of recentSections) {
     if (section.id === id) recentSections.delete(key);
+  }
+  for (const [key, pageText] of recentPDFPageTexts) {
+    if (pageText.id === id) recentPDFPageTexts.delete(key);
   }
 }
 
 onAccessRotate(() => {
   manifestPrefetchCache.clear();
   knownProgressLocators.clear();
+  knownBookHashes.clear();
   openingProgress = undefined;
   recentSections.clear();
+  recentPDFPageTexts.clear();
 });
 
 async function waitForPrefetch<T>(entry: Prefetch<T>, signal?: AbortSignal): Promise<T> {
@@ -216,14 +311,6 @@ export interface BatchReparseBooksResponse {
   error?: string;
 }
 
-const REPARSE_PATH = '/api/books/batch/reparse';
-
-function receiveReparseJob(job: BatchReparseBooksResponse) {
-  // A reader may have prefetched an old manifest while this job was running.
-  job.updated_ids.forEach(invalidateBook);
-  return job;
-}
-
 export interface Progress {
   book_id: string;
   user_id: string;
@@ -280,15 +367,20 @@ function buildProgressPayload(
   return JSON.stringify(body);
 }
 
-function isUploadedBook(value: unknown): value is Book {
-  if (!value || typeof value !== 'object') return false;
-  const book = value as Partial<Book>;
-  return typeof book.id === 'string' && book.id.trim() !== '' &&
-    typeof book.filename === 'string' && book.filename.trim() !== '' &&
-    typeof book.title === 'string' && typeof book.author === 'string' &&
-    typeof book.format === 'string' && typeof book.user_id === 'string' &&
-    typeof book.created_at === 'string' && typeof book.size === 'number' &&
-    Number.isSafeInteger(book.size) && book.size >= 0;
+type BookMutationsModule = typeof import('@/lib/book-mutations-api');
+
+const loadBookMutations = () => import('@/lib/book-mutations-api');
+
+async function withBookMutations<T>(
+  run: (mutations: BookMutationsModule, generation: string | null) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const generation = getAccessGeneration();
+  signal?.throwIfAborted();
+  const mutations = await loadBookMutations();
+  assertCurrentAccess(generation);
+  signal?.throwIfAborted();
+  return run(mutations, generation);
 }
 
 export const api = {
@@ -315,9 +407,18 @@ export const api = {
     const path = query ? '/api/books/search' : '/api/books';
     const generation = getAccessGeneration();
     const page = await fetchApi<BookPage>(`${path}?${params}`, { signal: options.signal });
-    if (page.progress && generation === getAccessGeneration()) {
-      for (const [id, item] of Object.entries(page.progress)) {
-        if (item?.cfi) rememberProgressLocator(id, item.cfi, generation);
+    if (generation === getAccessGeneration()) {
+      const bookHashes = new Map<string, string>();
+      for (const book of page.books ?? []) {
+        if (book?.id && book.content_hash) {
+          syncBookContentHash(book.id, book.content_hash, generation);
+          bookHashes.set(book.id, book.content_hash);
+        }
+      }
+      if (page.progress) {
+        for (const [id, item] of Object.entries(page.progress)) {
+          if (item?.cfi) rememberProgressLocator(id, item.cfi, generation, bookHashes.get(id));
+        }
       }
     }
     return page;
@@ -337,168 +438,140 @@ export const api = {
 
   renameBookCategory: async (from: string, to: string | null): Promise<{
     updated_ids: string[]; category?: string;
-  }> => fetchApi('/api/books/categories', {
-    method: 'PATCH', body: JSON.stringify({ from, to }),
-  }),
+  }> => withBookMutations((mutations, generation) =>
+    mutations.renameBookCategory(from, to, generation),
+  ),
 
   getBookLibrarySummary: async (signal?: AbortSignal): Promise<BookLibrarySummary> => {
     return fetchApi<BookLibrarySummary>('/api/books/summary', { signal });
   },
 
   getBook: async (id: string, signal?: AbortSignal): Promise<Book> => {
-    return fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, { signal });
+    const generation = getAccessGeneration();
+    const book = await fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, { signal });
+    if (book?.content_hash && generation === getAccessGeneration()) {
+      syncBookContentHash(book.id || id, book.content_hash, generation);
+    }
+    return book;
   },
 
   updateBook: async (id: string, data: {
     title?: string; author?: string; category?: string | null;
     series?: string | null; series_index?: number | null; tags?: string[] | null;
     reading_status?: ReadingStatus | null; favorite?: boolean;
-  }): Promise<Book> => {
-    const book = await fetchApi<Book>(`/api/books/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
-    if (data.title !== undefined || data.author !== undefined) {
-      invalidateBook(id);
-    }
-    return book;
-  },
+  }): Promise<Book> => withBookMutations((mutations, generation) =>
+    mutations.updateBook(id, data, invalidateBook, generation),
+  ),
 
   uploadBook: async (
     file: File,
     signal?: AbortSignal,
     onProgress?: (bytes: number) => void,
-  ): Promise<BookUploadResponse> => {
-    const generation = getAccessGeneration();
-    const res = await postBookFile(file, signal, onProgress);
-    assertCurrentAccess(generation);
-    handleAuthResponse(res, generation);
-    if (!res.ok) {
-      const error = await parseApiError(res, t('上传失败'));
-      const retryAfter = res.headers.get('Retry-After')?.trim();
-      if (retryAfter) {
-        const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000
-          : /^[a-z]{3}/i.test(retryAfter) ? Date.parse(retryAfter) - Date.now() : NaN;
-        if (Number.isSafeInteger(delay)) error.retryAfterMs = Math.max(0, delay);
-      }
-      if (res.status === 401) throw error;
-      assertCurrentAccess(generation);
-      signal?.throwIfAborted();
-      const duplicate = (error.details as { book?: unknown } | null)?.book;
-      if (res.status === 409 && isUploadedBook(duplicate)) {
-        return { book: duplicate, duplicate: true };
-      }
-      throw error;
-    }
-    const body = await res.text();
-    assertCurrentAccess(generation);
-    signal?.throwIfAborted();
-    if (!body.trim()) throw new ApiError(t('上传成功但响应为空，请先检查书架'), res.status);
-    let book: unknown;
-    try {
-      book = JSON.parse(body);
-    } catch {
-      throw new ApiError(t('上传响应格式错误，请先检查书架'), res.status);
-    }
-    if (!isUploadedBook(book)) throw new ApiError(t('上传响应缺少书籍信息，请先检查书架'), res.status);
-    return { book, duplicate: false };
-  },
+  ): Promise<BookUploadResponse> => withBookMutations(
+    (mutations, generation) => mutations.uploadBook(file, signal, onProgress, generation),
+    signal,
+  ),
 
-  deleteBook: async (id: string): Promise<void> => {
-    await fetchApi(`/api/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    invalidateBook(id);
-  },
+  deleteBook: async (id: string): Promise<void> =>
+    withBookMutations((mutations, generation) =>
+      mutations.deleteBook(id, invalidateBook, generation),
+    ),
 
-  deleteBooks: async (ids: string[]): Promise<{ deleted_ids: string[] }> => {
-    const result = await fetchApi<{ deleted_ids: string[] }>('/api/books/batch/delete', {
-      method: 'POST',
-      body: JSON.stringify({ ids }),
-    });
-    (result.deleted_ids ?? ids).forEach(invalidateBook);
-    return result;
-  },
+  deleteBooks: async (ids: string[]): Promise<{ deleted_ids: string[] }> =>
+    withBookMutations((mutations, generation) =>
+      mutations.deleteBooks(ids, invalidateBook, generation),
+    ),
 
   updateBooksCategory: async (
     ids: string[],
     category: string | null
-  ): Promise<{ books: Book[] }> => {
-    return fetchApi<{ books: Book[] }>('/api/books/batch/category', {
-      method: 'POST',
-      body: JSON.stringify({ ids, category }),
-    });
-  },
+  ): Promise<{ books: Book[] }> => withBookMutations((mutations, generation) =>
+    mutations.updateBooksCategory(ids, category, generation),
+  ),
 
-  reparseBook: async (id: string, mode: ReparseMode = 'missing'): Promise<Book> => {
-    const path = `/api/books/${encodeURIComponent(id)}/reparse?mode=${mode}`;
-    try {
-      return await fetchApi<Book>(path, { method: 'POST' }, undefined, {
-        emptyError: t('无法确认元数据解析结果，请刷新书架'),
-      });
-    } finally {
-      invalidateBook(id);
-    }
-  },
+  reparseBook: async (id: string, mode: ReparseMode = 'missing'): Promise<Book> =>
+    withBookMutations((mutations, generation) =>
+      mutations.reparseBook(id, mode, invalidateBook, generation),
+    ),
 
-  batchReparseBooks: async (ids: string[], mode: ReparseMode = 'missing') => {
-    const job = await fetchApi<BatchReparseBooksResponse>(REPARSE_PATH, {
-      method: 'POST',
-      body: JSON.stringify({ ids, mode }),
-    });
-    return receiveReparseJob(job);
-  },
+  batchReparseBooks: async (ids: string[], mode: ReparseMode = 'missing') =>
+    withBookMutations((mutations, generation) =>
+      mutations.batchReparseBooks(ids, mode, invalidateBook, generation),
+    ),
 
   getCurrentReparseJob: async (signal?: AbortSignal) => {
-    const job = await fetchApi<BatchReparseBooksResponse | null>(REPARSE_PATH, { signal });
-    return job && receiveReparseJob(job);
+    const generation = getAccessGeneration();
+    const job = await fetchApi<BatchReparseBooksResponse | null>('/api/books/batch/reparse', { signal });
+    if (job && getAccessGeneration() === generation) {
+      job.updated_ids.forEach(invalidateBook);
+    }
+    return job;
   },
 
-  getReparseJob: async (id: string, signal?: AbortSignal) => {
-    const job = await fetchApi<BatchReparseBooksResponse>(
-      `${REPARSE_PATH}/${encodeURIComponent(id)}`, { signal },
-    );
-    return receiveReparseJob(job);
-  },
+  getReparseJob: async (id: string, signal?: AbortSignal) =>
+    withBookMutations(
+      (mutations, generation) => mutations.getReparseJob(id, signal, invalidateBook, generation),
+      signal,
+    ),
 
-  cancelReparseJob: async (id: string) => {
-    const job = await fetchApi<BatchReparseBooksResponse>(
-      `${REPARSE_PATH}/${encodeURIComponent(id)}/cancel`, { method: 'POST' },
-    );
-    return receiveReparseJob(job);
-  },
+  cancelReparseJob: async (id: string) =>
+    withBookMutations((mutations, generation) =>
+      mutations.cancelReparseJob(id, invalidateBook, generation),
+    ),
 
-  getBookManifest: async (id: string, signal?: AbortSignal): Promise<BookManifest> => {
+  getBookManifest: async (
+    id: string,
+    signal?: AbortSignal,
+    contentHash?: string,
+  ): Promise<BookManifest> => {
     if (signal?.aborted) {
       throw new DOMException(t('已取消加载目录'), 'AbortError');
     }
     const generation = getAccessGeneration();
+    if (contentHash) {
+      syncBookContentHash(id, contentHash, generation);
+    }
     const cached = manifestPrefetchCache.get(id);
     if (
       cached &&
       cached.generation === generation &&
-      cached.expiresAt > Date.now()
+      cached.expiresAt > Date.now() &&
+      (!contentHash || !cached.hash || cached.hash === contentHash)
     ) {
       const manifest = await waitForPrefetch(cached, signal);
       if (manifestPrefetchCache.get(id) === cached) {
         manifestPrefetchCache.delete(id);
       }
+      if (manifest.content_hash) {
+        syncBookContentHash(id, manifest.content_hash, generation);
+      }
       return manifest;
     }
-    return fetchApi<BookManifest>(
+    const manifest = await fetchApi<BookManifest>(
       `/api/books/${encodeURIComponent(id)}/manifest`,
       { signal, cache: 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: t('获取书籍结构失败'), emptyError: t('书籍目录响应为空') },
     );
+    if (manifest.content_hash) {
+      syncBookContentHash(id, manifest.content_hash, generation);
+    }
+    return manifest;
   },
 
-  prefetchBookManifest: (id: string): void => {
-    if (!id) return;
+  prefetchBookManifest: (id: string, options?: PrefetchOptions): void => {
+    if (!id || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    if (options?.speculative && isConstrainedNetwork()) return;
     const generation = getAccessGeneration();
+    if (options?.contentHash) {
+      syncBookContentHash(id, options.contentHash, generation);
+    }
     const existing = manifestPrefetchCache.get(id);
     if (
       existing &&
       existing.generation === generation &&
-      existing.expiresAt > Date.now()
+      existing.expiresAt > Date.now() &&
+      (!options?.contentHash || !existing.hash || existing.hash === options.contentHash)
     ) {
       return;
     }
@@ -512,14 +585,25 @@ export const api = {
       const oldestKey = manifestPrefetchCache.keys().next().value as string;
       manifestPrefetchCache.delete(oldestKey);
     }
-    manifestPrefetchCache.set(id, {
+    const entry: ManifestPrefetch = {
       generation,
+      hash: options?.contentHash,
       expiresAt: Date.now() + MANIFEST_PREFETCH_TTL_MS,
       promise,
-    });
-    void promise.catch(() => {
-      const current = manifestPrefetchCache.get(id);
-      if (current?.promise === promise) {
+    };
+    manifestPrefetchCache.set(id, entry);
+    void promise.then((manifest) => {
+      if (manifestPrefetchCache.get(id) !== entry) return;
+      if (getAccessGeneration() !== generation) {
+        manifestPrefetchCache.delete(id);
+        return;
+      }
+      if (manifest.content_hash) {
+        entry.hash = manifest.content_hash;
+        syncBookContentHash(id, manifest.content_hash, generation, { preserveManifest: entry });
+      }
+    }, () => {
+      if (manifestPrefetchCache.get(id) === entry) {
         manifestPrefetchCache.delete(id);
       }
     });
@@ -529,19 +613,43 @@ export const api = {
     id: string,
     book?: Book,
     progress?: Pick<Progress, 'cfi'> | null,
+    options?: PrefetchOptions,
   ): void => {
-    if (!id || navigator.onLine === false) return;
+    if (!id || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    const constrained = isConstrainedNetwork();
+    if (options?.speculative && constrained) return;
     const generation = getAccessGeneration();
+    const bookHash = book?.id === id ? book.content_hash : undefined;
+    if (bookHash) {
+      syncBookContentHash(id, bookHash, generation);
+    }
     const known = knownProgressLocators.get(id);
+    const knownValid =
+      known?.generation === generation &&
+      (!bookHash || !known.hash || known.hash === bookHash);
     const locator = progress !== undefined
       ? progress?.cfi
-      : (known?.generation === generation ? known.cfi : undefined);
+      : (knownValid ? known.cfi : undefined);
     prefetchReaderStage(book?.format ?? stageFormatFromLocator(locator));
-    api.prefetchBookManifest(id);
-    if (openingProgress?.id !== id || openingProgress.generation !== generation ||
-        openingProgress.expiresAt <= Date.now()) {
+    const manifestOptions =
+      options?.speculative !== undefined || bookHash !== undefined
+        ? { speculative: options?.speculative, contentHash: bookHash }
+        : undefined;
+    api.prefetchBookManifest(id, manifestOptions);
+    if (
+      openingProgress?.id !== id ||
+      openingProgress.generation !== generation ||
+      openingProgress.expiresAt <= Date.now() ||
+      (bookHash && openingProgress.hash && openingProgress.hash !== bookHash)
+    ) {
       const promise = api.getProgress(id);
-      openingProgress = { id, generation, promise, expiresAt: Date.now() + 5000 };
+      openingProgress = {
+        id,
+        generation,
+        hash: bookHash,
+        promise,
+        expiresAt: Date.now() + 5000,
+      };
       void promise.catch(() => {
         if (openingProgress?.promise === promise) openingProgress = undefined;
       });
@@ -550,6 +658,13 @@ export const api = {
     const section = predictReflowSection(id, book, locator);
     if (section !== undefined) {
       void api.getBookSection(id, section, undefined, book!.content_hash).catch(ignore);
+      return;
+    }
+    if (!constrained) {
+      const pdfPage = predictPDFPage(id, book, locator);
+      if (pdfPage !== undefined) {
+        void api.getBookPDFPageText(id, pdfPage, undefined, book!.content_hash).catch(ignore);
+      }
     }
   },
 
@@ -591,7 +706,11 @@ export const api = {
     recentSections.set(key, entry);
     try {
       const section = await promise;
-      if (signal?.aborted || section.html.length + section.css.length > MAX_SECTION_CHARS) discard();
+      if (
+        signal?.aborted ||
+        getAccessGeneration() !== generation ||
+        section.html.length + section.css.length > MAX_SECTION_CHARS
+      ) discard();
       else entry.shareable = true;
       return section;
     } catch (error) {
@@ -606,12 +725,56 @@ export const api = {
     signal?: AbortSignal,
     hash?: string,
   ): Promise<RenderedPDFPageText> => {
-    return fetchApi<RenderedPDFPageText>(
+    signal?.throwIfAborted();
+    const key = `${id}:${page}`;
+    const cached = hash && recentPDFPageTexts.get(key);
+    const generation = getAccessGeneration();
+    if (
+      cached &&
+      cached.shareable &&
+      cached.hash === hash &&
+      cached.generation === generation &&
+      cached.expiresAt > Date.now()
+    ) {
+      if (signal) recentPDFPageTexts.delete(key);
+      else {
+        recentPDFPageTexts.delete(key);
+        recentPDFPageTexts.set(key, cached);
+      }
+      return waitForPrefetch(cached, signal);
+    }
+    const promise = fetchApi<RenderedPDFPageText>(
       `/api/books/${encodeURIComponent(id)}/pages/${page}/text`,
       { signal, cache: hash ? 'default' : 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: t('加载页面文本失败'), emptyError: t('页面文本响应为空') },
     );
+    // Only cache signal-free shelf prefetches; caller-driven fetches (e.g. offline self-heal) stay fresh.
+    if (!hash || signal) return promise;
+    const entry: RecentPDFPageText = {
+      id,
+      hash,
+      generation,
+      promise,
+      shareable: true,
+      expiresAt: Date.now() + MANIFEST_PREFETCH_TTL_MS,
+    };
+    const discard = () => {
+      if (recentPDFPageTexts.get(key) === entry) recentPDFPageTexts.delete(key);
+    };
+    recentPDFPageTexts.delete(key);
+    if (recentPDFPageTexts.size >= MAX_RECENT_PDF_TEXTS) {
+      recentPDFPageTexts.delete(recentPDFPageTexts.keys().next().value!);
+    }
+    recentPDFPageTexts.set(key, entry);
+    try {
+      const text = await promise;
+      if (getAccessGeneration() !== generation) discard();
+      return text;
+    } catch (error) {
+      discard();
+      throw error;
+    }
   },
 
   getBookPageImageUrl: (id: string, page: number, format: string, width = 1200): string => {
@@ -634,6 +797,8 @@ export const api = {
   ): Promise<void> => {
     const generation = getAccessGeneration();
     const params = new URLSearchParams({ q: query });
+    const streamModule = import('@/lib/book-search-stream');
+    void streamModule.catch(ignore);
     const res = await authedFetch(
       `/api/books/${encodeURIComponent(id)}/content-search?${params.toString()}`,
       { credentials: 'include', signal },
@@ -644,86 +809,18 @@ export const api = {
       if (res.status !== 401) assertCurrentAccess(generation);
       throw error;
     }
-
-    const emitLine = (line: string) => {
-      if (line.length > MAX_SEARCH_EVENT_CHARS) throw new Error(t('书内搜索响应过大'));
-      const trimmed = line.trim();
-      if (!trimmed) return false;
-      let event: ContentSearchStreamEvent;
-      try {
-        event = JSON.parse(trimmed);
-      } catch {
-        return false;
-      }
-      if (!event || !['progress', 'results', 'done'].includes(event.type)) return false;
-      assertCurrentAccess(generation);
-      callbacks.onEvent(event);
-      return event.type === 'done' || signal?.aborted;
-    };
-
-    let buffer = '';
-    const consume = (chunk: string, final = false) => {
-      if (signal?.aborted) return true;
-      assertCurrentAccess(generation);
-      let start = 0;
-      let newline = chunk.indexOf('\n');
-      while (newline >= 0) {
-        if (emitLine(buffer + chunk.slice(start, newline))) return true;
-        buffer = '';
-        start = newline + 1;
-        newline = chunk.indexOf('\n', start);
-      }
-      buffer += chunk.slice(start);
-      if (buffer.length > MAX_SEARCH_EVENT_CHARS) throw new Error(t('书内搜索响应过大'));
-      if (final) emitLine(buffer);
-      return final;
-    };
-
-    if (!res.body) {
-      consume(await res.text(), true);
-      return;
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let ended = false;
-    const cancel = () => {
-      if (ended) return;
-      ended = true;
-      void reader.cancel().catch(() => {});
-    };
-    signal?.addEventListener('abort', cancel, { once: true });
-    try {
-      while (!signal?.aborted) {
-        const { done, value } = await reader.read();
-        if (done) ended = true;
-        if (consume(decoder.decode(value, { stream: !done }), done)) return;
-      }
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-      cancel();
-      reader.releaseLock();
-    }
+    const { consumeContentSearchStream } = await streamModule;
+    await consumeContentSearchStream(res, generation, callbacks, signal);
   },
 
-  uploadCover: async (id: string, file: Blob, filename = 'cover.png'): Promise<Book> => {
-    const formData = new FormData();
-    formData.append('file', file, filename);
+  uploadCover: async (id: string, file: Blob, filename = 'cover.png'): Promise<Book> =>
+    withBookMutations((mutations, generation) =>
+      mutations.uploadCover(id, file, filename, generation),
+    ),
 
-    return fetchApi<Book>(
-      `/api/books/${encodeURIComponent(id)}/cover`,
-      { method: 'POST', body: formData },
-      DEFAULT_TIMEOUT,
-      { errorFallback: t('上传封面失败'), emptyError: t('上传封面成功但响应为空') },
-    );
-  },
-
-  deleteBookCover: (id: string): Promise<Book> =>
-    fetchApi<Book>(
-      `/api/books/${encodeURIComponent(id)}/cover`,
-      { method: 'DELETE' },
-      DEFAULT_TIMEOUT,
-      { errorFallback: t('移除封面失败'), emptyError: t('移除封面成功但响应为空') },
+  deleteBookCover: async (id: string): Promise<Book> =>
+    withBookMutations((mutations, generation) =>
+      mutations.deleteBookCover(id, generation),
     ),
 
   fetchCover: async (

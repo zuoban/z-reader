@@ -73,6 +73,35 @@ function findHorizontalScrollContainer(target: Element | null): Element | null {
   return null;
 }
 
+const SWIPE_THRESHOLD_PX = 50;
+const SWIPE_DIRECTION_RATIO = 1.2;
+const SWIPE_EDGE_GUARD_PX = 16;
+const SWIPE_CLICK_SUPPRESS_MS = 350;
+
+function hasActiveTextSelection(
+  target: Element | null,
+  fallbackDoc: Document | null,
+): boolean {
+  const targetDoc = target?.ownerDocument ?? fallbackDoc;
+  const targetWin = targetDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const shadowCtor =
+    targetWin?.ShadowRoot ?? (typeof ShadowRoot !== 'undefined' ? ShadowRoot : null);
+  const rootNode = target?.getRootNode();
+  const selection =
+    shadowCtor && rootNode instanceof shadowCtor && 'getSelection' in rootNode
+      ? (rootNode as unknown as { getSelection(): Selection | null }).getSelection()
+      : targetWin?.getSelection?.() ?? null;
+  if ((selection?.toString().length ?? 0) > 0) return true;
+  if (
+    targetWin &&
+    selection !== targetWin.getSelection?.() &&
+    (targetWin.getSelection?.()?.toString().length ?? 0) > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export type ReaderBindTarget = Document | ShadowRoot | HTMLElement;
 
 interface UseReaderControlsOptions {
@@ -429,7 +458,14 @@ export function useReaderControls({
     scrollContainer: Element | null;
     scrollLeft: number;
   } | null>(null);
-  const swipeThreshold = 50; // pixels
+  const lastSwipeHandledAtRef = useRef(0);
+
+  const wasRecentSwipe = useCallback((windowMs = SWIPE_CLICK_SUPPRESS_MS) => {
+    const last = lastSwipeHandledAtRef.current;
+    if (!last) return false;
+    const elapsed = Date.now() - last;
+    return elapsed >= 0 && elapsed <= windowMs;
+  }, []);
 
   const handleTouchStart = useCallback((e: TouchEvent) => {
     if (e.touches.length !== 1) {
@@ -438,6 +474,32 @@ export function useReaderControls({
     }
     const touch = e.touches[0];
     const startTarget = resolveEventElement(e);
+    const parentDoc =
+      pageRef.current?.ownerDocument ??
+      (typeof document !== 'undefined' ? document : null);
+    const targetWin =
+      startTarget?.ownerDocument?.defaultView ??
+      parentDoc?.defaultView ??
+      (typeof window !== 'undefined' ? window : null);
+    const viewportWidth =
+      targetWin && targetWin.innerWidth > 0
+        ? targetWin.innerWidth
+        : typeof window !== 'undefined'
+          ? window.innerWidth
+          : 0;
+    // Leave viewport edges to OS back-swipe gestures.
+    if (
+      viewportWidth > SWIPE_EDGE_GUARD_PX * 2 &&
+      (touch.clientX <= SWIPE_EDGE_GUARD_PX ||
+        touch.clientX >= viewportWidth - SWIPE_EDGE_GUARD_PX)
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    if (hasActiveTextSelection(startTarget, parentDoc)) {
+      swipeStartRef.current = null;
+      return;
+    }
     // Avoid walking ancestors with getComputedStyle on plain prose touches;
     // only check known horizontal scrollers eagerly on touchstart.
     const likelyHorizontalScroller = startTarget?.closest('pre, table, .zr-pdf-scroll') ?? null;
@@ -452,7 +514,7 @@ export function useReaderControls({
       scrollContainer,
       scrollLeft: scrollContainer?.scrollLeft ?? 0,
     };
-  }, []);
+  }, [pageRef]);
 
   const handleTouchMove = useCallback((e: TouchEvent) => {
     if (e.touches.length > 1) {
@@ -494,22 +556,21 @@ export function useReaderControls({
       if (interactive) return;
     }
 
+    if (hasActiveTextSelection(target, parentDoc)) return;
+
     const targetDoc = target?.ownerDocument ?? parentDoc;
     const targetWin = targetDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
     const shadowCtor =
       targetWin?.ShadowRoot ?? (typeof ShadowRoot !== 'undefined' ? ShadowRoot : null);
-    const rootNode = target?.getRootNode();
-    const activeSelection =
-      shadowCtor && rootNode instanceof shadowCtor && 'getSelection' in rootNode
-        ? (rootNode as unknown as { getSelection(): Selection | null }).getSelection()
-        : targetWin?.getSelection?.() ?? null;
-    if ((activeSelection?.toString().length ?? 0) > 0) return;
 
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
 
-    // Check if horizontal and exceeds threshold
-    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > swipeThreshold) {
+    // Require clear horizontal intent exceeding threshold to avoid diagonal scroll misfires.
+    if (
+      Math.abs(deltaX) > Math.abs(deltaY) * SWIPE_DIRECTION_RATIO &&
+      Math.abs(deltaX) > SWIPE_THRESHOLD_PX
+    ) {
       if (
         start.scrollContainer &&
         Math.abs(start.scrollContainer.scrollLeft - start.scrollLeft) > 2
@@ -535,6 +596,12 @@ export function useReaderControls({
         }
         const root = cur.getRootNode();
         cur = cur.parentElement ?? (shadowCtor && root instanceof shadowCtor ? root.host : null);
+      }
+
+      const now = Date.now();
+      lastSwipeHandledAtRef.current = now;
+      if (pageRef.current) {
+        pageRef.current.dataset.readerLastSwipeAt = String(now);
       }
 
       const isRtlDirection =
@@ -599,5 +666,6 @@ export function useReaderControls({
     isFullscreen,
     toggleFullscreen,
     bindReaderDocument,
+    wasRecentSwipe,
   };
 }

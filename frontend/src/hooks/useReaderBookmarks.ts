@@ -57,9 +57,11 @@ export function useReaderBookmarks({
       if (isCurrentBookmarkContext(context)) {
         // A selection may be saved while the initial list request is still in flight.
         setBookmarks((current) => {
+          if (!items.length) return current;
           if (!current.length) return items;
           const known = new Set(current.map((item) => item.id));
-          return [...items.filter((item) => !known.has(item.id)), ...current];
+          const additions = items.filter((item) => !known.has(item.id));
+          return additions.length ? [...additions, ...current] : current;
         });
       }
     } catch (err) {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActionIcon, Menu } from "@mantine/core";
 import "@/app/styles/mantine-buttons.css";
 import "@mantine/core/styles/Popover.layer.css";
@@ -94,7 +94,7 @@ function formatDate(value: string) {
       });
 }
 
-export function ReaderBookmarksSheet({
+export const ReaderBookmarksSheet = memo(function ReaderBookmarksSheet({
   open,
   onOpenChange,
   bookmarks,
@@ -795,4 +795,4 @@ export function ReaderBookmarksSheet({
       )}
     </ReaderSheet>
   );
-}
+}, (prev, next) => !prev.open && !next.open);

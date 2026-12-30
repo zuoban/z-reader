@@ -419,9 +419,12 @@ export function useServerReader({
       if (inFlight) return raceSignal(inFlight, signal);
       const epoch = mountEpochRef.current;
       const copy = localCopy();
+      const hash = manifestRef.current?.content_hash;
       const request = (copy
         ? readOfflinePart<RenderedPDFPageText>(copy, `pages/${pageIndex}`, controllerRef.current?.signal)
-        : api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal))
+        : hash
+          ? api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal, hash)
+          : api.getBookPDFPageText(bookId, pageIndex, controllerRef.current?.signal))
         .then((text) => {
           if (epoch === mountEpochRef.current) {
             pdfTextCacheRef.current.set(pageIndex, text);
@@ -841,7 +844,7 @@ export function useServerReader({
             manifest.sections.length > 0
             ? window.setTimeout(() => {
                 void fetchSection(0, signal).catch(() => {});
-              }, Math.max(0, remaining - 350))
+              }, Math.min(80, Math.max(50, remaining - 320)))
             : undefined;
           const finish = () => {
             window.clearTimeout(fallback);
@@ -1220,12 +1223,28 @@ export function useServerReader({
     const controller = new AbortController();
     restoringRef.current = controller;
     const { signal } = controller;
+    const prevCfi = handle.lastLocation?.cfi;
+    const prevSec = prevCfi ? resolveSectionForOrigin(manifest, prevCfi, 0) : -1;
+    const prevSecMeta = prevSec >= 0 ? manifest.sections[prevSec] : undefined;
+    const previousPosition =
+      prevCfi && prevCfi !== progress.cfi && prevSecMeta
+        ? {
+            cfi: prevCfi,
+            percentage: Math.round(prevSecMeta.start_frac * 1000) / 10,
+            chapter:
+              handle.lastLocation?.tocItem?.label ||
+              findChapterForSection(manifest, prevSec).label,
+          }
+        : null;
     const restore = async () => {
       if (manifest.mode === 'reflow') {
         const { index, opts } = reflowStart(manifest, progress.cfi, progress.percentage);
         await navigateReflowSection(index, opts, signal);
       } else {
         await handle.goTo?.(progress.cfi!, signal);
+      }
+      if (!signal.aborted && previousPosition && handle.lastLocation?.cfi !== previousPosition.cfi) {
+        onInternalJumpRef.current?.(previousPosition);
       }
       if (!signal.aborted && legacy) saveInitialPosition();
     };
@@ -1297,6 +1316,25 @@ export function useServerReader({
     [viewRef],
   );
 
+  const getChapterAtFraction = useCallback((fraction: number): string => {
+    const manifest = manifestRef.current;
+    if (!manifest || !manifest.sections.length || !Number.isFinite(fraction)) return '';
+    const clamped = clamp(fraction, 0, 1);
+    const sections = manifest.sections;
+    if (manifest.mode === 'paged') {
+      const pageIndex = Math.min(sections.length - 1, Math.round(clamped * (sections.length - 1)));
+      return findChapterForSection(manifest, pageIndex).label || t('第 {0} 页', pageIndex + 1);
+    }
+    let idx = sections.length - 1;
+    for (let i = 0; i < sections.length; i += 1) {
+      if (clamped <= sections[i].end_frac || i === sections.length - 1) {
+        idx = i;
+        break;
+      }
+    }
+    return findChapterForSection(manifest, idx).label || sections[idx]?.label || '';
+  }, []);
+
   return {
     toc,
     bookTitle,
@@ -1320,5 +1358,6 @@ export function useServerReader({
     searchBook,
     clearSearch,
     goToFraction,
+    getChapterAtFraction,
   };
 }

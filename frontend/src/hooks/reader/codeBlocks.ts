@@ -519,10 +519,14 @@ function collectPreTextRuns(pre: Element): { runs: PreTextRun[]; fullText: strin
  * Wraps detected syntax tokens inside existing leaf Text nodes without removing
  * or modifying inline elements (such as <b>, <em>, <a id=...>) or altering UTF-16 text offsets.
  */
-export function applyTokenSpansToPre(pre: Element, spans: TokenSpan[]): void {
+export function applyTokenSpansToPre(
+  pre: Element,
+  spans: TokenSpan[],
+  precomputedRuns?: PreTextRun[],
+): void {
   if (spans.length === 0) return;
   const ownerDoc = pre.ownerDocument ?? document;
-  const { runs } = collectPreTextRuns(pre);
+  const runs = precomputedRuns ?? collectPreTextRuns(pre).runs;
   if (runs.length === 0) return;
 
   let spanCursor = 0;
@@ -589,12 +593,20 @@ export function enhanceCodeBlocks(root: ParentNode): void {
   const ownerDoc =
     root instanceof Document ? root : (root as Node).ownerDocument ?? document;
 
+  const copyBtnTemplate = ownerDoc.createElement('button');
+  copyBtnTemplate.type = 'button';
+  copyBtnTemplate.className = 'zr-code-copy';
+  copyBtnTemplate.dataset.readerInteractive = 'true';
+  copyBtnTemplate.setAttribute('aria-label', t('复制代码'));
+  copyBtnTemplate.setAttribute('title', t('复制代码'));
+  copyBtnTemplate.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">${t('复制')}</span>`;
+
   for (const pre of preList) {
     if (pre.dataset.zrCodeEnhanced === 'true') continue;
     const parent = pre.parentNode;
     if (!parent) continue;
 
-    const { fullText } = collectPreTextRuns(pre);
+    const { runs, fullText } = collectPreTextRuns(pre);
     if (!fullText.trim()) continue;
 
     pre.dataset.zrCodeEnhanced = 'true';
@@ -603,7 +615,7 @@ export function enhanceCodeBlocks(root: ParentNode): void {
       fullText.length > MAX_HIGHLIGHT_CHARS ? fullText.slice(0, MAX_HIGHLIGHT_CHARS) : fullText;
     const detected = detectCodeLanguage(pre, detectSample);
     const spans = tokenizeCode(fullText, detected.id);
-    applyTokenSpansToPre(pre, spans);
+    applyTokenSpansToPre(pre, spans, runs);
 
     const lineCount = fullText.split('\n').length;
 
@@ -623,13 +635,7 @@ export function enhanceCodeBlocks(root: ParentNode): void {
     langBadge.setAttribute('aria-hidden', 'true');
     langBadge.textContent = detected.label;
 
-    const copyBtn = ownerDoc.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'zr-code-copy';
-    copyBtn.dataset.readerInteractive = 'true';
-    copyBtn.setAttribute('aria-label', t('复制代码'));
-    copyBtn.setAttribute('title', t('复制代码'));
-    copyBtn.innerHTML = `${COPY_ICON_SVG}<span class="zr-code-copy-label">${t('复制')}</span>`;
+    const copyBtn = copyBtnTemplate.cloneNode(true) as HTMLButtonElement;
 
     header.append(langBadge, copyBtn);
 

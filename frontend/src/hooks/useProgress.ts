@@ -822,7 +822,7 @@ export function useProgress({
     };
   }, []);
 
-  function updateProgress(cfi: string, percentage: number) {
+  const updateProgress = useCallback((cfi: string, percentage: number) => {
     if (getAccessGeneration() !== generation) return;
     setProgress({ cfi, percentage });
     const pending: PendingProgress = { bookId, cfi, percentage };
@@ -835,9 +835,9 @@ export function useProgress({
       return;
     }
     scheduleAutoSaveRef.current?.();
-  }
+  }, [bookId, generation, remoteSyncEnabled, showConflict]);
 
-  function saveNow() {
+  const saveNow = useCallback(() => {
     // 清理计时器，立即保存
     if (autoSaveTimerRef.current !== null) {
       clearTimeout(autoSaveTimerRef.current);
@@ -848,9 +848,9 @@ export function useProgress({
       debounceTimerRef.current = null;
     }
     flushPending(true);
-  }
+  }, [flushPending]);
 
-  function resolveConflict(choice: 'local' | 'remote') {
+  const resolveConflict = useCallback((choice: 'local' | 'remote') => {
     const current = conflictRef.current;
     if (!current || generation !== getAccessGeneration()) return false;
     const { remote, local } = current;
@@ -875,7 +875,7 @@ export function useProgress({
       saveNow();
     }
     return true;
-  }
+  }, [applyLoadedProgress, bookId, confirmVersion, generation, offlineQueueKey, saveNow]);
 
   return {
     progress, isLoading, emptyProgressConfirmed, syncStatus, conflict, resolveConflict,

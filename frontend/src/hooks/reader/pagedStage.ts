@@ -5,7 +5,6 @@ import { FONT_FAMILY_OPTIONS, PRESET_STYLES, type ReaderTheme } from '@/hooks/us
 import { t } from '@/locales';
 import type { BookManifest, RenderedPDFPageText } from '@/lib/types';
 import type { ReaderBindTarget } from '@/hooks/useReaderControls';
-import { createPretextScrollLayout } from './pretextScrollLayout';
 import { scrollReaderViewport } from './scrollPaging';
 import { pdfSpanSeparator } from './pdfText';
 import { decodedBytes, displayWidth, PageWindow, pageBudget, rasterWidth } from './pageWindow';
@@ -94,9 +93,9 @@ export class PagedPDFStage {
   private outgoingSlot: HTMLDivElement | null = null;
   private outgoingPageIndex: number | null = null;
   private turnGeneration = 0;
+  private lastWheelZoomAt = 0;
   private loadedTexts = new Map<number, RenderedPDFPageText>();
   private pendingTextFetches = new Map<number, { promise: Promise<RenderedPDFPageText | null>; signal?: AbortSignal }>();
-  private textLayouts = new Map<number, NonNullable<ReturnType<typeof createPretextScrollLayout>>>();
   private textObserver: ResizeObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizeFrame: number | null = null;
@@ -163,13 +162,13 @@ export class PagedPDFStage {
 
     this.unbindControls = this.callbacks.bindReaderDocument(this.host);
     this.scrollEl.addEventListener('scroll', this.handleScroll, { passive: true });
+    this.scrollEl.addEventListener('wheel', this.handleWheelZoom, { passive: false });
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this.scheduleResize);
       this.resizeObserver.observe(this.host);
       this.textObserver = new ResizeObserver(this.measureText);
     }
     window.addEventListener('resize', this.scheduleResize);
-    document.fonts?.addEventListener?.('loadingdone', this.handleFontLoad);
     this.updateTextTheme();
     this.rebuildMode();
   }
@@ -212,7 +211,6 @@ export class PagedPDFStage {
       this.goToPage(this.currentPageIndex, this.highlightTarget);
     } else if (this.textMode && textMetricsChanged) {
       this.resizePages(true);
-      this.refreshTextLayouts();
     }
   }
 
@@ -233,12 +231,6 @@ export class PagedPDFStage {
       if (css.getPropertyValue(name) !== value) css.setProperty(name, value);
     }
   }
-
-  private refreshTextLayouts(invalidateFonts = false): void {
-    for (const layout of this.textLayouts.values()) layout.refresh(invalidateFonts);
-  }
-
-  private handleFontLoad = (): void => this.refreshTextLayouts(true);
 
   private updateZoomButtons(): void {
     this.zoomOutBtn.disabled = this.zoomScale <= PDF_ZOOM_STEPS[0] + 0.01;
@@ -261,13 +253,22 @@ export class PagedPDFStage {
     this.resizePages(true);
   }
 
+  private handleWheelZoom = (event: WheelEvent): void => {
+    if (this.destroyed || this.textMode || (!event.ctrlKey && !event.metaKey)) return;
+    if (event.deltaY === 0) return;
+    event.preventDefault();
+    const now = performance.now();
+    if (now - this.lastWheelZoomAt < 120) return;
+    this.lastWheelZoomAt = now;
+    this.stepZoom(event.deltaY < 0 ? 1 : -1);
+  };
+
   private scheduleResize = () => {
     if (this.resizeFrame !== null) return;
     this.resizeFrame = window.requestAnimationFrame(() => {
       this.resizeFrame = null;
       if (this.destroyed) return;
       this.resizePages();
-      if (this.textMode) this.refreshTextLayouts();
     });
   };
 
@@ -431,8 +432,6 @@ export class PagedPDFStage {
   private demoteToOutgoing(pageIdx: number, slot: HTMLDivElement) {
     this.cancelUpgrade(slot);
     this.textObserver?.unobserve(slot);
-    this.textLayouts.get(pageIdx)?.reset();
-    this.textLayouts.delete(pageIdx);
     this.pageSlots.delete(pageIdx);
     slot.querySelector('.zr-pdf-text-layer')?.remove();
     slot.querySelector('.zr-annotation-layer')?.remove();
@@ -462,8 +461,6 @@ export class PagedPDFStage {
   private evict(index: number, slot: HTMLDivElement, keepLoadedImage = false) {
     this.cancelUpgrade(slot);
     this.textObserver?.unobserve(slot);
-    this.textLayouts.get(index)?.reset();
-    this.textLayouts.delete(index);
     const img = slot.querySelector<HTMLImageElement>('img');
     if (img) {
       this.imageQueue.delete(img);
@@ -555,11 +552,6 @@ export class PagedPDFStage {
             : undefined);
         }
       }
-    }
-    for (const [index, slot] of this.pageSlots) {
-      const text = this.loadedTexts.get(index);
-      const layer = slot.querySelector<HTMLDivElement>('.zr-pdf-text-layer');
-      if (text && layer) this.scaleTextLayerFonts(layer, text);
     }
     if (this.hasNavigated && !this.layout && !this.textMode &&
         this.loading.size === 0 && this.upgradeLoads.size === 0) {
@@ -672,30 +664,42 @@ export class PagedPDFStage {
     container.dir = this.manifest.dir ?? 'auto';
     if (this.manifest.language) container.lang = this.manifest.language;
 
-    const paragraph = document.createElement('p');
+    const sentenceEndRe = /[.!?。！？；：:”’"）)\]]$/;
+    let paragraph = document.createElement('p');
     paragraph.dataset.zrBlock = '-1';
     let previous = '';
+    let prevBottom = 0;
+    let prevHeight = 0;
     for (const span of pageText.spans) {
       const text = span.text.trim();
       if (!text) continue;
-      if (previous && pdfSpanSeparator(previous, text)) paragraph.append(' ');
+      const verticalGap = prevHeight > 0 ? span.top - prevBottom : 0;
+      const startsNewParagraph =
+        Boolean(previous) &&
+        prevHeight > 0 &&
+        ((verticalGap > prevHeight * 0.65 && sentenceEndRe.test(previous)) ||
+          verticalGap > prevHeight * 1.85);
+      if (startsNewParagraph) {
+        container.append(paragraph);
+        paragraph = document.createElement('p');
+        paragraph.dataset.zrBlock = '-1';
+      } else if (previous && pdfSpanSeparator(previous, text)) {
+        paragraph.append(' ');
+      }
       const element = document.createElement('span');
       element.dataset.zrBlock = String(span.index);
       element.textContent = span.text;
       paragraph.append(element);
       previous = text;
+      prevBottom = span.top + span.height;
+      prevHeight = span.height;
     }
-    container.append(paragraph);
+    if (paragraph.childNodes.length > 0) container.append(paragraph);
     slot.replaceChildren(container);
     slot.style.aspectRatio = 'auto';
     slot.style.minHeight = '';
     slot.dataset.zrPdfText = 'ready';
     if (this.layout) this.textObserver?.observe(slot);
-    const layout = createPretextScrollLayout(container, 1);
-    if (layout) {
-      this.textLayouts.set(pageIdx, layout);
-      layout.attach();
-    }
     this.updateReflowHighlight(slot, pageIdx, pageIdx === this.currentPageIndex);
     this.reportLoadedPage(pageIdx);
   }
@@ -1013,16 +1017,6 @@ export class PagedPDFStage {
       api.getBookPageImageUrl(this.bookId, page, this.manifest.format, width);
   }
 
-  private scaleTextLayerFonts(container: HTMLDivElement, pageText: RenderedPDFPageText): void {
-    const containerH = container.clientHeight || container.parentElement?.clientHeight || 0;
-    if (containerH <= 0) return;
-    const children = container.children;
-    for (let i = 0; i < children.length && i < pageText.spans.length; i += 1) {
-      const el = children[i] as HTMLElement;
-      el.style.fontSize = `${Math.max(1, pageText.spans[i].height * containerH)}px`;
-    }
-  }
-
   private updateTextLayerHighlight(container: HTMLDivElement, pageIdx: number): void {
     const highlightedBlock = this.highlightTarget?.page === pageIdx &&
       this.highlightTarget.endBlock === undefined ? this.highlightTarget.block : undefined;
@@ -1040,7 +1034,6 @@ export class PagedPDFStage {
   ): void {
     const target = this.highlightTarget?.page === pageIdx ? this.highlightTarget : null;
     const highlightedBlock = target?.endBlock === undefined ? target?.block : undefined;
-    const containerH = container.clientHeight || container.parentElement?.clientHeight || 0;
     const fragment = document.createDocumentFragment();
 
     for (const span of pageText.spans) {
@@ -1054,9 +1047,7 @@ export class PagedPDFStage {
       el.style.top = `${span.top * 100}%`;
       el.style.width = `${Math.max(span.width * 100, 1)}%`;
       el.style.height = `${Math.max(span.height * 100, 1)}%`;
-      if (containerH > 0) {
-        el.style.fontSize = `${Math.max(1, span.height * containerH)}px`;
-      }
+      el.style.setProperty('--zr-h', String(span.height));
       fragment.append(el);
     }
     container.replaceChildren(fragment);
@@ -1498,10 +1489,10 @@ export class PagedPDFStage {
       this.resizeFrame = null;
     }
     this.resizeObserver?.disconnect();
-    document.fonts?.removeEventListener?.('loadingdone', this.handleFontLoad);
     this.unbindControls?.();
     this.unbindControls = undefined;
     this.scrollEl.removeEventListener('scroll', this.handleScroll);
+    this.scrollEl.removeEventListener('wheel', this.handleWheelZoom);
     this.host.remove();
   }
 }

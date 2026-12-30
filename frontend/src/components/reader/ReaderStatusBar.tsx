@@ -26,6 +26,7 @@ interface ReaderStatusBarProps {
   onOpenConflict?: () => void;
   onToggleToolbar: () => void;
   onGoToFraction?: (fraction: number) => void;
+  getChapterAtFraction?: (fraction: number) => string;
   compactTrailingAction?: ReactNode;
 }
 
@@ -40,6 +41,7 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
   onOpenConflict,
   onToggleToolbar,
   onGoToFraction,
+  getChapterAtFraction,
   compactTrailingAction,
 }: ReaderStatusBarProps) {
   const [draftPercentage, setDraftPercentage] = useState<number | null>(null);
@@ -49,6 +51,10 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
     : 0;
   const activePercentage = draftPercentage ?? clampedPercentage;
   const formattedPercentage = `${activePercentage.toFixed(1)}%`;
+  const displayedChapter =
+    draftPercentage !== null && getChapterAtFraction
+      ? getChapterAtFraction(draftPercentage / 100) || currentChapter
+      : currentChapter;
   const actionLabel = isToolbarVisible ? t('收起顶部操作栏') : t('展开操作栏');
   const bookProgressLabel = draftPercentage !== null
     ? t('跳转 {0}', formattedPercentage)
@@ -142,9 +148,9 @@ export const ReaderStatusBar = memo(function ReaderStatusBar({
               </span>
               <span
                 className="reader-status-chapter truncate text-center"
-                title={currentChapter || undefined}
+                title={displayedChapter || undefined}
               >
-                {currentChapter || "—"}
+                {displayedChapter || "—"}
               </span>
               <span className="flex min-w-0 items-center justify-end gap-1.5 tabular-nums">
                 <span className="truncate" title={currentPageLabel || undefined}>

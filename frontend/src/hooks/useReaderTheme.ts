@@ -359,7 +359,7 @@ export function useReaderTheme(options: { loadFontPack?: boolean } = {}) {
         box-sizing: border-box;
         letter-spacing: ${fontFamily === "humanist" ? "0" : "0.012em"};
         font-kerning: normal;
-        text-rendering: optimizeLegibility;
+        text-rendering: auto;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         font-feature-settings: "kern" 1, "liga" 1, "calt" 1;

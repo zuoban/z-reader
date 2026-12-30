@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -87,7 +88,7 @@ interface ReaderTOCSheetProps {
   onReturnToPreviousLocation?: () => void;
 }
 
-export function ReaderTOCSheet({
+export const ReaderTOCSheet = memo(function ReaderTOCSheet({
   open,
   onOpenChange,
   toc,
@@ -567,4 +568,4 @@ export function ReaderTOCSheet({
       ) : null}
     </ReaderSheet>
   );
-}
+}, (prev, next) => !prev.open && !next.open);

@@ -57,6 +57,20 @@ interface TextRun {
   end: number;
 }
 
+const blockTextRunsCache = new WeakMap<Element, TextRun[]>();
+const blockSourceRunsCache = new WeakMap<Element, TextRun[]>();
+
+function getCachedBlockTextRuns(blockEl: Element, sourceOffsets = false): TextRun[] {
+  const cache = sourceOffsets ? blockSourceRunsCache : blockTextRunsCache;
+  const cached = cache.get(blockEl);
+  if (cached && (cached.length === 0 || blockEl.contains(cached[0].node))) {
+    return cached;
+  }
+  const runs = collectBlockTextRuns(blockEl, sourceOffsets);
+  cache.set(blockEl, runs);
+  return runs;
+}
+
 function collectBlockTextRuns(
   blockEl: Element,
   sourceOffsets = false,
@@ -105,18 +119,21 @@ function findBlockPosition(
   preferEnd = false,
 ): { node: Text; offset: number } | null {
   if (runs.length === 0) return null;
-  const clamped = Math.max(0, Math.min(utf16Offset, runs[runs.length - 1].end));
-  for (let i = 0; i < runs.length; i += 1) {
-    const run = runs[i];
-    const matches = preferEnd
-      ? clamped <= run.end && (clamped >= run.start || i === 0)
-      : clamped < run.end || (clamped === run.end && i === runs.length - 1);
-    if (matches) {
-      return { node: run.node, offset: Math.max(0, Math.min(run.node.length, clamped - run.start)) };
+  const lastIdx = runs.length - 1;
+  const clamped = Math.max(0, Math.min(utf16Offset, runs[lastIdx].end));
+  let lo = 0;
+  let hi = lastIdx;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const run = runs[mid];
+    if (preferEnd ? clamped > run.end : clamped >= run.end) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
   }
-  const last = runs[runs.length - 1];
-  return { node: last.node, offset: last.node.length };
+  const run = runs[lo];
+  return { node: run.node, offset: Math.max(0, Math.min(run.node.length, clamped - run.start)) };
 }
 
 export function resolveDomRangeFromLocator(
@@ -153,9 +170,9 @@ export function resolveDomRangeFromLocator(
       ? startBlock
       : findBlock(endBlockIdx) ?? startBlock;
 
-  const startRuns = collectBlockTextRuns(startBlock, locator.sourceOffsets);
+  const startRuns = getCachedBlockTextRuns(startBlock, locator.sourceOffsets);
   const endRuns =
-    endBlock === startBlock ? startRuns : collectBlockTextRuns(endBlock, locator.sourceOffsets);
+    endBlock === startBlock ? startRuns : getCachedBlockTextRuns(endBlock, locator.sourceOffsets);
 
   if (startRuns.length === 0 || endRuns.length === 0) {
     const range = ownerDoc.createRange();

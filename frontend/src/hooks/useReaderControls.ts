@@ -438,7 +438,12 @@ export function useReaderControls({
     }
     const touch = e.touches[0];
     const startTarget = resolveEventElement(e);
-    const scrollContainer = findHorizontalScrollContainer(startTarget);
+    // Avoid walking ancestors with getComputedStyle on plain prose touches;
+    // only check known horizontal scrollers eagerly on touchstart.
+    const likelyHorizontalScroller = startTarget?.closest('pre, table, .zr-pdf-scroll') ?? null;
+    const scrollContainer = likelyHorizontalScroller
+      ? findHorizontalScrollContainer(startTarget)
+      : null;
     swipeStartRef.current = {
       source: e.currentTarget,
       identifier: touch.identifier,

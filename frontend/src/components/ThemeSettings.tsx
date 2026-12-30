@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { t } from '@/locales';
 import type { CSSProperties } from "react";
 import { ActionIcon, Slider, Tabs } from "@mantine/core";
@@ -242,6 +242,53 @@ function SliderField({
   uiScheme,
 }: SliderFieldProps) {
   const labelId = useId();
+  const [draft, setDraft] = useState<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const pendingRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const displayValue = draft ?? value;
+
+  function handleSliderChange(next: number) {
+    setDraft(next);
+    pendingRef.current = next;
+    if (timerRef.current !== null) return;
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      const latest = pendingRef.current;
+      pendingRef.current = null;
+      if (latest !== null) onChangeRef.current(latest);
+    }, 64);
+  }
+
+  function handleSliderChangeEnd(next: number) {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendingRef.current = null;
+    setDraft(null);
+    onChangeRef.current(next);
+  }
+
+  function handleStep(direction: -1 | 1) {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendingRef.current = null;
+    setDraft(null);
+    onChange(stepNumericValue(displayValue, direction, min, max, step));
+  }
 
   return (
     <div className="space-y-2.5">
@@ -260,16 +307,17 @@ function SliderField({
         <button
           type="button"
           className="reader-panel-stepper"
-          disabled={value <= min}
-          onClick={() => onChange(stepNumericValue(value, -1, min, max, step))}
+          disabled={displayValue <= min}
+          onClick={() => handleStep(-1)}
           aria-label={t('减小{0}', label)}
           title={t('减小{0}（最小 {1}）', label, minLabel)}
         >
           <Minus className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
         <Slider
-          value={value}
-          onChange={onChange}
+          value={displayValue}
+          onChange={handleSliderChange}
+          onChangeEnd={handleSliderChangeEnd}
           min={min}
           max={max}
           step={step}
@@ -298,8 +346,8 @@ function SliderField({
         <button
           type="button"
           className="reader-panel-stepper"
-          disabled={value >= max}
-          onClick={() => onChange(stepNumericValue(value, 1, min, max, step))}
+          disabled={displayValue >= max}
+          onClick={() => handleStep(1)}
           aria-label={t('增大{0}', label)}
           title={t('增大{0}（最大 {1}）', label, maxLabel)}
         >
@@ -354,7 +402,7 @@ function ReaderPreview({ theme }: { theme: ReaderTheme }) {
   );
 }
 
-export function ThemeSettings({
+export const ThemeSettings = memo(function ThemeSettings({
   theme,
   setTheme,
   uiScheme,
@@ -738,4 +786,4 @@ export function ThemeSettings({
       </Tabs>
     </ReaderSheet>
   );
-}
+}, (prev, next) => prev.open === false && next.open === false);

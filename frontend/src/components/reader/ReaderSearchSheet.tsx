@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -129,7 +130,7 @@ function appendSearchResults(
   return { results, groupedResults };
 }
 
-export function ReaderSearchSheet({
+export const ReaderSearchSheet = memo(function ReaderSearchSheet({
   open,
   onOpenChange,
   bookTitle = "",
@@ -774,4 +775,4 @@ export function ReaderSearchSheet({
       </div>
     </ReaderSheet>
   );
-}
+}, (prev, next) => !prev.open && !next.open);

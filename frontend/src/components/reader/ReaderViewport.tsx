@@ -74,6 +74,7 @@ interface ReaderViewportProps {
   isFullscreenSupported: boolean;
   showBookmarksShortcut?: boolean;
   flow?: "paginated" | "scrolled";
+  isRtl?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
   chromeVisible?: boolean;
@@ -100,6 +101,7 @@ export function ReaderViewport({
   isFullscreenSupported,
   showBookmarksShortcut = true,
   flow = "paginated",
+  isRtl = false,
   onPrev,
   onNext,
   chromeVisible = true,
@@ -111,7 +113,7 @@ export function ReaderViewport({
   const edgeNavThemeVars = getReaderChromeThemeVars(uiScheme);
 
   function handleSurfaceClick(event: MouseEvent<HTMLDivElement>) {
-    if (!onToggleChrome || loading || event.defaultPrevented) return;
+    if (loading || event.defaultPrevented) return;
     if (imageZoom.zoomedImage) return;
     const target = event.nativeEvent.composedPath()[0];
     if (!(target instanceof Element)) return;
@@ -120,8 +122,21 @@ export function ReaderViewport({
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = (event.clientX - rect.left) / rect.width;
-    if (ratio < CHROME_TAP_CENTER_START || ratio > CHROME_TAP_CENTER_END) return;
-    onToggleChrome();
+    if (ratio < CHROME_TAP_CENTER_START) {
+      if (isTouchReader && flow === "paginated") {
+        if (isRtl) onNext?.();
+        else onPrev?.();
+      }
+      return;
+    }
+    if (ratio > CHROME_TAP_CENTER_END) {
+      if (isTouchReader && flow === "paginated") {
+        if (isRtl) onPrev?.();
+        else onNext?.();
+      }
+      return;
+    }
+    onToggleChrome?.();
   }
 
   return (

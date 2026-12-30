@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lazyComponent } from '@/lib/lazy-component';
 import { useLocation, useParams } from "react-router";
 import { useAppNavigation } from "@/lib/navigation";
@@ -472,6 +472,66 @@ function Reader({ bookId }: { bookId: string }) {
     syncChromeState,
   ]);
 
+  const { setHistoryOpen, setConflictOpen } = sheets;
+  const { scrollToCurrentChapter } = chrome;
+  const handleOpenHistory = useCallback(() => setHistoryOpen(true), [setHistoryOpen]);
+  const handleOpenConflict = useCallback(() => setConflictOpen(true), [setConflictOpen]);
+  const handleLocateCurrent = useCallback(
+    () => scrollToCurrentChapter("smooth"),
+    [scrollToCurrentChapter],
+  );
+
+  const showTTS = isAuthenticated && ttsProvider !== "disabled" && reader.isTtsSupported;
+  const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
+  const miniPlayerActive = tts.ttsState !== "stopped";
+  const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
+
+  const desktopTtsControls = useMemo(
+    () =>
+      showTTS ? (
+        <ReaderTTSControlTrigger
+          slot="desktop-toolbar"
+          expanded={tts.ttsOpen}
+          state={tts.ttsState}
+          isLoading={ttsLoading}
+          uiScheme={uiScheme}
+          onClick={tts.requestTTS}
+        />
+      ) : undefined,
+    [showTTS, tts.ttsOpen, tts.ttsState, ttsLoading, uiScheme, tts.requestTTS],
+  );
+
+  const mobileTtsControls = useMemo(
+    () =>
+      showTTS ? (
+        <ReaderTTSControlTrigger
+          slot="mobile-menu"
+          expanded={tts.ttsOpen}
+          state={tts.ttsState}
+          isLoading={ttsLoading}
+          uiScheme={uiScheme}
+          onClick={tts.requestTTS}
+        />
+      ) : undefined,
+    [showTTS, tts.ttsOpen, tts.ttsState, ttsLoading, uiScheme, tts.requestTTS],
+  );
+
+  const statusBarTtsAction = useMemo(
+    () =>
+      showTTS && !miniPlayerActive ? (
+        <ReaderTTSControlTrigger
+          slot="status-bar"
+          expanded={tts.ttsOpen}
+          state={tts.ttsState}
+          isLoading={ttsLoading}
+          uiScheme={uiScheme}
+          onClick={tts.requestTTS}
+          onTogglePlayback={tts.toggleTTSPlayback}
+        />
+      ) : undefined,
+    [showTTS, miniPlayerActive, tts.ttsOpen, tts.ttsState, ttsLoading, uiScheme, tts.requestTTS, tts.toggleTTSPlayback],
+  );
+
   if (authLoading || (!isAuthenticated && !isOffline)) {
     return <ReaderAuthLoading uiScheme={uiScheme} />;
   }
@@ -500,10 +560,6 @@ function Reader({ bookId }: { bookId: string }) {
     );
   }
 
-  const showTTS = isAuthenticated && ttsProvider !== "disabled" && reader.isTtsSupported;
-  const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
-  const miniPlayerActive = tts.ttsState !== "stopped";
-  const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
   const isCurrentBookmarked = Boolean(
     reader.currentCFI && bookmarks.some((item) => item.cfi === reader.currentCFI),
   );
@@ -555,34 +611,12 @@ function Reader({ bookId }: { bookId: string }) {
           isFullscreen={controls.isFullscreen}
           onToggleFullscreen={controls.toggleFullscreen}
           onOpenShortcuts={sheets.handleOpenShortcuts}
-          onOpenHistory={() => sheets.setHistoryOpen(true)}
+          onOpenHistory={handleOpenHistory}
           searchOpen={sheets.showSearch}
           onOpenSearch={openSearch}
           ttsOpen={tts.ttsOpen}
-          ttsControls={
-            showTTS ? (
-              <ReaderTTSControlTrigger
-                slot="desktop-toolbar"
-                expanded={tts.ttsOpen}
-                state={tts.ttsState}
-                isLoading={ttsLoading}
-                uiScheme={uiScheme}
-                onClick={tts.requestTTS}
-              />
-            ) : undefined
-          }
-          mobileTtsControls={
-            showTTS ? (
-              <ReaderTTSControlTrigger
-                slot="mobile-menu"
-                expanded={tts.ttsOpen}
-                state={tts.ttsState}
-                isLoading={ttsLoading}
-                uiScheme={uiScheme}
-                onClick={tts.requestTTS}
-              />
-            ) : undefined
-          }
+          ttsControls={desktopTtsControls}
+          mobileTtsControls={mobileTtsControls}
         />
 
         {sheets.tocMounted && (
@@ -597,7 +631,7 @@ function Reader({ bookId }: { bookId: string }) {
             currentChapterHref={reader.currentChapterHref}
             uiScheme={uiScheme}
             overlayContainer={overlayContainer}
-            onLocateCurrent={() => chrome.scrollToCurrentChapter("smooth")}
+            onLocateCurrent={handleLocateCurrent}
             onGoTo={handleJumpToLocation}
             percentage={reader.percentage}
             onGoToFraction={handleGoToFraction}
@@ -715,6 +749,7 @@ function Reader({ bookId }: { bookId: string }) {
             isFullscreenSupported={controls.isFullscreenSupported}
             showBookmarksShortcut={isAuthenticated}
             flow={theme.flow}
+            isRtl={reader.dir === "rtl"}
             onPrev={handlePrev}
             onNext={handleNext}
             chromeVisible={chrome.isHeaderVisible}
@@ -754,22 +789,11 @@ function Reader({ bookId }: { bookId: string }) {
             uiScheme={uiScheme}
             isToolbarVisible={chrome.isHeaderVisible}
             syncStatus={syncStatus}
-            onOpenConflict={conflict ? () => sheets.setConflictOpen(true) : undefined}
+            onOpenConflict={conflict ? handleOpenConflict : undefined}
             onToggleToolbar={handleToggleChrome}
             onGoToFraction={!reader.loading && !reader.error ? handleGoToFraction : undefined}
-            compactTrailingAction={
-              showTTS && !miniPlayerActive ? (
-                <ReaderTTSControlTrigger
-                  slot="status-bar"
-                  expanded={tts.ttsOpen}
-                  state={tts.ttsState}
-                  isLoading={ttsLoading}
-                  uiScheme={uiScheme}
-                  onClick={tts.requestTTS}
-                  onTogglePlayback={tts.toggleTTSPlayback}
-                />
-              ) : undefined
-            }
+            getChapterAtFraction={reader.getChapterAtFraction}
+            compactTrailingAction={statusBarTtsAction}
           />
         </main>
       </div>

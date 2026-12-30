@@ -163,6 +163,10 @@
     }
   }
 
+  .zr-pdf-text-layer {
+    container-type: size;
+  }
+
   .zr-pdf-text-span {
     position: absolute;
     transform-origin: 0% 0%;
@@ -170,6 +174,7 @@
     white-space: pre;
     line-height: 1;
     user-select: text;
+    font-size: max(1px, calc(var(--zr-h, 0.02) * 100cqh));
   }
 
   .zr-pdf-image-highlight {

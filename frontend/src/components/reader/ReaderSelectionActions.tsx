@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Pencil, X } from 'lucide-react';
+import { Check, Copy, Pencil, X } from 'lucide-react';
 import { AnnotationMarkPicker } from '@/components/reader/AnnotationMarkPicker';
 import { observeAnnotations, readPassage } from '@/hooks/reader/annotations';
 import { t } from '@/locales';
@@ -27,6 +27,10 @@ export function ReaderSelectionActions({
 }: SelectionActionsProps) {
   const [passage, setPassage] = useState<Passage | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const metaRef = useRef({ chapter, percentage, saving: editor.saving });
+  useEffect(() => {
+    metaRef.current = { chapter, percentage, saving: editor.saving };
+  }, [chapter, percentage, editor.saving]);
 
   function dismiss() {
     document.getSelection()?.removeAllRanges();
@@ -51,7 +55,8 @@ export function ReaderSelectionActions({
       update();
     }
     function update() {
-      if (dragging || editor.saving || panel.current?.contains(document.activeElement)) return;
+      const meta = metaRef.current;
+      if (dragging || meta.saving || panel.current?.contains(document.activeElement)) return;
       const selection = readPassage(host!);
       if (!selection) {
         setPassage(null);
@@ -60,8 +65,8 @@ export function ReaderSelectionActions({
       setPassage({
         cfi: selection.cfi,
         quote: selection.quote,
-        chapter: chapter || (selection.page !== undefined ? t('第 {0} 页', selection.page + 1) : ''),
-        percentage: selection.percentage ?? percentage,
+        chapter: meta.chapter || (selection.page !== undefined ? t('第 {0} 页', selection.page + 1) : ''),
+        percentage: selection.percentage ?? meta.percentage,
         above: (selection.bottom ?? 0) > window.innerHeight / 2,
       });
     }
@@ -76,7 +81,7 @@ export function ReaderSelectionActions({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (!editor.saving) dismiss();
+        if (!metaRef.current.saving) dismiss();
       } else if (event.key === 'Tab' && !inPanel && !event.shiftKey &&
         (event.target === document || event.target === document.body || event.composedPath().includes(host!))) {
         event.preventDefault();
@@ -99,7 +104,7 @@ export function ReaderSelectionActions({
       document.removeEventListener('pointerup', finish);
       document.removeEventListener('pointercancel', finish);
     };
-  }, [containerRef, paused, chapter, percentage, editor.saving]);
+  }, [containerRef, paused]);
 
   if (paused && passage) setPassage(null);
   if (!passage || paused) return null;
@@ -117,8 +122,19 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
   const [mark, setMark] = useState<BookmarkMark>('yellow');
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState(false);
   const { above, ...selection } = passage;
   const tooLong = selection.quote.length > 32768 && Array.from(selection.quote).length > 32768;
+
+  async function copyQuote() {
+    try {
+      await navigator.clipboard?.writeText(selection.quote);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // Ignore clipboard permission errors in restricted contexts.
+    }
+  }
 
   async function save() {
     if (saving || tooLong) return;
@@ -179,6 +195,18 @@ function SelectionEditor({ passage, uiScheme, saving, onSave, dismiss }: {
           {annotationStyles[mark].label}
         </span>
         <div className="flex gap-2">
+          <button
+            type="button"
+            className="reader-panel-secondary"
+            onClick={() => void copyQuote()}
+            disabled={saving}
+            aria-label={copied ? t('已复制') : t('复制')}
+          >
+            {copied
+              ? <Check aria-hidden="true" className="size-3.5" />
+              : <Copy aria-hidden="true" className="size-3.5" />}
+            {copied ? t('已复制') : t('复制')}
+          </button>
           {!editing && (
             <button type="button" className="reader-panel-secondary" onClick={() => setEditing(true)} disabled={saving}>
               <Pencil aria-hidden="true" className="size-3.5" />{t('写笔记')}

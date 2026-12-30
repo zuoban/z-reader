@@ -166,13 +166,31 @@ function paintRange(
 }
 
 export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
-  const entries = bookmarks.flatMap(({ cfi, mark, quote }) => {
-    if (!mark || !quote || !Object.hasOwn(annotationStyles, mark)) return [];
+  const reflowBySection = new Map<number, Array<{ locator: Extract<ReturnType<typeof parseReaderLocator>, { kind: 'reflow' }>; mark: BookmarkMark }>>();
+  const pagedByPage = new Map<number, Array<{ locator: ParsedPagedLocator; mark: BookmarkMark }>>();
+  let entryCount = 0;
+  for (const { cfi, mark, quote } of bookmarks) {
+    if (!mark || !quote || !Object.hasOwn(annotationStyles, mark)) continue;
     const locator = parseReaderLocator(cfi);
-    return locator && locator.kind !== 'legacy-cfi' && locator.endOffset !== undefined
-      ? [{ locator, mark }] : [];
-  });
-  if (!entries.length) return;
+    if (!locator || locator.kind === 'legacy-cfi' || locator.endOffset === undefined) continue;
+    entryCount += 1;
+    if (locator.kind === 'reflow') {
+      const list = reflowBySection.get(locator.section);
+      if (list) list.push({ locator, mark });
+      else reflowBySection.set(locator.section, [{ locator, mark }]);
+    } else {
+      const startPage = locator.page;
+      const endPage = locator.endPage ?? locator.page;
+      const from = Math.min(startPage, endPage);
+      const to = Math.max(startPage, endPage);
+      for (let p = from; p <= to; p += 1) {
+        const list = pagedByPage.get(p);
+        if (list) list.push({ locator, mark });
+        else pagedByPage.set(p, [{ locator, mark }]);
+      }
+    }
+  }
+  if (!entryCount) return;
 
   const chapter = host.shadowRoot?.querySelector<HTMLElement>('.zr-chapter-body');
   const surface = chapter ?? host.querySelector<HTMLElement>('.zr-pdf-scroll');
@@ -201,13 +219,26 @@ export function observeAnnotations(host: HTMLElement, bookmarks: Bookmark[]) {
       const pdfImage = !chapter && root.classList.contains('zr-pdf-text-layer');
       let origin: DOMRect | undefined;
       const fragment = document.createDocumentFragment();
-      for (const { locator, mark } of entries) {
-        const range = locator.kind === 'reflow'
-          ? chapter && locator.section === index && resolveDomRangeFromLocator(chapter, locator)
-          : !chapter && pageRange(root, index, locator);
-        if (!range || range.collapsed) continue;
-        origin ??= parent.getBoundingClientRect();
-        paintRange(fragment, origin, range, mark, pdfImage);
+      if (chapter) {
+        const sectionEntries = reflowBySection.get(index);
+        if (sectionEntries) {
+          for (const { locator, mark } of sectionEntries) {
+            const range = resolveDomRangeFromLocator(chapter, locator);
+            if (!range || range.collapsed) continue;
+            origin ??= parent.getBoundingClientRect();
+            paintRange(fragment, origin, range, mark, false);
+          }
+        }
+      } else {
+        const pageEntries = pagedByPage.get(index);
+        if (pageEntries) {
+          for (const { locator, mark } of pageEntries) {
+            const range = pageRange(root, index, locator);
+            if (!range || range.collapsed) continue;
+            origin ??= parent.getBoundingClientRect();
+            paintRange(fragment, origin, range, mark, pdfImage);
+          }
+        }
       }
       if (!fragment.firstChild) continue;
       // A sibling of the source, independent of temporary search / TTS layers.

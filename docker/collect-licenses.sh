@@ -13,7 +13,7 @@ else
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . > "$tmp/deps"
+go list -tags go_json -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . > "$tmp/deps"
 sort -u "$tmp/deps" > "$tmp/modules"
 while read -r module version dir; do
   [ -n "$module" ] || continue

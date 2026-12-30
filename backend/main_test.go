@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -360,5 +361,60 @@ func TestDisabledSpeechAndLibraryPrivacy(t *testing.T) {
 	locked.ServeHTTP(rec, httptest.NewRequest("DELETE", "/api/library/tts-cache", nil))
 	if rec.Code != 401 {
 		t.Fatalf("cache deletion without login: %d", rec.Code)
+	}
+}
+
+func TestHealthcheckFlowMetricsAndHeadEntryAsset(t *testing.T) {
+	router, _ := setupConfiguredRouter(t, 1024, true, "")
+	frontend, err := handlers.Frontend(fstest.MapFS{
+		"index.html":               {Data: []byte(`<!doctype html><script type="module" src="/assets/index-Ab12_345.js"></script>`)},
+		"assets/index-Ab12_345.js": {Data: []byte("console.log('ready');")},
+	})
+	if err != nil {
+		t.Fatalf("handlers.Frontend failed: %v", err)
+	}
+	router.NoRoute(frontend)
+
+	readyRec := httptest.NewRecorder()
+	router.ServeHTTP(readyRec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if readyRec.Code != http.StatusOK {
+		t.Fatalf("GET /readyz = %d, want 200", readyRec.Code)
+	}
+
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("GET /login = %d, want 200", loginRec.Code)
+	}
+
+	entryRec := httptest.NewRecorder()
+	router.ServeHTTP(entryRec, httptest.NewRequest(http.MethodHead, "/assets/index-Ab12_345.js", nil))
+	if entryRec.Code != http.StatusOK {
+		t.Fatalf("HEAD /assets/index-Ab12_345.js = %d, want 200", entryRec.Code)
+	}
+	if entryRec.Body.Len() != 0 {
+		t.Fatalf("HEAD /assets/index-Ab12_345.js wrote %d body bytes, want 0", entryRec.Body.Len())
+	}
+	if got := entryRec.Header().Get("Content-Length"); got != "21" {
+		t.Fatalf("HEAD /assets/index-Ab12_345.js Content-Length = %q, want 21", got)
+	}
+	if ct := entryRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/javascript") && !strings.HasPrefix(ct, "application/javascript") {
+		t.Fatalf("HEAD /assets/index-Ab12_345.js Content-Type = %q, want JavaScript", ct)
+	}
+
+	metricsRec := httptest.NewRecorder()
+	router.ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metricsBody := metricsRec.Body.String()
+	for _, want := range []string{
+		`z_reader_http_requests_total{method="GET",path="/readyz",status="200"}`,
+		`z_reader_http_requests_total{method="GET",path="spa",status="200"}`,
+		`z_reader_http_requests_total{method="HEAD",path="static",status="200"}`,
+	} {
+		if !strings.Contains(metricsBody, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, metricsBody)
+		}
+	}
+	if strings.Contains(metricsBody, `path="unmatched",status="200"`) {
+		t.Fatalf("healthcheck requests leaked into unmatched 200 metrics:\n%s", metricsBody)
 	}
 }

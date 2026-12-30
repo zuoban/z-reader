@@ -41,6 +41,7 @@ func main() {
 	godotenv.Load("../.env")
 
 	logger.Init()
+	configureMemoryLimit()
 	cfg, err := config.Load()
 	if err != nil {
 		logger.Error("Failed to load config", "error", err)

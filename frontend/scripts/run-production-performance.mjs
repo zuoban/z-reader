@@ -86,7 +86,7 @@ process.once('SIGINT', () => { void cleanup().then(() => process.exit(130)); });
 process.once('SIGTERM', () => { void cleanup().then(() => process.exit(143)); });
 try {
   const binary = path.join(temp, 'backend');
-  await completed(start('go', ['build', '-o', binary, '.'], path.join(root, '../backend')));
+  await completed(start('go', ['build', '-tags', 'go_json', '-o', binary, '.'], path.join(root, '../backend')));
   await completed(start('npm', ['run', 'build']));
   await completed(start('npm', ['run', 'test:js-budget']));
   const backend = start(binary, [], temp);

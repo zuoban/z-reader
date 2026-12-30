@@ -1,5 +1,6 @@
 # Git
 .git
+.github
 .gitignore
 
 # Documentation & observability
@@ -22,6 +23,7 @@ observability/
 .gomodcache
 **/.env*
 Makefile
+scripts/
 
 # Backend build & test artifacts
 z-reader
@@ -38,6 +40,7 @@ frontend/.next
 frontend/.tmp
 frontend/out
 frontend/dist
+frontend/dist-demo
 frontend/coverage
 frontend/playwright-report
 frontend/test-results
@@ -45,6 +48,11 @@ frontend/test-results-*
 frontend/blob-report
 frontend/performance-results
 frontend/tests
+frontend/scripts
+frontend/playwright*.config.ts
+frontend/demo/reader.spec.ts
+frontend/demo/samples/*
+!frontend/demo/samples/catalog.json
 frontend/design-system
 frontend/tsconfig.tsbuildinfo
 frontend/next-env.d.ts
@@ -52,6 +60,7 @@ frontend/next-env.d.ts
 # Live and backup data
 data/
 uploads/
+backend/uploads/
 backups/
 backend/backups/
 render-cache/
@@ -66,5 +75,3 @@ backend/render-cache/
 # OS
 .DS_Store
 Thumbs.db
-
-frontend/dist-demo

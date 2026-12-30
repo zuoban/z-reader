@@ -507,8 +507,8 @@ jobs:
           push: false
           load: true
           tags: z-reader:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=ci-docker-amd64
+          cache-to: type=gha,mode=max,scope=ci-docker-amd64
 
       - name: Smoke test container lifecycle
         run: bash docker/smoke-test.sh z-reader:ci

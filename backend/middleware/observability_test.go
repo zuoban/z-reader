@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,5 +228,153 @@ func TestMetricsTaskBacklogPartialFailure(t *testing.T) {
 			strings.Contains(body, `z_reader_task_backlog{queue="reparse"} 3`) != (err == nil) {
 			t.Fatalf("incorrect backlog with error %v: %s", err, body)
 		}
+	}
+}
+
+func TestHTTPMetricsClassifiesFrontendSPAStaticAndUnmatchedRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previous := httpMetrics
+	httpMetrics = &httpMetricsRegistry{requests: make(map[httpMetricKey]*httpMetric)}
+	t.Cleanup(func() { httpMetrics = previous })
+
+	router := gin.New()
+	router.Use(HTTPMetrics())
+	router.GET("/readyz", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/metrics", MetricsHandler(nil))
+	router.NoRoute(func(c *gin.Context) {
+		switch c.Request.URL.Path {
+		case "/", "/index.html", "/login", "/shelf", "/read/book-42":
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		case "/assets/index-Ab12_345.js", "/sw.js", "/manifest.json":
+			c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte("export {};"))
+		case "/boom":
+			c.Status(http.StatusInternalServerError)
+		default:
+			c.Status(http.StatusNotFound)
+		}
+	})
+
+	requests := []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/readyz"},
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/index.html"},
+		{http.MethodGet, "/login"},
+		{http.MethodGet, "/shelf"},
+		{http.MethodGet, "/read/book-42"},
+		{http.MethodHead, "/assets/index-Ab12_345.js"},
+		{http.MethodGet, "/sw.js"},
+		{http.MethodGet, "/manifest.json"},
+		{http.MethodGet, "/assets/missing.js"},
+		{http.MethodGet, "/api/missing"},
+		{http.MethodGet, "/boom"},
+	}
+	for _, tc := range requests {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.target, nil))
+	}
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+
+	for _, want := range []string{
+		`z_reader_http_requests_total{method="GET",path="/readyz",status="200"} 1` + "\n",
+		`z_reader_http_requests_total{method="GET",path="spa",status="200"} 5` + "\n",
+		`z_reader_http_requests_total{method="HEAD",path="static",status="200"} 1` + "\n",
+		`z_reader_http_requests_total{method="GET",path="static",status="200"} 2` + "\n",
+		`z_reader_http_requests_total{method="GET",path="unmatched",status="404"} 2` + "\n",
+		`z_reader_http_requests_total{method="GET",path="unmatched",status="500"} 1` + "\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing metric %q in:\n%s", want, body)
+		}
+	}
+	for _, forbidden := range []string{"book-42", "index-Ab12_345.js", "/login", "/boom"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("metrics leaked high-cardinality path %q:\n%s", forbidden, body)
+		}
+	}
+}
+
+func TestRequestLoggerSkipsHealthProbesSPAAndStaticButLogsAPIAndErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	router := gin.New()
+	router.Use(RequestID(), RequestLogger())
+	router.GET("/readyz", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/api/books", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.NoRoute(func(c *gin.Context) {
+		switch c.Request.URL.Path {
+		case "/login":
+			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<html></html>"))
+		case "/assets/index-Ab12_345.js", "/sw.js":
+			c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte("export {};"))
+		default:
+			c.Status(http.StatusNotFound)
+		}
+	})
+
+	for _, tc := range []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/readyz"},
+		{http.MethodGet, "/login"},
+		{http.MethodHead, "/assets/index-Ab12_345.js"},
+		{http.MethodGet, "/sw.js"},
+	} {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.target, nil))
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("expected probes/SPA/static 200s to be silent, got logs:\n%s", buf.String())
+	}
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/books", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/assets/missing.js", nil))
+	logs := buf.String()
+	if !strings.Contains(logs, `"path":"/api/books"`) {
+		t.Fatalf("expected API request to be logged, got:\n%s", logs)
+	}
+	if !strings.Contains(logs, `"path":"unmatched"`) || !strings.Contains(logs, `"status":404`) {
+		t.Fatalf("expected 404 request to be logged as unmatched, got:\n%s", logs)
+	}
+}
+
+func TestClassifyUnmatchedPathEdgeCases(t *testing.T) {
+	if got := classifyUnmatchedPath(nil, http.StatusOK); got != "unmatched" {
+		t.Fatalf("nil request = %q, want unmatched", got)
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		rawURL string
+		status int
+		want   string
+	}{
+		{"reserved api path", http.MethodGet, "/api/custom", http.StatusOK, "unmatched"},
+		{"dot segment", http.MethodGet, "/.vite/manifest.json", http.StatusOK, "unmatched"},
+		{"backslash", http.MethodGet, "/read/book%5Cpart", http.StatusOK, "unmatched"},
+		{"post on spa route", http.MethodPost, "/login", http.StatusOK, "unmatched"},
+		{"escaped slash in read id", http.MethodGet, "/read/book%2F1/", http.StatusOK, "spa"},
+		{"extra segment under read", http.MethodGet, "/read/book/extra", http.StatusOK, "static"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.rawURL, nil)
+			if got := classifyUnmatchedPath(req, tc.status); got != tc.want {
+				t.Fatalf("classifyUnmatchedPath(%s %s, %d) = %q, want %q",
+					tc.method, tc.rawURL, tc.status, got, tc.want)
+			}
+		})
+	}
+	if isFrontendSPARoute("/%ZZ") {
+		t.Fatal("invalid escape sequence should not match SPA route")
 	}
 }

@@ -61,6 +61,7 @@ ENV APP_PORT=8080
 ENV GIN_MODE=release
 ENV UPLOAD_DIR=/app/uploads
 ENV DB_PATH=/app/data/data.db
+ENV RENDER_CACHE_DIR=/app/data/render-cache
 ENV BACKUP_DIR=/app/data/backups
 ENV TTS_CACHE_DIR=/app/data/tts-cache
 ENV FRONTEND_DIR=/app/frontend

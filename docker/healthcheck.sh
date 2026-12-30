@@ -12,8 +12,18 @@ trap 'rm -f "$body"' EXIT
 
 fetch() {
   response=$(curl --disable --silent --show-error --noproxy '*' --max-time 1.5 \
-    --output "$body" --write-out '%{http_code} %{content_type}' "$origin$1") ||
+    --compressed --output "$body" --write-out '%{http_code} %{content_type}' "$origin$1") ||
     fail "Healthcheck could not fetch $origin$1"
+  [ "${response%% *}" = 200 ] || fail "Healthcheck got HTTP ${response%% *} for $origin$1"
+  content_type=${response#* }
+  content_type=${content_type%%;*}
+}
+
+head_check() {
+  response=$(curl --disable --silent --show-error --noproxy '*' --max-time 1.5 \
+    --head --dump-header "$body" --output /dev/null \
+    --write-out '%{http_code} %{content_type}' "$origin$1") ||
+    fail "Healthcheck could not check $origin$1"
   [ "${response%% *}" = 200 ] || fail "Healthcheck got HTTP ${response%% *} for $origin$1"
   content_type=${response#* }
   content_type=${content_type%%;*}
@@ -33,9 +43,20 @@ entry=$(grep -oE '<script[[:space:]][^>]*>' "$body" |
 entry=${entry#*\"}
 entry=${entry%\"}
 
-fetch "$entry"
+head_check "$entry"
 case "$content_type" in
   application/javascript|text/javascript) ;;
   *) fail "Expected JavaScript at $entry, got $content_type" ;;
 esac
-[ -s "$body" ] || fail "Entry script at $entry is empty"
+content_length=$(tr -d '\r' < "$body" | awk '
+  tolower($0) ~ /^content-length:[[:space:]]*[0-9]+[[:space:]]*$/ {
+    sub(/^[^:]*:[[:space:]]*/, "")
+    sub(/[[:space:]]*$/, "")
+    print
+    exit
+  }
+')
+case "$content_length" in
+  ''|*[!0-9]*) fail "Entry script at $entry did not report a valid Content-Length" ;;
+esac
+[ "$content_length" -gt 0 ] || fail "Entry script at $entry is empty"

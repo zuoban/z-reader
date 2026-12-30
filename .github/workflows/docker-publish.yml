@@ -85,8 +85,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=publish-multiarch
+            type=gha,scope=ci-docker-amd64
+          cache-to: type=gha,mode=max,scope=publish-multiarch
           sbom: true
 
       - name: Verify published aliases and both Linux architectures

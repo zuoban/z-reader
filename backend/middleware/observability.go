@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,24 +46,24 @@ func newRequestID() string {
 }
 
 // RequestLogger emits a single structured completion record for API and error
-// requests, skipping high-frequency successful static assets and health probes.
+// requests, skipping high-frequency successful static assets, SPA shell pages,
+// and health probes.
 func RequestLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startedAt := time.Now()
 		c.Next()
 
 		status := c.Writer.Status()
+		path := requestRouteLabel(c, status)
 		if status < http.StatusBadRequest {
 			urlPath := c.Request.URL.Path
-			if urlPath == "/healthz" || urlPath == "/readyz" || strings.HasPrefix(urlPath, "/assets/") {
+			if urlPath == "/healthz" || urlPath == "/readyz" ||
+				strings.HasPrefix(urlPath, "/assets/") ||
+				path == "static" || path == "spa" {
 				return
 			}
 		}
 
-		path := c.FullPath()
-		if path == "" {
-			path = "unmatched"
-		}
 		logger.Info(
 			"HTTP request completed",
 			"request_id", c.GetString("request_id"),
@@ -74,6 +75,60 @@ func RequestLogger() gin.HandlerFunc {
 			"client_ip", c.ClientIP(),
 		)
 	}
+}
+
+func requestRouteLabel(c *gin.Context, status int) string {
+	if path := c.FullPath(); path != "" {
+		return path
+	}
+	return classifyUnmatchedPath(c.Request, status)
+}
+
+func classifyUnmatchedPath(r *http.Request, status int) string {
+	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return "unmatched"
+	}
+	if status >= http.StatusBadRequest {
+		return "unmatched"
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if isReservedFrontendPath(name) {
+		return "unmatched"
+	}
+	if name == "index.html" || isFrontendSPARoute(r.URL.EscapedPath()) {
+		return "spa"
+	}
+	return "static"
+}
+
+func isReservedFrontendPath(name string) bool {
+	if strings.ContainsAny(name, "\\\x00") {
+		return true
+	}
+	first, _, _ := strings.Cut(name, "/")
+	switch strings.ToLower(first) {
+	case "api", "healthz", "readyz", "metrics", "debug":
+		return true
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func isFrontendSPARoute(escapedPath string) bool {
+	name := strings.TrimRight(strings.TrimPrefix(escapedPath, "/"), "/")
+	first, id, hasID := strings.Cut(name, "/")
+	first, err := url.PathUnescape(first)
+	if err != nil {
+		return false
+	}
+	if hasID {
+		return strings.EqualFold(first, "read") && id != "" && !strings.Contains(id, "/")
+	}
+	return first == "" || strings.EqualFold(first, "login") || strings.EqualFold(first, "shelf")
 }
 
 type httpMetric struct {
@@ -107,14 +162,11 @@ func HTTPMetrics() gin.HandlerFunc {
 				httpMetrics.inFlight.Add(-1)
 				return
 			}
-			path := c.FullPath()
-			if path == "" {
-				path = "unmatched"
-			}
+			status := c.Writer.Status()
 			key := httpMetricKey{
 				method: metricHTTPMethod(c.Request.Method),
-				path:   path,
-				status: c.Writer.Status(),
+				path:   requestRouteLabel(c, status),
+				status: status,
 			}
 			duration := time.Since(startedAt).Seconds()
 			httpMetrics.inFlight.Add(-1)

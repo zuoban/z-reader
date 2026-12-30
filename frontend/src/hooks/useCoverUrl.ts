@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '@/lib/api';
-import { getAccessGeneration, subscribeAccessGeneration } from '@/lib/library-access';
+import {
+  getAccessGeneration,
+  registerAuthCacheReset,
+  subscribeAccessGeneration,
+} from '@/lib/library-access';
 
 // Global cover fetch queue with concurrency limit to avoid flooding
 // the browser with parallel HTTP requests (browser limit ~6 per domain).
@@ -9,8 +13,8 @@ const SLOW_LINK_CONCURRENT = 2;
 const MEDIUM_LINK_CONCURRENT = 3;
 const SLOW_LINK_MBPS = 1.2;
 const MEDIUM_LINK_MBPS = 3.5;
-const MIN_THROUGHPUT_SAMPLE_BYTES = 8 * 1024;
-const MIN_THROUGHPUT_SAMPLE_MS = 100;
+const MIN_THROUGHPUT_SAMPLE_BYTES = 4 * 1024;
+const MIN_THROUGHPUT_SAMPLE_MS = 10;
 const MAX_CACHED_COVERS = 200;
 const MAX_CACHED_MISSING_COVERS = 500;
 /** Start loading slightly before cards enter the viewport. */
@@ -86,11 +90,12 @@ function getEffectiveConcurrency(): number {
 }
 
 function recordCoverThroughput(bytes: number, elapsedMs: number, concurrentJobs: number) {
-  if (bytes < MIN_THROUGHPUT_SAMPLE_BYTES || elapsedMs < MIN_THROUGHPUT_SAMPLE_MS) return;
-  const estimatedLinkBps = ((bytes * 1000) / elapsedMs) * Math.max(1, concurrentJobs);
+  if (bytes < MIN_THROUGHPUT_SAMPLE_BYTES) return;
+  const clampedMs = Math.max(elapsedMs, MIN_THROUGHPUT_SAMPLE_MS);
+  const estimatedLinkBps = ((bytes * 1000) / clampedMs) * Math.max(1, concurrentJobs);
   observedLinkBytesPerSec = observedLinkBytesPerSec === null
     ? estimatedLinkBps
-    : observedLinkBytesPerSec * 0.65 + estimatedLinkBps * 0.35;
+    : observedLinkBytesPerSec * 0.55 + estimatedLinkBps * 0.45;
 }
 
 function promoteVisiblePrefetchJobs() {
@@ -415,6 +420,8 @@ export function clearCoverUrlCache() {
   missingKeysByBook.clear();
   notifyCoverCacheListeners();
 }
+
+registerAuthCacheReset(clearCoverUrlCache);
 
 export function getCoverCacheSizeForTests() {
   return coverUrlCache.size;

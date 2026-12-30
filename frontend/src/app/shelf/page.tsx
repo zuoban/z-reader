@@ -263,8 +263,9 @@ export default function ShelfPage() {
       ? t('上传中')
       : undefined;
   const showEmptyLibrary = !isLoadingBooks && !loadError && isLibraryEmpty;
-  const showCategoryFilters = !isOffline && !loadError && !isLoadingBooks && !isLibraryEmpty;
-  const showShelfControlsSkeleton = !isOffline && !loadError && isLoadingBooks;
+  const isInitialBooksLoading = isLoadingBooks && books.length === 0 && !isFiltered && !trimmedSearch;
+  const showCategoryFilters = !isOffline && !loadError && !isInitialBooksLoading && !isLibraryEmpty;
+  const showShelfControlsSkeleton = !isOffline && !loadError && isInitialBooksLoading;
   const showHeaderSearch = !isOffline && !loadError && !isLibraryEmpty;
   // Keep the sort/view controls mounted while a search or filter reloads so open menus survive.
   const showListControls =
@@ -378,6 +379,13 @@ export default function ShelfPage() {
     []
   );
 
+  const booksRef = useRef(books);
+  const rememberPositionRef = useRef(rememberPosition);
+  useEffect(() => {
+    booksRef.current = books;
+    rememberPositionRef.current = rememberPosition;
+  }, [books, rememberPosition]);
+
   const handleReadBook = useCallback(
     (bookId: string) => {
       if (prefetchTimerRef.current !== null) {
@@ -388,7 +396,7 @@ export default function ShelfPage() {
         prefetchedBookIdsRef.current.add(bookId);
         router.prefetch(`/read/${bookId}`);
       }
-      const book = books.find((item) => item.id === bookId);
+      const book = booksRef.current.find((item) => item.id === bookId);
       if (isAuthenticated && !isOffline) {
         api.prefetchReader(bookId, book);
       } else {
@@ -397,15 +405,15 @@ export default function ShelfPage() {
           book?.format ?? (offlineCopy ? (offlineCopy.paged ? 'pdf' : 'epub') : undefined)
         );
       }
-      rememberPosition(bookId);
+      rememberPositionRef.current(bookId);
       router.push(`/read/${bookId}`, { fromShelf: true });
     },
-    [books, isAuthenticated, isOffline, router, rememberPosition]
+    [isAuthenticated, isOffline, router]
   );
 
   const handlePrefetchBook = useCallback(
     (bookId: string) => {
-      const book = books.find((item) => item.id === bookId);
+      const book = booksRef.current.find((item) => item.id === bookId);
       if (prefetchTimerRef.current !== null) {
         clearTimeout(prefetchTimerRef.current);
       }
@@ -420,7 +428,7 @@ export default function ShelfPage() {
       prefetchedBookIdsRef.current.add(bookId);
       router.prefetch(`/read/${bookId}`);
     },
-    [books, isAuthenticated, isOffline, router]
+    [isAuthenticated, isOffline, router]
   );
 
   const renderBookCard = useCallback(
@@ -583,7 +591,9 @@ export default function ShelfPage() {
           )}
         />
 
-        {!isOffline && tool === 'stats' && <ReadingStatsDialog onClose={closeTool} />}
+        {!isOffline && tool === 'stats' && (
+          <ReadingStatsDialog onClose={closeTool} onReadBook={handleReadBook} />
+        )}
         {!isOffline && tool === 'privacy' && <PrivacyDialog onClose={closeTool} />}
         {!isOffline && tool === 'opds' && (
           <OpdsDialog passwordRequired={passwordRequired} onClose={closeTool} />
@@ -731,7 +741,7 @@ export default function ShelfPage() {
               onRestored={finishRestore}
               resultsLabel={resultsLabel}
               isFiltered={isFiltered}
-              isLoadingBooks={isLoadingBooks || isSearching}
+              isLoadingBooks={isInitialBooksLoading || ((isLoadingBooks || isSearching) && books.length === 0)}
               hasMoreBooks={hasMoreBooks}
               canAutoLoadMore={canAutoLoadMore}
               isLoadingMoreBooks={isLoadingMoreBooks}

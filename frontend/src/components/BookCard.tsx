@@ -192,7 +192,7 @@ export const BookCard = memo(function BookCard({
     || (
       !book.cover_missing
       && !book.processing_state
-      && (!book.format || ['epub', 'mobi', 'azw3'].includes(book.format.toLowerCase()))
+      && (!book.format || ['epub', 'mobi', 'azw3', 'cbz'].includes(book.format.toLowerCase()))
     )
   );
   const { coverUrl, ref: coverRef } = useCoverUrl(

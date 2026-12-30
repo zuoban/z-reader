@@ -2,8 +2,12 @@ import { useAppNavigation } from '@/lib/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
 import type { SpeechProvider } from '@/lib/auth-api';
-import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
-import { ACCESS_GENERATION_KEY, clearRecentSearches, getAccessGeneration } from '@/lib/library-access';
+import {
+  ACCESS_GENERATION_KEY,
+  clearRecentSearches,
+  getAccessGeneration,
+  notifyAuthCacheReset,
+} from '@/lib/library-access';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'offline';
 
@@ -76,7 +80,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
       }
       if (error instanceof ApiError && error.status === 401) {
         clearAuthCache();
-        clearCoverUrlCache();
+        notifyAuthCacheReset();
         setAuthStatus('unauthenticated');
         return 'unauthenticated';
       } else {
@@ -98,7 +102,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   useEffect(() => {
     function handleAuthExpired() {
       clearAuthCache();
-      clearCoverUrlCache();
+      notifyAuthCacheReset();
       setAuthStatus('unauthenticated');
       if (redirectOnExpire) {
         router.push('/login');
@@ -126,7 +130,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
 
   async function login(password: string) {
     const res = await authApi.login(password);
-    clearCoverUrlCache();
+    notifyAuthCacheReset();
     const nextPasswordRequired = res?.password_required ?? true;
     cachedAuthState = {
       generation: getAccessGeneration(),
@@ -143,7 +147,7 @@ export function useAuth(options: { redirectOnExpire?: boolean } = {}) {
   async function logout() {
     await authApi.logout();
     clearAuthCache();
-    clearCoverUrlCache();
+    notifyAuthCacheReset();
     setAuthStatus('unauthenticated');
     router.replace('/login');
   }

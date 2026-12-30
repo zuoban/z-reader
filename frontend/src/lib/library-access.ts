@@ -4,6 +4,21 @@ export const ACCESS_GENERATION_KEY = 'z-reader-library-access-generation';
 let inMemoryGeneration: string | null = null;
 let generationWriteFailed = false;
 const generationListeners = new Set<() => void>();
+const authCacheResetListeners = new Set<() => void>();
+let sharedStorageHandler: ((event: StorageEvent) => void) | null = null;
+
+export function registerAuthCacheReset(listener: () => void): () => void {
+  authCacheResetListeners.add(listener);
+  return () => {
+    authCacheResetListeners.delete(listener);
+  };
+}
+
+export function notifyAuthCacheReset(): void {
+  for (const listener of authCacheResetListeners) {
+    listener();
+  }
+}
 
 export function newClientId(): string {
   // LAN readers over HTTP may have Web Crypto without randomUUID.
@@ -25,13 +40,20 @@ export function subscribeAccessGeneration(listener: () => void): () => void {
       generationListeners.delete(listener);
     };
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === ACCESS_GENERATION_KEY) listener();
-  };
-  window.addEventListener('storage', onStorage);
+  if (!sharedStorageHandler) {
+    sharedStorageHandler = (event: StorageEvent) => {
+      if (event.key === ACCESS_GENERATION_KEY || event.key === null) {
+        notifyGenerationListeners();
+      }
+    };
+    window.addEventListener('storage', sharedStorageHandler);
+  }
   return () => {
     generationListeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
+    if (generationListeners.size === 0 && sharedStorageHandler) {
+      window.removeEventListener('storage', sharedStorageHandler);
+      sharedStorageHandler = null;
+    }
   };
 }
 

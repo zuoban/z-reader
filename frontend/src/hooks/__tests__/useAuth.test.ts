@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { clearAuthCache, useAuth } from '@/hooks/useAuth';
 import { ApiError, AUTH_EXPIRED_EVENT, authApi } from '@/lib/auth-api';
-import { clearCoverUrlCache } from '@/hooks/useCoverUrl';
-import { ACCESS_GENERATION_KEY, recentSearchesKey } from '@/lib/library-access';
+import {
+  ACCESS_GENERATION_KEY,
+  recentSearchesKey,
+  registerAuthCacheReset,
+} from '@/lib/library-access';
 
 const routerPush = vi.fn();
 const routerReplace = vi.fn();
+const clearCoverUrlCache = vi.fn();
 
 vi.mock('@/lib/navigation', () => ({
   useAppNavigation: () => ({
     push: routerPush,
     replace: routerReplace,
   }),
-}));
-
-vi.mock('@/hooks/useCoverUrl', () => ({
-  clearCoverUrlCache: vi.fn(),
 }));
 
 vi.mock('@/lib/auth-api', async (importOriginal) => {
@@ -32,13 +32,17 @@ vi.mock('@/lib/auth-api', async (importOriginal) => {
 });
 
 describe('useAuth', () => {
+  let unregisterReset: (() => void) | undefined;
+
   beforeEach(() => {
     vi.clearAllMocks();
     clearAuthCache();
+    unregisterReset = registerAuthCacheReset(clearCoverUrlCache);
     vi.useFakeTimers();
   });
 
   afterEach(() => {
+    unregisterReset?.();
     vi.useRealTimers();
   });
 

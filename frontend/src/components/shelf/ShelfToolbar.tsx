@@ -47,20 +47,22 @@ export function ShelfResumeButton({
   onPrefetch,
 }: ShelfResumeButtonProps) {
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
+  const coverThumbPath = matchedBook?.cover_thumb_path || resumeBook.cover_thumb_path;
+  const coverPath = matchedBook?.cover_path || resumeBook.cover_path;
+  const coverMissing = matchedBook ? matchedBook.cover_missing : resumeBook.cover_missing;
+  const coverFormat = matchedBook?.format || resumeBook.format;
   const hasPotentialCover = Boolean(
-    matchedBook && (
-      matchedBook.cover_thumb_path
-      || matchedBook.cover_path
-      || (
-        !matchedBook.cover_missing
-        && !matchedBook.processing_state
-        && (!matchedBook.format || ['epub', 'mobi', 'azw3'].includes(matchedBook.format.toLowerCase()))
-      )
+    coverThumbPath
+    || coverPath
+    || (
+      !coverMissing
+      && !(matchedBook && matchedBook.processing_state)
+      && (!coverFormat || ['epub', 'mobi', 'azw3', 'cbz'].includes(coverFormat.toLowerCase()))
     )
   );
   const { coverUrl, ref: coverRef } = useCoverUrl(
     resumeBook.id,
-    matchedBook?.cover_thumb_path || matchedBook?.cover_path,
+    coverThumbPath || coverPath,
     'thumb',
     hasPotentialCover
   );
@@ -70,6 +72,7 @@ export function ShelfResumeButton({
     <button
       type="button"
       onClick={() => onRead(resumeBook.id)}
+      onPointerDown={() => onPrefetch(resumeBook.id)}
       onPointerEnter={() => onPrefetch(resumeBook.id)}
       onFocus={() => onPrefetch(resumeBook.id)}
       aria-label={t('继续阅读：{0}（{1}）', resumeBook.title, resumeLabel)}

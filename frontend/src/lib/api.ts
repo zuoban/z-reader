@@ -168,6 +168,7 @@ export interface Book {
 export interface BookPage {
 	books: Book[];
 	next_cursor?: string;
+  progress?: Record<string, Progress>;
 }
 
 export interface BookQueryOptions {
@@ -187,6 +188,10 @@ export interface ResumeBook {
   id: string;
   title: string;
   author: string;
+  format?: string;
+  cover_path?: string;
+  cover_thumb_path?: string;
+  cover_missing?: boolean;
   percentage: number;
 }
 
@@ -308,7 +313,14 @@ export const api = {
     const query = options.query?.trim();
     if (query) params.set('q', query);
     const path = query ? '/api/books/search' : '/api/books';
-    return fetchApi<BookPage>(`${path}?${params}`, { signal: options.signal });
+    const generation = getAccessGeneration();
+    const page = await fetchApi<BookPage>(`${path}?${params}`, { signal: options.signal });
+    if (page.progress && generation === getAccessGeneration()) {
+      for (const [id, item] of Object.entries(page.progress)) {
+        if (item?.cfi) rememberProgressLocator(id, item.cfi, generation);
+      }
+    }
+    return page;
   },
 
   getBooksStatus: async (bookIds: string[], signal?: AbortSignal): Promise<Book[]> => {
@@ -559,7 +571,7 @@ export const api = {
     }
     const promise = fetchApi<RenderedSection>(
       `/api/books/${encodeURIComponent(id)}/sections/${index}`,
-      { signal, cache: 'no-cache' },
+      { signal, cache: hash ? 'default' : 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: t('加载章节失败'), emptyError: t('章节内容为空') },
     );
@@ -592,10 +604,11 @@ export const api = {
     id: string,
     page: number,
     signal?: AbortSignal,
+    hash?: string,
   ): Promise<RenderedPDFPageText> => {
     return fetchApi<RenderedPDFPageText>(
       `/api/books/${encodeURIComponent(id)}/pages/${page}/text`,
-      { signal, cache: 'no-cache' },
+      { signal, cache: hash ? 'default' : 'no-cache' },
       DEFAULT_TIMEOUT,
       { errorFallback: t('加载页面文本失败'), emptyError: t('页面文本响应为空') },
     );

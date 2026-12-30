@@ -4,7 +4,7 @@ import { toast } from '@/lib/toast';
 import { AppModal } from '@/components/AppModal';
 import { Button, IconButton } from '@/components/ui';
 import { api } from '@/lib/api';
-import { subscribeAccessGeneration } from '@/lib/library-access';
+import { ACCESS_GENERATION_KEY, subscribeAccessGeneration } from '@/lib/library-access';
 import {
   getOfflineBook, listOfflineBooks, OFFLINE_BOOKS_CHANGED, removeOfflineBook,
 } from '@/lib/offline-books';
@@ -188,13 +188,19 @@ export function OfflineLibrary({ onRead, onUpdate, onClose, onRetry, retrying }:
   const [checkFailed, setCheckFailed] = useState(false);
   useEffect(() => {
     const update = () => setBooks(listOfflineBooks());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.includes('z-reader-offline-book:') ||
+          event.key === ACCESS_GENERATION_KEY) {
+        update();
+      }
+    };
     const unsubscribe = subscribeAccessGeneration(update);
     window.addEventListener(OFFLINE_BOOKS_CHANGED, update);
-    window.addEventListener('storage', update);
+    window.addEventListener('storage', onStorage);
     return () => {
       unsubscribe();
       window.removeEventListener(OFFLINE_BOOKS_CHANGED, update);
-      window.removeEventListener('storage', update);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
   const online = Boolean(onUpdate);

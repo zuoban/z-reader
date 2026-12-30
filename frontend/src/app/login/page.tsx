@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AppScreen, LoadingState } from '@/components/AppShell';
 import { EntryHeader } from '@/components/EntryHeader';
 import { LandingThemeToggle } from '@/components/LandingThemeToggle';
+import { loadShelf } from '@/app/route-loaders';
 import { Button, Card, Field, IconButton, Input, buttonProps } from '@/components/ui';
 import '../styles/entry.css';
 import '../styles/auth.css';
@@ -50,6 +51,8 @@ export default function LoginPage() {
     }
 
     setIsSubmitting(true);
+    // Warm the shelf chunk while the server verifies Argon2id credentials.
+    void loadShelf().catch(() => {});
 
     try {
       await login(password);
@@ -104,6 +107,9 @@ export default function LoginPage() {
                   value={password}
                   disabled={isSubmitting}
                   aria-describedby={capsLockOn ? 'caps-lock-hint' : undefined}
+                  onFocus={() => {
+                    void loadShelf().catch(() => {});
+                  }}
                   onChange={(e) => {
                     setPassword(e.currentTarget.value);
                     if (passwordError) setPasswordError('');

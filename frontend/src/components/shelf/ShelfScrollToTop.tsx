@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { t } from '@/locales';
 
@@ -8,22 +8,46 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function ShelfScrollToTop() {
   const [visible, setVisible] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const progressRef = useRef(0);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const circleRef = useRef<SVGCircleElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const percent = progressRef.current;
+    if (buttonRef.current) {
+      buttonRef.current.dataset.scrollProgress = String(percent);
+    }
+    if (circleRef.current) {
+      circleRef.current.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - percent / 100));
+    }
+  }, [visible]);
 
   useEffect(() => {
     let rafId: number | null = null;
+    const applyProgressDom = (percent: number) => {
+      if (buttonRef.current) {
+        buttonRef.current.dataset.scrollProgress = String(percent);
+      }
+      if (circleRef.current) {
+        circleRef.current.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - percent / 100));
+      }
+    };
     const updateScrollState = () => {
       rafId = null;
       const y = window.scrollY;
       const nextVisible = y > SCROLL_SHOW_THRESHOLD_PX;
+      if (nextVisible) {
+        const maxScroll = Math.max(
+          document.documentElement.scrollHeight - window.innerHeight,
+          0
+        );
+        const progress = maxScroll > 0 ? Math.min(Math.max(y / maxScroll, 0), 1) : 0;
+        const percent = Math.round(progress * 100);
+        progressRef.current = percent;
+        applyProgressDom(percent);
+      }
       setVisible(nextVisible);
-      if (!nextVisible) return;
-      const maxScroll = Math.max(
-        document.documentElement.scrollHeight - window.innerHeight,
-        0
-      );
-      const progress = maxScroll > 0 ? Math.min(Math.max(y / maxScroll, 0), 1) : 0;
-      setScrollProgress(Math.round(progress * 100));
     };
 
     const scheduleUpdate = () => {
@@ -43,9 +67,6 @@ export function ShelfScrollToTop() {
 
   if (!visible) return null;
 
-  const progressPercent = scrollProgress;
-  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - scrollProgress / 100);
-
   function handleScrollToTop() {
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -58,11 +79,12 @@ export function ShelfScrollToTop() {
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={handleScrollToTop}
       aria-label={t('回到顶部')}
       title={t('回到顶部')}
-      data-scroll-progress={progressPercent}
+      data-scroll-progress="0"
       className="paper-reveal-soft fixed right-[max(1.25rem,env(safe-area-inset-right,0px))] bottom-[calc(env(safe-area-inset-bottom,0px)+var(--shelf-batch-clearance,1.5rem))] z-40 inline-flex size-11 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-foreground shadow-[var(--shadow-3)] transition-colors duration-150 hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
     >
       <svg
@@ -72,6 +94,7 @@ export function ShelfScrollToTop() {
         className="pointer-events-none absolute inset-0 h-full w-full text-primary"
       >
         <circle
+          ref={circleRef}
           cx="22"
           cy="22"
           r={RING_RADIUS}
@@ -79,7 +102,7 @@ export function ShelfScrollToTop() {
           strokeWidth="2"
           strokeLinecap="round"
           strokeDasharray={RING_CIRCUMFERENCE}
-          strokeDashoffset={strokeDashoffset}
+          strokeDashoffset={RING_CIRCUMFERENCE}
           transform="rotate(-90 22 22)"
         />
       </svg>

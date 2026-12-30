@@ -167,14 +167,21 @@ export function VirtualBookGrid<T>({
   }, [measureChrome]);
 
   const estimateSize = useCallback(() => estimatedRowHeight, [estimatedRowHeight]);
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   // The virtualizer uses the key function's identity to cache row measurements.
   const getGridRowKey = useCallback(
     (rowIndex: number) => `${columnCount}:${gap}:${rowIndex}`,
     [columnCount, gap]
   );
   const getListRowKey = useCallback(
-    (rowIndex: number) => getItemKey(items[rowIndex], rowIndex),
-    [getItemKey, items]
+    (rowIndex: number) => {
+      const item = itemsRef.current[rowIndex];
+      return item !== undefined ? getItemKey(item, rowIndex) : rowIndex;
+    },
+    [getItemKey]
   );
 
   const focusedRow = useMemo(() => focusedRowKey === null
@@ -410,7 +417,11 @@ export function VirtualBookGrid<T>({
     >
       <div
         className={cn('relative w-full', listClassName)}
-        onBlur={isList ? () => setFocusedRowKey(null) : undefined}
+        onBlur={isList ? (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocusedRowKey(null);
+          }
+        } : undefined}
         style={{
           height: Math.max(virtualizer.getTotalSize(), 0),
           // Hint the browser about the reserved list box for fewer layout thrash frames.
@@ -426,8 +437,8 @@ export function VirtualBookGrid<T>({
               key={virtualRow.key}
               data-index={virtualRow.index}
               data-shelf-ledger-divider={(isList && virtualRow.index < rowCount - 1) || undefined}
-              onFocus={isList ? () => setFocusedRowKey(getListRowKey(virtualRow.index)) : undefined}
-              ref={virtualizer.measureElement}
+              onFocus={isList ? () => setFocusedRowKey(String(getListRowKey(virtualRow.index))) : undefined}
+              ref={isList ? virtualizer.measureElement : undefined}
               className="absolute left-0 top-0 w-full"
               style={{
                 transform: `translate3d(0, ${virtualRow.start - scrollMargin}px, 0)`,

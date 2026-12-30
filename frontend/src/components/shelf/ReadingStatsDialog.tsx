@@ -14,7 +14,13 @@ function formatDuration(ms: number) {
   return minutes % 60 ? t('{0} {1} 分钟', hours, minutes % 60) : hours;
 }
 
-function ReadingSummary({ stats }: { stats: ReadingStats }) {
+function ReadingSummary({
+  stats,
+  onReadBook,
+}: {
+  stats: ReadingStats;
+  onReadBook?: (bookId: string) => void;
+}) {
   const [limit, setLimit] = useState(20);
   const [today] = useState(() => new Date());
   if (!stats.books.length) {
@@ -60,9 +66,22 @@ function ReadingSummary({ stats }: { stats: ReadingStats }) {
       </div>
       <ol aria-label={t('各书累计阅读时长')} className="mt-2 divide-y divide-border text-sm">
         {stats.books.slice(0, limit).map(book => (
-          <li key={book.book_id} className="flex items-baseline justify-between gap-3 py-2.5">
-            <span className="min-w-0 wrap-anywhere">{book.title || t('已移除的书籍')}</span>
-            <span className="shrink-0 text-muted-foreground">{formatDuration(book.duration_ms)}</span>
+          <li key={book.book_id} className="py-1">
+            {onReadBook && book.title ? (
+              <button
+                type="button"
+                onClick={() => onReadBook(book.book_id)}
+                className="flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <span className="min-w-0 wrap-anywhere font-medium text-foreground">{book.title}</span>
+                <span className="shrink-0 text-muted-foreground">{formatDuration(book.duration_ms)}</span>
+              </button>
+            ) : (
+              <div className="flex items-baseline justify-between gap-3 px-1.5 py-1.5">
+                <span className="min-w-0 wrap-anywhere">{book.title || t('已移除的书籍')}</span>
+                <span className="shrink-0 text-muted-foreground">{formatDuration(book.duration_ms)}</span>
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -73,7 +92,13 @@ function ReadingSummary({ stats }: { stats: ReadingStats }) {
   );
 }
 
-export function ReadingStatsDialog({ onClose }: { onClose: () => void }) {
+export function ReadingStatsDialog({
+  onClose,
+  onReadBook,
+}: {
+  onClose: () => void;
+  onReadBook?: (bookId: string) => void;
+}) {
   const [generation] = useState(getAccessGeneration);
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<{ stats?: ReadingStats; pending?: boolean }>();
@@ -123,7 +148,13 @@ export function ReadingStatsDialog({ onClose }: { onClose: () => void }) {
               </div>
             )}
             {result.stats && (!result.pending || result.stats.books.length > 0) && (
-              <ReadingSummary stats={result.stats} />
+              <ReadingSummary
+                stats={result.stats}
+                onReadBook={onReadBook ? (bookId) => {
+                  onClose();
+                  onReadBook(bookId);
+                } : undefined}
+              />
             )}
           </>
         )}

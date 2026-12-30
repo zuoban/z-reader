@@ -4,7 +4,7 @@ import { automaticReadingStatus, UNCATEGORIZED_FILTER_ID } from '@/components/sh
 import { useReparseJob } from '@/hooks/useReparseJob';
 import { api, ApiError } from '@/lib/api';
 import { locale, t } from '@/locales';
-import type { Book, BookLibrarySummary, BookPage, BookSort, ReadingStatus } from '@/lib/api';
+import type { Book, BookLibrarySummary, BookPage, BookSort, Progress, ReadingStatus } from '@/lib/api';
 import { getAccessGeneration } from '@/lib/library-access';
 import { removeOfflineBook } from '@/lib/offline-books';
 import { joinShelfPages, rememberShelfPosition, takeShelfSnapshot } from '@/lib/shelf-position';
@@ -268,6 +268,19 @@ export function useShelfData(
     }
   }, []);
 
+  const applyEmbeddedProgress = useCallback((embedded: Record<string, Progress> | undefined) => {
+    if (!embedded) return false;
+    const entries = Object.entries(embedded);
+    if (entries.length === 0) return true;
+    const map: Record<string, number> = {};
+    for (const [id, item] of entries) {
+      if (!item) continue;
+      map[id] = item.percentage;
+    }
+    setProgressByBookId((current) => ({ ...current, ...map }));
+    return true;
+  }, []);
+
   const hydrateBooksProgress = useCallback(
     (items: Book[] | undefined, signal: AbortSignal, isCurrent: () => boolean) => {
       const ids = (items ?? []).map((book) => book.id);
@@ -350,12 +363,16 @@ export function useShelfData(
           }
         }
         recordCursor(index.cursors, tail);
-        hydrateBooksProgress(tail.books, controller.signal, isCurrent);
+        if (!applyEmbeddedProgress(tail.progress)) {
+          hydrateBooksProgress(tail.books, controller.signal, isCurrent);
+        }
       }
       for (const book of items) index.ids.add(book.id);
       setBooks(items);
       setNextCursor(joined ? tail?.next_cursor : firstPage.next_cursor);
-      hydrateBooksProgress(firstPage.books, controller.signal, isCurrent);
+      if (!applyEmbeddedProgress(firstPage.progress)) {
+        hydrateBooksProgress(firstPage.books, controller.signal, isCurrent);
+      }
     } catch (err) {
       if (!isCurrent()) return;
       setBooks([]);
@@ -367,7 +384,7 @@ export function useShelfData(
         setIsLoadingBooks(false);
       }
     }
-  }, [queryKey, queryOptions, sort, hydrateBooksProgress, loadLibrarySummary]);
+  }, [queryKey, queryOptions, sort, applyEmbeddedProgress, hydrateBooksProgress, loadLibrarySummary]);
 
   const startLoad = useEffectEvent(() => loadBooks(anchor));
 
@@ -416,7 +433,9 @@ export function useShelfData(
       });
       setNextCursor(page.next_cursor);
       setFailedCursor(undefined);
-      hydrateBooksProgress(page.books, controller.signal, isCurrent);
+      if (!applyEmbeddedProgress(page.progress)) {
+        hydrateBooksProgress(page.books, controller.signal, isCurrent);
+      }
     } catch (err) {
       if (!controller.signal.aborted && loadGeneration === loadGenerationRef.current) {
         setFailedCursor(cursor);
@@ -428,7 +447,7 @@ export function useShelfData(
         setIsLoadingMoreBooks(false);
       }
     }
-  }, [queryKey, queryOptions, sort, hydrateBooksProgress, nextCursor]);
+  }, [queryKey, queryOptions, sort, applyEmbeddedProgress, hydrateBooksProgress, nextCursor]);
 
   useEffect(() => () => {
     activeUpload.current?.abort();

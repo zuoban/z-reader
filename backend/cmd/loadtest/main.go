@@ -15,30 +15,37 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 const sessionCookieName = "z_reader_session"
 
 type config struct {
-	baseURL        string
-	password       string
-	passwordEnv    string
-	bookID         string
-	searchQuery    string
-	scenarios      []string
-	concurrency    int
-	duration       time.Duration
-	requestTimeout time.Duration
+	baseURL                 string
+	password                string
+	passwordEnv             string
+	bookID                  string
+	searchQuery             string
+	scenarios               []string
+	concurrency             int
+	duration                time.Duration
+	requestTimeout          time.Duration
+	uploadConfirmDisposable bool
 }
 
 type scenario struct {
-	name    string
-	request func(context.Context, uint64) (*http.Request, error)
+	name                  string
+	request               func(context.Context, uint64) (*http.Request, error)
+	handleResponse        func(*http.Response) error
+	recordErrorsAfterStop bool
+	setup                 func(*http.Client) error
+	cleanup               func(*http.Client) error
 }
 
 type sample struct {
@@ -56,13 +63,19 @@ type report struct {
 }
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runContext(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "load test failed:", err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string, output io.Writer) error {
+	return runContext(context.Background(), args, output)
+}
+
+func runContext(parent context.Context, args []string, output io.Writer) error {
 	cfg, err := parseConfig(args)
 	if err != nil {
 		return err
@@ -81,16 +94,33 @@ func run(args []string, output io.Writer) error {
 		return err
 	}
 	for _, current := range scenarios {
-		ctx, cancel := context.WithTimeout(context.Background(), cfg.duration)
+		if current.setup != nil {
+			if err := current.setup(client); err != nil {
+				return fmt.Errorf("%s setup: %w", current.name, err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(parent, cfg.duration)
 		startedAt := time.Now()
 		currentReport := runScenario(ctx, client, current, cfg.concurrency)
 		currentReport.elapsed = time.Since(startedAt)
 		cancel()
 
 		printReport(output, currentReport)
+		var scenarioErr error
 		if currentReport.failures > 0 {
-			return fmt.Errorf("%s had %d failed requests", current.name, currentReport.failures)
+			scenarioErr = fmt.Errorf("%s had %d failed requests", current.name, currentReport.failures)
 		}
+		if current.cleanup != nil {
+			if err := current.cleanup(client); err != nil {
+				scenarioErr = errors.Join(scenarioErr, fmt.Errorf("%s cleanup: %w", current.name, err))
+			}
+		}
+		if scenarioErr != nil {
+			return scenarioErr
+		}
+	}
+	if err := parent.Err(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -110,6 +140,8 @@ func parseConfig(args []string) (config, error) {
 	flags.IntVar(&cfg.concurrency, "concurrency", 4, "Concurrent workers per scenario")
 	flags.DurationVar(&cfg.duration, "duration", 30*time.Second, "Duration per scenario")
 	flags.DurationVar(&cfg.requestTimeout, "request-timeout", 10*time.Second, "HTTP request timeout")
+	flags.BoolVar(&cfg.uploadConfirmDisposable, "upload-confirm-disposable", false,
+		"Confirm the authenticated library is isolated and disposable before running uploads")
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -145,6 +177,13 @@ func parseConfig(args []string) (config, error) {
 	}
 	if len(cfg.scenarios) == 0 {
 		return config{}, errors.New("--scenarios must not be empty")
+	}
+	hasUpload := slices.Contains(cfg.scenarios, "upload")
+	if hasUpload && !cfg.uploadConfirmDisposable {
+		return config{}, errors.New("upload scenario requires --upload-confirm-disposable")
+	}
+	if cfg.uploadConfirmDisposable && !hasUpload {
+		return config{}, errors.New("--upload-confirm-disposable requires --scenarios upload")
 	}
 	return cfg, nil
 }
@@ -241,8 +280,14 @@ func buildScenarios(cfg config, cookie string) ([]scenario, error) {
 					return request, nil
 				},
 			})
+		case "upload":
+			upload, err := newUploadRun(cfg.baseURL, cookie)
+			if err != nil {
+				return nil, err
+			}
+			scenarios = append(scenarios, upload.scenario())
 		default:
-			return nil, fmt.Errorf("unsupported scenario %q (use shelf, search, or progress)", name)
+			return nil, fmt.Errorf("unsupported scenario %q (use shelf, search, progress, or upload)", name)
 		}
 	}
 	return scenarios, nil
@@ -279,6 +324,9 @@ func runScenario(
 				sequence += uint64(concurrency)
 				request, err := current.request(ctx, sequence)
 				if err != nil {
+					if ctx.Err() != nil && !current.recordErrorsAfterStop {
+						return
+					}
 					samples <- sample{err: err}
 					continue
 				}
@@ -287,15 +335,20 @@ func runScenario(
 				response, err := client.Do(request)
 				elapsed := time.Since(startedAt)
 				if err != nil {
-					if ctx.Err() != nil {
+					if ctx.Err() != nil && !current.recordErrorsAfterStop {
 						return
 					}
 					samples <- sample{elapsed: elapsed, err: err}
 					continue
 				}
-				_, _ = io.Copy(io.Discard, response.Body)
+				var responseErr error
+				if current.handleResponse != nil {
+					responseErr = current.handleResponse(response)
+				} else {
+					_, _ = io.Copy(io.Discard, response.Body)
+				}
 				_ = response.Body.Close()
-				samples <- sample{elapsed: elapsed, status: response.StatusCode}
+				samples <- sample{elapsed: elapsed, status: response.StatusCode, err: responseErr}
 			}
 		}(uint64(worker))
 	}

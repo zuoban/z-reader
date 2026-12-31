@@ -1374,15 +1374,21 @@ describe('continuous TTS session', () => {
   function spyGaplessHooks() {
     let gaplessEnabled = true;
     let onFail: ((ssml: string, hadPartialBytes: boolean) => void) | null = null;
+    let onGaplessReady: (() => void) | null = null;
     let onSegmentChange: ((ssml: string, marks: TTSMark[]) => void) | null = null;
     let onMarkChange: ((mark: TTSMark, index: number) => void) | null = null;
     const origFailReg = backendTTS.onGaplessAppendFailedCallback.bind(backendTTS);
+    const origReadyReg = backendTTS.onGaplessReadyCallback.bind(backendTTS);
     const origSegReg = backendTTS.onSegmentChangeCallback.bind(backendTTS);
     const origMarkReg = backendTTS.onMarkChangeCallback.bind(backendTTS);
     const spies: Array<{ mockRestore: () => void }> = [
       vi.spyOn(backendTTS, 'onGaplessAppendFailedCallback').mockImplementation((cb) => {
         onFail = cb;
         origFailReg(cb);
+      }),
+      vi.spyOn(backendTTS, 'onGaplessReadyCallback').mockImplementation((cb) => {
+        onGaplessReady = cb;
+        origReadyReg(cb);
       }),
       vi.spyOn(backendTTS, 'onSegmentChangeCallback').mockImplementation((cb) => {
         onSegmentChange = cb;
@@ -1402,6 +1408,7 @@ describe('continuous TTS session', () => {
     return {
       setGaplessEnabled: (enabled: boolean) => { gaplessEnabled = enabled; },
       emitFail: (ssml: string, hadPartialBytes: boolean) => onFail?.(ssml, hadPartialBytes),
+      emitGaplessReady: () => onGaplessReady?.(),
       emitSegmentChange: (ssml: string, marks: TTSMark[]) => onSegmentChange?.(ssml, marks),
       emitMarkChange: (mark: TTSMark, index: number) => onMarkChange?.(mark, index),
       appendSpy,
@@ -1642,6 +1649,362 @@ describe('continuous TTS session', () => {
       } finally {
         harness.restore();
       }
+    }
+  });
+
+  it('jumps to an arbitrary CFI with autoPlay and repositions without auto-starting when paused', async () => {
+    const view = createView();
+    const viewRef = { current: view };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'jump-book' }));
+
+    await act(() => result.current.jumpToCFI('zr:v1:sec=3&blk=2&off=0', { autoPlay: true }));
+    expect(view.getTTSSentences).toHaveBeenLastCalledWith('zr:v1:sec=3&blk=2&off=0');
+    expect(result.current.state).toBe('playing');
+
+    // Empty CFI is a safe no-op.
+    await expect(act(() => result.current.jumpToCFI(''))).resolves.toBe(false);
+
+    // Fast in-buffer seek when target CFI is inside the active chunk.
+    const seekSpy = vi.spyOn(backendTTS, 'seekToSentence').mockReturnValueOnce(true);
+    try {
+      let jumped = false;
+      await act(async () => {
+        jumped = await result.current.jumpToCFI('cfi-0', { autoPlay: true });
+      });
+      expect(jumped).toBe(true);
+      expect(seekSpy).toHaveBeenCalled();
+    } finally {
+      seekSpy.mockRestore();
+    }
+
+    // Chapter sleep timer updates its target section on manual jump instead of stopping.
+    act(() => result.current.setSleepTimerEndOfChapter());
+    await act(() => result.current.jumpToCFI('zr:v1:sec=5&blk=0&off=0', { autoPlay: true }));
+    expect(result.current.sleepTimer.mode).toBe('chapter');
+
+    act(() => result.current.pause());
+    expect(result.current.state).toBe('paused');
+
+    await act(() => result.current.jumpToCFI('zr:v1:sec=4&blk=0&off=0', { autoPlay: false }));
+    expect(result.current.state).toBe('paused');
+
+    await act(() => result.current.start());
+    expect(view.getTTSSentences).toHaveBeenLastCalledWith('zr:v1:sec=4&blk=0&off=0');
+    expect(result.current.state).toBe('playing');
+
+    // Repositioning while stopped clears and warms from the new CFI without playing.
+    act(() => result.current.stop());
+    await act(() => result.current.jumpToCFI('zr:v1:sec=6&blk=0&off=0', { autoPlay: false }));
+    expect(result.current.state).toBe('stopped');
+    expect(view.getTTSSentences).toHaveBeenLastCalledWith('zr:v1:sec=6&blk=0&off=0');
+  });
+
+  it('stops automatically when end-of-chapter sleep timer crosses into the next section', async () => {
+    const getTTSSentences = vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+      yield {
+        text: '第一章末尾句。',
+        ssml: '<speak>第一章末尾句。</speak>',
+        cfi: 'zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=7',
+        sectionIndex: 0,
+        words: [{ text: '第一章末尾句。', cfi: 'zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=7' }],
+      };
+      yield {
+        text: '第二章开头句。',
+        ssml: '<speak>第二章开头句。</speak>',
+        cfi: 'zr:v1:sec=1&blk=0&off=0&src=1&eblk=0&eoff=7',
+        sectionIndex: 1,
+        words: [{ text: '第二章开头句。', cfi: 'zr:v1:sec=1&blk=0&off=0&src=1&eblk=0&eoff=7' }],
+      };
+    });
+    const viewRef = {
+      current: {
+        getTTSSentences,
+        lastLocation: { cfi: 'zr:v1:sec=0&blk=0&off=0' },
+        renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+      } as unknown as ReaderViewHandle,
+    };
+
+    let emittedMark: ((mark: TTSMark, index: number) => void) | null = null;
+    const markSpy = vi.spyOn(backendTTS, 'onMarkChangeCallback').mockImplementation((cb) => {
+      emittedMark = cb;
+    });
+    try {
+      const { result } = renderHook(() => useTTS({ viewRef, bookId: 'chapter-sleep' }));
+      await act(() => result.current.start());
+      expect(result.current.state).toBe('playing');
+
+      act(() => result.current.setSleepTimerEndOfChapter());
+      expect(result.current.sleepTimer.mode).toBe('chapter');
+
+      act(() => {
+        emittedMark?.({
+          name: '0',
+          text: '第一章末尾句。',
+          cfi: 'zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=7',
+          sentenceCfi: 'zr:v1:sec=0&blk=0&off=0&src=1&eblk=0&eoff=7',
+        }, 0);
+      });
+      expect(result.current.state).toBe('playing');
+
+      act(() => {
+        emittedMark?.({
+          name: '1',
+          text: '第二章开头句。',
+          cfi: 'zr:v1:sec=1&blk=0&off=0&src=1&eblk=0&eoff=7',
+          sentenceCfi: 'zr:v1:sec=1&blk=0&off=0&src=1&eblk=0&eoff=7',
+        }, 1);
+      });
+      expect(result.current.state).toBe('stopped');
+      expect(result.current.sleepTimer.mode).toBe('off');
+      expect(result.current.ttsStatus.headline).toBe('睡眠定时已结束');
+    } finally {
+      markSpy.mockRestore();
+    }
+  });
+
+  it('lazily locks chapter sleep section on the first mark when no lastLocation is available', async () => {
+    const viewRef = {
+      current: {
+        getTTSSentences: vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+          yield {
+            text: '章节首句。',
+            ssml: '<speak>章节首句。</speak>',
+            cfi: 'zr:v1:sec=2&blk=0&off=0&src=1&eblk=0&eoff=5',
+            sectionIndex: 2,
+            words: [{ text: '章节首句。', cfi: 'zr:v1:sec=2&blk=0&off=0&src=1&eblk=0&eoff=5' }],
+          };
+        }),
+        lastLocation: undefined,
+        renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+      } as unknown as ReaderViewHandle,
+    };
+
+    let emittedMark: ((mark: TTSMark, index: number) => void) | null = null;
+    const markSpy = vi.spyOn(backendTTS, 'onMarkChangeCallback').mockImplementation((cb) => {
+      emittedMark = cb;
+    });
+    try {
+      const { result } = renderHook(() => useTTS({ viewRef, bookId: 'chapter-sleep-lazy' }));
+      act(() => result.current.setSleepTimerEndOfChapter());
+      await act(() => result.current.start());
+      expect(result.current.state).toBe('playing');
+
+      act(() => {
+        emittedMark?.({
+          name: '0',
+          text: '章节首句。',
+          cfi: 'zr:v1:sec=2&blk=0&off=0',
+          sentenceCfi: 'zr:v1:sec=2&blk=0&off=0',
+        }, 0);
+      });
+      expect(result.current.state).toBe('playing');
+
+      act(() => {
+        emittedMark?.({
+          name: '1',
+          text: '下一章。',
+          cfi: 'zr:v1:sec=3&blk=0&off=0',
+          sentenceCfi: 'zr:v1:sec=3&blk=0&off=0',
+        }, 1);
+      });
+      expect(result.current.state).toBe('stopped');
+      expect(result.current.sleepTimer.mode).toBe('off');
+    } finally {
+      markSpy.mockRestore();
+    }
+  });
+
+  it('handles warmFirstChunk edge cases safely without network requests', async () => {
+    const viewRef: { current: ReaderViewHandle | null } = { current: null };
+    const { result } = renderHook(() => useTTS({ viewRef, bookId: 'warm-edge' }));
+
+    // Missing view / getTTSSentences is a no-op.
+    act(() => result.current.warmFirstChunk());
+
+    // Synchronous throw from getTTSSentences is caught cleanly.
+    viewRef.current = {
+      getTTSSentences: vi.fn(() => {
+        throw new Error('sync fail');
+      }),
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=0&off=0' },
+      renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    act(() => result.current.warmFirstChunk());
+
+    // Empty generator resolves to null and disposes buffer before start() runs.
+    viewRef.current = {
+      getTTSSentences: vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+        // yields nothing
+      }),
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=1&off=0' },
+      renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    act(() => result.current.warmFirstChunk());
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Starting on an empty generator stops cleanly.
+    await act(() => result.current.start());
+    expect(result.current.state).toBe('stopped');
+
+    // Rejection while entry is still active clears prepared chunk (distinct CFI avoids dedup).
+    viewRef.current = {
+      getTTSSentences: vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+        throw new Error('async fail active');
+        yield { text: '', ssml: '', cfi: '', sectionIndex: 0, words: [] };
+      }),
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=2&off=0' },
+      renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    act(() => result.current.warmFirstChunk());
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Duplicate warmFirstChunk with same CFI/settings deduplicates, and stop invalidates before settle.
+    let resolveDeferred!: () => void;
+    const deferredResolve = new Promise<void>((res) => { resolveDeferred = res; });
+    const getSlow = vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+      await deferredResolve;
+      yield {
+        text: '延迟句。',
+        ssml: '<speak>延迟句。</speak>',
+        cfi: 'zr:v1:sec=0&blk=3&off=0',
+        sectionIndex: 0,
+        words: [{ text: '延迟句。', cfi: 'zr:v1:sec=0&blk=3&off=0' }],
+      };
+    });
+    viewRef.current = {
+      getTTSSentences: getSlow,
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=3&off=0' },
+      renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    act(() => {
+      result.current.warmFirstChunk();
+      result.current.warmFirstChunk();
+    });
+    expect(getSlow).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    act(() => result.current.stop());
+    resolveDeferred();
+    await flushMediaEvents();
+
+    // Invalidated before rejection also disposes cleanly.
+    let rejectDeferred!: (err: Error) => void;
+    const deferredReject = new Promise<void>((_res, rej) => { rejectDeferred = rej; });
+    viewRef.current = {
+      getTTSSentences: vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+        await deferredReject;
+        yield { text: '', ssml: '', cfi: '', sectionIndex: 0, words: [] };
+      }),
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=4&off=0' },
+      renderer: { getContents: vi.fn(() => []), clearHighlight: vi.fn() },
+    } as unknown as ReaderViewHandle;
+    act(() => result.current.warmFirstChunk());
+    await Promise.resolve();
+    await Promise.resolve();
+    act(() => result.current.stop());
+    rejectDeferred(new Error('async fail stale'));
+    await flushMediaEvents();
+
+    // Warmed chunk is adopted when start() runs after settlement, and highlight navigates when section unmounted.
+    const goToSpy = vi.fn(async (_cfi: string) => {
+      void _cfi;
+    });
+    const scrollToAnchorSpy = vi.fn();
+    let mounted = false;
+    viewRef.current = {
+      getTTSSentences: vi.fn(async function* (): AsyncGenerator<TTSSentence> {
+        yield {
+          text: '预热 adopted 句。',
+          ssml: '<speak>预热 adopted 句。</speak>',
+          cfi: 'zr:v1:sec=0&blk=5&off=0',
+          sectionIndex: 0,
+          words: [{ text: '预热 adopted 句。', cfi: 'zr:v1:sec=0&blk=5&off=0' }],
+        };
+      }),
+      lastLocation: { cfi: 'zr:v1:sec=0&blk=5&off=0' },
+      resolveCFI: vi.fn(() => ({
+        index: 7,
+        anchor: () => document.createRange(),
+      })),
+      goTo: vi.fn(async (cfi: string) => {
+        await goToSpy(cfi);
+        mounted = true;
+      }),
+      renderer: {
+        getContents: vi.fn(() => (mounted ? [{ index: 7, doc: document, root: document.body }] : [])),
+        clearHighlight: vi.fn(),
+        scrollToAnchor: scrollToAnchorSpy,
+      },
+    } as unknown as ReaderViewHandle;
+    act(() => result.current.warmFirstChunk());
+    await new Promise((r) => setTimeout(r, 0));
+    await act(() => result.current.start());
+    expect(result.current.state).toBe('playing');
+    await waitFor(() => expect(goToSpy).toHaveBeenCalled());
+    expect(scrollToAnchorSpy).toHaveBeenCalled();
+
+    // Calling warmFirstChunk while playing returns early.
+    const callsBefore = (viewRef.current.getTTSSentences as ReturnType<typeof vi.fn>).mock.calls.length;
+    act(() => result.current.warmFirstChunk());
+    expect(viewRef.current.getTTSSentences).toHaveBeenCalledTimes(callsBefore);
+
+    // Highlight bail-out when content remains unmounted even after goTo().
+    mounted = false;
+    (viewRef.current.goTo as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {});
+    act(() => result.current.restoreCurrentHighlight());
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+  it('handles retry-segment transitions, backward seek from retry chunk, and earlier-retry append failure', async () => {
+    const groups = [
+      [{ text: '甲段开头内容。', cfi: 'cfi-r-a0' }],
+      [{ text: '乙段中间内容。', cfi: 'cfi-r-b0' }],
+      [{ text: '丙段后部内容。', cfi: 'cfi-r-c0' }],
+      [{ text: '丁段尾声章节。', cfi: 'cfi-r-d0' }],
+    ];
+    const harness = spyGaplessHooks();
+    try {
+      const viewRef = { current: createGroupedView(groups) };
+      const { result, unmount } = renderHook(() =>
+        useTTS({ viewRef, bookId: 'gapless-retry-transitions' }),
+      );
+      await act(() => result.current.start());
+      await waitFor(() => expect(harness.appendSpy).toHaveBeenCalledTimes(2));
+      const [chunkASsml, chunkAMarks] = harness.speakSpy.mock.calls[0] as [string, TTSMark[]];
+      const [chunkBSsml, chunkBMarks] = harness.appendSpy.mock.calls[0] as [string, TTSMark[]];
+      const [chunkCSsml, chunkCMarks] = harness.appendSpy.mock.calls[1] as [string, TTSMark[]];
+
+      // Mark C as partial-retry while B stays appended, jump into C (flushes B into playedChunks),
+      // then seek back to A (requeues movedBack B without duplicating retry chunk C).
+      await act(async () => {
+        harness.emitFail(chunkCSsml, true);
+        harness.emitSegmentChange(chunkCSsml, chunkCMarks);
+        harness.emitSegmentChange(chunkASsml, chunkAMarks);
+        await flushMediaEvents();
+      });
+
+      // Now fail current chunk A with partial bytes so prevRetry = A, trigger append of B,
+      // fail later chunk B (prevRetry.endIndex < B.startIndex -> requeues B), then advance into B
+      // to clear the earlier retry chunk A.
+      await act(async () => {
+        harness.emitFail(chunkASsml, true);
+        harness.emitGaplessReady();
+        await flushMediaEvents();
+      });
+      await act(async () => {
+        harness.emitFail(chunkBSsml, false);
+        harness.emitGaplessReady();
+        await flushMediaEvents();
+      });
+      await act(async () => {
+        harness.emitSegmentChange(chunkBSsml, chunkBMarks);
+        await flushMediaEvents();
+      });
+
+      act(() => result.current.stop());
+      unmount();
+    } finally {
+      harness.restore();
     }
   });
 });

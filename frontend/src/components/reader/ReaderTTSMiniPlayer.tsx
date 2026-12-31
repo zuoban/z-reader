@@ -82,8 +82,8 @@ export function ReaderTTSMiniPlayer({
           type="button"
           data-reader-interactive="true"
           className="reader-status-action touch-manipulation select-none"
-          title={t('展开朗读控制')}
-          aria-label={t('展开朗读控制')}
+          title={t('展开朗读视图')}
+          aria-label={t('展开朗读视图')}
           aria-haspopup="dialog"
           onClick={onExpand}
         >

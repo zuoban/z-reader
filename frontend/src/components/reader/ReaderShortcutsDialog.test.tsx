@@ -58,7 +58,12 @@ describe('ReaderShortcutsDialog', () => {
     expect(screen.getByText('+')).toBeInTheDocument();
     expect(screen.getByText('-')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();
-    expect(screen.getByText('Esc')).toBeInTheDocument();
+    expect(screen.getAllByText('Esc').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('朗读视图')).toBeInTheDocument();
+    expect(screen.getByText('播放 / 暂停')).toBeInTheDocument();
+    expect(screen.getByText('上一句 / 下一句')).toBeInTheDocument();
+    expect(screen.getByText('上一章 / 下一章')).toBeInTheDocument();
+    expect(screen.getByText('收起回原文（保持朗读）')).toBeInTheDocument();
     expect(screen.getByRole('dialog').style.getPropertyValue('--reader-panel-bg'))
       .toBe(uiScheme.cardBg);
   });

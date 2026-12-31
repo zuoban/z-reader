@@ -11,6 +11,7 @@ import {
 import { formatRemainingTime, normalizeMetadataText } from '@/lib/tts-helpers';
 import { classifyTTSError, retryTTSRequest } from '@/lib/tts-request';
 import { recordTTSDiagnostic } from '@/lib/tts-diagnostics';
+import { parseReaderLocator } from '@/lib/reader-locator';
 import { speechSpeed } from '@/lib/tts-text';
 import { useTTSForegroundResume } from '@/hooks/useTTSForegroundResume';
 import { useTTSMediaSession, type TTSMediaPositionState } from '@/hooks/useTTSMediaSession';
@@ -30,6 +31,14 @@ interface UseTTSOptions {
   bookId?: string;
   voicesEnabled?: boolean;
   chapterTitle?: string;
+  coverUrl?: string | null;
+}
+
+function extractSectionFromCfi(cfi?: string | null): number | null {
+  if (!cfi) return null;
+  const parsed = parseReaderLocator(cfi);
+  if (parsed?.kind === 'reflow' || parsed?.kind === 'legacy-cfi') return parsed.section;
+  return null;
 }
 
 interface PreparedFirstChunk {
@@ -89,7 +98,13 @@ function requeuePendingChunks(pending: TTSAudioChunk[], chunks: TTSAudioChunk[])
   pending.sort((a, b) => a.startIndex - b.startIndex);
 }
 
-export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }: UseTTSOptions) {
+export function useTTS({
+  viewRef,
+  bookId,
+  voicesEnabled = false,
+  chapterTitle,
+  coverUrl,
+}: UseTTSOptions) {
   const [state, setState] = useState<TTSState>('stopped');
   const stateRef = useRef<TTSState>('stopped');
   const [settings, setSettings] = useState<TTSSettings>(loadTTSSettings);
@@ -128,6 +143,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
   const durationRatioRef = useRef(new Map<string, number>());
   const measuredChunkRef = useRef<TTSAudioChunk | null>(null);
   const lastHighlightCFIRef = useRef<string | null>(null);
+  const pendingStartCFIRef = useRef<string | null>(null);
+  const chapterSleepSectionRef = useRef<number | null>(null);
   const lastMediaPositionRef = useRef<{ position: number; duration: number; rate: number } | null>(
     null,
   );
@@ -165,8 +182,29 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
   }, [writeTTSSession]);
   const handleSleepExpire = useCallback(() => stopRef.current('sleep'), []);
   const {
-    sleepTimer, sleepTimerRef, setSleepTimerForMinutes, clearSleepTimer,
+    sleepTimer,
+    sleepTimerRef,
+    setSleepTimerForMinutes: rawSetSleepTimerForMinutes,
+    setSleepTimerEndOfChapter: rawSetSleepTimerEndOfChapter,
+    clearSleepTimer: rawClearSleepTimer,
   } = useTTSSleepTimer({ onExpire: handleSleepExpire, updateVisibleStatus: setTTSStatus });
+  const setSleepTimerForMinutes = useCallback((minutes: number) => {
+    chapterSleepSectionRef.current = null;
+    rawSetSleepTimerForMinutes(minutes);
+  }, [rawSetSleepTimerForMinutes]);
+  const setSleepTimerEndOfChapter = useCallback(() => {
+    chapterSleepSectionRef.current = extractSectionFromCfi(
+      currentMarkRef.current?.sentenceCfi ||
+      currentMarkRef.current?.cfi ||
+      pendingStartCFIRef.current ||
+      viewRef.current?.lastLocation?.cfi,
+    );
+    rawSetSleepTimerEndOfChapter();
+  }, [rawSetSleepTimerEndOfChapter, viewRef]);
+  const clearSleepTimer = useCallback(() => {
+    chapterSleepSectionRef.current = null;
+    rawClearSleepTimer();
+  }, [rawClearSleepTimer]);
   const logTTS = useCallback((event: string, detail?: Record<string, unknown>) => {
     recordTTSDiagnostic(event, detail as Record<string, string | number | boolean | null>);
     if (process.env.NODE_ENV === 'development') console.info(`[tts] ${event}`, detail ?? {});
@@ -224,6 +262,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
   const resolveStartCFI = useCallback((fromCFI?: string): string | undefined => {
     return (
       fromCFI ||
+      pendingStartCFIRef.current ||
       currentMarkRef.current?.cfi ||
       currentMarkRef.current?.sentenceCfi ||
       loadTTSSession()?.cfi ||
@@ -322,6 +361,8 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
 
   const stop = useCallback((reason?: 'sleep') => {
     shouldResumeOnForegroundRef.current = false;
+    pendingStartCFIRef.current = null;
+    chapterSleepSectionRef.current = null;
     if (reason === 'sleep') {
       if (currentMarkRef.current) flushTTSSession();
     } else {
@@ -662,6 +703,10 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
       return;
     }
     const startCFI = resolveStartCFI(fromCFI);
+    pendingStartCFIRef.current = null;
+    if (sleepTimerRef.current.mode === 'chapter') {
+      chapterSleepSectionRef.current = extractSectionFromCfi(startCFI);
+    }
     const key = synthesisKey();
     let prepared: PreparedFirstChunk | null = null;
     const candidate = preparedChunkRef.current;
@@ -698,7 +743,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
       if (chunkTransitionRef.current === operation) chunkTransitionRef.current = null;
       if (operation === operationRef.current) setPreparing(false);
     }
-  }, [logTTS, requestWakeLock, resetBuffer, resolveStartCFI, setResumePrompt, synthesisKey, viewRef]);
+  }, [logTTS, requestWakeLock, resetBuffer, resolveStartCFI, setResumePrompt, sleepTimerRef, synthesisKey, viewRef]);
 
   const resume = useCallback(async () => {
     // Chapter reads can still be pending before a synthesis controller exists.
@@ -749,6 +794,60 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
     else await begin();
     return backendTTS.getState() === 'playing' && !backendTTS.needsResume();
   }, [begin, pause, preparing, resume]);
+
+  const jumpToCFI = useCallback(async (
+    cfi: string,
+    options?: { autoPlay?: boolean },
+  ): Promise<boolean> => {
+    if (!cfi) return false;
+    const autoPlay = options?.autoPlay ?? true;
+    const targetSection = extractSectionFromCfi(cfi);
+    if (sleepTimerRef.current.mode === 'chapter' && targetSection !== null) {
+      chapterSleepSectionRef.current = targetSection;
+    }
+    if (!autoPlay) {
+      pendingStartCFIRef.current = cfi;
+      currentMarkRef.current = null;
+      setCurrentMark(null);
+      if (stateRef.current === 'paused' || currentChunkRef.current) {
+        resetBuffer();
+        backendTTS.pause();
+      } else {
+        clearPreparedChunk();
+        warmFirstChunk();
+      }
+      return false;
+    }
+    if (
+      stateRef.current === 'playing' &&
+      !decodeRecoveryRef.current?.pending &&
+      currentChunkRef.current
+    ) {
+      const seekableChunks = [
+        ...playedChunksRef.current,
+        currentChunkRef.current,
+        ...appendedChunksRef.current,
+      ];
+      let targetIdx: number | null = null;
+      for (const chunk of seekableChunks) {
+        const matched = chunk.marks.find(
+          (item) => item.sentenceCfi === cfi || item.cfi === cfi,
+        );
+        if (matched?.sentenceIndex !== undefined) {
+          targetIdx = matched.sentenceIndex;
+          break;
+        }
+      }
+      if (targetIdx !== null && backendTTS.seekToSentence(targetIdx)) {
+        lastMediaPositionRef.current = null;
+        shouldResumeOnForegroundRef.current = true;
+        flushTTSSession();
+        return true;
+      }
+    }
+    await begin(cfi);
+    return backendTTS.getState() === 'playing' && !backendTTS.needsResume();
+  }, [begin, clearPreparedChunk, flushTTSSession, resetBuffer, sleepTimerRef, warmFirstChunk]);
 
   const jump = useCallback(async (direction: number) => {
     if (!sourceRef.current || !currentChunkRef.current) return;
@@ -927,6 +1026,18 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
       if (nextState === 'paused') void releaseWakeLock();
     });
     backendTTS.onMarkChangeCallback((mark, index) => {
+      if (sleepTimerRef.current.mode === 'chapter') {
+        const markSection = extractSectionFromCfi(mark.sentenceCfi || mark.cfi);
+        if (markSection !== null) {
+          if (chapterSleepSectionRef.current === null) {
+            chapterSleepSectionRef.current = markSection;
+          } else if (markSection !== chapterSleepSectionRef.current) {
+            currentMarkRef.current = { ...mark };
+            stopRef.current('sleep');
+            return;
+          }
+        }
+      }
       currentMarkRef.current = { ...mark };
       saveTTSSession(index === 0);
       if (document.visibilityState === 'visible') {
@@ -1100,7 +1211,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
       void releaseWakeLock();
     };
   }, [clearSleepTimer, flushTTSSession, logTTS, releaseWakeLock, resetBuffer,
-    saveTTSSession, setResumePrompt, sleepExpired, synthesisKey]);
+    saveTTSSession, setResumePrompt, sleepExpired, sleepTimerRef, synthesisKey]);
 
   const attemptForegroundResume = useCallback((fromGesture: boolean) => {
     if (document.visibilityState !== 'visible' || !shouldResumeOnForegroundRef.current) return;
@@ -1142,7 +1253,7 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
     shouldResumeOnForegroundRef, onResumeAttempt: gestureResume,
   });
   const { updatePositionState } = useTTSMediaSession({
-    viewRef, state, currentMark, chapterTitle, normalizeMetadataText, onPause: pause,
+    viewRef, state, currentMark, chapterTitle, coverUrl, normalizeMetadataText, onPause: pause,
     startRef, stopRef, nextRef, prevRef,
   });
   useEffect(() => {
@@ -1151,9 +1262,9 @@ export function useTTS({ viewRef, bookId, voicesEnabled = false, chapterTitle }:
 
   return {
     state, preparing, settings, updateSettings, start, stop, next, prev, resume, pause,
-    warmFirstChunk, clearPreparedChunk,
+    jumpToCFI, warmFirstChunk, clearPreparedChunk,
     voices, voicesLoading, voicesError, reloadVoices: loadVoices,
-    currentMark, ttsStatus, sleepTimer, setSleepTimerForMinutes, clearSleepTimer,
-    resumePromptVisible, resumePromptMessage, restoreCurrentHighlight,
+    currentMark, ttsStatus, sleepTimer, setSleepTimerForMinutes, setSleepTimerEndOfChapter,
+    clearSleepTimer, resumePromptVisible, resumePromptMessage, restoreCurrentHighlight,
   };
 }

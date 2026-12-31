@@ -12,7 +12,7 @@ export interface TTSVisibleStatus {
   tone?: 'idle' | 'active' | 'warning' | 'error';
 }
 
-export type TTSSleepTimerMode = 'off' | 'minutes';
+export type TTSSleepTimerMode = 'off' | 'minutes' | 'chapter';
 
 export interface TTSSleepTimer {
   mode: TTSSleepTimerMode;
@@ -34,6 +34,12 @@ export function formatRemainingTime(seconds: number): string {
   const minutes = Math.floor(rounded / 60);
   const restSeconds = rounded % 60;
   return restSeconds > 0 ? t('剩余 {0} 分 {1} 秒', minutes, restSeconds) : t('剩余 {0} 分', minutes);
+}
+
+export function formatChapterRemainingTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 5) return t('本章即将结束');
+  if (seconds < 60) return t('本章约剩不到 1 分钟');
+  return t('本章约剩 {0} 分钟', Math.max(1, Math.round(seconds / 60)));
 }
 
 export function normalizeMetadataText(value: unknown): string {

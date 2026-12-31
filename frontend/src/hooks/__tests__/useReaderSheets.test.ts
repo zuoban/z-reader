@@ -179,4 +179,15 @@ describe('useReaderSheets', () => {
     expect(result.current.handleOpenShortcuts).toBe(initial.handleOpenShortcuts);
     expect(result.current.handleCloseShortcuts).toBe(initial.handleCloseShortcuts);
   });
+
+  it('closes any active sheet via closeAll', () => {
+    const { result } = renderHook(() => useReaderSheets());
+    act(() => result.current.setTocOpen(true));
+    expect(result.current.tocOpen).toBe(true);
+    expect(result.current.hasSheetOpen).toBe(true);
+
+    act(() => result.current.closeAll());
+    expect(result.current.tocOpen).toBe(false);
+    expect(result.current.hasSheetOpen).toBe(false);
+  });
 });

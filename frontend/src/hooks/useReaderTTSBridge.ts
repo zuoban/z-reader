@@ -66,6 +66,13 @@ export function useReaderTTSBridge({
     else if (current.state === "paused") void actions.resume();
   }, []);
 
+  const jumpToTTSLocation = useCallback(
+    (cfi: string, options?: { autoPlay?: boolean }) => {
+      return actionsRef.current?.jumpToCFI(cfi, options);
+    },
+    [],
+  );
+
   const prevTtsOpenRef = useRef(ttsOpen);
   useEffect(() => {
     if (prevTtsOpenRef.current && !ttsOpen) {
@@ -132,5 +139,6 @@ export function useReaderTTSBridge({
     actionsRef,
     stopTTS,
     resumeTTS,
+    jumpToTTSLocation,
   };
 }

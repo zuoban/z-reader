@@ -64,6 +64,15 @@ function getReaderShortcutGroups(
         { label: t('图片预览缩放'), keys: ["+", "-", "0"] },
       ],
     },
+    {
+      title: t('朗读视图'),
+      items: [
+        { label: t('播放 / 暂停'), keys: ["Space"] },
+        { label: t('上一句 / 下一句'), keys: ["← / →"] },
+        { label: t('上一章 / 下一章'), keys: ["Shift + ← / →"] },
+        { label: t('收起回原文（保持朗读）'), keys: ["Esc"] },
+      ],
+    },
   ];
 }
 

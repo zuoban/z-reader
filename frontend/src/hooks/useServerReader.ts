@@ -272,6 +272,7 @@ export function useServerReader({
   const [toc, setToc] = useState<TOCItem[]>([]);
   const [bookTitle, setBookTitle] = useState('');
   const [bookAuthor, setBookAuthor] = useState('');
+  const [bookFormat, setBookFormat] = useState('');
   const [renderMode, setRenderMode] = useState<'reflow' | 'paged' | null>(null);
   const [pdfTextMode, setPdfTextMode] = useState(false);
   const [isComic, setIsComic] = useState(false);
@@ -281,6 +282,8 @@ export function useServerReader({
   const [currentChapter, setCurrentChapter] = useState('');
   const [currentChapterHref, setCurrentChapterHref] = useState('');
   const [currentPageLabel, setCurrentPageLabel] = useState('');
+  const [sectionIndex, setSectionIndex] = useState<number | null>(null);
+  const [sectionCount, setSectionCount] = useState(0);
   const [failure, setFailure] = useState<{ message: string; canRetry: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [readerReady, setReaderReady] = useState(false);
@@ -887,6 +890,8 @@ export function useServerReader({
 
         manifestRef.current = manifest;
         setRenderMode(manifest.mode);
+        setBookFormat(manifest.format || '');
+        setSectionCount(manifest.sections.length);
         setIsComic(manifest.format === 'cbz');
         setDir(manifest.dir);
         setToc(manifest.toc ?? []);
@@ -1028,6 +1033,7 @@ export function useServerReader({
               setCurrentChapter(ch.label);
               setCurrentChapterHref(ch.href);
               setCurrentPageLabel(detail.pageLabel);
+              setSectionIndex(detail.pageIndex);
               handle.lastLocation = {
                 cfi: detail.cfi,
                 excerpt: detail.excerpt,
@@ -1177,6 +1183,7 @@ export function useServerReader({
               setCurrentChapter(ch.label);
               setCurrentChapterHref(ch.href);
               setCurrentPageLabel(detail.pageLabel);
+              setSectionIndex(detail.sectionIndex);
               handle.lastLocation = {
                 cfi: detail.cfi,
                 range: detail.range,
@@ -1410,6 +1417,25 @@ export function useServerReader({
     [viewRef],
   );
 
+  const goToAdjacentChapter = useCallback(
+    async (delta: -1 | 1): Promise<string | null> => {
+      const manifest = manifestRef.current;
+      const stage = reflowStageRef.current;
+      if (!manifest || manifest.mode !== 'reflow' || !stage || manifest.sections.length === 0) {
+        return null;
+      }
+      let nextIdx = stage.sectionIndex + delta;
+      while (nextIdx >= 0 && nextIdx < manifest.sections.length) {
+        if (manifest.sections[nextIdx]?.linear) break;
+        nextIdx += delta;
+      }
+      if (nextIdx < 0 || nextIdx >= manifest.sections.length) return null;
+      await viewRef.current?.goTo?.(nextIdx);
+      return viewRef.current?.lastLocation?.cfi ?? null;
+    },
+    [viewRef],
+  );
+
   const getChapterAtFraction = useCallback((fraction: number): string => {
     const manifest = manifestRef.current;
     if (!manifest || !manifest.sections.length || !Number.isFinite(fraction)) return '';
@@ -1433,6 +1459,7 @@ export function useServerReader({
     toc,
     bookTitle,
     bookAuthor,
+    bookFormat,
     renderMode,
     pdfTextMode,
     dir,
@@ -1443,6 +1470,8 @@ export function useServerReader({
     currentChapter,
     currentChapterHref,
     currentPageLabel,
+    sectionIndex,
+    sectionCount,
     error: failure?.message ?? null,
     loading,
     loadingMsg,
@@ -1452,6 +1481,7 @@ export function useServerReader({
     searchBook,
     clearSearch,
     goToFraction,
+    goToAdjacentChapter,
     getChapterAtFraction,
   };
 }

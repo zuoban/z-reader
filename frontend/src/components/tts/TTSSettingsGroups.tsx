@@ -76,6 +76,7 @@ export interface TTSSleepTimerGroupProps {
   sleepTimer?: TTSSleepTimer;
   sleepTimerActive: boolean;
   onSleepTimerMinutes?: (minutes: number) => void;
+  onSleepTimerEndOfChapter?: () => void;
   onClearSleepTimer?: () => void;
 }
 
@@ -83,13 +84,18 @@ export function TTSSleepTimerGroup({
   sleepTimer,
   sleepTimerActive,
   onSleepTimerMinutes,
+  onSleepTimerEndOfChapter,
   onClearSleepTimer,
 }: TTSSleepTimerGroupProps) {
+  const chapterActive = sleepTimer?.mode === 'chapter';
   return (
     <div
       role="group"
       aria-label={t('睡眠定时')}
-      className="grid grid-cols-4 gap-2"
+      className={cn(
+        'grid gap-2',
+        onSleepTimerEndOfChapter ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-4',
+      )}
     >
       {SLEEP_TIMER_MINUTES.map((minutes) => {
         const active = sleepTimer?.mode === 'minutes' && sleepTimer.minutes === minutes;
@@ -109,6 +115,20 @@ export function TTSSleepTimerGroup({
           </button>
         );
       })}
+      {onSleepTimerEndOfChapter && (
+        <button
+          type="button"
+          aria-pressed={chapterActive}
+          onClick={() => onSleepTimerEndOfChapter()}
+          className={cn(
+            'reader-settings-option min-h-11 border px-2 text-xs lg:min-h-9',
+            chapterActive && 'font-medium'
+          )}
+          style={chapterActive ? undefined : { borderColor: 'var(--reader-panel-rule)' }}
+        >
+          {t('播完本章')}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onClearSleepTimer?.()}

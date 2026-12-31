@@ -15,6 +15,7 @@ interface UseTTSMediaSessionOptions {
   state: TTSState;
   currentMark: TTSMark | null;
   chapterTitle?: string;
+  coverUrl?: string | null;
   positionState?: TTSMediaPositionState | null;
   normalizeMetadataText: (value: unknown) => string;
   onPause: () => void;
@@ -24,10 +25,14 @@ interface UseTTSMediaSessionOptions {
   prevRef: MutableRefObject<() => Promise<void>>;
 }
 
+const DEFAULT_ARTWORK: MediaImage[] = [
+  { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+  { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+];
+
 function isValidPositionState(
-  value: TTSMediaPositionState | null | undefined,
-): value is TTSMediaPositionState {
-  if (!value) return false;
+  value: TTSMediaPositionState,
+): boolean {
   const { duration, position, playbackRate } = value;
   if (!Number.isFinite(duration) || duration <= 0) return false;
   if (!Number.isFinite(position) || position < 0 || position > duration) return false;
@@ -38,7 +43,7 @@ function isValidPositionState(
 }
 
 export function useTTSMediaSession({
-  viewRef, state, currentMark, chapterTitle, positionState, normalizeMetadataText, onPause,
+  viewRef, state, currentMark, chapterTitle, coverUrl, positionState, normalizeMetadataText, onPause,
   startRef, stopRef, nextRef, prevRef,
 }: UseTTSMediaSessionOptions) {
   const previousMetadata = useRef('');
@@ -85,19 +90,17 @@ export function useTTSMediaSession({
     const title = bookTitle || chapter || currentMark?.text?.slice(0, 32) || t('Z Reader 朗读');
     const artist = normalizeMetadataText(viewRef.current?.book?.metadata?.author) || 'Z Reader';
     const album = bookTitle && chapter && chapter !== bookTitle ? chapter : 'Z Reader';
-    const key = JSON.stringify([title, artist, album]);
+    const artworkSrc = coverUrl || '';
+    const key = JSON.stringify([title, artist, album, artworkSrc]);
     if (previousMetadata.current === key) return;
     previousMetadata.current = key;
     navigator.mediaSession.metadata = new MediaMetadata({
       title,
       artist,
       album,
-      artwork: [
-        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-      ],
+      artwork: artworkSrc ? [{ src: artworkSrc }] : DEFAULT_ARTWORK,
     });
-  }, [chapterTitle, currentMark?.text, normalizeMetadataText, state, viewRef]);
+  }, [chapterTitle, coverUrl, currentMark?.text, normalizeMetadataText, state, viewRef]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;

@@ -81,6 +81,10 @@ export function useReaderSheets() {
     [],
   );
 
+  const closeAll = useCallback(() => {
+    setActiveSheet(null);
+  }, []);
+
   return {
     tocOpen: activeSheet === "toc",
     tocMounted: Boolean(mountedSheets.toc || activeSheet === "toc"),
@@ -105,6 +109,7 @@ export function useReaderSheets() {
     ttsOpen: activeSheet === "tts",
     setTtsOpen,
     hasSheetOpen: activeSheet !== null,
+    closeAll,
     handleToggleShortcuts,
     handleOpenShortcuts,
     handleCloseShortcuts,

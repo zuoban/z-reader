@@ -249,13 +249,13 @@ test.describe('responsive reading and shelf controls', () => {
 
       await expectAlignedMenu();
       await actions.getByRole('button', { name: '朗读控制', exact: true }).click();
-      await page.getByRole('button', { name: '关闭朗读控制', exact: true }).click();
+      await page.getByRole('button', { name: '收起朗读视图', exact: true }).click();
       if (!await actions.isVisible()) await more.click();
       await expectAlignedMenu();
     });
   }
 
-  test('read-aloud controls stay visible while preferences scroll on compact screens', async ({ page }) => {
+  test('read-aloud controls stay visible and hit-target compliant on compact screens', async ({ page }) => {
     await page.setViewportSize({ width: 812, height: 375 });
     await installBrowserStubs(page, { authenticated: true, preset: 'dark' });
     await mockReaderHappyPath(page);
@@ -264,17 +264,12 @@ test.describe('responsive reading and shelf controls', () => {
     await page.getByRole('button', { name: '更多阅读操作' }).click();
     await page.getByRole('dialog', { name: '阅读操作' })
       .getByRole('button', { name: '朗读控制', exact: true }).click();
-    const panel = page.getByRole('dialog', { name: '朗读控制' });
+    const panel = page.getByRole('dialog', { name: '朗读视图' });
     const controls = panel.getByRole('group', { name: '播放控制' });
-    const body = panel.locator('.reader-panel-body');
 
     for (const viewport of [{ width: 812, height: 375 }, { width: 320, height: 640 }]) {
       await page.setViewportSize(viewport);
-      const before = (await controls.boundingBox())!.y;
-      await body.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-      await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-      expect((await controls.boundingBox())!.y).toBeCloseTo(before, 1);
-      for (const name of ['上一句', '开始朗读', '下一句', '停止']) {
+      for (const name of ['上一句', '开始朗读', '下一句', '停止朗读']) {
         const button = controls.getByRole('button', { name, exact: true });
         await expect(button).toBeInViewport({ ratio: 1 });
         const { width, height } = (await button.boundingBox())!;
@@ -692,7 +687,7 @@ test.describe('responsive reading and shelf controls', () => {
         }),
       },
       { buttonName: '快捷搜索', dialogLocator: () => page.getByRole('dialog', { name: '书内搜索', exact: true }) },
-      { buttonName: '快捷朗读', dialogLocator: () => page.getByRole('dialog', { name: '朗读控制', exact: true }) },
+      { buttonName: '快捷朗读', dialogLocator: () => page.getByRole('dialog', { name: '朗读视图', exact: true }) },
     ];
 
     for (const { buttonName, dialogLocator } of actions) {

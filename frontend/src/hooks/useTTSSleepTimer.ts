@@ -69,10 +69,26 @@ export function useTTSSleepTimer({
     [clearSleepTimer, clearSleepTimerTimeout, updateVisibleStatus]
   );
 
+  const setSleepTimerEndOfChapter = useCallback(() => {
+    clearSleepTimerTimeout();
+    const nextTimer: TTSSleepTimer = {
+      mode: 'chapter',
+      label: t('播完本章后停止'),
+    };
+    sleepTimerRef.current = nextTimer;
+    setSleepTimer(nextTimer);
+    updateVisibleStatus({
+      headline: t('已设置睡眠定时'),
+      detail: t('播完当前章节后自动停止'),
+      tone: 'active',
+    });
+  }, [clearSleepTimerTimeout, updateVisibleStatus]);
+
   return {
     sleepTimer,
     sleepTimerRef,
     setSleepTimerForMinutes,
+    setSleepTimerEndOfChapter,
     clearSleepTimer,
   };
 }

@@ -40,7 +40,7 @@ describe('ReaderTTSMiniPlayer', () => {
     fireEvent.click(screen.getByRole('button', { name: '停止朗读' }));
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '展开朗读控制' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开朗读视图' }));
     expect(onExpand).toHaveBeenCalledTimes(1);
   });
 

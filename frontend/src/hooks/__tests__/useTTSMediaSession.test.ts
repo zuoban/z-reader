@@ -417,4 +417,49 @@ describe('useTTSMediaSession', () => {
     expect(options.prevRef.current).toHaveBeenCalledOnce();
     expect(options.nextRef.current).toHaveBeenCalledOnce();
   });
+
+  it('uses loaded book coverUrl as MediaMetadata artwork and falls back to app icons when absent', () => {
+    const { session } = installMediaSession();
+    const view = {
+      book: { metadata: { title: 'Book', author: 'Author' } },
+    } as ReaderViewHandle;
+    const options = createOptions(view);
+
+    const { rerender } = renderHook(
+      ({ coverUrl }: { coverUrl?: string | null }) =>
+        useTTSMediaSession({ ...options, state: 'playing', currentMark: null, coverUrl }),
+      { initialProps: { coverUrl: null as string | null | undefined } },
+    );
+
+    expect(session.metadata?.value.artwork).toEqual(EXPECTED_ARTWORK);
+
+    rerender({ coverUrl: 'blob:http://localhost/cover-1' });
+    expect(session.metadata?.value.artwork).toEqual([{ src: 'blob:http://localhost/cover-1' }]);
+
+    rerender({ coverUrl: null });
+    expect(session.metadata?.value.artwork).toEqual(EXPECTED_ARTWORK);
+  });
+
+  it('defaults playbackRate to 1 when omitted from positionState', () => {
+    const setPositionState = vi.fn<(state?: MediaPositionState) => void>();
+    installMediaSession(vi.fn(), setPositionState);
+    const options = createOptions({
+      book: { metadata: { title: 'Book', author: 'Author' } },
+    } as ReaderViewHandle);
+
+    renderHook(() =>
+      useTTSMediaSession({
+        ...options,
+        state: 'playing',
+        currentMark: null,
+        positionState: { duration: 20, position: 5 },
+      }),
+    );
+
+    expect(setPositionState).toHaveBeenCalledWith({
+      duration: 20,
+      position: 5,
+      playbackRate: 1,
+    });
+  });
 });

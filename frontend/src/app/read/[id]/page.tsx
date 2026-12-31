@@ -169,12 +169,23 @@ function Reader({ bookId }: { bookId: string }) {
     setOverlayContainer(node);
   }, []);
 
+  const [listeningViewOpen, setListeningViewOpen] = useState(false);
   const sheets = useReaderSheets();
   const chrome = useReaderChrome();
+  const { closeAll: closeAllSheets } = sheets;
+  const handleListeningViewChange = useCallback(
+    (open: boolean) => {
+      if (open) {
+        closeAllSheets();
+      }
+      setListeningViewOpen(open);
+    },
+    [closeAllSheets],
+  );
   const tts = useReaderTTSBridge({
     hideHeader: chrome.hideHeader,
-    ttsOpen: sheets.ttsOpen,
-    onTtsOpenChange: sheets.setTtsOpen,
+    ttsOpen: listeningViewOpen,
+    onTtsOpenChange: handleListeningViewChange,
   });
 
   useEffect(() => {
@@ -266,7 +277,7 @@ function Reader({ bookId }: { bookId: string }) {
     onPrev: handlePrev,
     onNext: handleNext,
     onBack: handleBack,
-    overlayOpen: sheets.hasSheetOpen,
+    overlayOpen: sheets.hasSheetOpen || listeningViewOpen,
     shortcutsOpen: sheets.shortcutsOpen,
     onToggleShortcuts: sheets.handleToggleShortcuts,
     onCloseShortcuts: sheets.handleCloseShortcuts,
@@ -410,14 +421,22 @@ function Reader({ bookId }: { bookId: string }) {
     captureJumpBackRef.current = captureJumpBackLocation;
   }, [captureJumpBackLocation]);
 
+  const { jumpToTTSLocation, ttsState } = tts;
+  const { goToAdjacentChapter } = reader;
+
   const handleSheetJump = useCallback(async (target: string, signal: AbortSignal) => {
     const goToTarget = viewRef.current?.goTo;
     if (!goToTarget) throw new Error(t('阅读器尚未就绪'));
     await goToTarget(target, signal);
-    if (!signal.aborted && viewRef.current?.lastLocation?.cfi !== currentCFI) {
+    if (signal.aborted) return;
+    const nextCfi = viewRef.current?.lastLocation?.cfi;
+    if (nextCfi && nextCfi !== currentCFI) {
       captureJumpBackLocation();
     }
-  }, [captureJumpBackLocation, currentCFI]);
+    if (nextCfi && (listeningViewOpen || ttsState === "playing")) {
+      void jumpToTTSLocation(nextCfi, { autoPlay: ttsState === "playing" });
+    }
+  }, [captureJumpBackLocation, currentCFI, jumpToTTSLocation, listeningViewOpen, ttsState]);
 
   const handleJumpToLocation = useCallback((target: string) => {
     void handleSheetJump(target, new AbortController().signal).catch((error) => {
@@ -433,12 +452,16 @@ function Reader({ bookId }: { bookId: string }) {
   const handleGoToFraction = useCallback(
     (fraction: number) => {
       void goToFraction(fraction)?.then(() => {
-        if (viewRef.current?.lastLocation?.cfi !== currentCFI) captureJumpBackLocation();
+        const nextCfi = viewRef.current?.lastLocation?.cfi;
+        if (nextCfi && nextCfi !== currentCFI) captureJumpBackLocation();
+        if (nextCfi && (listeningViewOpen || ttsState === "playing")) {
+          void jumpToTTSLocation(nextCfi, { autoPlay: ttsState === "playing" });
+        }
       }).catch((error) => {
         if (!isAbortLikeError(error)) toast.error(t('章节跳转失败，请重试'));
       });
     },
-    [captureJumpBackLocation, currentCFI, goToFraction],
+    [captureJumpBackLocation, currentCFI, goToFraction, jumpToTTSLocation, listeningViewOpen, ttsState],
   );
 
   const handleReturnToPreviousLocation = useCallback(() => {
@@ -449,6 +472,20 @@ function Reader({ bookId }: { bookId: string }) {
         if (!isAbortLikeError(error)) toast.error(t('无法返回原位，请重试'));
       });
   }, [jumpBackLocation, popHistory]);
+
+  const handleListeningAdjacentChapter = useCallback(
+    async (delta: -1 | 1) => {
+      try {
+        const nextCfi = await goToAdjacentChapter(delta);
+        if (nextCfi) {
+          await jumpToTTSLocation(nextCfi, { autoPlay: ttsState === "playing" });
+        }
+      } catch (error) {
+        if (!isAbortLikeError(error)) toast.error(t('章节跳转失败，请重试'));
+      }
+    },
+    [goToAdjacentChapter, jumpToTTSLocation, ttsState],
+  );
 
   useEffect(() => {
     cleanupReaderRef.current = reader.cleanupReader;
@@ -467,6 +504,19 @@ function Reader({ bookId }: { bookId: string }) {
   const chromeHidden = !chrome.isHeaderVisible;
   const readerReady = !reader.loading && !reader.error;
   useReadingStats(bookId, readerReady && (isAuthenticated || hasCopy), isAuthenticated);
+  const openedListenModeRef = useRef(false);
+  useEffect(() => {
+    if (!readerReady || !showTTS || openedListenModeRef.current) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("mode") !== "listen") return;
+    openedListenModeRef.current = true;
+    tts.requestTTS();
+    params.delete("mode");
+    const nextSearch = params.toString();
+    router.replace(nextSearch ? `${location.pathname}?${nextSearch}` : location.pathname, {
+      fromShelf,
+    });
+  }, [fromShelf, location.pathname, location.search, readerReady, router, showTTS, tts]);
   const openedResult = useRef(false);
   useEffect(() => {
     if (!readerReady || typeof searchLocator !== 'string') return;
@@ -505,7 +555,7 @@ function Reader({ bookId }: { bookId: string }) {
   }, [chromeHidden, readerReady, showReaderHud]);
 
   const { syncChromeState } = chrome;
-  const keepHeaderVisible = sheets.hasSheetOpen && !sheets.ttsOpen;
+  const keepHeaderVisible = sheets.hasSheetOpen && !listeningViewOpen;
   useEffect(() => {
     syncChromeState({
       loading: reader.loading,
@@ -534,7 +584,7 @@ function Reader({ bookId }: { bookId: string }) {
 
   const ttsLoading = tts.ttsOpen && !tts.runtimeReady;
   const miniPlayerActive = tts.ttsState !== "stopped";
-  const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen;
+  const showMiniPlayer = showTTS && miniPlayerActive && !sheets.hasSheetOpen && !listeningViewOpen;
 
   const desktopTtsControls = useMemo(
     () =>
@@ -696,11 +746,33 @@ function Reader({ bookId }: { bookId: string }) {
             provider={ttsProvider}
             viewRef={viewRef}
             bookId={bookId}
+            bookTitle={reader.bookTitle}
+            bookAuthor={reader.bookAuthor}
+            bookFormat={reader.bookFormat}
             chapterTitle={reader.currentChapter}
+            percentage={reader.percentage}
+            currentCFI={reader.currentCFI}
+            sectionIndex={reader.sectionIndex}
+            sectionCount={reader.sectionCount}
+            preset={theme.preset}
+            fontFamily={theme.fontFamily}
+            fontSize={theme.fontSize}
+            lineHeight={theme.lineHeight}
             expanded={tts.ttsOpen}
             onExpandedChange={tts.handleTTSExpandedChange}
             uiScheme={uiScheme}
             overlayContainer={overlayContainer}
+            hasParentSheetOpen={sheets.hasSheetOpen}
+            isCurrentBookmarked={isCurrentBookmarked}
+            canCreateBookmark={isAuthenticated && Boolean(reader.currentCFI)}
+            isSavingBookmark={isSavingBookmark}
+            onCreateBookmark={handleCreateBookmark}
+            onOpenTOC={() => sheets.setTocOpen(true)}
+            onOpenThemeSettings={() => sheets.setThemeSettingsOpen(true)}
+            onCyclePreset={handleCyclePreset}
+            onToggleShortcuts={sheets.handleToggleShortcuts}
+            onPrevChapter={() => handleListeningAdjacentChapter(-1)}
+            onNextChapter={() => handleListeningAdjacentChapter(1)}
             onSyncSummary={tts.handleSyncSummary}
             actionsRef={tts.actionsRef}
           />
@@ -766,7 +838,7 @@ function Reader({ bookId }: { bookId: string }) {
             chapter={reader.currentChapter}
             percentage={reader.percentage}
             uiScheme={uiScheme}
-            paused={sheets.hasSheetOpen || Boolean(imageZoom.zoomedImage)}
+            paused={sheets.hasSheetOpen || listeningViewOpen || Boolean(imageZoom.zoomedImage)}
             saving={isSavingBookmark}
             onSave={handleCreateAnnotation}
           />
@@ -856,7 +928,7 @@ function Reader({ bookId }: { bookId: string }) {
             statusBarReservedSpace={STATUS_BAR_RESERVED_SPACE}
             uiScheme={uiScheme}
             isTouchReader={controls.isTouchReader}
-            resumePromptVisible={tts.resumePromptVisible}
+            resumePromptVisible={!listeningViewOpen && tts.resumePromptVisible}
             resumePromptMessage={tts.resumePromptMessage}
             onResumeTTS={tts.resumeTTS}
             imageZoom={imageZoom}
@@ -875,7 +947,7 @@ function Reader({ bookId }: { bookId: string }) {
             wasRecentSwipe={controls.wasRecentSwipe}
           />
 
-          {!reader.loading && !reader.error && !sheets.hasSheetOpen && jumpBackLocation && (
+          {!reader.loading && !reader.error && !sheets.hasSheetOpen && !listeningViewOpen && jumpBackLocation && (
             <ReaderJumpBackPill
               percentage={jumpBackLocation.percentage}
               uiScheme={uiScheme}

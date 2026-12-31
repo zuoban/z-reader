@@ -48,4 +48,26 @@ describe('speech sleep timer', () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('supports end-of-chapter mode and clears any active minute timeout', () => {
+    const onExpire = vi.fn();
+    const updateVisibleStatus = vi.fn();
+    const { result } = renderHook(() => useTTSSleepTimer({ onExpire, updateVisibleStatus }));
+
+    act(() => result.current.setSleepTimerForMinutes(1));
+    expect(vi.getTimerCount()).toBe(1);
+
+    act(() => result.current.setSleepTimerEndOfChapter());
+    expect(vi.getTimerCount()).toBe(0);
+    expect(result.current.sleepTimer).toEqual({
+      mode: 'chapter',
+      label: '播完本章后停止',
+    });
+
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(onExpire).not.toHaveBeenCalled();
+
+    act(() => result.current.clearSleepTimer());
+    expect(result.current.sleepTimer.mode).toBe('off');
+  });
 });

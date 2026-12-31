@@ -26,6 +26,7 @@ describe('TTS media playback', () => {
   });
 
   it('preloads data and reuses one Audio without emptying its source between chunks', async () => {
+    expect(player.hasGaplessSession()).toBe(false);
     await player.speak('<speak>first</speak>');
     const audio = TestAudio.instances[0];
     await player.preloadMultiple(['<speak>second</speak>', '<speak>third</speak>']);

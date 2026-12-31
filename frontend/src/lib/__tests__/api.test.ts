@@ -2264,5 +2264,218 @@ describe('lazy book mutation session isolation', () => {
         vi.resetModules();
       }
     });
+
+    it('evicts old versioned PDF page text prefetches and discards failed entries', async () => {
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('/pages/99/text')) {
+          return new Response(JSON.stringify({ error: 'failed' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return Response.json({ page: 1, width: 612, height: 792, spans: [] });
+      });
+      globalThis.fetch = fetchMock;
+
+      for (let i = 0; i < 10; i += 1) {
+        await api.getBookPDFPageText(`pdf-evict-${i}`, i, undefined, `hash-${i}`);
+      }
+      await expect(
+        api.getBookPDFPageText('pdf-fail', 99, undefined, 'hash-fail'),
+      ).rejects.toThrow();
+
+      // Re-requesting failed entry triggers a fresh fetch because discard removed it.
+      const before = fetchMock.mock.calls.length;
+      await expect(
+        api.getBookPDFPageText('pdf-fail', 99, undefined, 'hash-fail'),
+      ).rejects.toThrow();
+      expect(fetchMock.mock.calls.length).toBe(before + 1);
+    });
+
+    it('syncs content hashes across book fetches, prefetches, invalidation, and external generation rotation', async () => {
+      prefetchReaderStage(undefined);
+      prefetchReaderStage(null);
+
+      const baseBook: Book = {
+        id: 'hash-book',
+        user_id: 'reader',
+        title: 'Hash Book',
+        author: 'Author',
+        filename: 'hash.pdf',
+        format: 'pdf',
+        size: 1024,
+        created_at: '2026-01-01T00:00:00Z',
+      };
+      let manifestCalls = 0;
+      let pdfTextCalls = 0;
+      let sectionCalls = 0;
+      let progressCalls = 0;
+      const manifestV1: BookManifest = {
+        book_id: 'hash-book',
+        format: 'pdf',
+        mode: 'paged',
+        title: 'PDF V1',
+        author: 'Author',
+        content_hash: 'hash-v1',
+        total_weight: 10,
+        toc: [],
+        sections: [],
+      };
+      const manifestV2: BookManifest = { ...manifestV1, title: 'PDF V2', content_hash: 'hash-v2' };
+
+      globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith('/api/books/hash-book')) {
+          return Response.json({ ...baseBook, id: 'hash-book', format: 'pdf', content_hash: 'hash-v2' });
+        }
+        if (url.endsWith('/api/books/no-hash-book')) {
+          return Response.json({ ...baseBook, id: 'no-hash-book', content_hash: undefined });
+        }
+        if (url.endsWith('/manifest')) {
+          manifestCalls += 1;
+          return Response.json(manifestCalls === 1 ? manifestV1 : manifestV2);
+        }
+        if (url.includes('/pages/0/text')) {
+          pdfTextCalls += 1;
+          return Response.json({ page: 0, width: 612, height: 792, spans: [] });
+        }
+        if (url.includes('/sections/0')) {
+          sectionCalls += 1;
+          return Response.json({ index: 0, html: '<p>hi</p>', css: '', base_href: '' });
+        }
+        if (url.includes('/api/progress/')) {
+          progressCalls += 1;
+          return Response.json({ book_id: 'hash-book', user_id: 'u', cfi: '', percentage: 0, updated_at: '' });
+        }
+        if (url.startsWith('/api/books?')) {
+          const books = Array.from({ length: 260 }, (_, idx) => ({
+            ...baseBook,
+            id: `bulk-hash-${idx}`,
+            content_hash: `bulk-h-${idx}`,
+          }));
+          return Response.json({ books });
+        }
+        return Response.json({});
+      });
+
+      setAccessGeneration('gen-sync-1');
+      // Populate manifest, opening progress, section, and PDF text caches under hash-v1.
+      api.prefetchBookManifest('hash-book', { contentHash: 'hash-v1' });
+      api.prefetchReader('hash-book', { ...baseBook, id: 'hash-book', format: 'pdf', content_hash: 'hash-v1' });
+      await api.getBookSection('hash-book', 0, undefined, 'hash-v1');
+      await api.getBookPDFPageText('hash-book', 0, undefined, 'hash-v1');
+
+      // Cache hit with an AbortSignal consumes the cached PDF text entry without a new fetch.
+      const beforeSignalHit = pdfTextCalls;
+      await api.getBookPDFPageText('hash-book', 0, new AbortController().signal, 'hash-v1');
+      expect(pdfTextCalls).toBe(beforeSignalHit);
+
+      // Repopulate PDF text cache under hash-v1, then fetch getBook returning hash-v2 -> invalidates all hash-v1 caches.
+      await api.getBookPDFPageText('hash-book', 0, undefined, 'hash-v1');
+      const fetchedV2 = await api.getBook('hash-book');
+      expect(fetchedV2.content_hash).toBe('hash-v2');
+      const noHash = await api.getBook('no-hash-book');
+      expect(noHash.id).toBe('no-hash-book');
+
+      // Manifest and PDF text caches were invalidated by hash-v1 -> hash-v2 change.
+      const manifestAfter = await api.getBookManifest('hash-book');
+      expect(manifestAfter.content_hash).toBe('hash-v2');
+      expect(manifestCalls).toBe(2);
+      expect(sectionCalls).toBe(1);
+      expect(progressCalls).toBeGreaterThanOrEqual(1);
+
+      // Exercise invalidateBook clearing recentPDFPageTexts via deleteBook.
+      await api.getBookPDFPageText('hash-book', 0, undefined, 'hash-v2');
+      const pdfCallsBeforeDelete = pdfTextCalls;
+      await api.deleteBook('hash-book');
+      await api.getBookPDFPageText('hash-book', 0, undefined, 'hash-v2');
+      expect(pdfTextCalls).toBe(pdfCallsBeforeDelete + 1);
+
+      // Exercise knownBookHashes LRU eviction beyond 256 entries, plus missing-field fallbacks.
+      await api.listBooksPage();
+      globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/books?')) {
+          return Response.json({
+            books: undefined,
+            progress: { 'no-cfi': { book_id: 'no-cfi', user_id: 'u', cfi: '', percentage: 0, updated_at: '' } },
+          });
+        }
+        if (url.startsWith('/api/books/status')) {
+          return Response.json({});
+        }
+        if (url.endsWith('/api/books/')) {
+          return Response.json({ ...baseBook, id: '', content_hash: 'empty-id-hash' });
+        }
+        if (url.endsWith('/api/books/fallback-id')) {
+          return Response.json({ ...baseBook, id: '', content_hash: 'fallback-hash' });
+        }
+        if (url.includes('/pages/2/text')) {
+          return Response.json({ page: 2, width: 612, height: 792, spans: [] });
+        }
+        return Response.json({});
+      });
+      await api.listBooksPage(undefined, 20, '' as unknown as 'recent_read');
+      await api.getBooksStatus(['b1']);
+      await api.getBook('');
+      await api.getBook('fallback-id');
+      // Exercise predictPDFPage legacy-cfi branch.
+      api.prefetchReader(
+        'pdf-legacy',
+        { ...baseBook, id: 'pdf-legacy', format: 'pdf', content_hash: 'legacy-h' },
+        { cfi: 'epubcfi(/6/6!/4/2)' },
+      );
+
+      // External localStorage generation change between fetchApi settlement and api.ts continuation.
+      const makePostSettlementRotateResponse = (payload: unknown, nextGen: string) => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: () => {
+          void Promise.resolve().then(() =>
+            Promise.resolve().then(() => {
+              localStorage.setItem(ACCESS_GENERATION_KEY, nextGen);
+            }),
+          );
+          return Promise.resolve(JSON.stringify(payload));
+        },
+      }) as Response;
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith('/manifest')) {
+          return Promise.resolve(
+            makePostSettlementRotateResponse(
+              { ...manifestV1, book_id: 'ext-book', content_hash: 'ext-h1' },
+              'gen-ext-b',
+            ),
+          );
+        }
+        if (url.includes('/pages/2/text')) {
+          return Promise.resolve(
+            makePostSettlementRotateResponse(
+              { page: 2, width: 612, height: 792, spans: [] },
+              'gen-ext-c',
+            ),
+          );
+        }
+        return Promise.resolve(Response.json({}));
+      });
+      setAccessGeneration('gen-ext-a');
+      api.prefetchBookManifest('ext-book', { contentHash: 'ext-h1' });
+      await new Promise((r) => setTimeout(r, 0));
+
+      setAccessGeneration('gen-ext-b');
+      await api.getBookPDFPageText('ext-book', 2, undefined, 'ext-h1');
+
+      // Subsequent fetch should not reuse the discarded manifest cache.
+      let secondManifest = 0;
+      globalThis.fetch = vi.fn(async () => {
+        secondManifest += 1;
+        return Response.json({ ...manifestV1, book_id: 'ext-book', content_hash: 'ext-h1' });
+      });
+      await api.getBookManifest('ext-book');
+      expect(secondManifest).toBe(1);
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useReaderChrome } from '@/hooks/useReaderChrome';
+import { registerTOCLocateHandler, useReaderChrome } from '@/hooks/useReaderChrome';
 
 const baseState = {
   loading: false,
@@ -279,5 +279,32 @@ describe('useReaderChrome', () => {
       result.current.toggleHeader();
     });
     expect(result.current.isHeaderVisible).toBe(false);
+  });
+
+  it('delegates TOC scroll location to registered handlers and unregisters cleanly', () => {
+    expect(() => registerTOCLocateHandler(null, vi.fn())()).not.toThrow();
+
+    const { result } = renderHook(() => useReaderChrome());
+    const container = document.createElement('div');
+    Object.defineProperty(result.current.tocListRef, 'current', {
+      value: container,
+      configurable: true,
+    });
+
+    const handler = vi.fn(() => true);
+    const unregister = registerTOCLocateHandler(container, handler);
+    expect(result.current.scrollToCurrentChapter('smooth')).toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+
+    // Replacing with a newer handler ensures a stale unregister does not remove it.
+    const nextHandler = vi.fn(() => true);
+    const unregisterNext = registerTOCLocateHandler(container, nextHandler);
+    unregister();
+    expect(result.current.scrollToCurrentChapter('smooth')).toBe(true);
+    expect(nextHandler).toHaveBeenCalledOnce();
+
+    unregisterNext();
+    // After unregistering, falls back to DOM query which finds no active chapter.
+    expect(result.current.scrollToCurrentChapter('smooth')).toBe(false);
   });
 });

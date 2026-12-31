@@ -263,8 +263,9 @@ export class BackendTTS {
   }
 
   private abortGaplessAppends(): void {
-    this.gaplessAppendController?.abort();
+    const controller = this.gaplessAppendController;
     this.gaplessAppendController = null;
+    controller?.abort();
   }
 
   private createGaplessRequestController(): {
@@ -275,10 +276,6 @@ export class BackendTTS {
     const sessionController = this.gaplessAppendController ??= new AbortController();
     const sessionSignal = sessionController.signal;
     const controller = new AbortController();
-    if (sessionSignal.aborted) {
-      controller.abort(sessionSignal.reason);
-      return { sessionSignal, controller, detach: () => {} };
-    }
     const onParentAbort = () => controller.abort(sessionSignal.reason);
     sessionSignal.addEventListener('abort', onParentAbort, { once: true });
     return {

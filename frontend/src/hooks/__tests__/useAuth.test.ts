@@ -327,4 +327,36 @@ describe('useAuth', () => {
     expect(result.current.passwordRequired).toBe(false);
     expect(result.current.ttsProvider).toBe('custom');
   });
+
+  it('handles warmAuthCheck rejection and invalidates expired or cross-generation cached auth', async () => {
+    vi.mocked(authApi.verify).mockRejectedValueOnce(new Error('warm failed'));
+    warmAuthCheck();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(authApi.verify).toHaveBeenCalledTimes(1);
+
+    clearAuthCache();
+    vi.mocked(authApi.verify).mockResolvedValue({
+      valid: true,
+      password_required: false,
+    });
+    const first = renderHook(() => useAuth());
+    await flushAuthCheck();
+    first.unmount();
+
+    // Expire TTL (> 60s) so remount starts in loading state again.
+    vi.advanceTimersByTime(65_000);
+    const afterExpiry = renderHook(() => useAuth());
+    expect(afterExpiry.result.current.isLoading).toBe(true);
+    await flushAuthCheck();
+    afterExpiry.unmount();
+
+    // Rotate access generation so cached auth is invalidated.
+    localStorage.setItem(ACCESS_GENERATION_KEY, 'rotated-gen');
+    const afterRotation = renderHook(() => useAuth());
+    expect(afterRotation.result.current.isLoading).toBe(true);
+    afterRotation.unmount();
+    localStorage.removeItem(ACCESS_GENERATION_KEY);
+  });
 });

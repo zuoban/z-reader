@@ -9,7 +9,7 @@ v0.10.0 起支持自动导入，默认关闭。
 ```yaml
 services:
   z-reader:
-    image: ghcr.io/zuoban/z-reader:v0.11.0
+    image: ghcr.io/zuoban/z-reader:v0.12.0
     volumes:
       - type: bind
         source: /volume1/books

@@ -8,6 +8,47 @@ use annotated Git tags in the form `vMAJOR.MINOR.PATCH`.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-31
+
+### Added
+
+- Dedicated full-screen read-aloud listening view for EPUB, MOBI and AZW3 books,
+  replacing the legacy narration drawer while keeping reading progress, bookmarks and
+  chapter jumps synchronized. Desktop displays an open-spread console alongside a live
+  tap-to-jump chapter transcript; mobile switches between the cover console and
+  full-screen transcript with a compact transport dock, end-of-chapter sleep timer,
+  MediaSession cover artwork, keyboard shortcuts and `/read/:id?mode=listen` entry.
+- Pause and resume verified local offline book downloads without discarding completed
+  chapters.
+
+### Changed
+
+- Speed up server rendering, storage and HTTP delivery with an in-memory render hot
+  cache, faster KF8/PDF decoding, batched bbolt writes, skipped no-op startup fsyncs,
+  h2c/gzip/in-memory SPA asset serving and shared cross-book search text scans.
+- Streamline shelf loading, book opening, mobile reader controls and first-chunk
+  narration preparation while eliminating shelf progress waterfalls and skeleton flashes.
+- Skip verified unchanged files in automatic NAS imports after restarts and tighten
+  runtime memory bounds.
+
+### Fixed
+
+- Harden WebSocket/MSE gapless speech streaming with ManagedMediaSource support,
+  stalled-audio recovery and isolated stream cancellation.
+- Stabilize reflow/paged rendering, immediate chapter filter clearing, navigation,
+  selection, shelf scroll restoration and cache freshness when book content changes.
+
+### Upgrade notes
+
+**Stop the service and back up both `/app/data` and `/app/uploads` before upgrading.**
+Start `ghcr.io/zuoban/z-reader:v0.12.0` with the same volumes. Wait for `/readyz`,
+refresh open tabs and check a saved reading position.
+
+Upgrading from v0.11.0 does not change the database schema (schema 14). Upgrading
+directly from v0.10.0 runs the schema 12 to 14 migration on first start; rolling back
+to v0.10.0 requires restoring both pre-upgrade volumes. See the
+[upgrade and rollback guide](https://github.com/zuoban/z-reader/blob/v0.12.0/docs/operations-runbook.md#升级与回滚).
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

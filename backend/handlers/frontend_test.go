@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,5 +154,101 @@ func TestFrontendIndexETag(t *testing.T) {
 	if notFound.Code != http.StatusNotFound || notFound.Header().Get("ETag") != "" {
 		t.Fatalf("404 route status=%d ETag=%q, want 404 with empty ETag",
 			notFound.Code, notFound.Header().Get("ETag"))
+	}
+}
+
+func TestFrontendPrecompressedGzipAndFallbackAssets(t *testing.T) {
+	largeJS := "export const message = `" + strings.Repeat("precompressed-frontend-asset-", 40) + "`;"
+	largeCSS := "body{" + strings.Repeat("margin:0;padding:0;", 40) + "}"
+	fontBytes := []byte("wOF2-fake-font-payload")
+
+	site, err := Frontend(fstest.MapFS{
+		"index.html":                 {Data: []byte("<!doctype html>" + strings.Repeat("<!--pad-->", 80))},
+		"assets/app-12345678.js":     {Data: []byte(largeJS)},
+		"assets/app-12345678.css":    {Data: []byte(largeCSS)},
+		"assets/font-12345678.woff2": {Data: fontBytes},
+		"manifest.json":              {Data: []byte(`{"name":"Z Reader"}`)},
+		"icons/icon.png":             {Data: []byte{0x89, 0x50, 0x4e, 0x47}},
+		".hidden/secret.js":          {Data: []byte("hidden")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.NoRoute(site)
+
+	// Gzip-capable GET receives precompressed bytes, Vary, and -gz ETag.
+	req := httptest.NewRequest(http.MethodGet, "/assets/app-12345678.js", nil)
+	req.Header.Set("Accept-Encoding", "br, gzip;q=0.8")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET gzip JS status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", rec.Header().Get("Content-Encoding"))
+	}
+	if !strings.HasSuffix(rec.Header().Get("ETag"), `-gz"`) {
+		t.Fatalf("ETag = %q, want -gz suffix", rec.Header().Get("ETag"))
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader error: %v", err)
+	}
+	decoded, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil || string(decoded) != largeJS {
+		t.Fatalf("decoded JS mismatch: err=%v len=%d", err, len(decoded))
+	}
+
+	// Conditional GET with -gz ETag returns 304 Not Modified.
+	condReq := httptest.NewRequest(http.MethodGet, "/assets/app-12345678.js", nil)
+	condReq.Header.Set("Accept-Encoding", "gzip")
+	condReq.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	condRec := httptest.NewRecorder()
+	router.ServeHTTP(condRec, condReq)
+	if condRec.Code != http.StatusNotModified {
+		t.Fatalf("conditional gzip GET status = %d, want 304", condRec.Code)
+	}
+
+	// gzip;q=0, HEAD, and Range fall back to raw bytes without Content-Encoding.
+	for _, tc := range []struct {
+		name   string
+		method string
+		ae     string
+		rng    string
+		status int
+	}{
+		{"q-zero", http.MethodGet, "gzip;q=0", "", http.StatusOK},
+		{"head", http.MethodHead, "gzip", "", http.StatusOK},
+		{"range", http.MethodGet, "gzip", "bytes=0-15", http.StatusPartialContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "/assets/app-12345678.css", nil)
+			r.Header.Set("Accept-Encoding", tc.ae)
+			if tc.rng != "" {
+				r.Header.Set("Range", tc.rng)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			if w.Code != tc.status || w.Header().Get("Content-Encoding") != "" {
+				t.Fatalf("status=%d ce=%q, want %d empty", w.Code, w.Header().Get("Content-Encoding"), tc.status)
+			}
+		})
+	}
+
+	// Non-preloaded asset (.woff2) is served via serveFrontendFile with immutable cache header.
+	fontReq := httptest.NewRequest(http.MethodGet, "/assets/font-12345678.woff2", nil)
+	fontRec := httptest.NewRecorder()
+	router.ServeHTTP(fontRec, fontReq)
+	if fontRec.Code != http.StatusOK || !bytes.Equal(fontRec.Body.Bytes(), fontBytes) {
+		t.Fatalf("font response status=%d body=%q", fontRec.Code, fontRec.Body.String())
+	}
+	if cc := fontRec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("font Cache-Control = %q", cc)
+	}
+
+	if !clientAcceptsGzip([]string{"deflate, gzip"}) || clientAcceptsGzip([]string{"br, gzip;q=0"}) {
+		t.Fatal("unexpected clientAcceptsGzip result")
 	}
 }

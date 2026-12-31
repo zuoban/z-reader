@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1095,5 +1096,243 @@ func TestDedupSinglePassAndSameSizeFallbackCopy(t *testing.T) {
 	}
 	if _, err := writeCopiedFile(context.Background(), strings.NewReader("x"), filepath.Join(dstDir, "missing-dir", "fail.bin"), 0400, buf, false); err == nil {
 		t.Fatal("expected error for unwritable destination")
+	}
+}
+
+func TestDedupFastPathAndAlteredPreviousBackup(t *testing.T) {
+	root := t.TempDir()
+	uploadDir := filepath.Join(root, "uploads")
+	backupRoot := filepath.Join(root, "backups")
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	fastContent := []byte("immutable-known-hash-book-content")
+	alteredOKContent := []byte("altered-mode-intact-content")
+	alteredCorruptContent := []byte("altered-mode-corrupted-body")
+	for name, data := range map[string][]byte{
+		"fast.epub":    fastContent,
+		"intact.epub":  alteredOKContent,
+		"corrupt.epub": alteredCorruptContent,
+	} {
+		p := filepath.Join(uploadDir, name)
+		if err := os.WriteFile(p, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		past := time.Now().Add(-time.Minute)
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fastDigest, err := fileSHA256WithBuffer(context.Background(), filepath.Join(uploadDir, "fast.epub"), make([]byte, hashBufferSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := storage.Open(filepath.Join(root, "data.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Now().UTC()
+	for _, b := range []*models.Book{
+		{ID: "fast", UserID: "u1", Title: "Fast", Filename: "fast.epub", Format: "epub", ContentHash: fastDigest, CreatedAt: now},
+		{ID: "intact", UserID: "u1", Title: "Intact", Filename: "intact.epub", Format: "epub", CreatedAt: now},
+		{ID: "corrupt", UserID: "u1", Title: "Corrupt", Filename: "corrupt.epub", Format: "epub", CreatedAt: now},
+	} {
+		if err := db.CreateBook(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := Config{Dir: backupRoot, UploadDir: uploadDir, RetentionDays: 7}
+	firstDir, err := Create(db, cfg)
+	if err != nil {
+		t.Fatalf("first Create error: %v", err)
+	}
+
+	// Alter permissions on intact.epub (content unchanged) and corrupt.epub (same size, tampered bytes)
+	// inside the previous backup so tryHardLinkFromPreviousBackup exercises both re-hash branches.
+	prevIntact := filepath.Join(firstDir, "uploads", "intact.epub")
+	if err := os.Chmod(prevIntact, 0600); err != nil {
+		t.Fatal(err)
+	}
+	prevCorrupt := filepath.Join(firstDir, "uploads", "corrupt.epub")
+	if err := os.Chmod(prevCorrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tampered := bytes.Repeat([]byte("X"), len(alteredCorruptContent))
+	if err := os.WriteFile(prevCorrupt, tampered, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(2 * time.Millisecond)
+	secondDir, err := Create(db, cfg)
+	if err != nil {
+		t.Fatalf("second Create error: %v", err)
+	}
+	if err := Verify(secondDir); err != nil {
+		t.Fatalf("second Verify error: %v", err)
+	}
+
+	// Fast-path known-hash book and intact altered-perm book should both hard-link.
+	for _, name := range []string{"fast.epub", "intact.epub"} {
+		a, err := os.Stat(filepath.Join(firstDir, "uploads", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.Stat(filepath.Join(secondDir, "uploads", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(a, b) {
+			t.Fatalf("expected %s to be hard-linked from previous backup", name)
+		}
+	}
+
+	// Tampered previous backup copy must NOT be hard-linked; second backup must hold clean live bytes.
+	a, err := os.Stat(prevCorrupt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(filepath.Join(secondDir, "uploads", "corrupt.epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(a, b) {
+		t.Fatal("expected tampered previous backup file not to be hard-linked")
+	}
+	got, err := os.ReadFile(filepath.Join(secondDir, "uploads", "corrupt.epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, alteredCorruptContent) {
+		t.Fatalf("corrupt.epub fallback content = %q, want %q", got, alteredCorruptContent)
+	}
+}
+
+func TestVerifyPublishedBackupFastRejectsInvalidStates(t *testing.T) {
+	root := t.TempDir()
+	uploadDir := filepath.Join(root, "uploads")
+	backupRoot := filepath.Join(root, "backups")
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uploadDir, "book.epub"), []byte("book-data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := storage.Open(filepath.Join(root, "data.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.CreateBook(&models.Book{
+		ID:        "b1",
+		UserID:    "u1",
+		Title:     "Book",
+		Filename:  "book.epub",
+		Format:    "epub",
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	backupDir, err := Create(db, Config{Dir: backupRoot, UploadDir: uploadDir, RetentionDays: 7})
+	if err != nil {
+		t.Fatalf("Create error: %v", err)
+	}
+	manifest, ok := readManifest(backupDir)
+	if !ok {
+		t.Fatal("expected valid manifest")
+	}
+
+	// 1. Canceled context fails immediately.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := verifyPublishedBackupFast(canceled, backupDir, manifest); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled ctx err = %v, want context.Canceled", err)
+	}
+
+	// 2. Missing backup directory fails.
+	if err := verifyPublishedBackupFast(context.Background(), filepath.Join(root, "missing"), manifest); err == nil {
+		t.Fatal("expected error for missing backup directory")
+	}
+
+	// 3. Unsafe manifest path is rejected.
+	unsafeManifest := Manifest{Files: map[string]string{"../escape": "deadbeef"}}
+	if err := verifyPublishedBackupFast(context.Background(), backupDir, unsafeManifest); err == nil {
+		t.Fatal("expected error for unsafe manifest path")
+	}
+
+	// 4. Missing file referenced by manifest is rejected.
+	missingFileManifest := Manifest{Files: map[string]string{"uploads/missing.epub": "deadbeef"}}
+	if err := verifyPublishedBackupFast(context.Background(), backupDir, missingFileManifest); err == nil {
+		t.Fatal("expected error for missing manifest file")
+	}
+
+	// 5. Checksum mismatch on data.db is rejected.
+	badDBManifest := Manifest{
+		Files: map[string]string{
+			"data.db":           "0000000000000000000000000000000000000000000000000000000000000000",
+			"data.db.sessions":  manifest.Files["data.db.sessions"],
+			"uploads/book.epub": manifest.Files["uploads/book.epub"],
+		},
+	}
+	if err := verifyPublishedBackupFast(context.Background(), backupDir, badDBManifest); err == nil {
+		t.Fatal("expected error for data.db checksum mismatch")
+	}
+
+	// 6. Snapshot upload omitted from manifest is rejected.
+	omittedUploadManifest := Manifest{
+		Files: map[string]string{
+			"data.db":          manifest.Files["data.db"],
+			"data.db.sessions": manifest.Files["data.db.sessions"],
+		},
+	}
+	if err := verifyPublishedBackupFast(context.Background(), backupDir, omittedUploadManifest); err == nil {
+		t.Fatal("expected error when snapshot upload is missing from manifest")
+	}
+
+	// 7. Missing sessions DB file is rejected after upload verification passes.
+	noSessionsDir := t.TempDir()
+	for _, rel := range []string{"data.db", "uploads/book.epub"} {
+		src := filepath.Join(backupDir, filepath.FromSlash(rel))
+		dst := filepath.Join(noSessionsDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, raw, 0400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noSessionsManifest := Manifest{
+		Files: map[string]string{
+			"data.db":           manifest.Files["data.db"],
+			"uploads/book.epub": manifest.Files["uploads/book.epub"],
+		},
+	}
+	if err := verifyPublishedBackupFast(context.Background(), noSessionsDir, noSessionsManifest); err == nil {
+		t.Fatal("expected error when data.db.sessions is missing")
+	}
+
+	// 8. Missing uploads directory is rejected.
+	noUploadsDir := t.TempDir()
+	rawDB, err := os.ReadFile(filepath.Join(backupDir, "data.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noUploadsDir, "data.db"), rawDB, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPublishedBackupFast(context.Background(), noUploadsDir, Manifest{
+		Files: map[string]string{"data.db": manifest.Files["data.db"]},
+	}); err == nil {
+		t.Fatal("expected error when uploads directory is missing")
 	}
 }
